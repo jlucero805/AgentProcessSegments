@@ -553,11 +553,12 @@ built and vended by the brain; real-CLI verification is still pending.
   Server tests are guarded against wall-clock sleeps by the `no-restricted-syntax`
   override in `eslint.config.mjs`; the three bounded fail-fast guards carry reviewed
   exemptions, checked by `test/lint-gate.test.ts`.
-- Dev-command preflight: the root `typecheck`/`test`/`lint`/`build`/`dev`/`e2e` commands,
-  direct workspace `test`/`typecheck`/`build`/`dev`/`preview`, and `lint:js`/`lint:md` check
-  for project-local `tsc`/`vitest`/`eslint`/`markdownlint-cli2`/`vite`/`concurrently`/`tsx`
-  and print an `npm ci --include=dev` hint instead of a raw `not found`. The shell half of
-  `lint` also needs `bash` and `shellcheck` on `PATH`, and the workflow half needs
+- Dev-command preflight: direct workspace `test`/`typecheck`/`build`/`dev`/`preview`,
+  root `dev`, and `lint:js`/`lint:md` check for project-local
+  `tsc`/`vitest`/`eslint`/`markdownlint-cli2`/`vite`/`concurrently`/`tsx` and print an
+  `npm ci --include=dev` hint instead of a raw `not found`; root
+  `typecheck`/`test`/`build`/`e2e` inherit the check from their workspace scripts. The
+  shell half of `lint` also needs `bash` and `shellcheck` on `PATH`, and the workflow half needs
   `actionlint`.
 - Claude verified against the real 2.1.330 CLI via `scripts/claude-mock-smoke.mjs`: a
   streamed turn with an `mcp__aps__*` tool call, merged `aps` plus user MCP config,
@@ -601,8 +602,9 @@ built and vended by the brain; real-CLI verification is still pending.
   smokes keep deliberate `SBOX_*` pins for legacy-alias coverage, and `mcp-smoke` now
   fails when a tool round trip does not persist. The MCP smoke's brain also pins
   `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `OPENCODE_CONFIG_DIR` under its temp dir, so
-  its skill catalog cannot read host config. `npm run test:e2e-env` guards the
-  builders, their call sites, the screenshot script's missing-Puppeteer policy, its
+  its skill catalog cannot read host config. `npm run test:e2e-env` auto-discovers
+  `scripts/**/*.test.mjs` and guards the builders, their call sites, the screenshot
+  script's missing-Puppeteer policy, its
   hook/slug contract, its interrupt cleanup, the GitHub credential-scope preflight, and
   the offline external-link classifier. CI
   runs the E2E and MCP stdio smoke steps with the same hostile `SBOX_*`/`APS_*`

@@ -3,6 +3,18 @@ import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
+// Underscore-prefixed names are the repo's intentional "unused" marker
+// (fake harness callbacks, ignored request params in tests).
+const unusedVars = [
+  'error',
+  {
+    argsIgnorePattern: '^_',
+    varsIgnorePattern: '^_',
+    caughtErrorsIgnorePattern: '^_',
+    destructuredArrayIgnorePattern: '^_',
+  },
+];
+
 export default tseslint.config(
   { ignores: ['**/dist/**', '**/node_modules/**'] },
   {
@@ -14,17 +26,7 @@ export default tseslint.config(
       globals: { ...globals.node },
     },
     rules: {
-      // Underscore-prefixed names are the repo's intentional "unused" marker
-      // (fake harness callbacks, ignored request params in tests).
-      'no-unused-vars': [
-        'error',
-        {
-          argsIgnorePattern: '^_',
-          varsIgnorePattern: '^_',
-          caughtErrorsIgnorePattern: '^_',
-          destructuredArrayIgnorePattern: '^_',
-        },
-      ],
+      'no-unused-vars': unusedVars,
     },
   },
   {
@@ -41,17 +43,7 @@ export default tseslint.config(
     linterOptions: { reportUnusedDisableDirectives: 'error' },
     extends: [...tseslint.configs.recommended],
     rules: {
-      // Underscore-prefixed names are the repo's intentional "unused" marker
-      // (fake harness callbacks, ignored request params in tests).
-      '@typescript-eslint/no-unused-vars': [
-        'error',
-        {
-          argsIgnorePattern: '^_',
-          varsIgnorePattern: '^_',
-          caughtErrorsIgnorePattern: '^_',
-          destructuredArrayIgnorePattern: '^_',
-        },
-      ],
+      '@typescript-eslint/no-unused-vars': unusedVars,
       // `npm run lint` uses --max-warnings=0, so a new explicit `any` fails the
       // gate unless it carries a justified inline suppression.
       '@typescript-eslint/no-explicit-any': 'warn',

@@ -113,10 +113,10 @@ digests.
 ```bash
 npm ci --include=dev           # keeps devDependencies under an inherited NODE_ENV=production;
                                # use npm install --include=dev when the lockfile changes
-# The root dev commands, direct workspace test/typecheck/build/dev/preview, and
-# lint:js/lint:md preflight the project-local tsc/vitest/eslint/markdownlint-cli2/
-# vite/concurrently/tsx binaries; a missing install prints the `npm ci --include=dev`
-# hint instead of a raw "not found".
+# Workspace test/typecheck/build/dev/preview, root dev, and lint:js/lint:md preflight
+# the project-local tsc/vitest/eslint/markdownlint-cli2/vite/concurrently/tsx binaries;
+# root typecheck/test/build/e2e inherit that check through their workspace scripts.
+# A missing install prints the `npm ci --include=dev` hint instead of a raw "not found".
 npm run typecheck              # server src + tests + vitest config, then web app + config; must print nothing
 npm run lint                   # eslint + shell + actionlint + systemd unit (sandbox) + markdownlint, zero warnings
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
@@ -126,10 +126,10 @@ npm test                       # 1171 server + 487 web, plus the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
-npm run test:e2e-env           # node:test guards for the proof scripts' spawn env, the
-                               # webhook receiver example, missing-Puppeteer policy,
-                               # interrupt cleanup, the native-module preflight, the
-                               # GitHub scope preflight/grant, and the external-link
+npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
+                               # proof-script spawn env, webhook receiver example,
+                               # missing-Puppeteer policy, interrupt cleanup, native-module
+                               # preflight, GitHub scope preflight/grant, external-link
                                # classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
@@ -336,10 +336,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `NODE_ENV=development npm ci`); a fresh `npm ci` under the inherited env prunes them
   again, so pass the flag every time. `npm config get omit` printing `dev` confirms the
   cause. Use `npm install --include=dev` when you are changing the lockfile, not for a
-  fresh checkout. The root `typecheck`/`test`/`lint`/`build`/`dev`/`e2e` commands, direct
-  workspace `test`/`typecheck`/`build`/`dev`/`preview`, and `npm run lint:js`/`lint:md`
-  run `scripts/check-dev-deps.mjs` first and print this hint when a project-local binary
-  is missing.
+  fresh checkout. The root `typecheck`/`test`/`build`/`e2e` commands inherit the check
+  from their workspace scripts; root `dev`, `npm run lint:js`, and `npm run lint:md` run
+  `scripts/check-dev-deps.mjs` directly. Each prints this hint when a project-local
+  binary is missing.
 - **Native modules need a Linux toolchain.** `better-sqlite3` is v13 (N-API with bundled
   prebuilds, Node >= 22) and `node-pty` is 1.1.0, which ships no Linux prebuild and compiles
   on every install. `npm ci` also runs npm's implicit `node-gyp` pass for `better-sqlite3`

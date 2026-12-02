@@ -1128,10 +1128,13 @@ describe('App', () => {
 
     window.history.back();
     await waitFor(
-      () => expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
+      () => {
+        const params = new URLSearchParams(window.location.search);
+        expect(params.get('period')).toBe('7d');
+        expect(params.has('view')).toBe(false);
+      },
       { timeout: ASYNC_TIMEOUT_MS },
     );
-    expect(new URLSearchParams(window.location.search).has('view')).toBe(false);
     await waitFor(
       () =>
         expect(screen.getByRole('button', { name: '7d' })).toHaveAttribute(

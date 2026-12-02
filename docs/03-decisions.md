@@ -3719,6 +3719,9 @@ parameter, and a hand-built chart using existing series fields. No schema, migra
 rollup, estimate, pricing, or response-shape change. The unfiltered aggregate view and
 all existing tables and cache rules are unchanged.
 
+**Superseded (click-through).** D148 makes the **By cell** and **By cell and process
+segment** rows scope controls. The tables are no longer read-only.
+
 ## D144. Terminal panel restores its browser state and evicts exited sessions at the cap
 
 **Context.** The desktop terminal is server-owned: a websocket detach never kills the PTY,
@@ -3830,3 +3833,28 @@ about sessions created or closed later in another open tab, and two tabs attache
 PTY still race on resize; those are separate work. A very narrow window remains where the
 creator's conditional delete wins before another tab's first attach, so that tab sees
 `terminal session not found`; an attach-retry path is a separate follow-up.
+
+## D148. Usage breakdown rows apply the cell and segment scope
+
+**Context.** D143 scoped the Usage page with two selects but left every breakdown row
+read-only. Finding the cell or segment behind a spend row therefore meant reading the
+label and then re-selecting it in the controls above, which made table-driven exploration
+slower than the data warranted.
+
+**Decision.** The **By cell** and **By cell and process segment** rows are scope controls,
+not new filters. A **By cell** row focuses that cell through the existing `?cell=` state
+and lets the parent’s `selectCell` clear the segment, so clicking the focused cell with a
+segment active widens back to all segments. A cell/segment row focuses both values;
+`segment === null` maps to the explicit `unattributed` value rather than “all segments”.
+Clicking the already-active scope is a no-op. Rows whose cell id is empty (“Unassigned”)
+or missing from the shared cell list are inert, so stale rows cannot focus a deleted cell.
+The row itself is clickable for pointer users, and the label is a real button with the
+accessible name `Scope usage to <cell>` or `Scope usage to <cell> · <segment>` for
+keyboard and screen-reader users. **By model** and **Top requests** stay read-only; a
+model filter or opening a request from Usage would be a different contract and is not
+part of this change.
+
+**Cost.** No API, SQL, schema, rollup, response, or dependency change. The page still
+writes the same `?cell=` / `?segment=` URL and refetches through the existing filters, so
+the accepted scope, the tables, and the charts keep the D143 behavior; the only addition
+is the row affordance and its inert-row guard.

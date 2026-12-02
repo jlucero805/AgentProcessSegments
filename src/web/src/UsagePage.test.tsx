@@ -781,6 +781,156 @@ describe('UsagePage', () => {
     );
   });
 
+  it('scopes usage from a cell row and treats the whole row as the control', async () => {
+    installFetch();
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      onSelectCell,
+      onSelectSegment,
+    });
+    await screen.findByText('Effective cost');
+
+    const button = screen.getByRole('button', { name: 'Scope usage to Alpha' });
+    fireEvent.click(button);
+    expect(onSelectCell).toHaveBeenCalledWith('cell-1');
+    expect(onSelectSegment).not.toHaveBeenCalled();
+
+    onSelectCell.mockClear();
+    fireEvent.click(button.closest('tr')!);
+    expect(onSelectCell).toHaveBeenCalledWith('cell-1');
+    expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('does nothing when the focused cell row is already the whole scope', async () => {
+    installFetch();
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+      onSelectCell,
+      onSelectSegment,
+    });
+    await screen.findByText('Effective cost');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scope usage to Alpha' }));
+    expect(onSelectCell).not.toHaveBeenCalled();
+    expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('clears an active segment when its cell row is clicked', async () => {
+    installFetch();
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+      segment: 'review',
+      onSelectCell,
+      onSelectSegment,
+    });
+    await screen.findByText('Effective cost');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scope usage to Alpha' }));
+    expect(onSelectCell).toHaveBeenCalledWith('cell-1');
+    expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('scopes to a cell and segment from the segment table, including unattributed', async () => {
+    const base = makeUsageResponse();
+    const implement = base.byCellSegment[0]!;
+    installFetch(
+      makeUsageResponse({
+        byCellSegment: [
+          implement,
+          {
+            ...implement,
+            key: 'cell-1:',
+            label: 'Unattributed',
+            segment: null,
+            wallMs: 0,
+            activeMs: 0,
+          },
+        ],
+      }),
+    );
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      onSelectCell,
+      onSelectSegment,
+    });
+    await screen.findByText('Effective cost');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Scope usage to Alpha · Implement' }),
+    );
+    expect(onSelectCell).toHaveBeenCalledWith('cell-1');
+    expect(onSelectSegment).toHaveBeenCalledWith('implement');
+
+    onSelectCell.mockClear();
+    onSelectSegment.mockClear();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Scope usage to Alpha · Unattributed' }),
+    );
+    expect(onSelectCell).toHaveBeenCalledWith('cell-1');
+    expect(onSelectSegment).toHaveBeenCalledWith('unattributed');
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('does not refetch the active cell and segment pair', async () => {
+    installFetch();
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+      segment: 'implement',
+      onSelectCell,
+      onSelectSegment,
+    });
+    await screen.findByText('Effective cost');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Scope usage to Alpha · Implement' }),
+    );
+    expect(onSelectCell).not.toHaveBeenCalled();
+    expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('leaves unassigned and deleted cells inert', async () => {
+    const base = makeUsageResponse();
+    const alpha = base.byCell[0]!;
+    const implement = base.byCellSegment[0]!;
+    installFetch(
+      makeUsageResponse({
+        byCell: [
+          { ...alpha, key: '', label: 'Unassigned' },
+          { ...alpha, key: 'ghost', label: 'Ghost' },
+        ],
+        byCellSegment: [
+          { ...implement, key: ':implement', cellId: '', cellLabel: 'Unassigned' },
+          {
+            ...implement,
+            key: 'ghost:implement',
+            cellId: 'ghost',
+            cellLabel: 'Ghost',
+          },
+        ],
+      }),
+    );
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [] }), {
+      onSelectCell,
+      onSelectSegment,
+    });
+    await screen.findByText('Effective cost');
+
+    expect(screen.queryByRole('button', { name: /Scope usage to/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByText('Unassigned')[0]!);
+    fireEvent.click(screen.getAllByText('Ghost')[0]!);
+    expect(onSelectCell).not.toHaveBeenCalled();
+    expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
   it('renders a stacked token timeline with per-kind tooltips', async () => {
     installFetch();
     renderUsage();

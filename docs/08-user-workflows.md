@@ -442,6 +442,12 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   input, output, cache read, cache write, and reasoning tokens for the same buckets.
   `?page=usage&cell=…&segment=…` restores the scoped view on reload or from a shared link;
   changing the cell clears the segment scope.
+- The breakdown tables are also scope controls. Click a cell in **By cell** to focus that
+  cell (this clears an active segment). Click a cell/segment pair in **By cell and process
+  segment** to focus both; the next fetch uses both filters. *Unassigned* rows and rows
+  for a deleted cell are not clickable. Everything else on the page still follows the
+  **Filter usage by cell** and **Filter usage by process segment** selects, and *All
+  cells* / *All segments* widen the view again.
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)

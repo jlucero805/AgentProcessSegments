@@ -93,12 +93,14 @@ built and vended by the brain; real-CLI verification is still pending.
   The daemon is a separate user unit, so shells and scrollback survive a brain restart;
   a daemon restart or host reboot still loses them. In daemon mode a normal brain
   shutdown only disposes client sockets; the in-process fallback still closes its PTYs.
-  `GET /api/terminal` reports `persistent`; the panel labels daemon-backed sessions
-  `Persistent` and the in-process fallback with a restart warning. A restored panel that
-  finds the terminal unavailable shows an explicit notice with a dismiss button instead of
-  vanishing. `APS_TERMINAL=0` disables it, and `APS_TERMINAL_DAEMON=0` is the explicit
-  in-process escape hatch. A missing daemon returns `available:false` and `503` for session
-  work. The UI hides the action below
+  `GET /api/terminal` reports `persistent` and an optional `unavailableReason`; the panel
+  labels daemon-backed sessions `Persistent` and the in-process fallback with a restart
+  warning. A restored panel that finds `daemon-unavailable` shows an explicit
+  outage-specific notice with a dismiss button instead of vanishing. A
+  `disabled` (`APS_TERMINAL=0`) result shows no panel or notice at all, even with a stored
+  open layout; an older server that omits the reason keeps the combined notice.
+  `APS_TERMINAL_DAEMON=0` is the explicit in-process escape hatch. A missing daemon returns
+  `available:false` and `503` for session work. The UI hides the action below
   `md`, but the session API is live and same-origin-checked, so the brain must stay
   behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`. There
   is no in-process auth yet; the design is `docs/15-security-model.md` (D151).
@@ -561,7 +563,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1844 vitest cases (one environmental root-skip): 1265 server across 65 files and 579 web across 41 files,
+- 1849 vitest cases (one environmental root-skip): 1268 server across 65 files and 581 web across 41 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -810,7 +812,7 @@ GET    /api/usage[?cellId=…][&requestId=…][&from=…][&to=…][&bucket=hour|
 GET    /api/pricing
 POST   /api/pricing                       {model,effectiveFrom,rates,source,note?}
 DELETE /api/pricing/:id
-GET    /api/terminal                      {available, cwd, sessions, alive, exited, persistent}
+GET    /api/terminal                      {available, cwd, sessions, alive, exited, persistent, unavailableReason?}
 GET    /api/terminals
 POST   /api/terminals                     {cols?, rows?}
 POST   /api/terminals/ensure              {cols?, rows?} -> {session, created, sessions}

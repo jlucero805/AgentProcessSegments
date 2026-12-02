@@ -38,6 +38,8 @@ export interface TerminalStatus {
   exited: number;
   /** True when a reachable daemon owns the sessions. */
   persistent: boolean;
+  /** Why the terminal is unavailable; absent when available or from an older server. */
+  unavailableReason?: 'disabled' | 'daemon-unavailable';
 }
 
 export interface TerminalOpenOptions {

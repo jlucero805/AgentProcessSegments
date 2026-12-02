@@ -65,11 +65,16 @@ including after the brain restarts.
 - `APS_TERMINAL_DAEMON=0` is an explicit opt-out that keeps the old in-process PTYs for
   local work. Do not use it on a VPS: sessions then stop with the brain and
   `GET /api/terminal` reports `persistent: false`.
-- `GET /api/terminal` reports `{available, cwd, sessions, alive, exited, persistent}`.
+- `GET /api/terminal` reports
+  `{available, cwd, sessions, alive, exited, persistent, unavailableReason?}`.
   `sessions` is the total, `alive + exited` equals it, and an older daemon that predates
   the split reports its total as live so the SPA keeps the legacy badge. A missing,
   stale, or version-mismatched daemon reports `available: false`; create/close/attach
   return `503 terminal_unavailable` rather than waiting or silently degrading.
+  `unavailableReason` is `'disabled'` when `APS_TERMINAL=0` deliberately turns the
+  terminal off, and `'daemon-unavailable'` when an enabled brain cannot get a status
+  answer from the daemon. It is absent when `available: true` and from older servers;
+  clients that ignore it keep working.
 
 ## UI
 
@@ -89,11 +94,14 @@ a reachable daemon owns the sessions. It reads `In-process: shells stop when the
 restarts` for `APS_TERMINAL_DAEMON=0` and for older servers that omit `persistent`.
 
 If `aps-terminal-layout:v1` restored an open panel and `GET /api/terminal` reports
-`available:false`, the panel shows an explicit **Terminal unavailable** notice with a
-dismiss button instead of silently disappearing. The sidebar **Terminal** action stays
-hidden while unavailable, a fresh `APS_TERMINAL=0` install with no stored open panel shows
-nothing, and the notice makes no terminal API calls. Because the status payload does not
-yet name the cause, the copy covers both a disabled terminal and an unreachable daemon.
+`available:false`, `unavailableReason` decides what the panel does. A
+`daemon-unavailable` backend shows an explicit **Terminal unavailable** notice with a
+dismiss button and outage-specific copy instead of silently disappearing. A `disabled`
+terminal renders no panel or notice at all, even with a stored open layout; the stored
+open flag is left intact so re-enabling the terminal restores the previous preference.
+The sidebar **Terminal** action stays hidden while unavailable, and neither state makes a
+terminal API call. An older server that omits `unavailableReason` keeps the combined copy
+that covers both a disabled terminal and an unreachable daemon.
 
 The sidebar **Terminal** button shows the session counts whenever sessions exist, even
 when the panel is hidden, so detached shells are never invisible. The badge names exited

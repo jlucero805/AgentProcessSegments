@@ -76,6 +76,7 @@ export class SessionStore {
     }
     return {
       available: this.enabled,
+      ...(this.enabled ? {} : { unavailableReason: 'disabled' as const }),
       cwd: directoryOrHome(this.cwd),
       sessions: this.sessions.size,
       alive,

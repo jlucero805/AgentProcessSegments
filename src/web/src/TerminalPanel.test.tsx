@@ -838,7 +838,7 @@ describe('TerminalPanel reconnect', () => {
 });
 
 describe('TerminalUnavailable', () => {
-  it('explains the unavailable backend and can be dismissed', () => {
+  it('keeps the combined copy for an older server without a reason and can be dismissed', () => {
     const onClose = vi.fn();
     render(<TerminalUnavailable onClose={onClose} />);
 
@@ -848,5 +848,13 @@ describe('TerminalUnavailable', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss terminal unavailable' }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('names an unreachable or version-mismatched daemon', () => {
+    render(<TerminalUnavailable reason="daemon-unavailable" onClose={() => {}} />);
+
+    expect(screen.getByTestId('terminal-unavailable')).toHaveTextContent(
+      'Terminal unavailable — the terminal daemon is unreachable or running an incompatible version. Check the agent-process-segments-terminal service, then reopen the terminal.',
+    );
   });
 });

@@ -82,6 +82,7 @@ export class DaemonTerminal implements TerminalBackend {
         alive: 0,
         exited: 0,
         persistent: false,
+        unavailableReason: 'disabled',
       };
     }
     try {
@@ -91,6 +92,9 @@ export class DaemonTerminal implements TerminalBackend {
       // SPA keeps rendering the legacy badge instead of inventing dead sessions.
       return {
         available: result.available,
+        ...(result.available
+          ? {}
+          : { unavailableReason: result.unavailableReason ?? ('disabled' as const) }),
         cwd: this.cwd,
         sessions: result.sessions,
         alive: result.alive ?? result.sessions,
@@ -106,6 +110,7 @@ export class DaemonTerminal implements TerminalBackend {
         alive: 0,
         exited: 0,
         persistent: false,
+        unavailableReason: 'daemon-unavailable',
       };
     }
   }

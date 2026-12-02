@@ -8,7 +8,10 @@ including after the brain restarts.
 ## Lifecycle
 
 - **New terminal:** the panel's `+` calls `POST /api/terminals` and asks the daemon to
-  create one PTY in `APS_TERMINAL_CWD`.
+  create one PTY in `APS_TERMINAL_CWD`. After the create succeeds the panel re-reads
+  `GET /api/terminals`, so exited tabs evicted by the cap disappear from the strip
+  immediately and the new shell becomes active. If that refresh fails, the new tab stays
+  visible and the refresh error is surfaced.
 - **Open panel (auto-attach):** the panel calls `POST /api/terminals/ensure`. The daemon
   returns the newest live session (or the newest exited one when none are live) and
   creates a shell only when the store is empty. The daemon runs the check and the spawn in

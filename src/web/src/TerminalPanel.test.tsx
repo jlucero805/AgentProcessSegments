@@ -377,7 +377,11 @@ describe('TerminalPanel', () => {
   });
 
   it('creates an explicit terminal through the create route', async () => {
-    const { calls } = stubFetch({ create: () => jsonResponse(session('manual', 20)) });
+    const manual = session('manual', 20, { cwd: '/tmp/manual' });
+    const { calls } = stubFetch({
+      create: () => jsonResponse(manual),
+      list: () => jsonResponse([manual]),
+    });
 
     renderPanel();
     fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
@@ -387,6 +391,114 @@ describe('TerminalPanel', () => {
         calls.some((call) => call.url === '/api/terminals' && call.method === 'POST'),
       ).toBe(true),
     );
+    expect(await screen.findByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument();
+  });
+
+  it('drops exited tabs evicted by a successful create', async () => {
+    const liveA = session('live-a', 1, { cwd: '/tmp/live-a' });
+    const liveB = session('live-b', 2, { cwd: '/tmp/live-b' });
+    const deadOld = session('dead-old', 3, { alive: false, cwd: '/tmp/dead-old' });
+    const deadNew = session('dead-new', 4, { alive: false, cwd: '/tmp/dead-new' });
+    const manual = session('manual', 20, { cwd: '/tmp/manual' });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([liveA, liveB, deadOld, deadNew]),
+      create: () => jsonResponse(manual),
+      list: () => jsonResponse([liveA, liveB, deadNew, manual]),
+    });
+
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(true),
+    );
+    expect(calls.some((call) => call.url === '/api/terminals' && call.method === 'GET')).toBe(
+      true,
+    );
+    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(4);
+    expect(screen.queryByTitle('/bin/bash · /tmp/dead-old · pid 3')).not.toBeInTheDocument();
+    expect(screen.getByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument();
+  });
+
+  it('keeps the created tab when the reconcile list fails', async () => {
+    const onError = vi.fn();
+    const existing = session('existing', 1, { cwd: '/tmp/existing' });
+    const manual = session('manual', 20, { cwd: '/tmp/manual' });
+    stubFetch({
+      ensure: () => ensureResponse([existing]),
+      create: () => jsonResponse(manual),
+      list: () => jsonResponse({ error: 'list failed' }, 500),
+    });
+
+    renderPanel({ onError });
+    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+
+    expect(await screen.findByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2);
+    expect(onError).toHaveBeenCalledWith('list failed');
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(true),
+    );
+  });
+
+  it('does not duplicate the created tab when the reconcile list already has it', async () => {
+    const existing = session('existing', 1, { cwd: '/tmp/existing' });
+    const manual = session('manual', 20, { cwd: '/tmp/manual' });
+    stubFetch({
+      ensure: () => ensureResponse([existing]),
+      create: () => jsonResponse(manual),
+      list: () => jsonResponse([existing, manual]),
+    });
+
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2),
+    );
+    expect(screen.getAllByTitle('/bin/bash · /tmp/manual · pid 20')).toHaveLength(1);
+  });
+
+  it('falls back when the created session is gone at reconcile time', async () => {
+    const liveOld = session('live-old', 1, { cwd: '/tmp/live-old' });
+    const liveNew = session('live-new', 2, { cwd: '/tmp/live-new' });
+    const manual = session('manual', 20, { cwd: '/tmp/manual' });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([liveOld, liveNew]),
+      create: () => jsonResponse(manual),
+      list: () => jsonResponse([liveOld, liveNew]),
+    });
+
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.url === '/api/terminals' && call.method === 'GET'),
+      ).toBe(true),
+    );
+    expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(false);
+    expect(screen.queryByTitle('/bin/bash · /tmp/manual · pid 20')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2);
+  });
+
+  it('notifies session changes once after create and reconcile', async () => {
+    const onSessionsChanged = vi.fn();
+    const existing = session('existing', 1, { cwd: '/tmp/existing' });
+    const manual = session('manual', 20, { cwd: '/tmp/manual' });
+    stubFetch({
+      ensure: () => ensureResponse([existing]),
+      create: () => jsonResponse(manual),
+      list: () => jsonResponse([existing, manual]),
+    });
+
+    renderPanel({ onSessionsChanged });
+    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(onSessionsChanged).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -41,9 +41,10 @@ including after the brain restarts.
   you accept losing the shells.
 - **Brain shutdown:** in daemon mode the brain only disposes client sockets, so the
   shells keep running; the explicit in-process fallback still calls `closeAll()`.
-- **Two tabs on one shell:** both attach to the same session, but only the focused,
-  visible tab owns resizing. Switching tabs transfers ownership on focus; a background tab
-  never resizes the PTY. See [Resize ownership](#resize-ownership).
+- **Two tabs on one shell:** both attach to the same session, but only the tab in the
+  focused browser window owns resizing. Switching tabs or windows transfers ownership on
+  focus; a tab in a visible but unfocused window is a passive viewer and never resizes the
+  PTY. See [Resize ownership](#resize-ownership).
 - **Limit:** up to four sessions total. At the cap, exited sessions are evicted
   oldest-first; creation is refused only when all four are alive.
 
@@ -127,8 +128,8 @@ GET    /ws/terminal?sessionId=…&cols=…&rows=…
 ```
 
 The attach `cols`/`rows` are optional and ownership-aware: they size the PTY only when no
-tab owns it. A visible panel sends them; a hidden panel omits them and claims the correct
-size when it becomes visible.
+tab owns it. A panel in the focused browser window sends them; a hidden or unfocused panel
+omits them and claims the correct size when its window regains focus.
 
 Socket frames:
 
@@ -143,10 +144,15 @@ A PTY has one size, so a session has one resize owner. `focus` claims ownership 
 carry the claiming tab's `cols`/`rows`; a later `focus` from another attachment transfers
 ownership. While an owner exists, only its `resize` frames reach `node-pty`.
 
-The browser panel sends `focus` when its socket confirms the attach (`ready`) while
-visible, when the window regains focus, and when the tab becomes visible again. It sends
-`resize` only while `document.visibilityState === 'visible'`, and it omits `cols`/`rows`
-from the attach URL while hidden, so a background tab never sizes the shell.
+The browser panel claims ownership when its socket confirms the attach (`ready`) while
+its window is focused, when the window regains focus, when the tab becomes visible again,
+and when the terminal body is clicked. Here "focused" means
+`document.visibilityState === 'visible'` and `document.hasFocus()`. A tab in a visible but
+unfocused window is a passive viewer: it keeps its socket and scrollback but sends no
+`focus` or `resize` frames. The panel sends `resize` only while focused and omits
+`cols`/`rows` from the attach URL while hidden or unfocused, so a background window never
+sizes the shell. If focus is inside DevTools or another application, the current owner
+keeps the size until the page regains focus.
 
 If the owner detaches, ownership clears; the next `focus` claims it, or a `resize` applies
 under the no-owner fallback. That fallback is also the compatibility path: an older client

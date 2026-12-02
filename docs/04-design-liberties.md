@@ -308,15 +308,18 @@ prefix, so raw exports show the historical name.
 
 **Chosen.** The session store keeps one resize owner per PTY. A `focus` frame claims it,
 and while an owner exists only that attachment's `resize` reaches `node-pty`. The browser
-sends `focus` once the attach is confirmed (`ready`) while visible, on window focus, and
-when the tab becomes visible; it sends `resize` only while visible and omits the
-attach-time size while hidden.
-A no-owner fallback preserves the old last-write-wins behavior for single-tab use and
-clients that never send `focus`.
+sends `focus` once the attach is confirmed (`ready`) while its window has focus, on window
+focus, when the tab becomes visible, and when the terminal body is clicked; it sends
+`resize` only while visible and focused and omits the attach-time size while hidden or
+unfocused. "Focused" is `document.visibilityState === 'visible'` plus
+`document.hasFocus()`. A no-owner fallback preserves the old last-write-wins behavior for
+single-tab use and clients that never send `focus`.
 
 **Alternative.** Gate resizing only in the browser on `visibilityState`, or let the last
-`resize` win. A client-only gate cannot stop an old client or a hidden tab that already
-holds a socket, and last-write-wins is the race this fixes.
+`resize` win. Visibility alone is not focus: a tab in an unfocused browser window is still
+`visible`, so it could steal the size from the window the user is using. A client-only gate
+also cannot stop an old client or a hidden tab that already holds a socket, and
+last-write-wins is the race this fixes.
 
 **Why.** Two tabs can share one auto-created shell, and only one width can be correct.
 Ownership makes that choice explicit and testable while keeping the existing

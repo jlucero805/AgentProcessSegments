@@ -33,6 +33,15 @@ function wsUrl(sessionId: string, cols: number, rows: number, includeSize: boole
   return `${protocol}//${window.location.host}/ws/terminal?${query.toString()}`;
 }
 
+/**
+ * A tab is the resize authority only when it is both shown and receiving keyboard
+ * focus. Visibility alone is not enough: a tab in an unfocused browser window is
+ * still `visible`, and must not claim the shared PTY size from the active window.
+ */
+function isFocusedWindow(): boolean {
+  return document.visibilityState === 'visible' && document.hasFocus();
+}
+
 function shortCwd(cwd: string): string {
   const parts = cwd.split('/').filter(Boolean);
   return parts[parts.length - 1] ?? cwd;
@@ -193,9 +202,8 @@ export function TerminalPanel({
       const socket = socketRef.current;
       if (socket?.readyState === 1) socket.send(JSON.stringify(value));
     };
-    const visible = (): boolean => document.visibilityState === 'visible';
     const resize = (): void => {
-      if (!visible()) return;
+      if (!isFocusedWindow()) return;
       try {
         fit.fit();
         send({ type: 'resize', cols: term.cols, rows: term.rows });
@@ -204,7 +212,7 @@ export function TerminalPanel({
       }
     };
     const claim = (): void => {
-      if (!visible()) return;
+      if (!isFocusedWindow()) return;
       try {
         fit.fit();
       } catch {
@@ -221,7 +229,7 @@ export function TerminalPanel({
     window.addEventListener('resize', resize);
     window.addEventListener('focus', claim);
     const onVisibilityChange = (): void => {
-      if (visible()) claim();
+      claim();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     term.focus();
@@ -251,9 +259,7 @@ export function TerminalPanel({
 
     setConnection(reconnectAttempts.current > 0 ? 'reconnecting' : 'connecting');
 
-    const socket = new WebSocket(
-      wsUrl(activeId, term.cols, term.rows, document.visibilityState === 'visible'),
-    );
+    const socket = new WebSocket(wsUrl(activeId, term.cols, term.rows, isFocusedWindow()));
     socketRef.current = socket;
 
     async function probeAndReconnect(): Promise<void> {
@@ -330,7 +336,7 @@ export function TerminalPanel({
           reconnectAttempts.current = 0;
           setConnection('connected');
           // The server has attached and registered its message handler; claim the
-          // PTY size now so a visible tab takes over from a hidden owner.
+          // PTY size now so the focused window takes over from a background owner.
           claimRef.current?.();
           setSessions((current) => {
             const next = current.some((item) => item.id === message.session?.id)
@@ -503,7 +509,11 @@ export function TerminalPanel({
           ref={containerRef}
           data-testid="terminal-body"
           className="min-h-0 flex-1 overflow-hidden bg-zinc-950 p-1"
-          onClick={() => containerRef.current?.querySelector('textarea')?.focus()}
+          onClick={() => {
+            containerRef.current?.querySelector('textarea')?.focus();
+            // Recover ownership if a focus/visibility event was missed.
+            claimRef.current?.();
+          }}
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-xs text-zinc-500">

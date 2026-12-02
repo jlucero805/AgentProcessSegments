@@ -11,8 +11,20 @@ import {
   type TurnFailureNotification,
   type TurnFailureSource,
 } from '../domain/notifications.js';
-import type { ClarifyEvent, Effort, Request, TranscriptMsg } from '../domain/request.js';
-import { DEFAULT_AUTOCOMPACT_PERCENT } from '../domain/request.js';
+import type {
+  AgentLogEvent,
+  AgentLogStream,
+  ClarifyEvent,
+  Effort,
+  Request,
+  TranscriptMsg,
+} from '../domain/request.js';
+import {
+  AGENT_LOG_MAX_BYTES,
+  AGENT_LOG_MAX_LINES,
+  AGENT_LOG_MAX_LINE_CHARS,
+  DEFAULT_AUTOCOMPACT_PERCENT,
+} from '../domain/request.js';
 import { segmentForState, type SegmentId } from '../process/definition.js';
 import {
   KB_SESSION_ID,
@@ -56,6 +68,9 @@ export {
 
 export interface LiveTurn {
   readonly events: ClarifyEvent[];
+  /** Bounded raw CLI lines for live Agent log subscribers; never persisted. */
+  readonly agentLog: AgentLogEvent[];
+  agentLogBytes: number;
   readonly subscribers: Set<(event: ClarifyEvent) => void>;
   readonly promise: Promise<void>;
   done: boolean;
@@ -271,6 +286,9 @@ export class Engine {
     const turn = this.turns.get(id);
     if (!turn || turn.done) return false;
     for (const event of turn.events) emit(event);
+    // Replay the raw lines before subscribing so a late client misses nothing
+    // and every line arrives exactly once.
+    for (const event of turn.agentLog) emit(event);
     turn.subscribers.add(emit);
     return true;
   }
@@ -473,6 +491,8 @@ export class Engine {
     const parser = this.harnessFor(meta.harnessId).createParser(this.loadTranscript(id));
     const turn: LiveTurn = {
       events: [],
+      agentLog: [],
+      agentLogBytes: 0,
       subscribers: new Set(),
       promise: settled,
       done: false,
@@ -660,6 +680,8 @@ export class Engine {
       if (turn.stoppedBy) this.broadcast(turn, { t: 'paused', pause: turn.stoppedBy });
       this.broadcast(turn, { t: 'done', request: fresh, transcript });
 
+      turn.agentLog.length = 0;
+      turn.agentLogBytes = 0;
       this.turns.delete(id);
       this.parsers.delete(id);
       if (recorded) {
@@ -777,6 +799,36 @@ export class Engine {
 
   private broadcast(turn: LiveTurn, event: ClarifyEvent): void {
     turn.events.push(event);
+    for (const subscriber of turn.subscribers) subscriber(event);
+  }
+
+  /**
+   * Record one raw CLI line for the live Agent log. The bounded ring is kept
+   * out of `turn.events`, the transcript, and every log sink.
+   */
+  private appendAgentLog(turn: LiveTurn, stream: AgentLogStream, text: string): void {
+    if (turn.done) return;
+    const capped =
+      text.length > AGENT_LOG_MAX_LINE_CHARS
+        ? `${text.slice(0, AGENT_LOG_MAX_LINE_CHARS)}… [truncated]`
+        : text;
+    const event: AgentLogEvent = {
+      t: 'agent_log',
+      harness: turn.harnessId,
+      stream,
+      text: capped,
+      ts: Date.now(),
+    };
+    turn.agentLog.push(event);
+    turn.agentLogBytes += Buffer.byteLength(capped, 'utf8');
+    while (
+      turn.agentLog.length > AGENT_LOG_MAX_LINES ||
+      turn.agentLogBytes > AGENT_LOG_MAX_BYTES
+    ) {
+      const dropped = turn.agentLog.shift();
+      if (!dropped) break;
+      turn.agentLogBytes -= Buffer.byteLength(dropped.text, 'utf8');
+    }
     for (const subscriber of turn.subscribers) subscriber(event);
   }
 
@@ -939,9 +991,17 @@ export class Engine {
     const proc = harness.spawn(command);
 
     this.procs.set(id, { harnessId, proc });
+    const isActive = (): boolean => this.procs.get(id)?.proc === proc;
     proc.onLine((line) => {
-      const active = this.procs.get(id);
-      if (active?.proc === proc) this.consume(id, line);
+      if (!isActive()) return;
+      const turn = this.turns.get(id);
+      if (turn) this.appendAgentLog(turn, 'stdout', line);
+      this.consume(id, line);
+    });
+    proc.onStderr((line) => {
+      if (!isActive()) return;
+      const turn = this.turns.get(id);
+      if (turn) this.appendAgentLog(turn, 'stderr', line);
     });
     proc.onExit((code) => this.onExit(id, proc, code));
     return proc;

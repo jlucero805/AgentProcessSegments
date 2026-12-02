@@ -270,10 +270,12 @@ built and vended by the brain; real-CLI verification is still pending.
   `sbox-queue:<id>` key is migrated on first load and the legacy key is removed. Stop
   calls `POST /clarify/stop`, kills the child, saves the partial transcript, keeps the
   saved session for the next message, and clears the queue so the human can interject.
-  The request and cell-master chats also expose a Chat/Terminal renderer switch, a
-  session-only fullscreen mode, and a desktop height resize. The view and height persist
-  under `aps-chat-layout:v1`; the Terminal view is a renderer over the same transcript,
-  not the PTY described in `docs/12-terminals.md`.
+  The request and cell-master chats also expose a Chat/Terminal/Agent log renderer
+  switch, a session-only fullscreen mode, and a desktop height resize. The view and
+  height persist under `aps-chat-layout:v1`; the Terminal view is a renderer over the
+  same transcript, not the PTY described in `docs/12-terminals.md`. Agent log is a
+  live-only raw CLI stream with a bounded scrollback; it is never persisted and is
+  empty once the turn ends.
 - One thread across segments: the drawer renders the same chat for clarify, dispatch,
   review, and finalize (terminal states stay read-only), so the human can interject at
   any point in the workflow.
@@ -527,7 +529,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1658 vitest cases (one environmental root-skip): 1171 server across 59 files and 487 web across 35 files,
+- 1679 vitest cases (one environmental root-skip): 1178 server across 59 files and 501 web across 37 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

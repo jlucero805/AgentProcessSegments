@@ -888,11 +888,17 @@ object per line.
 
 `{t:'text', text}` · `{t:'tool', id, name, input}` ·
 `{t:'tool_result', id, text, isError}` · `{t:'paused', pause}` ·
-`{t:'done', request|null, transcript}` · `{t:'error', message}`.
+`{t:'done', request|null, transcript}` · `{t:'error', message}` ·
+`{t:'agent_log', harness, stream, text, ts}`.
 
 `paused` appears once, immediately before `done`, only when a hard spend cap stopped the
 turn. The same reason is persisted as a `⏸` agent text line in the transcript, so a
 client that attaches after the turn still sees it.
+
+`agent_log` carries one raw CLI stdout or stderr line for the live Agent log view. It is
+ephemeral: the engine keeps a bounded per-turn ring (2,000 lines, 256 KiB total, 16 KiB
+per line), replays it when a client attaches mid-turn, and clears it when the turn ends.
+Raw lines never enter the structured transcript, `turn.events`, SQLite, or the error log.
 
 ---
 
@@ -929,7 +935,9 @@ defaults.
 - **Live turns and reattach:** a turn is decoupled from the originating HTTP request.
   `beginTurn` creates a `LiveTurn` with an event buffer, subscribers, a done flag, and a
   promise. Events are buffered and broadcast to every subscriber. `attach(id, emit)`
-  replays the buffer, then streams the rest. `hasLive(id)` is false once done, and the
+  replays the buffer, then streams the rest. A separate bounded raw ring (stdout/stderr
+  lines) is replayed after the structured buffer for the Agent log and is kept out of
+  `turn.events`; `finishTurn` clears it. `hasLive(id)` is false once done, and the
   turn is dropped immediately so a post-completion mount does not replay it. `finishTurn`
   resolves the turn promise on every completion path, including when `runTurn` throws an
   engine exception.
@@ -1183,12 +1191,15 @@ carried in the `done` event:
   `Thread.tsx` holds assistant-ui primitives, markdown, tool cards, and code diffs.
   `Composer.tsx` is a custom input with a `/` slash-command autocomplete from
   `/api/commands`, disabled for the KB chat. KB chat is `ClarifyChat` against `__kb__`.
-  The request and cell-master chats opt into a layout toolbar: a **Chat/Terminal**
-  renderer switch, a session-only fullscreen mode, and a desktop height resize. The view
-  and height persist under `aps-chat-layout:v1`; `chatLayout.ts` validates and clamps
-  them. `TerminalTranscript.tsx` renders the same `messages` as `$` prompts, terminal
-  output, dim tool lines, and red/amber error/pause lines with bounded scrollback. This
-  is a renderer over the transcript, not the server-owned PTY in `docs/12-terminals.md`.
+  The request and cell-master chats opt into a layout toolbar: a **Chat/Terminal/Agent
+  log** renderer switch, a session-only fullscreen mode, and a desktop height resize. The
+  view and height persist under `aps-chat-layout:v1`; `chatLayout.ts` validates and
+  clamps them. `TerminalTranscript.tsx` renders the same `messages` as `$` prompts,
+  terminal output, dim tool lines, and red/amber error/pause lines with bounded
+  scrollback. `AgentLogTranscript.tsx` renders the live raw `agent_log` stream through
+  `agentLog.ts`, which strips ANSI/control sequences, pretty-prints JSON, and mirrors the
+  server's line/byte caps. Both are renderers over live data, not the server-owned PTY in
+  `docs/12-terminals.md`, and Agent log clears at `done`.
   The KB and setup chats keep the plain fixed-height layout.
 - **SkillsPage** installs, lists, and removes plugins. **CellBar** creates, switches,
   renames, and deletes cells, filtering the board by `cellId`. `App` owns the one cell
@@ -1340,7 +1351,14 @@ type ClarifyEvent =
   | { t: 'tool_result'; id: string; text: string; isError: boolean }
   | { t: 'paused'; pause: SpendPause }
   | { t: 'done'; request: Request | null; transcript: TranscriptMsg[] }
-  | { t: 'error'; message: string };
+  | { t: 'error'; message: string }
+  | {
+      t: 'agent_log';
+      harness: HarnessId;
+      stream: 'stdout' | 'stderr';
+      text: string;
+      ts: number;
+    };
 ```
 
 ### Persistence note

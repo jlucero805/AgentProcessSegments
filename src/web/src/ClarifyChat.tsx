@@ -26,6 +26,7 @@ import {
   type ChatMessage,
 } from './chat';
 import { useChatRuntime } from './runtime';
+import { EMPTY_AGENT_LOG, appendAgentLogEntry, type AgentLogState } from './agentLog';
 import {
   acceptClaim,
   claimHead,
@@ -97,6 +98,7 @@ export function ClarifyChat({
   const queueKey = `aps-queue:${requestId}`;
   const legacyQueueKey = `sbox-queue:${requestId}`;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [agentLog, setAgentLog] = useState<AgentLogState>(EMPTY_AGENT_LOG);
   const [running, setRunning] = useState(false);
   const [queue, setQueue] = useState<string[]>(() => readQueue(queueKey, legacyQueueKey));
   // Whether the client knows if the server still has a live turn. A queue
@@ -304,8 +306,14 @@ export function ClarifyChat({
 
   const handleEvent = useCallback(
     (event: ClarifyEvent) => {
+      if (event.t === 'agent_log') {
+        // Raw CLI lines stay out of ChatMessage[] and only feed the live view.
+        setAgentLog((current) => appendAgentLogEntry(current, event));
+        return;
+      }
       if (event.t === 'done') {
         setMessages(fromTranscript(event.transcript));
+        setAgentLog(EMPTY_AGENT_LOG);
         if (event.request) onRequestRef.current?.(event.request);
         onDoneRef.current?.();
         setBusy(false);
@@ -339,6 +347,7 @@ export function ClarifyChat({
     const controller = new AbortController();
     activeStream.current?.abort();
     activeStream.current = controller;
+    setAgentLog(EMPTY_AGENT_LOG);
     // Do not drain while this snapshot is in flight: a 409 requeue would
     // otherwise re-send into the same turn before we reattach.
     syncedRef.current = false;
@@ -636,7 +645,7 @@ export function ClarifyChat({
               data-testid="chat-view-toggle"
               className="flex rounded-md border border-zinc-800 p-0.5"
             >
-              {(['chat', 'terminal'] as const).map((view) => (
+              {(['chat', 'terminal', 'agent'] as const).map((view) => (
                 <button
                   key={view}
                   type="button"
@@ -649,7 +658,7 @@ export function ClarifyChat({
                       : 'text-zinc-500 hover:text-zinc-300',
                   )}
                 >
-                  {view === 'chat' ? 'Chat' : 'Terminal'}
+                  {view === 'chat' ? 'Chat' : view === 'terminal' ? 'Terminal' : 'Agent log'}
                 </button>
               ))}
             </div>
@@ -746,6 +755,7 @@ export function ClarifyChat({
         <Thread
           runtime={runtime}
           messages={messages}
+          agentLog={agentLog}
           view={layout.view}
           commands={commands}
           onSend={submit}

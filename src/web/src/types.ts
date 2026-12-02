@@ -7,6 +7,8 @@
 export type { HarnessId } from '../../server/src/domain/harness';
 export { HARNESS_IDS, HARNESS_LABELS } from '../../server/src/domain/harness';
 export type {
+  AgentLogEvent,
+  AgentLogStream,
   AgentStatus,
   Cell,
   ClarifyEvent,
@@ -21,6 +23,9 @@ export type {
   TranscriptMsg,
 } from '../../server/src/domain/request';
 export {
+  AGENT_LOG_MAX_BYTES,
+  AGENT_LOG_MAX_LINES,
+  AGENT_LOG_MAX_LINE_CHARS,
   EFFORT_LEVELS,
   STATES,
   TERMINAL_STATES,

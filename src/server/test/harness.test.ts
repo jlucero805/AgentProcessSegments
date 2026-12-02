@@ -87,6 +87,33 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe('LineProcess', () => {
+  it('delivers stdout and complete stderr lines while keeping the recent buffer', async () => {
+    const { cwd } = workspace();
+    const proc = new ClaudeHarness(process.execPath).spawn({
+      cmd: process.execPath,
+      args: [
+        '-e',
+        "process.stdout.write('{\"ok\":true}\\n'); process.stderr.write('warn one\\nwarn two\\n');",
+      ],
+      env: {},
+      cwd,
+      sessionId: null,
+    });
+    const lines: string[] = [];
+    const stderr: string[] = [];
+    proc.onLine((line) => lines.push(line));
+    proc.onStderr((line) => stderr.push(line));
+
+    await new Promise<void>((resolve) => proc.onExit(() => resolve()));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(lines).toContain('{"ok":true}');
+    expect(stderr).toEqual(['warn one', 'warn two']);
+    expect(proc.recentStderr()).toBe('warn one\nwarn two');
+  });
+});
+
 describe('ClaudeHarness', () => {
   it('merges user, local, and project MCP servers into the generated config', async () => {
     const { home, cwd, dir } = workspace();

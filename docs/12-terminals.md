@@ -39,6 +39,11 @@ The request and cell-master chats also offer a **Terminal** view, but that is a 
 mode over the agent transcript. It does not create, attach to, or send input to a PTY
 session described in this document.
 
+The same toolbar offers an **Agent log** view: a live, read-only feed of the adapter's
+raw stdout/stderr lines for the current turn, with a bounded scrollback. It strips ANSI
+and control sequences, adds no PTY, color emulation, or agent input, and is cleared when
+the turn ends. Unlike the server terminal panel, nothing in Agent log is persisted.
+
 ## API and socket
 
 ```text

@@ -10,6 +10,8 @@ import type { ChatMessage } from './chat';
 import type { CommandInfo } from './types';
 import { Composer } from './Composer';
 import { TerminalTranscript } from './TerminalTranscript';
+import { AgentLogTranscript } from './AgentLogTranscript';
+import { EMPTY_AGENT_LOG, type AgentLogState } from './agentLog';
 import { cn } from './ui';
 
 export const markdownComponents: Components = {
@@ -133,6 +135,7 @@ export interface ThreadProps {
   placeholder?: string;
   view?: ChatView;
   messages?: ChatMessage[];
+  agentLog?: AgentLogState;
 }
 
 /** The chat surface: assistant-ui thread primitives, markdown, tool cards, custom composer. */
@@ -144,12 +147,15 @@ export function Thread({
   placeholder,
   view = 'chat',
   messages = [],
+  agentLog = EMPTY_AGENT_LOG,
 }: ThreadProps) {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root className="flex h-full flex-col">
         {view === 'terminal' ? (
           <TerminalTranscript messages={messages} />
+        ) : view === 'agent' ? (
+          <AgentLogTranscript log={agentLog} />
         ) : (
           <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
             <ThreadPrimitive.Empty>

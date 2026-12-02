@@ -1,4 +1,4 @@
-export type ChatView = 'chat' | 'terminal';
+export type ChatView = 'chat' | 'terminal' | 'agent';
 
 export interface ChatLayout {
   view: ChatView;
@@ -37,6 +37,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function parseChatView(value: unknown): ChatView {
+  return value === 'terminal' || value === 'agent' ? value : 'chat';
+}
+
 /** Read the stored preference, falling back field-by-field on malformed data. */
 export function readChatLayout(storage: LayoutStorage = browserStorage()): ChatLayout {
   if (!storage) return { ...DEFAULT_CHAT_LAYOUT };
@@ -46,7 +50,7 @@ export function readChatLayout(storage: LayoutStorage = browserStorage()): ChatL
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) return { ...DEFAULT_CHAT_LAYOUT };
     return {
-      view: parsed.view === 'terminal' ? 'terminal' : 'chat',
+      view: parseChatView(parsed.view),
       height: clampChatHeight(parsed.height),
     };
   } catch {
@@ -64,7 +68,7 @@ export function saveChatLayout(
     storage.setItem(
       CHAT_LAYOUT_STORAGE_KEY,
       JSON.stringify({
-        view: layout.view === 'terminal' ? 'terminal' : 'chat',
+        view: parseChatView(layout.view),
         height: clampChatHeight(layout.height),
       }),
     );

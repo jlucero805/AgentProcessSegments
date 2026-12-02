@@ -184,6 +184,7 @@ describe('MasterDetail', () => {
     expect(screen.getByText('Activity')).toBeInTheDocument();
     expect(screen.getByText(/Master chat/)).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Chat view' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agent log' })).toBeInTheDocument();
     expect(await screen.findByText('cell note', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
     expect(screen.getByText('Build it')).toBeInTheDocument();
     expect(urls).toContain('/api/master/status?cellId=c1');

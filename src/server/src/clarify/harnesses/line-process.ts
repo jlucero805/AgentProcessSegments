@@ -15,6 +15,7 @@ export interface LineProcessHooks {
  */
 export abstract class LineProcess implements AgentProcess {
   private readonly lineHandlers: Array<(line: string) => void> = [];
+  private readonly stderrHandlers: Array<(line: string) => void> = [];
   private readonly exitHandlers: Array<(code: number | null) => void> = [];
   private stderrLines: string[] = [];
   private stderrPartial = '';
@@ -55,6 +56,10 @@ export abstract class LineProcess implements AgentProcess {
     for (const line of lines) {
       const trimmed = line.slice(0, LineProcess.MAX_STDERR_LINE).trimEnd();
       if (trimmed === '') continue;
+      const live = line.trimEnd();
+      if (live !== '') {
+        for (const handler of this.stderrHandlers) handler(live);
+      }
       this.stderrLines.push(trimmed);
       if (this.stderrLines.length > LineProcess.MAX_STDERR_LINES) {
         this.stderrLines = this.stderrLines.slice(-LineProcess.MAX_STDERR_LINES);
@@ -74,6 +79,10 @@ export abstract class LineProcess implements AgentProcess {
 
   onLine(handler: (line: string) => void): void {
     this.lineHandlers.push(handler);
+  }
+
+  onStderr(handler: (line: string) => void): void {
+    this.stderrHandlers.push(handler);
   }
 
   onExit(handler: (code: number | null) => void): void {

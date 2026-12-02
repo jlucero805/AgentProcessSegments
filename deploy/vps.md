@@ -13,7 +13,8 @@ This runbook assumes a single-user VPS with:
   3.14 needs npm 11.7 or newer; `npm run check:native` reports both.
 - an agent CLI on the service `PATH`: `claude` (default) or `opencode`.
 - `herdr-core` installed if you use interactive terminals. The brain drives the agent CLI
-  directly and does not import herdr.
+  directly and does not import herdr; see [herdr-core](#herdr-core) for how updates
+  affect it.
 
 Every `APS_*` variable also accepts the legacy `SBOX_*` name, and `APS_*` wins when both
 are set. Default paths prefer an existing `agent-process-segments` location, then an
@@ -804,6 +805,23 @@ sudo systemctl status agent-process-segments --no-pager
 herdr under its own unit or session so restarting the brain cannot take its panes with
 it, and do not start the brain inside a herdr-spawned terminal. The brain spawns headless
 agent CLI children per request; it does not attach to herdr panes.
+
+The brain does not depend on herdr-core: it never imports, spawns, or talks to `hc`, and
+it shares no socket, config, environment, or port with it. herdr listens on a Unix socket
+under `$XDG_RUNTIME_DIR/herdr-core/` (falling back to `/run/user/<uid>/herdr-core/`),
+creates its state and socket directories `0700`, and keeps its config in
+`~/.config/herdr-core/`; `$XDG_STATE_HOME` and `$XDG_CONFIG_HOME` override those homes.
+The brain binds loopback `127.0.0.1:7391` by default and reads `APS_*`/`SBOX_*`. The
+in-app **Terminal** panel is not a herdr pane either: it is a `node-pty` shell owned by
+the brain, described in `docs/12-terminals.md`.
+
+A herdr-core update therefore changes only herdr's own panes. `hc update` replaces the
+core and keeps running terminals; no brain restart and no `APS_*` change is needed. The
+version is host-owned — this repository does not pin it — so record what the host runs
+with `hc --version` and read the upstream notes before downgrading or crossing a protocol
+generation (`hc update --force` allows both). If herdr is down or mid-upgrade, only panes
+started through `hc` are affected; the board, requests, agents, and the in-app terminal
+keep working.
 
 ## Troubleshooting
 

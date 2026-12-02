@@ -22,6 +22,7 @@ import {
 import type {
   BudgetStatus,
   CellDetail,
+  ProcessConfig,
   SegmentId,
   UsageBucket,
   UsageCellSegmentGroup,
@@ -74,12 +75,21 @@ function seriesBucket(series: UsageResponse['series']): UsageBucket {
   return step > 0 && step < USAGE_BUCKET_MS.day ? 'hour' : 'day';
 }
 
-function segmentLabel(cell: CellDetail | null, id: SegmentId): string {
-  return cell?.process?.segments.find((segment) => segment.id === id)?.label ?? SEGMENT_LABELS[id];
+function segmentLabel(
+  cell: CellDetail | null,
+  globalProcess: ProcessConfig | null,
+  id: SegmentId,
+): string {
+  const process = cell?.process ?? globalProcess;
+  return process?.segments.find((segment) => segment.id === id)?.label ?? SEGMENT_LABELS[id];
 }
 
-function segmentScopeLabel(cell: CellDetail | null, segment: UsageSegment): string {
-  return segment === 'unattributed' ? 'Unattributed' : segmentLabel(cell, segment);
+function segmentScopeLabel(
+  cell: CellDetail | null,
+  globalProcess: ProcessConfig | null,
+  segment: UsageSegment,
+): string {
+  return segment === 'unattributed' ? 'Unattributed' : segmentLabel(cell, globalProcess, segment);
 }
 
 const TOKEN_PARTS = [
@@ -797,8 +807,28 @@ export function UsagePage({
   const [range, setRange] = useState<RangeKey>('30d');
   const [data, setData] = useState<UsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [globalProcess, setGlobalProcess] = useState<ProcessConfig | null>(null);
 
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
+  const inheritsProcess = selectedCell !== null && selectedCell.process === null;
+
+  useEffect(() => {
+    if (!inheritsProcess) return;
+    let cancelled = false;
+    api
+      .getProcess()
+      .then((process) => {
+        if (cancelled) return;
+        setGlobalProcess({ version: process.version, segments: process.segments });
+      })
+      .catch(() => {
+        // Labels are presentation metadata. Keep the last known global labels,
+        // or the canonical fallback, without failing the usage view.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inheritsProcess]);
 
   const load = useCallback(async () => {
     try {
@@ -838,7 +868,7 @@ export function UsagePage({
           </p>
           <p className="mt-1 text-xs text-zinc-400" data-testid="usage-scope">
             Showing {cellId ? selectedCell?.name ?? 'focused cell' : 'all cells'}
-            {segment ? ` · ${segmentScopeLabel(selectedCell, segment)}` : ''}.
+            {segment ? ` · ${segmentScopeLabel(selectedCell, globalProcess, segment)}` : ''}.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -897,7 +927,7 @@ export function UsagePage({
               <option value="">All segments</option>
               {SEGMENT_IDS.map((id) => (
                 <option key={id} value={id}>
-                  {segmentLabel(selectedCell, id)}
+                  {segmentLabel(selectedCell, globalProcess, id)}
                 </option>
               ))}
               <option value="unattributed">Unattributed (outside pipeline)</option>

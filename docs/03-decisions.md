@@ -3698,10 +3698,11 @@ no token-over-time view even though every series row already carried all six tok
 **Decision.** Usage follows the same focused cell as Board and Scorecards and shares the
 page selector with it through `?cell=`. Inside a focused cell, a second select scopes the
 whole page to one of the six segments or to `unattributed` (master/setup spend outside the
-pipeline). The selector lists every segment regardless of enabled state, uses the cell's
-own labels with canonical fallback, and is URL-persisted as `?segment=`; changing the cell
-clears it. The API gains one optional `segment` filter on `GET /api/usage` rather than a
-new grouped-series shape: the repository filters raw/daily rows, and the segment
+pipeline). The selector lists every segment regardless of enabled state, uses the focused
+cell's own labels (or the global template's labels when the cell inherits it) with
+canonical fallback, and is URL-persisted as `?segment=`; changing the cell clears it. The
+API gains one optional `segment` filter on `GET /api/usage` rather than a new
+grouped-series shape: the repository filters raw/daily rows, and the segment
 wall/active-time ledger is filtered by the same value. `unattributed` maps to the
 normalized empty segment and has no cycle time. Monthly budgets remain cell/overall and
 the page says so when a segment filter is active.
@@ -3745,3 +3746,24 @@ independent restore targets; the simultaneous empty-list create race between two
 remains. PTYs still do not survive a brain restart, and scrollback transport
 (mid-escape replay, per-chunk string copy, backpressure, heartbeat) is unchanged. Those
 are separate work.
+
+## D145. Usage labels inherited cells from the global process template
+
+**Context.** D143 made the Usage segment selector and scope line use the focused cell's
+labels with a canonical fallback. A cell whose `process` is null inherits the global
+`process.json` template at runtime, but the Usage page never fetched it, so an operator who
+set custom global segment labels still saw canonical names for inherited cells in Usage.
+
+**Decision.** When the focused cell has `process === null`, `UsagePage` lazily calls the
+existing `GET /api/process` and keeps only its `version` and `segments`. Label lookup is
+cell policy first, the fetched global template second, and `SEGMENT_LABELS` last. The same
+resolver drives the six selector options and the scope line. The page does not fetch the
+global process for the All-cells view or for a cell with its own policy. A failed process
+request is deliberately non-fatal: the page keeps the last known global labels, or the
+canonical fallback, and usage data, charts, tables, budgets, and the segment query are
+unchanged. `unattributed` keeps its fixed label. The cross-cell **By cell and process
+segment** table stays canonical because it compares segments across cells, not within one
+cell's policy.
+
+**Cost.** One page-local metadata fetch and a three-level label resolver; no server, API,
+schema, migration, rollup, pricing, chart, or dependency change.

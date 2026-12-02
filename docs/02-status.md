@@ -129,8 +129,10 @@ built and vended by the brain; real-CLI verification is still pending.
   preserved as daily rollups (including the segment dimension) before raw pruning, so
   all-time totals survive pruning. The **Usage** page follows the sidebar's focused cell,
   with an optional process-segment scope and a URL that restores both (`?cell=`,
-  `?segment=`). It shows reported-versus-estimated cost and a stacked token timeline
-  (input, output, cache, and reasoning) for the same buckets, per-cell/per-segment cost
+  `?segment=`). Segment names follow the effective process: the cell's own policy, or the
+  global template for a cell that inherits it. It shows reported-versus-estimated cost and
+  a stacked token timeline (input, output, cache, and reasoning) for the same buckets,
+  per-cell/per-segment cost
   and cycle time, the raw/rollup boundary, the retention window, and provider-reported
   cache read/write totals with a derived hit rate. The cache values and the rate use the
   recorded presence: an unreported field renders `—` independently, while a
@@ -536,7 +538,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1706 vitest cases (one environmental root-skip): 1184 server across 60 files and 522 web across 39 files,
+- 1709 vitest cases (one environmental root-skip): 1184 server across 60 files and 525 web across 39 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

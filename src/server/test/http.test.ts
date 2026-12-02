@@ -13,6 +13,11 @@ import {
 } from '../src/clarify/models.js';
 import { MASTER_SESSION_ID } from '../src/clarify/engine.js';
 import { buildServer } from '../src/http/server.js';
+import {
+  MAX_TERMINAL_FRAME_BYTES,
+  MAX_TERMINAL_INPUT_CHARS,
+} from '../src/http/websocket.js';
+import type { TerminalBackend, TerminalSessionInfo } from '../src/terminal/types.js';
 import { MasterEventRepository } from '../src/master/events.js';
 import { MasterScheduler } from '../src/master/scheduler.js';
 import { MasterService } from '../src/master/service.js';
@@ -63,6 +68,7 @@ async function makeApp(
   sendEmail?: EmailSendLike,
   errors?: ErrorSink,
   settingsText?: string,
+  terminal?: TerminalBackend,
 ): Promise<Open> {
   let admission: ((cellId: string | null) => SpendPause | null) | null = null;
   let enforcement: SpendCapEnforcer | null = null;
@@ -155,6 +161,7 @@ async function makeApp(
     skills,
     config: h.config,
     ...(errors ? { errorLog: errors } : {}),
+    ...(terminal ? { terminal } : {}),
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
   const address = app.server.address();
@@ -168,6 +175,81 @@ async function makeApp(
     admission: (cellId) => budgets.admission(cellId),
   };
   return open;
+}
+
+interface FakeTerminal {
+  backend: TerminalBackend;
+  write: ReturnType<typeof vi.fn>;
+  detach: ReturnType<typeof vi.fn>;
+}
+
+function fakeTerminal(): FakeTerminal {
+  const session: TerminalSessionInfo = {
+    id: 'fake-session',
+    pid: 1,
+    shell: '/bin/sh',
+    cwd: '/',
+    createdAt: 0,
+    lastActivityAt: 0,
+    attached: 1,
+    alive: true,
+    exitCode: null,
+  };
+  const write = vi.fn();
+  const detach = vi.fn();
+  const backend: TerminalBackend = {
+    status: async () => ({
+      available: true,
+      cwd: '/',
+      sessions: 1,
+      alive: 1,
+      exited: 0,
+      persistent: false,
+    }),
+    list: async () => [session],
+    create: async () => session,
+    ensure: async () => ({ session, created: false, sessions: [session] }),
+    attach: async (_id, listener) => {
+      listener({ t: 'ready', session });
+      return { write, resize: () => {}, detach };
+    },
+    close: async () => true,
+    closeIfUnattached: async () => 'closed',
+    dispose: async () => {},
+  };
+  return { backend, write, detach };
+}
+
+async function openFakeTerminal(fake: FakeTerminal): Promise<{
+  frames: Array<Record<string, unknown>>;
+  ws: Awaited<ReturnType<FastifyInstance['injectWS']>>;
+}> {
+  const current = await makeApp(
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    fake.backend,
+  );
+  const frames: Array<Record<string, unknown>> = [];
+  const ws = await current.app.injectWS(
+    '/ws/terminal?sessionId=fake-session&cols=80&rows=24',
+    {},
+    {
+      onInit: (client) => {
+        client.on('error', () => {
+          // The payload-cap path can terminate the connection abruptly.
+        });
+        client.on('message', (raw: Buffer) => {
+          frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+        });
+      },
+    },
+  );
+  await vi.waitFor(() => expect(frames.some((frame) => frame.t === 'ready')).toBe(true));
+  return { frames, ws };
 }
 
 // Test responses are arbitrary JSON fixtures; each assertion narrows inline.
@@ -597,6 +679,66 @@ describe('http api', () => {
     });
 
     expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
+  });
+
+  it('rejects an inbound frame above the WebSocket payload cap without writing', async () => {
+    const fake = fakeTerminal();
+    const { ws } = await openFakeTerminal(fake);
+
+    const closed = new Promise<void>((resolve) => {
+      ws.on('close', () => resolve());
+    });
+    ws.send('x'.repeat(MAX_TERMINAL_FRAME_BYTES + 1));
+    await closed;
+
+    expect(fake.write).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(fake.detach).toHaveBeenCalled());
+  });
+
+  it('closes a terminal socket when decoded input exceeds the character cap', async () => {
+    const fake = fakeTerminal();
+    const { ws } = await openFakeTerminal(fake);
+
+    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+      ws.on('close', (code: number, reason: Buffer) =>
+        resolve({ code, reason: reason.toString() }),
+      );
+    });
+    ws.send(
+      JSON.stringify({
+        type: 'input',
+        data: 'x'.repeat(MAX_TERMINAL_INPUT_CHARS + 1),
+      }),
+    );
+    const result = await closed;
+
+    expect(result).toEqual({ code: 1009, reason: 'terminal input too large' });
+    expect(fake.write).not.toHaveBeenCalled();
+    expect(fake.detach).toHaveBeenCalled();
+  });
+
+  it('ignores non-string terminal input and keeps the socket usable', async () => {
+    const fake = fakeTerminal();
+    const { ws } = await openFakeTerminal(fake);
+
+    ws.send(JSON.stringify({ type: 'input', data: 42 }));
+    ws.send(JSON.stringify({ type: 'input', data: 'ok' }));
+
+    await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith('ok'));
+    expect(fake.write).toHaveBeenCalledTimes(1);
+    ws.terminate();
+  });
+
+  it('writes a normal large paste below the input cap', async () => {
+    const fake = fakeTerminal();
+    const { ws } = await openFakeTerminal(fake);
+    const data = 'p'.repeat(128 * 1024);
+
+    ws.send(JSON.stringify({ type: 'input', data }));
+
+    await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith(data));
+    expect(fake.write).toHaveBeenCalledTimes(1);
+    ws.terminate();
   });
 
   it('creates, reads, and lists requests', async () => {

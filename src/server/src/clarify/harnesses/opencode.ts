@@ -452,6 +452,8 @@ export class OpencodeTurnParser implements TurnParserLike {
   private sawCost = false;
   private costComplete = true;
   private costTotal = 0;
+  private cacheReadReported = false;
+  private cacheWriteReported = false;
 
   constructor(readonly transcript: TranscriptMsg[]) {}
 
@@ -558,6 +560,8 @@ export class OpencodeTurnParser implements TurnParserLike {
     this.tokens.reasoningTokens += tokenCount(tokens['reasoning']);
     this.tokens.cacheReadTokens += tokenCount(cache['read']);
     this.tokens.cacheWriteTokens += tokenCount(cache['write']);
+    this.cacheReadReported ||= isReportedTokenCount(cache['read']);
+    this.cacheWriteReported ||= isReportedTokenCount(cache['write']);
 
     if (cost === null) {
       this.costComplete = false;
@@ -568,6 +572,8 @@ export class OpencodeTurnParser implements TurnParserLike {
 
     this.usage = {
       ...this.tokens,
+      cacheReadReported: this.cacheReadReported,
+      cacheWriteReported: this.cacheWriteReported,
       costUsd: this.sawCost && this.costComplete ? this.costTotal : null,
     };
   }
@@ -581,6 +587,11 @@ function tokenCount(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(0, Math.trunc(value))
     : 0;
+}
+
+/** A provider-supplied finite non-negative field, including an explicit zero. */
+function isReportedTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
 function reportedCost(value: unknown): number | null {

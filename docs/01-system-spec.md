@@ -660,7 +660,9 @@ dedupe records; a delivered notification is never resent.
 `id` (uuid PK), `turn_id` (unique engine turn id), `session_id`, `scope`
 (`request|master|kb|setup`), `cell_id`, `request_id`, `model`, `effort`,
 `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
-`reasoning_tokens`, `cost_usd` (nullable harness-reported cost), `created_at`.
+`cache_read_reported`, `cache_write_reported`, `reasoning_tokens`, `cost_usd` (nullable
+harness-reported cost), `created_at`. The two reported flags are 1 only when the harness
+supplied that cache field, including an explicit zero; pre-migration rows default to 1.
 One row is written after a completed turn that reported usage; cancelled, timed-out,
 and usage-less turns write nothing. Unknown cost stays null, never zero. Indexes:
 `idx_usage_events_created`, `idx_usage_events_cell_created`,
@@ -692,9 +694,11 @@ observed, so the timestamp answers "is the job running" rather than "did it succ
 ### `usage_daily`
 
 `day_start` (UTC midnight epoch ms), `scope`, `cell_id`, `request_id`, `model` (empty
-strings stand in for null ids/models), `turns`, the five token sums, and separate
+strings stand in for null ids/models), `turns`, the five token sums,
+`cache_read_reported_turns`/`cache_write_reported_turns`, and separate
 `reported_cost_usd`/`reported_cost_turns` plus `estimated_cost_usd`/
-`estimated_cost_turns`. Primary key `(day_start, scope, cell_id, request_id, model)`;
+`estimated_cost_turns`. Primary key `(day_start, scope, cell_id, request_id, model,
+segment)`;
 the table is `WITHOUT ROWID`. One row covers a whole UTC day and grouping dimension, not
 a turn. Estimated cost is computed at rollup time and frozen once the raw rows are
 deleted, so later `model_pricing` corrections apply only to days still in the raw window.
@@ -859,11 +863,14 @@ object per line.
   and `totalCostUsd`, with `reportedCostTurns`, `estimatedCostTurns`, `unpricedTurns`, and
   the legacy `unknownCostTurns` counts. Every totals object also carries the six token
   sums: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`,
-  `reasoningTokens`, and `totalTokens`. The SPA derives a display-only cache hit rate as
+  `reasoningTokens`, and `totalTokens`, plus `cacheReadReportedTurns` and
+  `cacheWriteReportedTurns`. Those counts record turns whose provider supplied the cache
+  field, including a reported zero. The SPA derives a display-only cache hit rate as
   `cacheReadTokens / (inputTokens + cacheReadTokens + cacheWriteTokens)` and renders `—`
-  when the denominator is zero or no cache activity was recorded; it does not change cost
-  or pricing. An unreported turn with no effective model price is unpriced, not zero.
-  Request groups include the request's current cell as `cellId`/`cellLabel`.
+  when no turn in the group reported cache reads or the denominator is zero; a reported
+  zero renders `0%`. It does not change cost or pricing. An unreported turn with no
+  effective model price is unpriced, not zero. Request groups include the request's
+  current cell as `cellId`/`cellLabel`.
 
 ### Pricing
 
@@ -950,7 +957,8 @@ defaults.
   generated config adds no cache option. The stable prefix only helps when it clears
   the provider's minimum cacheable size and the next turn arrives inside its TTL; the
   per-request worktree and harness system prompt can still differ before app content.
-  Usage rows record whatever cache read/write tokens the provider reports.
+  Usage rows record whatever cache read/write tokens the provider reports and whether
+  each field was present, so an omitted field stays distinguishable from a reported zero.
 - **Auto-compaction:** request sessions compact at the cell's `autocompactPercent`
   (default 80). OpenCode gets `compaction.auto: true` and
   `compaction.buffer: "<100 - percent>%"`; Claude gets

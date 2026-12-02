@@ -36,6 +36,8 @@ interface AggregateRow {
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
+  cache_read_reported_turns: number;
+  cache_write_reported_turns: number;
   reasoning_tokens: number;
   cost_usd: number | null;
   reported_cost_turns: number;
@@ -79,6 +81,8 @@ function totals(row: AggregateRow | undefined): UsageTotals {
   return {
     turns,
     ...tokens,
+    cacheReadReportedTurns: Number(row?.cache_read_reported_turns ?? 0),
+    cacheWriteReportedTurns: Number(row?.cache_write_reported_turns ?? 0),
     totalTokens: totalTokens(tokens),
     costUsd,
     estimatedCostUsd,
@@ -214,11 +218,13 @@ export class UsageRepository {
         `INSERT INTO usage_events (
            id, turn_id, session_id, scope, cell_id, request_id, model, effort,
            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-           reasoning_tokens, cost_usd, segment, created_at
+           cache_read_reported, cache_write_reported, reasoning_tokens, cost_usd,
+           segment, created_at
          ) VALUES (
            @id, @turnId, @sessionId, @scope, @cellId, @requestId, @model, @effort,
            @inputTokens, @outputTokens, @cacheReadTokens, @cacheWriteTokens,
-           @reasoningTokens, @costUsd, @segment, @createdAt
+           @cacheReadReported, @cacheWriteReported, @reasoningTokens, @costUsd,
+           @segment, @createdAt
          )`,
       )
       .run({
@@ -234,6 +240,8 @@ export class UsageRepository {
         outputTokens: input.outputTokens,
         cacheReadTokens: input.cacheReadTokens,
         cacheWriteTokens: input.cacheWriteTokens,
+        cacheReadReported: input.cacheReadReported ? 1 : 0,
+        cacheWriteReported: input.cacheWriteReported ? 1 : 0,
         reasoningTokens: input.reasoningTokens,
         costUsd: input.costUsd,
         segment: input.segment ?? null,
@@ -417,6 +425,8 @@ export class UsageRepository {
           outputTokens: 0,
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
+          cacheReadReportedTurns: 0,
+          cacheWriteReportedTurns: 0,
           reasoningTokens: 0,
           totalTokens: 0,
           costUsd: null,

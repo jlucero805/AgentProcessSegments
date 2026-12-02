@@ -98,6 +98,8 @@ interface StoredUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  cacheReadReported: boolean;
+  cacheWriteReported: boolean;
   reasoningTokens: number;
   costUsd: number | null;
 }
@@ -113,6 +115,8 @@ const EMPTY_USAGE: StoredUsage = {
   outputTokens: 0,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
+  cacheReadReported: false,
+  cacheWriteReported: false,
   reasoningTokens: 0,
   costUsd: null,
 };
@@ -735,6 +739,8 @@ export class Engine {
         outputTokens: delta.outputTokens,
         cacheReadTokens: delta.cacheReadTokens,
         cacheWriteTokens: delta.cacheWriteTokens,
+        cacheReadReported: delta.cacheReadReported,
+        cacheWriteReported: delta.cacheWriteReported,
         reasoningTokens: delta.reasoningTokens,
         costUsd: delta.costUsd,
         segment: turn.segment,
@@ -757,6 +763,10 @@ export class Engine {
       outputTokens: Math.max(0, current.outputTokens - previous.outputTokens),
       cacheReadTokens: Math.max(0, current.cacheReadTokens - previous.cacheReadTokens),
       cacheWriteTokens: Math.max(0, current.cacheWriteTokens - previous.cacheWriteTokens),
+      // Presence follows the current cumulative sample, not the delta: a
+      // reported total that did not grow is still a reported zero.
+      cacheReadReported: current.cacheReadReported,
+      cacheWriteReported: current.cacheWriteReported,
       reasoningTokens: Math.max(0, current.reasoningTokens - previous.reasoningTokens),
       costUsd:
         current.costUsd === null
@@ -1077,6 +1087,8 @@ export class Engine {
       outputTokens: Number(usage.outputTokens ?? 0),
       cacheReadTokens: Number(usage.cacheReadTokens ?? 0),
       cacheWriteTokens: Number(usage.cacheWriteTokens ?? 0),
+      cacheReadReported: usage.cacheReadReported === true,
+      cacheWriteReported: usage.cacheWriteReported === true,
       reasoningTokens: Number(usage.reasoningTokens ?? 0),
       costUsd: typeof usage.costUsd === 'number' ? usage.costUsd : null,
     };

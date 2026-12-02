@@ -155,6 +155,8 @@ describe('OpenCode stream parser', () => {
       outputTokens: 12,
       cacheReadTokens: 5,
       cacheWriteTokens: 2,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 3,
       costUsd: 0.0025,
     });
@@ -191,8 +193,33 @@ describe('OpenCode stream parser', () => {
       outputTokens: 13,
       cacheReadTokens: 4,
       cacheWriteTokens: 4,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 2,
       costUsd: 0.003,
+    });
+  });
+
+  it('keeps reported cache-field presence across steps', () => {
+    const parser = new OpencodeTurnParser([]);
+    parser.push(
+      line({
+        type: 'step_finish',
+        part: { reason: 'tool-calls', tokens: { input: 10, cache: { read: 0 } } },
+      }),
+    );
+    parser.push(
+      line({
+        type: 'step_finish',
+        part: { reason: 'stop', tokens: { input: 20, cache: { write: 0 } } },
+      }),
+    );
+
+    expect(parser.usage).toMatchObject({
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
     });
   });
 
@@ -216,6 +243,8 @@ describe('OpenCode stream parser', () => {
       outputTokens: 13,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: false,
+      cacheWriteReported: false,
       reasoningTokens: 0,
       costUsd: null,
     });
@@ -240,6 +269,8 @@ describe('OpenCode stream parser', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: false,
+      cacheWriteReported: false,
       reasoningTokens: 0,
       costUsd: null,
     });

@@ -145,7 +145,8 @@ mean to skip: it prints each image's timestamp so a stale capture stays visible.
 The **Usage** page shows reported cost and, for turns a harness left unpriced, estimates
 from the operator-maintained **Model pricing** table on the Config page. It also shows
 provider-reported cache read and cache write tokens with a cache hit rate
-(`cache read / (input + cache read + cache write)`; a dash means no cache activity), and
+(`cache read / (input + cache read + cache write)`; a dash means no turn reported cache
+reads), and
 breaks cost and cycle time down by cell and process segment: wall-clock time includes
 waiting in the segment, active time counts only agent turns, and every revisit is summed.
 Reported cost is never overwritten; a turn with neither a reported cost nor an effective
@@ -731,7 +732,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1635 vitest cases: 1160 server cases across 59 files (state machine,
+`npm test` runs 1643 vitest cases: 1166 server cases across 59 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -747,7 +748,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 475 web cases across 35 files (shared contract re-exports, NDJSON
+real socket) and 477 web cases across 35 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,

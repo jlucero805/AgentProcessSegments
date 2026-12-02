@@ -591,7 +591,7 @@ function Summary({ totals }: { totals: UsageTotals }) {
   const hitRate = formatCacheHitRate(totals);
   const cacheTitle =
     hitRate === '—'
-      ? 'No cache activity or denominator in this range'
+      ? 'No cache read reports or denominator in this range'
       : `${formatCacheTokens(totals.cacheReadTokens)} ÷ (${formatCacheTokens(
           totals.inputTokens,
         )} + ${formatCacheTokens(totals.cacheReadTokens)} + ${formatCacheTokens(
@@ -625,7 +625,7 @@ function Summary({ totals }: { totals: UsageTotals }) {
     {
       label: 'Cache hit rate',
       value: hitRate,
-      hint: 'cache read ÷ (input + cache read + cache write); — when no cache activity or denominator',
+      hint: 'cache read ÷ (input + cache read + cache write); — when no cache read reports or denominator',
       title: cacheTitle,
     },
   ];

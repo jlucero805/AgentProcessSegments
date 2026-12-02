@@ -18,6 +18,7 @@ type CacheTokenCounts = {
 
 type CacheRateCounts = CacheTokenCounts & {
   inputTokens: number | null | undefined;
+  cacheReadReportedTurns?: number | null | undefined;
 };
 
 function isTokenCount(value: number | null | undefined): value is number {
@@ -43,23 +44,22 @@ export function formatCachePair(totals: CacheTokenCounts): string {
  * Cache hit rate over reported prompt tokens:
  * cache read / (input + cache read + cache write).
  *
- * Null when the denominator is unknown, when there is no cache activity, or
- * when the values are not finite. A stored zero is a reported zero; absent
- * provider cache fields cannot currently be distinguished from zero, so a
- * group with no cache activity must not claim 0%.
+ * Null when no turn in the group reported cache reads, when the denominator is
+ * unknown, or when the values are not finite. A provider-reported zero is a
+ * real 0%; absent cache fields stay unknown and must not claim 0%.
  */
 export function cacheHitRate(totals: CacheRateCounts): number | null {
-  const { inputTokens, cacheReadTokens, cacheWriteTokens } = totals;
+  const { inputTokens, cacheReadTokens, cacheWriteTokens, cacheReadReportedTurns } = totals;
   if (
     !isTokenCount(inputTokens) ||
     !isTokenCount(cacheReadTokens) ||
-    !isTokenCount(cacheWriteTokens)
+    !isTokenCount(cacheWriteTokens) ||
+    !isTokenCount(cacheReadReportedTurns) ||
+    cacheReadReportedTurns <= 0
   ) {
     return null;
   }
-  const cacheTokens = cacheReadTokens + cacheWriteTokens;
-  if (cacheTokens <= 0) return null;
-  const denominator = inputTokens + cacheTokens;
+  const denominator = inputTokens + cacheReadTokens + cacheWriteTokens;
   if (denominator <= 0) return null;
   return cacheReadTokens / denominator;
 }

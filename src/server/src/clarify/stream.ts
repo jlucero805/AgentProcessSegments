@@ -10,6 +10,15 @@ function tokenCount(value: unknown): number {
     : 0;
 }
 
+/** A provider-supplied finite non-negative field, including an explicit zero. */
+function isReportedTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function hasOwnField(record: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
 function reportedCost(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -23,6 +32,12 @@ function readUsage(event: Record<string, unknown>): TurnUsage | null {
     outputTokens: tokenCount(usage['output_tokens']),
     cacheReadTokens: tokenCount(usage['cache_read_input_tokens']),
     cacheWriteTokens: tokenCount(usage['cache_creation_input_tokens']),
+    cacheReadReported:
+      hasOwnField(usage, 'cache_read_input_tokens') &&
+      isReportedTokenCount(usage['cache_read_input_tokens']),
+    cacheWriteReported:
+      hasOwnField(usage, 'cache_creation_input_tokens') &&
+      isReportedTokenCount(usage['cache_creation_input_tokens']),
     reasoningTokens: 0,
     costUsd,
   };

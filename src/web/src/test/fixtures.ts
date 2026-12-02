@@ -74,6 +74,8 @@ export function makeUsageTotals(overrides: Partial<UsageTotals> = {}): UsageTota
     outputTokens: 40,
     cacheReadTokens: 10,
     cacheWriteTokens: 5,
+    cacheReadReportedTurns: 2,
+    cacheWriteReportedTurns: 2,
     reasoningTokens: 2,
     totalTokens: 177,
     costUsd: 0.012,

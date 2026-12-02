@@ -116,18 +116,27 @@ function installFetch(response = makeUsageResponse()) {
   return fetchMock;
 }
 
-/** Zero cache activity everywhere, while cost and turn data stay unchanged. */
-function zeroCacheResponse(): UsageResponse {
+/**
+ * Zero cache tokens everywhere, while cost and turn data stay unchanged.
+ * `reported` controls whether the provider supplied the fields: a reported
+ * zero is a real 0%, while an omitted field is unknown.
+ */
+function zeroCacheResponse(reported: boolean): UsageResponse {
   const base = makeUsageResponse();
-  const zero = { cacheReadTokens: 0, cacheWriteTokens: 0 };
+  const zero = (row: { turns: number }) => ({
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cacheReadReportedTurns: reported ? row.turns : 0,
+    cacheWriteReportedTurns: reported ? row.turns : 0,
+  });
   return {
     ...base,
-    totals: { ...base.totals, ...zero },
-    series: base.series.map((row) => ({ ...row, ...zero })),
-    byModel: base.byModel.map((row) => ({ ...row, ...zero })),
-    byCell: base.byCell.map((row) => ({ ...row, ...zero })),
-    byRequest: base.byRequest.map((row) => ({ ...row, ...zero })),
-    byCellSegment: base.byCellSegment.map((row) => ({ ...row, ...zero })),
+    totals: { ...base.totals, ...zero(base.totals) },
+    series: base.series.map((row) => ({ ...row, ...zero(row) })),
+    byModel: base.byModel.map((row) => ({ ...row, ...zero(row) })),
+    byCell: base.byCell.map((row) => ({ ...row, ...zero(row) })),
+    byRequest: base.byRequest.map((row) => ({ ...row, ...zero(row) })),
+    byCellSegment: base.byCellSegment.map((row) => ({ ...row, ...zero(row) })),
   };
 }
 
@@ -174,8 +183,19 @@ describe('UsagePage', () => {
     expect(screen.getAllByText('7.4%')).toHaveLength(6);
   }, USAGE_TEST_TIMEOUT_MS);
 
-  it('keeps zero cache tokens visible and renders no rate when cache is absent', async () => {
-    installFetch(zeroCacheResponse());
+  it('renders a provider-reported zero as 0%, not unknown', async () => {
+    installFetch(zeroCacheResponse(true));
+    renderUsage();
+
+    expect(await screen.findByText('Cache hit rate')).toBeInTheDocument();
+    expect(screen.getAllByText('0 / 0')).toHaveLength(5);
+    expect(screen.getAllByText('0%')).toHaveLength(6);
+    expect(screen.queryByText('7.4%')).not.toBeInTheDocument();
+    expect(screen.getAllByText('≈ $0.0160').length).toBeGreaterThan(0);
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('renders — when no turn reported cache reads, even with input tokens', async () => {
+    installFetch(zeroCacheResponse(false));
     renderUsage();
 
     expect(await screen.findByText('Cache hit rate')).toBeInTheDocument();

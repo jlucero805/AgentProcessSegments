@@ -116,7 +116,8 @@ built and vended by the brain; real-CLI verification is still pending.
 - Usage tracking: both parsers normalize token counts and harness-reported cost into a
   `TurnUsage`; the engine writes one `usage_events` row per completed turn for request,
   master, KB, and setup sessions. Provider-reported cache read and cache write tokens
-  are stored on the row and carried through daily rollups. `GET /api/usage` returns
+  and whether the provider supplied each field are stored on the row and carried through
+  daily rollups. `GET /api/usage` returns
   reported, estimated, and total cost plus UTC bucket series, model/cell/request groups,
   a cell-by-segment breakdown, and `coverage` with the raw/rollup boundary and the live
   retention window. Request turns carry the process segment that ran them, and
@@ -126,8 +127,10 @@ built and vended by the brain; real-CLI verification is still pending.
   all-time totals survive pruning. The **Usage** page shows the overall and per-cell
   timeline with reported-versus-estimated chart segments, per-cell/per-segment cost and
   cycle time, the raw/rollup boundary, the retention window, and provider-reported cache
-  read/write totals with a derived hit rate; the request drawer shows a compact
-  per-request card. Unknown cost stays null and renders as unknown, never zero.
+  read/write totals with a derived hit rate. The rate uses the recorded cache-read
+  presence, so an omitted field renders `—` while a provider-reported zero renders `0%`.
+  The request drawer shows a compact per-request card. Unknown cost stays null and renders
+  as unknown, never zero.
 - Model pricing: an operator-maintained `model_pricing` table stores effective-dated USD
   rates for input, output, cache read, cache write, and reasoning tokens. The Config page
   lists, adds, and removes rows with a source citation; `GET/POST /api/pricing` and
@@ -520,7 +523,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1635 vitest cases (one environmental root-skip): 1160 server across 59 files and 475 web across 35 files,
+- 1643 vitest cases (one environmental root-skip): 1166 server across 59 files and 477 web across 35 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

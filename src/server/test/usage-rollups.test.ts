@@ -25,6 +25,8 @@ interface Seed {
   outputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  cacheReadReported?: boolean;
+  cacheWriteReported?: boolean;
   reasoningTokens?: number;
   costUsd?: number | null;
 }
@@ -34,11 +36,11 @@ function seed(db: Db, row: Seed): void {
     `INSERT INTO usage_events (
        id, turn_id, session_id, scope, cell_id, request_id, model,
        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-       reasoning_tokens, cost_usd, created_at
+       cache_read_reported, cache_write_reported, reasoning_tokens, cost_usd, created_at
      ) VALUES (
        @id, @id, 'session', @scope, @cellId, @requestId, @model,
        @inputTokens, @outputTokens, @cacheReadTokens, @cacheWriteTokens,
-       @reasoningTokens, @costUsd, @createdAt
+       @cacheReadReported, @cacheWriteReported, @reasoningTokens, @costUsd, @createdAt
      )`,
   ).run({
     id: randomUUID(),
@@ -50,6 +52,8 @@ function seed(db: Db, row: Seed): void {
     outputTokens: row.outputTokens ?? 0,
     cacheReadTokens: row.cacheReadTokens ?? 0,
     cacheWriteTokens: row.cacheWriteTokens ?? 0,
+    cacheReadReported: row.cacheReadReported === false ? 0 : 1,
+    cacheWriteReported: row.cacheWriteReported === false ? 0 : 1,
     reasoningTokens: row.reasoningTokens ?? 0,
     costUsd: row.costUsd === undefined ? 0.25 : row.costUsd,
     createdAt: row.createdAt,
@@ -168,6 +172,32 @@ describe('UsageRollups', () => {
       (h.db.prepare('SELECT COUNT(*) AS count FROM usage_events').get() as { count: number })
         .count,
     ).toBe(4);
+  });
+
+  it('rolls up cache-presence turn counts and stays idempotent', () => {
+    const h = setup();
+    seed(h.db, { createdAt: DAY0 + HOUR, cacheReadReported: true, cacheWriteReported: false });
+    seed(h.db, { createdAt: DAY0 + 2 * HOUR, cacheReadReported: false, cacheWriteReported: true });
+    seed(h.db, { createdAt: DAY0 + 3 * HOUR });
+
+    const result = h.rollups.rollupThrough(DAY0 + DAY);
+    expect(result.rows).toBe(1);
+    const row = h.db
+      .prepare(
+        `SELECT turns, cache_read_reported_turns, cache_write_reported_turns
+           FROM usage_daily`,
+      )
+      .get();
+    expect(row).toEqual({
+      turns: 3,
+      cache_read_reported_turns: 2,
+      cache_write_reported_turns: 2,
+    });
+
+    expect(h.rollups.rollupThrough(DAY0 + DAY)).toMatchObject({ rows: 0, done: true });
+    expect(
+      h.db.prepare('SELECT cache_read_reported_turns, cache_write_reported_turns FROM usage_daily').get(),
+    ).toEqual({ cache_read_reported_turns: 2, cache_write_reported_turns: 2 });
   });
 
   it('is idempotent and extends only new days', () => {

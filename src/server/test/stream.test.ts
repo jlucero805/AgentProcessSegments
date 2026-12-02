@@ -178,8 +178,48 @@ describe('claude stream-json parser', () => {
       outputTokens: 30,
       cacheReadTokens: 40,
       cacheWriteTokens: 10,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 0.0042,
+    });
+  });
+
+  it('keeps cache-field presence independent of the reported value', () => {
+    const missing = new TurnParser();
+    missing.push(resultLine('done', { input_tokens: 5, output_tokens: 2 }));
+    expect(missing.usage).toMatchObject({
+      cacheReadReported: false,
+      cacheWriteReported: false,
+    });
+
+    const zero = new TurnParser();
+    zero.push(
+      resultLine('done', {
+        input_tokens: 5,
+        output_tokens: 2,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+      }),
+    );
+    expect(zero.usage).toMatchObject({
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
+    });
+
+    const oneSided = new TurnParser();
+    oneSided.push(
+      resultLine('done', {
+        input_tokens: 5,
+        output_tokens: 2,
+        cache_read_input_tokens: 0,
+      }),
+    );
+    expect(oneSided.usage).toMatchObject({
+      cacheReadReported: true,
+      cacheWriteReported: false,
     });
   });
 
@@ -207,6 +247,8 @@ describe('claude stream-json parser', () => {
       outputTokens: 0,
       cacheReadTokens: 3,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: false,
       reasoningTokens: 0,
       costUsd: null,
     });

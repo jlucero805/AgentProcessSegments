@@ -79,6 +79,10 @@ export interface TurnUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** True when the harness supplied the cache-read field, even when it was 0. */
+  cacheReadReported: boolean;
+  /** True when the harness supplied the cache-write field, even when it was 0. */
+  cacheWriteReported: boolean;
   reasoningTokens: number;
   /** Null when no sample reported a cost, or when only part of the turn did. */
   costUsd: number | null;

@@ -22,6 +22,10 @@ advance targets, and set cell/segment limits before the cell exists.
 5. Review the result, adjust anything by hand, and press **Create cell**/**Save cell**.
 6. The chat closes and the draft is deleted with the wizard.
 
+The **Default model** field shows catalogue names where the adapter provides one. For
+OpenCode, `opencode-go/deepseek-v4.1-flash` appears as `DeepSeek V4.1 Flash 1017`, so the
+snapshot is visible before the cell is created.
+
 ## Session lifecycle
 
 - Each wizard has a server-side draft id and a reserved `__setup__:<draftId>` chat session

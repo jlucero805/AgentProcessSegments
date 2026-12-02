@@ -1771,14 +1771,29 @@ describe('OpencodeHarness', () => {
   it('probes models from the CLI output', async () => {
     const { base } = workspace();
     const bin = path.join(base, 'fake-opencode');
-    writeFileSync(bin, '#!/bin/sh\necho opencode-go/model-a\necho opencode-go/model-b\n');
+    writeFileSync(
+      bin,
+      '#!/bin/sh\necho opencode-go/model-a\necho opencode-go/deepseek-v4.1-flash\n',
+    );
     chmodSync(bin, 0o755);
 
     expect(await probeOpencodeModels(bin)).toEqual([
       { id: 'opencode-go/model-a', label: 'opencode-go/model-a' },
-      { id: 'opencode-go/model-b', label: 'opencode-go/model-b' },
+      { id: 'opencode-go/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash 1017' },
     ]);
     expect(await probeOpencodeModels(path.join(base, 'missing'))).toBeNull();
+  });
+
+  it('exposes the OpenCode fallback catalogue when probing is unavailable', () => {
+    const harness = new OpencodeHarness();
+    expect(harness.fallbackModels).toContainEqual({
+      id: 'opencode-go/deepseek-v4.1-flash',
+      label: 'DeepSeek V4.1 Flash 1017',
+    });
+    expect(harness.fallbackModels).toContainEqual({
+      id: 'opencode-go/deepseek-v4-pro',
+      label: 'DeepSeek V4 Pro',
+    });
   });
 
   it('probes models with config overrides scrubbed and project config disabled', async () => {

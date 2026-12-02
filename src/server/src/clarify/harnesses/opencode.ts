@@ -21,7 +21,11 @@ import {
   type TurnParserLike,
   type TurnUsage,
 } from '../harness.js';
-import type { ModelOption } from '../models.js';
+import {
+  OPENCODE_FALLBACK_MODELS,
+  opencodeModelLabel,
+  type ModelOption,
+} from '../models.js';
 import type { AgentProcess } from '../transport.js';
 import { type McpConfigIssue, reportMcpConfigIssues } from './config-diagnostics.js';
 import { LineProcess } from './line-process.js';
@@ -253,7 +257,7 @@ const READ_ONLY_PERMISSIONS = {
 
 export class OpencodeHarness implements AgentHarness {
   readonly id = 'opencode';
-  readonly fallbackModels: readonly ModelOption[] = [];
+  readonly fallbackModels = OPENCODE_FALLBACK_MODELS;
 
   constructor(
     private readonly bin = 'opencode',
@@ -610,7 +614,7 @@ export async function probeOpencodeModels(
     for (const line of stdout.split('\n')) {
       const id = line.trim();
       if (!id.includes('/') || /\s/.test(id)) continue;
-      models.push({ id, label: id });
+      models.push({ id, label: opencodeModelLabel(id) });
     }
     return models.length > 0 ? models : null;
   } catch {

@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { tmpDir } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CellDraftStore } from '../src/cells/drafts.js';
-import { HarnessModelCatalog, HARDCODED_MODELS } from '../src/clarify/models.js';
+import {
+  HarnessModelCatalog,
+  HARDCODED_MODELS,
+  OPENCODE_FALLBACK_MODELS,
+} from '../src/clarify/models.js';
 import { MASTER_SESSION_ID } from '../src/clarify/engine.js';
 import { buildServer } from '../src/http/server.js';
 import { MasterEventRepository } from '../src/master/events.js';
@@ -135,7 +139,7 @@ async function makeApp(
     engine: h.engine,
     models: new HarnessModelCatalog({
       claude: { probeModels: async () => null, fallbackModels: HARDCODED_MODELS },
-      opencode: { probeModels: async () => null, fallbackModels: HARDCODED_MODELS },
+      opencode: { probeModels: async () => null, fallbackModels: OPENCODE_FALLBACK_MODELS },
     }),
     usage: h.usage,
     pricing: h.pricing,
@@ -3494,13 +3498,23 @@ describe('http api', () => {
 
     expect(response.status).toBe(200);
     const body = response.json() as {
+      source: string;
       harness: string;
       supportsEffort: boolean;
       defaultModel: string | null;
+      models: Array<{ id: string; label: string }>;
     };
+    expect(body.source).toBe('fallback');
     expect(body.harness).toBe('opencode');
     expect(body.supportsEffort).toBe(false);
     expect(body.defaultModel).toBe('opencode-go/deepseek-v4.1-flash');
+    expect(body.models).toEqual(
+      expect.arrayContaining([
+        { id: 'opencode-go/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash 1017' },
+        { id: 'opencode-go/deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
+      ]),
+    );
+    expect(body.models.some((model) => model.id.startsWith('claude-'))).toBe(false);
   });
 
   it('applies a makeApp defaultModel override to the reported models', async () => {

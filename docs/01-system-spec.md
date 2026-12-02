@@ -93,7 +93,8 @@ contains merged global user settings) applies.
   `tailwind-merge`; Tailwind v3 with preflight on, `darkMode: 'class'`, dark by default,
   plus a hand-rolled shadcn-style kit (`ui.tsx`).
 - **Monorepo:** npm workspaces (`src/server`, `src/web`). Root scripts: `build` (web
-  then server), `typecheck`, `test` (server + web + the e2e env guard), `check:docs`
+  then server), `typecheck`, `test` (server + web + the e2e env guard, plus the full
+  server suite again under `umask 077` and the targeted repair/permission rerun), `check:docs`
   (documentation links, images, Help anchors, manifest pages, and served screenshots),
   `check:docs:external` (manual external-link fetch; never a gate), `lint` (eslint
   over `src`, the JS tooling, and `.opencode` plugin sources, plus `bash -n` and
@@ -1261,7 +1262,8 @@ carried in the `done` event:
 npm ci --include=dev        # workspaces; survives inherited NODE_ENV=production
 npm run build               # web (vite) then server (tsc) into src/*/dist
 npm run typecheck           # tsc --noEmit for server src + tests + vitest config and both web projects
-npm test                    # vitest: server + web, plus the e2e env guard
+npm test                    # vitest: server + web, plus the e2e env guard and the
+                            # full server suite again under umask 077 + repair rerun
 npm run check:docs          # local Markdown links, images, Help anchors, manifest pages,
                             # served screenshots, and SPA Help targets
 npm run check:docs:external # manual: fetch external Markdown links (never a gate)

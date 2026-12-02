@@ -269,8 +269,9 @@ describe('root dev dependency preflight', () => {
       'npm run typecheck --workspace src/server && npm run typecheck --workspace src/web',
     );
     expect(packageJson.scripts?.['test']).toBe(
-      'npm test --workspace src/server && npm test --workspace src/web && npm run test:e2e-env',
+      'npm test --workspace src/server && npm test --workspace src/web && npm run test:e2e-env && npm run test:umask',
     );
+    expect(packageJson.scripts?.['test:umask']).toBe('node scripts/test-umask.mjs');
     expect(packageJson.scripts?.['lint']).toBe(
       'npm run --silent lint:js && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
     );

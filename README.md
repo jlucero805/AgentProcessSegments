@@ -817,6 +817,12 @@ children, the missing-Puppeteer policy, the interrupt
 cleanup coordinator, the GitHub credential-scope preflight, and the offline external-link
 classifier; it is not counted in the vitest totals.
 
+`npm test` also runs `npm run test:umask`, which reruns the four maintenance
+permission-repair suites under `umask 077` so fixtures that depend on the process umask
+fail on the default `022` runner too. `scripts/test-umask.mjs` sets the umask for the
+child Vitest process; the four suites are already umask-independent, and this keeps them
+that way.
+
 `npm run test:web-stress` and `npm run test:server-stress` are the manual parallel-load
 proofs for the web and server suites. They share one runner
 (`scripts/web-stress.mjs --suite web|server`): three full iterations sequentially while

@@ -122,7 +122,8 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1237 server + 533 web, plus the e2e env guard
+npm test                       # 1237 server + 533 web, the e2e env guard, and the umask
+                               # permission rerun
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -131,6 +132,7 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # missing-Puppeteer policy, interrupt cleanup, native-module
                                # preflight, GitHub scope preflight/grant, external-link
                                # classifier
+npm run test:umask             # the four maintenance permission-repair suites under umask 077
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
@@ -197,7 +199,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
   fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules; from
   `src/server`, run the repair-fixture and run-permission suites under both umasks when
-  touching fixture creation.
+  touching fixture creation. `npm test` ends with `npm run test:umask`, which reruns the
+  four maintenance permission-repair suites under `077`, so a regression fails local test
+  runs and CI instead of only on hardened hosts.
 - **Every JavaScript proof script's child env is hermetic.** `scripts/e2e/env.mjs` is the shared
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always

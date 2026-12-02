@@ -35,6 +35,10 @@ the panel is hidden, so detached shells are never invisible.
 Hiding is intentionally not the same as closing a tab. The session remains on the VPS and
 is visible when you reopen the panel or reload the SPA.
 
+The request and cell-master chats also offer a **Terminal** view, but that is a rendering
+mode over the agent transcript. It does not create, attach to, or send input to a PTY
+session described in this document.
+
 ## API and socket
 
 ```text

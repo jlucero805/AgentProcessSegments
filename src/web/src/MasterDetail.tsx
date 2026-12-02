@@ -533,19 +533,20 @@ export function MasterDetail({
         )}
       </div>
 
-      <div className="h-80 shrink-0 border-t border-zinc-800">
+      <div className="h-80 shrink-0 border-t border-zinc-800 md:h-auto">
         <div
           data-testid="master-chat"
           className="border-b border-zinc-800 px-3 py-1.5 text-[11px] text-zinc-500"
         >
           Master chat — scheduler notes and your questions
         </div>
-        <div data-testid="master-chat-body" className="h-[calc(100%-1.75rem)]">
+        <div data-testid="master-chat-body" className="h-[calc(100%-1.75rem)] md:h-auto">
           <ClarifyChat
             requestId={masterSessionId(cellId)}
             started
             commands={commands}
             onError={onError}
+            layoutControls
             placeholder="Ask the master what it is doing…"
           />
         </div>

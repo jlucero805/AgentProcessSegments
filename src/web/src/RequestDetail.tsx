@@ -632,12 +632,13 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       {!terminal ? (
         <div className="space-y-2">
           <SectionTitle>Thread</SectionTitle>
-          <Card className="h-[26rem] overflow-hidden">
+          <Card className="h-[26rem] overflow-hidden md:h-auto">
             <ClarifyChat
               requestId={id}
               started={request.state !== 'clarify' || request.clarifyStarted}
               commands={commands}
               onError={onError}
+              layoutControls
               onRequest={(updated) => {
                 setRequest(updated);
                 setForm(formFromRequest(updated));

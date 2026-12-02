@@ -120,6 +120,7 @@ describe('RequestDetail harness override', () => {
     const harness = await screen.findByRole('combobox', { name: /harness/i }, { timeout: ASYNC_TIMEOUT_MS });
     expect(await screen.findByText('Opus 5.5', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
     expect(screen.getByText('harness: Claude Code (cell Alpha)')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Chat view' })).toBeInTheDocument();
     expect(harness).toHaveValue('');
 
     fireEvent.change(harness, { target: { value: 'opencode' } });

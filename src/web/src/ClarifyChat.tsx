@@ -1,5 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { ApiError, api, describeError, streamNdjson } from './api';
+import {
+  CHAT_DEFAULT_HEIGHT,
+  CHAT_MAX_HEIGHT,
+  CHAT_MIN_HEIGHT,
+  clampChatHeight,
+  readChatLayout,
+  saveChatLayout,
+  type ChatLayout,
+  type ChatView,
+} from './chatLayout';
 import {
   appendUser,
   applyEvent,
@@ -24,6 +42,7 @@ import {
 } from './queue';
 import { Thread } from './Thread';
 import type { ClarifyEvent, CommandInfo, Request, TranscriptMsg } from './types';
+import { IconButton, cn } from './ui';
 
 interface ClarifyChatProps {
   requestId: string;
@@ -38,6 +57,8 @@ interface ClarifyChatProps {
   placeholder?: string;
   /** Render an inline error banner with a retry that replays the failed call. */
   inlineErrors?: boolean;
+  /** Show the Chat/Terminal switch, fullscreen, and desktop resize controls. */
+  layoutControls?: boolean;
 }
 
 type FailedAttempt =
@@ -71,6 +92,7 @@ export function ClarifyChat({
   disabled,
   placeholder,
   inlineErrors,
+  layoutControls = false,
 }: ClarifyChatProps) {
   const queueKey = `aps-queue:${requestId}`;
   const legacyQueueKey = `sbox-queue:${requestId}`;
@@ -86,6 +108,13 @@ export function ClarifyChat({
   const [reconciling, setReconciling] = useState(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [layout, setLayout] = useState<ChatLayout>(() =>
+    layoutControls ? readChatLayout() : { view: 'chat', height: CHAT_DEFAULT_HEIGHT },
+  );
+  const [fullscreen, setFullscreen] = useState(false);
+  const layoutRef = useRef(layout);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dragCleanup = useRef<(() => void) | null>(null);
   const failedAttempt = useRef<FailedAttempt | null>(null);
   const toolNames = useRef(new Map<string, string>());
   const runningRef = useRef(false);
@@ -119,6 +148,104 @@ export function ClarifyChat({
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [queueKey, legacyQueueKey]);
+
+  useEffect(() => {
+    layoutRef.current = layout;
+  }, [layout]);
+
+  const commitLayout = useCallback(
+    (next: ChatLayout) => {
+      layoutRef.current = next;
+      setLayout(next);
+      if (layoutControls) saveChatLayout(next);
+    },
+    [layoutControls],
+  );
+
+  const changeView = useCallback(
+    (view: ChatView) => {
+      if (layoutRef.current.view === view) return;
+      commitLayout({ ...layoutRef.current, view });
+    },
+    [commitLayout],
+  );
+
+  const resetHeight = useCallback(() => {
+    commitLayout({ ...layoutRef.current, height: CHAT_DEFAULT_HEIGHT });
+  }, [commitLayout]);
+
+  const stopDrag = useCallback(() => {
+    dragCleanup.current?.();
+    dragCleanup.current = null;
+  }, []);
+
+  useEffect(() => () => stopDrag(), [stopDrag]);
+
+  const startResize = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (!layoutControls) return;
+      event.preventDefault();
+      stopDrag();
+      const startY = event.clientY;
+      const startHeight = layoutRef.current.height;
+      const onMove = (moveEvent: MouseEvent) => {
+        const nextHeight = clampChatHeight(startHeight + (startY - moveEvent.clientY));
+        setLayout((current) => {
+          const next = { ...current, height: nextHeight };
+          layoutRef.current = next;
+          return next;
+        });
+      };
+      const onUp = () => {
+        stopDrag();
+        if (layoutControls) saveChatLayout(layoutRef.current);
+      };
+      const cleanup = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      dragCleanup.current = cleanup;
+    },
+    [layoutControls, stopDrag],
+  );
+
+  const resizeWithKeyboard = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      let nextHeight: number;
+      if (event.key === 'ArrowUp') nextHeight = layoutRef.current.height + 24;
+      else if (event.key === 'ArrowDown') nextHeight = layoutRef.current.height - 24;
+      else if (event.key === 'Home') nextHeight = CHAT_MIN_HEIGHT;
+      else if (event.key === 'End') nextHeight = CHAT_MAX_HEIGHT;
+      else return;
+      event.preventDefault();
+      commitLayout({ ...layoutRef.current, height: clampChatHeight(nextHeight) });
+    },
+    [commitLayout],
+  );
+
+  // Fullscreen is session-only. Save the exact body overflow and focus target so
+  // leaving the mode puts the page back where it was.
+  useEffect(() => {
+    if (!fullscreen) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.body.style.overflow = 'hidden';
+    panelRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [fullscreen]);
 
   const setBusy = useCallback((value: boolean) => {
     runningRef.current = value;
@@ -467,7 +594,84 @@ export function ClarifyChat({
   });
 
   return (
-    <div className="flex h-full flex-col">
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      data-testid="chat-panel"
+      data-view={layout.view}
+      data-fullscreen={fullscreen ? 'true' : 'false'}
+      data-height={layout.height}
+      style={layoutControls && !fullscreen ? { height: layout.height } : undefined}
+      className={cn(
+        'flex min-h-0 flex-col outline-none',
+        fullscreen
+          ? 'fixed inset-0 z-40 overscroll-contain bg-zinc-950'
+          : layoutControls
+            ? 'h-full max-md:!h-full'
+            : 'h-full',
+      )}
+    >
+      {layoutControls ? (
+        <>
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize chat panel"
+            aria-valuemin={CHAT_MIN_HEIGHT}
+            aria-valuemax={CHAT_MAX_HEIGHT}
+            aria-valuenow={layout.height}
+            tabIndex={0}
+            data-testid="chat-resize-handle"
+            onMouseDown={startResize}
+            onKeyDown={resizeWithKeyboard}
+            onDoubleClick={resetHeight}
+            className="group hidden h-2 cursor-row-resize items-center justify-center border-b border-zinc-800 bg-zinc-950 md:flex"
+          >
+            <span className="h-0.5 w-10 rounded bg-zinc-700 group-hover:bg-zinc-500" />
+          </div>
+          <div className="flex items-center gap-1 border-b border-zinc-800 px-2 py-1">
+            <div
+              role="group"
+              aria-label="Chat view"
+              data-testid="chat-view-toggle"
+              className="flex rounded-md border border-zinc-800 p-0.5"
+            >
+              {(['chat', 'terminal'] as const).map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  aria-pressed={layout.view === view}
+                  onClick={() => changeView(view)}
+                  className={cn(
+                    'rounded px-2 py-0.5 text-[11px] transition-colors',
+                    layout.view === view
+                      ? 'bg-zinc-800 text-zinc-100'
+                      : 'text-zinc-500 hover:text-zinc-300',
+                  )}
+                >
+                  {view === 'chat' ? 'Chat' : 'Terminal'}
+                </button>
+              ))}
+            </div>
+            <span className="flex-1" />
+            <IconButton
+              label={fullscreen ? 'Exit fullscreen chat' : 'Enter fullscreen chat'}
+              aria-pressed={fullscreen}
+              data-testid="chat-fullscreen"
+              onClick={() => setFullscreen((value) => !value)}
+            >
+              {fullscreen ? '⤡' : '⤢'}
+            </IconButton>
+            <IconButton
+              label="Reset chat size"
+              data-testid="chat-reset-size"
+              onClick={resetHeight}
+            >
+              ↺
+            </IconButton>
+          </div>
+        </>
+      ) : null}
       {inlineErrors && inlineError ? (
         <div
           role="alert"
@@ -541,6 +745,8 @@ export function ClarifyChat({
       <div className="min-h-0 flex-1">
         <Thread
           runtime={runtime}
+          messages={messages}
+          view={layout.view}
           commands={commands}
           onSend={submit}
           disabled={!started || disabled}

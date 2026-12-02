@@ -5,8 +5,11 @@ import {
   type AssistantRuntime,
 } from '@assistant-ui/react';
 import ReactMarkdown, { type Components } from 'react-markdown';
+import type { ChatView } from './chatLayout';
+import type { ChatMessage } from './chat';
 import type { CommandInfo } from './types';
 import { Composer } from './Composer';
+import { TerminalTranscript } from './TerminalTranscript';
 import { cn } from './ui';
 
 export const markdownComponents: Components = {
@@ -128,19 +131,33 @@ export interface ThreadProps {
   onSend: (text: string) => void | Promise<void>;
   disabled?: boolean;
   placeholder?: string;
+  view?: ChatView;
+  messages?: ChatMessage[];
 }
 
 /** The chat surface: assistant-ui thread primitives, markdown, tool cards, custom composer. */
-export function Thread({ runtime, commands, onSend, disabled, placeholder }: ThreadProps) {
+export function Thread({
+  runtime,
+  commands,
+  onSend,
+  disabled,
+  placeholder,
+  view = 'chat',
+  messages = [],
+}: ThreadProps) {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root className="flex h-full flex-col">
-        <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
-          <ThreadPrimitive.Empty>
-            <p className="py-8 text-center text-xs text-zinc-600">No messages yet.</p>
-          </ThreadPrimitive.Empty>
-          <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
-        </ThreadPrimitive.Viewport>
+        {view === 'terminal' ? (
+          <TerminalTranscript messages={messages} />
+        ) : (
+          <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+            <ThreadPrimitive.Empty>
+              <p className="py-8 text-center text-xs text-zinc-600">No messages yet.</p>
+            </ThreadPrimitive.Empty>
+            <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+          </ThreadPrimitive.Viewport>
+        )}
         <div className="border-t border-zinc-800 p-2">
           <Composer
             commands={commands}

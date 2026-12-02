@@ -1153,6 +1153,13 @@ carried in the `done` event:
   `Thread.tsx` holds assistant-ui primitives, markdown, tool cards, and code diffs.
   `Composer.tsx` is a custom input with a `/` slash-command autocomplete from
   `/api/commands`, disabled for the KB chat. KB chat is `ClarifyChat` against `__kb__`.
+  The request and cell-master chats opt into a layout toolbar: a **Chat/Terminal**
+  renderer switch, a session-only fullscreen mode, and a desktop height resize. The view
+  and height persist under `aps-chat-layout:v1`; `chatLayout.ts` validates and clamps
+  them. `TerminalTranscript.tsx` renders the same `messages` as `$` prompts, terminal
+  output, dim tool lines, and red/amber error/pause lines with bounded scrollback. This
+  is a renderer over the transcript, not the server-owned PTY in `docs/12-terminals.md`.
+  The KB and setup chats keep the plain fixed-height layout.
 - **SkillsPage** installs, lists, and removes plugins. **CellBar** creates, switches,
   renames, and deletes cells, filtering the board by `cellId`. `App` owns the one cell
   list that both `CellBar` and `ConfigPage` render, so a sidebar delete, create, or save

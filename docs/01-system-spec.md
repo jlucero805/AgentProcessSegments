@@ -855,9 +855,6 @@ object per line.
 - `GET /api/cells`, `POST /api/cells {name, harness?, model?, effort?, process?}`,
   `PATCH /api/cells/:id {…}`, `DELETE /api/cells/:id`. Cell writes also accept
   `autocompactPercent`, an integer 1–99.
-- `GET /ws` is a websocket skeleton (echo plus hello), reserved for an event bridge and
-  unused. Like every `/ws*` upgrade, it rejects a foreign browser `Origin` before the
-  handshake.
 - When `webDir` exists, `@fastify/static` serves the SPA at `/`, and non-`/api`,
   non-`/ws`, non-`/assets/` GETs fall back to `index.html` while it exists. Any other
   unknown route returns 404 `{ "error": "not_found" }`, with or without a build.

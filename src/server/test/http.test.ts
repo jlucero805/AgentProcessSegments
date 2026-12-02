@@ -587,8 +587,6 @@ describe('http api', () => {
     const host = new URL(current.base).host;
     const foreign = { origin: 'https://evil.example', host };
 
-    await expect(current.app.injectWS('/ws', { headers: foreign })).rejects.toThrow(/403/);
-
     const created = await call('POST', '/api/terminals', {});
     const id = created.json().id as string;
     await expect(
@@ -598,22 +596,24 @@ describe('http api', () => {
     await call('DELETE', `/api/terminals/${id}`);
   });
 
-  it('accepts same-origin WebSocket upgrades', async () => {
+  it('no longer exposes the /ws echo route', async () => {
     const current = await makeApp();
     const host = new URL(current.base).host;
     const origin = `http://${host}`;
 
-    const hello: string[] = [];
-    const echo = await current.app.injectWS(
-      '/ws',
-      { headers: { origin, host } },
-      {
-        onInit: (socket) =>
-          socket.on('message', (data: { toString(): string }) => hello.push(data.toString())),
-      },
-    );
-    await vi.waitFor(() => expect(hello).toContain(JSON.stringify({ t: 'hello' })));
-    echo.terminate();
+    const response = await call('GET', '/ws');
+    expect(response.status).toBe(404);
+    expect(response.json()).toEqual({ error: 'not_found' });
+
+    await expect(
+      current.app.injectWS('/ws', { headers: { origin, host } }),
+    ).rejects.toThrow(/404/);
+  });
+
+  it('accepts same-origin terminal WebSocket upgrades', async () => {
+    const current = await makeApp();
+    const host = new URL(current.base).host;
+    const origin = `http://${host}`;
 
     const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
     const id = created.json().id as string;

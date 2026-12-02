@@ -99,6 +99,30 @@ describe('SessionStore', () => {
     expect(store.list()).toEqual([]);
     expect(events.some((event) => event.t === 'closed')).toBe(true);
   });
+
+  it('keeps replay bounded after a burst larger than the scrollback cap', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const created = store.create({ cols: 80, rows: 24 });
+
+    let sawEnd = false;
+    const live = store.attach(created.id, (event) => {
+      if (event.t === 'data' && event.data.includes('END_MARK')) sawEnd = true;
+    });
+    expect(live).not.toBeNull();
+
+    store.write(
+      created.id,
+      "head -c 250000 /dev/zero | tr '\\0' 'a'; printf '\\nEND_MARK\\n'\n",
+    );
+    await vi.waitFor(() => expect(sawEnd).toBe(true), { timeout: 5000 });
+
+    const replayed = store.attach(created.id, () => {});
+    expect(replayed?.buffer).toContain('END_MARK');
+    expect(replayed?.buffer.length).toBeLessThanOrEqual(200_000);
+    replayed?.detach();
+    live?.detach();
+    store.closeAll();
+  });
 });
 
 describe('InProcessTerminal', () => {

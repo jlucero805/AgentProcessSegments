@@ -56,6 +56,12 @@ import {
   type TerminalAttachment,
   type TerminalBackend,
 } from '../terminal/service.js';
+import {
+  createJsonSocketSender,
+  startHeartbeat,
+  type Heartbeat,
+  type JsonSocketSender,
+} from './websocket.js';
 import type { UsageRepository } from '../usage/repository.js';
 import { USAGE_BUCKETS, USAGE_BUCKET_MS, USAGE_SEGMENTS } from '../usage/types.js';
 import { errorMessage } from '../util/errors.js';
@@ -1420,28 +1426,50 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.get('/ws/terminal', { websocket: true }, async (socket, request) => {
     const query = request.query as { sessionId?: string; cols?: string; rows?: string };
     const sessionId = typeof query.sessionId === 'string' ? query.sessionId : '';
-    const send = (value: unknown): void => {
-      if (socket.readyState === 1) socket.send(JSON.stringify(value));
+
+    let attachment: TerminalAttachment | null = null;
+    let sender: JsonSocketSender | null = null;
+    let heartbeat: Heartbeat | null = null;
+    let finished = false;
+
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      attachment?.detach();
+      heartbeat?.dispose();
+      sender?.dispose();
     };
 
+    const outbound = createJsonSocketSender(socket, { onOverflow: finish });
+    sender = outbound;
+
+    // Register cleanup before the first frame: a close or error during the attach
+    // handshake must not leave the backend listener or heartbeat attached.
+    socket.on('close', finish);
+    socket.on('error', finish);
+
     if (sessionId === '') {
-      send({ t: 'error', message: 'terminal session not found' });
-      socket.close(1008, 'terminal not found');
+      outbound.send({ t: 'error', message: 'terminal session not found' });
+      if (socket.readyState === 1) socket.close(1008, 'terminal not found');
+      finish();
       return;
     }
 
-    let attachment: TerminalAttachment | null;
     try {
       attachment = await terminal.attach(
         sessionId,
         (event) => {
-          send(event);
+          if (finished) return;
+          outbound.send(event);
           if (event.t === 'closed' && socket.readyState === 1) {
             socket.close(1000, 'terminal closed');
+            finish();
           } else if (event.t === 'exit' && socket.readyState === 1) {
             socket.close(1000, 'shell exited');
+            finish();
           } else if (event.t === 'error' && socket.readyState === 1) {
             socket.close(1011, 'terminal error');
+            finish();
           }
         },
         {
@@ -1451,30 +1479,40 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       );
     } catch (error) {
       errorLog?.error('terminal.attach', error, { sessionId });
-      send({
+      outbound.send({
         t: 'error',
         message:
           error instanceof TerminalUnavailableError
             ? 'terminal unavailable'
             : 'terminal attach failed',
       });
-      socket.close(1013, 'terminal unavailable');
+      if (socket.readyState === 1) socket.close(1013, 'terminal unavailable');
+      finish();
       return;
     }
 
     if (!attachment) {
       errorLog?.error('terminal.attach', new Error('terminal not found'), { sessionId });
-      send({ t: 'error', message: 'terminal session not found' });
-      socket.close(1008, 'terminal not found');
+      outbound.send({ t: 'error', message: 'terminal session not found' });
+      if (socket.readyState === 1) socket.close(1008, 'terminal not found');
+      finish();
       return;
     }
 
-    if (socket.readyState !== 1) {
+    if (finished) {
       attachment.detach();
       return;
     }
+    if (socket.readyState !== 1) {
+      attachment.detach();
+      finish();
+      return;
+    }
+
+    heartbeat = startHeartbeat(socket, { onDead: finish });
 
     socket.on('message', (raw: Buffer) => {
+      if (finished) return;
       try {
         const message = JSON.parse(raw.toString()) as {
           type?: string;
@@ -1491,8 +1529,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         // Malformed frame; ignore it rather than tearing down the shell.
       }
     });
-    socket.on('close', () => attachment.detach());
-    socket.on('error', () => attachment.detach());
   });
 
   const hasWebDir = existsSync(config.webDir);

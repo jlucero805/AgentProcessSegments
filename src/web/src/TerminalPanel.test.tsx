@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalPanel } from './TerminalPanel';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
@@ -27,26 +27,46 @@ vi.mock('@xterm/addon-fit', () => ({
 }));
 
 class FakeWebSocket {
+  static instances: FakeWebSocket[] = [];
   static urls: string[] = [];
+
   readyState = 1;
   onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
+  sent: string[] = [];
 
   constructor(readonly url: string) {
+    FakeWebSocket.instances.push(this);
     FakeWebSocket.urls.push(url);
   }
 
-  send(): void {}
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
   close(): void {
     this.readyState = 3;
+  }
+
+  open(): void {
+    this.onopen?.();
+  }
+
+  message(value: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(value) });
+  }
+
+  drop(code: number): void {
+    this.readyState = 3;
+    this.onclose?.({ code });
   }
 }
 
 function session(
-  id: string,
-  createdAt: number,
+  id = 'session-1',
+  createdAt = 1,
   options: { alive?: boolean; cwd?: string } = {},
 ): TerminalSessionInfo {
   return {
@@ -92,7 +112,9 @@ function stubFetch(handlers: {
   return { calls };
 }
 
-function renderPanel(props: { onSessionsChanged?: () => void } = {}) {
+function renderPanel(
+  props: { onSessionsChanged?: () => void } = {},
+): ReturnType<typeof render> {
   return render(
     <TerminalPanel
       maximized={false}
@@ -104,13 +126,36 @@ function renderPanel(props: { onSessionsChanged?: () => void } = {}) {
   );
 }
 
-describe('TerminalPanel', () => {
-  beforeEach(() => {
-    FakeWebSocket.urls = [];
-    window.localStorage.clear();
-    vi.stubGlobal('WebSocket', FakeWebSocket);
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
   });
+}
 
+async function advance(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function current(): FakeWebSocket {
+  const socket = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+  if (!socket) throw new Error('no websocket');
+  return socket;
+}
+
+beforeEach(() => {
+  FakeWebSocket.instances = [];
+  FakeWebSocket.urls = [];
+  window.localStorage.clear();
+  vi.stubGlobal('WebSocket', FakeWebSocket);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => jsonResponse([session()])),
+  );
+});
+
+describe('TerminalPanel', () => {
   it('restores the stored active session when it still exists', async () => {
     updateTerminalLayout({ activeId: 'session-2' });
     stubFetch({
@@ -187,5 +232,100 @@ describe('TerminalPanel', () => {
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalled());
     fireEvent.click(await screen.findByRole('button', { name: 'Close terminal 1' }));
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('TerminalPanel reconnect', () => {
+  it('reconnects after a transient close with the first backoff delay', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1013);
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    await advance(499);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    await advance(1);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('resets the attempt count only after a ready frame', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    current().open();
+    current().message({ t: 'ready', session: session() });
+    await flush();
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    await advance(500);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    // The second socket opened but never became ready, so the next delay backs off.
+    current().open();
+    current().drop(1006);
+    await advance(500);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    await advance(500);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  it('does not reconnect after a shell exit or explicit close', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().message({ t: 'exit', code: 0 });
+    current().drop(1000);
+    await advance(10_000);
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('does not reconnect when the session is gone', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1008);
+    await advance(10_000);
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('cancels a pending reconnect when the panel unmounts', async () => {
+    const view = renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    view.unmount();
+    await advance(10_000);
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('stops after five failed attempts and reconnects manually', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    for (const delay of [500, 1_000, 2_000, 4_000, 8_000]) {
+      current().drop(1006);
+      await advance(delay);
+    }
+    expect(FakeWebSocket.instances).toHaveLength(6);
+
+    current().drop(1006);
+    await advance(10_000);
+    expect(FakeWebSocket.instances).toHaveLength(6);
+    expect(screen.getByText('closed')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(7);
   });
 });

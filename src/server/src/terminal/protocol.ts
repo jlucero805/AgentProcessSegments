@@ -4,7 +4,7 @@ import type { TerminalStatus } from './types.js';
 export const TERMINAL_PROTOCOL_VERSION = 1;
 export const TERMINAL_DAEMON_VERSION = '1';
 
-/** A single scrollback replay frame can approach MAX_BUFFER; leave JSON headroom. */
+/** A single scrollback replay frame can approach the scrollback cap; leave JSON headroom. */
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
 
 export type TerminalRequest =

@@ -805,6 +805,12 @@ than the suite runs. The totals are quoted identically in this file, `AGENTS.md`
 `docs/02-status.md`, and `src/server/test/doc-counts.test.ts` fails when they drift
 apart.
 
+The root `npm test` script also re-runs the four maintenance permission-repair suites
+under `umask 077` (`test:permission-umask`), so a fixture that inherits permissive
+creation defaults fails on every host instead of only a hardened one. The suites are
+`repair-run-permissions`, `repair-upgrade-permissions`, `repair-permissions`, and
+`permission-repair`; `scripts/test-umask-gate.test.mjs` guards that wiring.
+
 Server tests are also guarded against wall-clock sleeps: the `no-restricted-syntax`
 override in `eslint.config.mjs` rejects `setTimeout`, `setInterval`, and
 `node:timers/promises` in `src/server/test`. The three bounded fail-fast guards carry

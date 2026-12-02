@@ -636,11 +636,14 @@ built and vended by the brain; real-CLI verification is still pending.
   `shellcheck` and the pinned actionlint binary, then runs `npm ci`, an
   `npm audit --omit=dev --audit-level=high` runtime dependency gate, lint (ESLint, the
   bash/ShellCheck shell gate, actionlint over the template and the published workflow,
-  the systemd unit check, and Markdown), typecheck, the full test suite, the build, the
-  E2E workflow, `scripts/smoke.sh`, and `scripts/mcp-smoke.mjs` on pushes to `main` and
-  on pull requests. It also re-runs the web suite with `NODE_ENV=production` to exercise
-  the inherited-production React resolution. Edit the template, copy it over the
-  published file, and let `src/server/test/ci-workflow.test.ts` fail if the two diverge.
+  the systemd unit check, and Markdown), typecheck, the full test suite (which re-runs
+  the four maintenance permission-repair suites under `umask 077` via
+  `test:permission-umask`), the build, the E2E workflow, `scripts/smoke.sh`, and
+  `scripts/mcp-smoke.mjs` on pushes to `main` and on pull requests. It also re-runs the
+  web suite with `NODE_ENV=production` to exercise the inherited-production React
+  resolution. Edit the template, copy it over the published file, and let
+  `src/server/test/ci-workflow.test.ts` fail if the two diverge; `scripts/test-umask-gate.test.mjs`
+  guards the umask rerun wiring.
   A push that adds or edits a file under `.github/workflows/` also needs a
   `workflow`-scoped credential: run `npm run check:github-scope` first (exit 0 is the only
   green light, 1 means a classic token is missing `workflow` or `repo`/`public_repo`, 2

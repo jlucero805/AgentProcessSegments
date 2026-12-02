@@ -122,7 +122,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1245 server + 537 web, plus the e2e env guard
+npm test                       # 1245 server + 537 web (permission suites twice: 022 then 077), plus the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -195,9 +195,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
-  fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules; from
-  `src/server`, run the repair-fixture and run-permission suites under both umasks when
-  touching fixture creation.
+  fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules.
+  `npm test` re-runs the four maintenance permission-repair suites under `077` through
+  `test:permission-umask`; reproduce with `npm run test:permission-umask`, and
+  `scripts/test-umask-gate.test.mjs` keeps that wiring in place.
 - **Every JavaScript proof script's child env is hermetic.** `scripts/e2e/env.mjs` is the shared
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always

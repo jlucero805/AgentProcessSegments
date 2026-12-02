@@ -3776,6 +3776,11 @@ would lose the current raw byte buffer and lifecycle metadata.
 live shells; and daemon crashes or host reboots still lose the shells. Sessions survive
 brain restarts only, which is the scope of D29's direct-terminal design.
 
+`deploy/upgrade-vps.sh` reconciles the tracked terminal unit on an existing host: it
+installs a missing or changed file, reloads systemd, and enables an inactive daemon, but
+never restarts an active one. A changed unit or protocol therefore takes effect only on
+the next deliberate daemon restart.
+
 ## D146. Terminal transport bounds memory and replays only from ANSI ground state
 
 **Context.** A PTY can emit output faster than a browser tab can render or the network can

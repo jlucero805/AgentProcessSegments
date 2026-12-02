@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -24,6 +25,8 @@ const script = path.join(repoRoot, 'deploy/upgrade-vps.sh');
 const SYSTEMCTL_STUB = String.raw`#!/usr/bin/env bash
 root="$FIXTURE_ROOT"
 printf "%s\n" "$*" >>"$root/systemctl.calls"
+extra=""
+if [[ -f "$root/unit-extra-env" ]]; then extra="$(cat "$root/unit-extra-env")"; fi
 case "$*" in
   *show-environment*) exit 0 ;;
   *"-p LoadState"*) echo loaded; exit 0 ;;
@@ -31,10 +34,24 @@ case "$*" in
   *"-p ActiveEnterTimestamp"*) date -u "+%a %Y-%m-%d %H:%M:%S UTC"; exit 0 ;;
   *"-p MainPID"*) echo 0; exit 0 ;;
   *"-p Environment"*)
-    printf "NODE_ENV=production APS_HOST=127.0.0.1 APS_PORT=7391 APS_DB=%s/agent-process-segments.sqlite APS_DATA_DIR=%s/.agent-process-segments APS_WEB_DIR=%s/src/web/dist\n" \
-      "$FIXTURE_CLONE" "$FIXTURE_HOME" "$FIXTURE_CLONE"
+    printf "NODE_ENV=production APS_HOST=127.0.0.1 APS_PORT=7391 APS_DB=%s/agent-process-segments.sqlite APS_DATA_DIR=%s/.agent-process-segments APS_WEB_DIR=%s/src/web/dist %s\n" \
+      "$FIXTURE_CLONE" "$FIXTURE_HOME" "$FIXTURE_CLONE" "$extra"
+    exit 0 ;;
+  *is-active*agent-process-segments-terminal*)
+    if [[ -f "$root/terminal-active" ]]; then echo active; else echo inactive; fi
     exit 0 ;;
   *is-active*) echo active; exit 0 ;;
+  *daemon-reload*) exit 0 ;;
+  *enable*--now*agent-process-segments-terminal*)
+    if [[ -f "$root/fail-terminal-install" ]]; then exit 1; fi
+    touch "$root/terminal-active"
+    exit 0 ;;
+  *restart*agent-process-segments-terminal*) printf "terminal\n" >>"$root/terminal-restarts"; exit 0 ;;
+  *start*agent-process-segments-terminal*)
+    if [[ -f "$root/fail-terminal-install" ]]; then exit 1; fi
+    touch "$root/terminal-active"
+    exit 0 ;;
+  *stop*agent-process-segments-terminal*) rm -f "$root/terminal-active"; exit 0 ;;
   *restart*) echo $(( $(cat "$root/restarts" 2>/dev/null || echo 0) + 1 )) >"$root/restarts"; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -146,6 +163,35 @@ interface Fixture {
   env: NodeJS.ProcessEnv;
 }
 
+interface FixtureOptions {
+  lockfileChanges?: boolean;
+  terminalUnitV1?: string;
+  terminalUnitV2?: string;
+  terminalActive?: boolean;
+}
+
+const TERMINAL_UNIT_NAME = 'agent-process-segments-terminal.service';
+
+function terminalUnitText(version: string): string {
+  return `[Unit]\nDescription=fixture terminal ${version}\n\n[Service]\nExecStart=/bin/true\n`;
+}
+
+function installedTerminalUnit(fixture: Fixture): string {
+  return path.join(fixture.home, '.config/systemd/user', TERMINAL_UNIT_NAME);
+}
+
+function writeInstalledTerminalUnit(fixture: Fixture, content: string): void {
+  const file = installedTerminalUnit(fixture);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content);
+}
+
+function terminalCalls(fixture: Fixture): string[] {
+  return calls(fixture, 'systemctl.calls')
+    .split('\n')
+    .filter((line) => line.includes(TERMINAL_UNIT_NAME));
+}
+
 function writeExecutable(file: string, body: string): void {
   writeFileSync(file, body);
   chmodSync(file, 0o755);
@@ -163,7 +209,12 @@ function head(cwd: string): string {
   return git(cwd, ['rev-parse', 'HEAD']);
 }
 
-function writeFixtureTree(dir: string, version: string, lockfile: string): void {
+function writeFixtureTree(
+  dir: string,
+  version: string,
+  lockfile: string,
+  terminalUnit?: string,
+): void {
   mkdirSync(path.join(dir, 'deploy'), { recursive: true });
   mkdirSync(path.join(dir, 'src/server/src/http'), { recursive: true });
   writeFileSync(
@@ -192,6 +243,12 @@ function writeFixtureTree(dir: string, version: string, lockfile: string): void 
     path.join(dir, 'deploy/agent-process-segments.service'),
     '[Service]\nWorkingDirectory=%h/agent-process-segments\n',
   );
+  const terminalUnitPath = path.join(dir, 'deploy', TERMINAL_UNIT_NAME);
+  if (terminalUnit === undefined) {
+    rmSync(terminalUnitPath, { force: true });
+  } else {
+    writeFileSync(terminalUnitPath, terminalUnit);
+  }
   writeFileSync(
     path.join(dir, 'src/server/src/http/server.ts'),
     "app.get('/api/notifications/status', async () => ({ ok: true }));\n",
@@ -230,20 +287,20 @@ function createEnv(root: string, home: string, clone: string, bin: string): Node
   return env;
 }
 
-function createFixture(options: { lockfileChanges?: boolean } = {}): Fixture {
+function createFixture(options: FixtureOptions = {}): Fixture {
   const root = tmpDir('upgrade-vps');
   const home = path.join(root, 'home');
   const bin = path.join(root, 'bin');
   const origin = path.join(root, 'origin.git');
   const builder = path.join(root, 'builder');
-  const clone = path.join(root, 'live');
+  const clone = path.join(home, 'agent-process-segments');
 
   mkdirSync(home, { recursive: true });
   mkdirSync(bin, { recursive: true });
   execFileSync('git', ['init', '--bare', '--initial-branch=main', origin]);
 
   mkdirSync(builder, { recursive: true });
-  writeFixtureTree(builder, 'v1', 'v1');
+  writeFixtureTree(builder, 'v1', 'v1', options.terminalUnitV1);
   git(builder, ['init', '-b', 'main']);
   git(builder, ['add', '.']);
   git(builder, ['commit', '-m', 'fixture v1']);
@@ -251,7 +308,12 @@ function createFixture(options: { lockfileChanges?: boolean } = {}): Fixture {
   const v1 = head(builder);
   git(builder, ['push', '-u', 'origin', 'main']);
 
-  writeFixtureTree(builder, 'v2', options.lockfileChanges === false ? 'v1' : 'v2');
+  writeFixtureTree(
+    builder,
+    'v2',
+    options.lockfileChanges === false ? 'v1' : 'v2',
+    options.terminalUnitV2,
+  );
   git(builder, ['add', '.']);
   git(builder, ['commit', '-m', 'fixture v2']);
   const v2 = head(builder);
@@ -278,6 +340,9 @@ function createFixture(options: { lockfileChanges?: boolean } = {}): Fixture {
   writeExecutable(path.join(bin, 'curl'), CURL_STUB);
   writeExecutable(path.join(bin, 'npm'), NPM_STUB);
   writeExecutable(path.join(bin, 'journalctl'), JOURNALCTL_STUB);
+  if (options.terminalActive === true) {
+    writeFileSync(path.join(root, 'terminal-active'), '1\n');
+  }
 
   writeFileSync(
     path.join(root, 'config.json'),
@@ -697,6 +762,232 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'npm.calls')).toBe('');
     expect(calls(fixture, 'restarts')).toBe('');
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'upgrades'))).toBe(false);
+  }, 30_000);
+
+  it('plans a missing terminal unit without writing it on --dry-run', () => {
+    const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
+
+    const result = runScript(fixture, ['--dry-run']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(output).toContain(
+      'plan: terminal unit agent-process-segments-terminal.service: install and enable (missing)',
+    );
+    expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
+    const systemctl = calls(fixture, 'systemctl.calls');
+    expect(systemctl).not.toContain('daemon-reload');
+    expect(systemctl).not.toContain('enable');
+    expect(calls(fixture, 'restarts')).toBe('');
+  }, 30_000);
+
+  it('installs and starts a missing terminal unit during an upgrade', () => {
+    const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
+
+    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('v2'));
+    expect(readFileSync(path.join(fixture.root, 'terminal-active'), 'utf8')).toBe('');
+    expect(output).toContain('terminal unit installed:');
+    expect(output).toContain(
+      'terminal unit agent-process-segments-terminal.service enabled and started',
+    );
+    expect(calls(fixture, 'systemctl.calls')).toContain('daemon-reload');
+    expect(calls(fixture, 'systemctl.calls')).toContain(
+      '--user enable --now agent-process-segments-terminal',
+    );
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
+    expect(calls(fixture, 'restarts').trim()).toBe('1');
+  }, 30_000);
+
+  it('leaves an identical terminal unit and active daemon alone', () => {
+    const fixture = createFixture({
+      terminalUnitV1: terminalUnitText('same'),
+      terminalUnitV2: terminalUnitText('same'),
+      terminalActive: true,
+    });
+    writeInstalledTerminalUnit(fixture, terminalUnitText('same'));
+
+    const dry = runScript(fixture, ['--dry-run']);
+    expect(`${dry.stdout}${dry.stderr}`).toContain(
+      'plan: terminal unit agent-process-segments-terminal.service: already current; leave the active daemon running',
+    );
+
+    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(output).toContain(
+      'terminal unit agent-process-segments-terminal.service already current; leaving the active daemon running',
+    );
+    expect(calls(fixture, 'systemctl.calls')).not.toContain('daemon-reload');
+    expect(calls(fixture, 'systemctl.calls')).not.toContain('enable');
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
+  }, 30_000);
+
+  it('replaces a changed terminal unit without restarting an active daemon', () => {
+    const fixture = createFixture({
+      terminalUnitV1: terminalUnitText('v1'),
+      terminalUnitV2: terminalUnitText('v2'),
+      terminalActive: true,
+    });
+    writeInstalledTerminalUnit(fixture, terminalUnitText('v1'));
+
+    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('v2'));
+    expect(output).toContain(
+      'the active daemon was left running and uses the previous unit until its next start',
+    );
+    expect(calls(fixture, 'systemctl.calls')).toContain('daemon-reload');
+    expect(calls(fixture, 'systemctl.calls')).toContain(
+      '--user enable --now agent-process-segments-terminal',
+    );
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
+  }, 30_000);
+
+  it('starts a changed terminal unit when the daemon was inactive', () => {
+    const fixture = createFixture({
+      terminalUnitV1: terminalUnitText('v1'),
+      terminalUnitV2: terminalUnitText('v2'),
+    });
+    writeInstalledTerminalUnit(fixture, terminalUnitText('v1'));
+
+    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('v2'));
+    expect(output).toContain(
+      'terminal unit agent-process-segments-terminal.service enabled and started',
+    );
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+  }, 30_000);
+
+  it('warns and keeps upgrading when the terminal unit cannot be enabled', () => {
+    const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
+    writeFileSync(path.join(fixture.root, 'fail-terminal-install'), '1\n');
+
+    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(output).toContain(
+      'WARNING: systemctl --user enable --now agent-process-segments-terminal failed',
+    );
+    expect(output).toContain('install the terminal unit manually');
+    expect(existsSync(installedTerminalUnit(fixture))).toBe(true);
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(false);
+  }, 30_000);
+
+  it('restores a changed terminal unit on rollback without touching an active daemon', () => {
+    const fixture = createFixture({
+      terminalUnitV1: terminalUnitText('v1'),
+      terminalUnitV2: terminalUnitText('v2'),
+      terminalActive: true,
+    });
+    writeInstalledTerminalUnit(fixture, terminalUnitText('v1'));
+    writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
+
+    const result = runScript(fixture, ['--detach', '--health-timeout', '3']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(stateOf(fixture)).toBe('rolled_back');
+    expect(output).toContain('restored the previous agent-process-segments-terminal.service');
+    expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('v1'));
+    expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
+  }, 30_000);
+
+  it('removes a terminal unit this run installed when it rolls back', () => {
+    const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
+    writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
+
+    const result = runScript(fixture, ['--detach', '--health-timeout', '3']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(stateOf(fixture)).toBe('rolled_back');
+    expect(output).toContain(
+      'stopped agent-process-segments-terminal.service (started by this upgrade)',
+    );
+    expect(output).toContain(
+      'removed agent-process-segments-terminal.service because this upgrade installed it',
+    );
+    expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+  }, 30_000);
+
+  it('reconciles a missing terminal unit when the clone is already up to date', () => {
+    const fixture = createFixture({
+      terminalUnitV1: terminalUnitText('v1'),
+      terminalUnitV2: terminalUnitText('v2'),
+    });
+    git(fixture.clone, ['reset', '--hard', fixture.v2]);
+
+    const dry = runScript(fixture, ['--dry-run']);
+    expect(`${dry.stdout}${dry.stderr}`).toContain(
+      'plan: terminal unit agent-process-segments-terminal.service: install and enable (missing)',
+    );
+    expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
+
+    const result = runScript(fixture, []);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(output).toContain('already up to date');
+    expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('v2'));
+    expect(calls(fixture, 'restarts')).toBe('');
+    expect(existsSync(path.join(fixture.home, '.aps-cutover', 'upgrades'))).toBe(false);
+  }, 30_000);
+
+  it('skips the terminal unit when the brain opts out of the daemon', () => {
+    const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
+    writeFileSync(path.join(fixture.root, 'unit-extra-env'), 'APS_TERMINAL_DAEMON=0\n');
+
+    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(output).toContain(
+      'terminal unit agent-process-segments-terminal.service skipped (the brain sets APS_TERMINAL_DAEMON=0)',
+    );
+    expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
+    expect(calls(fixture, 'systemctl.calls')).not.toContain('daemon-reload');
+    expect(calls(fixture, 'systemctl.calls')).not.toContain('enable');
+  }, 30_000);
+
+  it('skips the terminal unit when the brain uses a custom data directory', () => {
+    const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
+    writeFileSync(
+      path.join(fixture.root, 'unit-extra-env'),
+      `APS_DATA_DIR=${path.join(fixture.root, 'custom-data')}\n`,
+    );
+
+    const result = runScript(fixture, ['--dry-run']);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(output).toContain(
+      `skipped (the brain data directory is ${path.join(fixture.root, 'custom-data')}; the tracked unit uses ${path.join(fixture.home, '.agent-process-segments')})`,
+    );
+    expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
   }, 30_000);
 
   it('refuses a clone that is not a fast-forward', () => {

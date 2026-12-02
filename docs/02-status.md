@@ -600,8 +600,9 @@ built and vended by the brain; real-CLI verification is still pending.
   and `--keep-runs`/`--keep-days`/`--no-prune`, and `deploy/upgrade-vps.sh` (`npm run
   upgrade:vps`) for upgrading an already migrated host. The upgrade detaches, drains
   turns, snapshots the database and build, installs
-  dependencies only when the lockfile moved, rebuilds, restarts, verifies the new build,
-  and rolls back in place; each run leaves evidence under `~/.aps-cutover/upgrades/` in a
+  dependencies only when the lockfile moved, rebuilds, reconciles the terminal daemon
+  unit without restarting an active daemon, restarts, verifies the new build, and rolls
+  back in place; each run leaves evidence under `~/.aps-cutover/upgrades/` in a
   `0700` directory, the `db-backup.sqlite` snapshot is `0600`, and bounded retention
   (`--keep-runs`/`--keep-days`/`--no-prune`) prunes older runs after every terminal state.
   The same retention can be run by hand with `npm run prune:upgrades`.

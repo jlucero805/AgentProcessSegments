@@ -3667,3 +3667,23 @@ therefore keep the old `0%` behavior instead of becoming unknown; new rows can s
 row, one idempotent migration, and a small amount of parser/engine plumbing. Token totals,
 cost estimates, pricing, rollup boundaries, and retention are unchanged. Showing `—` for
 an individual unreported cache read/write value remains a UI follow-up.
+
+## D142. An individual cache value renders only when a turn reported it
+
+**Context.** D141 recorded per-turn cache-read/write presence and gated the Usage hit
+rate on it, but the cache read and cache write values were still formatted from the
+numeric sums. A group with no read report therefore rendered `0` as if the provider had
+reported a miss, and a write-only group invented a `0` read beside a real write.
+
+**Decision.** `formatCacheTokens` takes the row's reported-turn count for that field.
+`reportedTurns > 0` renders the summed value, including a reported `0`;
+`reportedTurns === 0` renders `—` even when the stored sum is non-zero. The two fields are
+independent, so `Cache R/W` can show `— / 5`, `0 / —`, `0 / 0`, or `10 / 5`. A missing
+count keeps the legacy numeric fallback, matching D141's policy that pre-migration data
+counts as reported; a non-finite count is malformed and renders `—`. `formatCachePair`
+reads both counts, so the Usage cards, both Usage tables, and the request drawer follow
+the same rule. The D141 hit-rate formula and its `cacheReadReportedTurns > 0` gate are
+unchanged; write presence does not gate the rate.
+
+**Cost.** Two optional formatter parameters and a pair that reads two existing fields; no
+API, schema, cost, pricing, chart, or layout change.

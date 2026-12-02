@@ -866,9 +866,11 @@ object per line.
   field, including a reported zero. The SPA derives a display-only cache hit rate as
   `cacheReadTokens / (inputTokens + cacheReadTokens + cacheWriteTokens)` and renders `—`
   when no turn in the group reported cache reads or the denominator is zero; a reported
-  zero renders `0%`. It does not change cost or pricing. An unreported turn with no
-  effective model price is unpriced, not zero. Request groups include the request's
-  current cell as `cellId`/`cellLabel`.
+  zero renders `0%`. Cache read and cache write values use the same evidence
+  independently: each renders `—` when its reported-turn count is zero, and a
+  provider-reported zero renders `0`. It does not change cost or pricing. An unreported
+  turn with no effective model price is unpriced, not zero. Request groups include the
+  request's current cell as `cellId`/`cellLabel`.
 
 ### Pricing
 

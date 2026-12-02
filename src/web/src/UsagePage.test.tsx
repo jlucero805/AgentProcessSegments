@@ -117,27 +117,46 @@ function installFetch(response = makeUsageResponse()) {
 }
 
 /**
- * Zero cache tokens everywhere, while cost and turn data stay unchanged.
- * `reported` controls whether the provider supplied the fields: a reported
- * zero is a real 0%, while an omitted field is unknown.
+ * Override cache values and presence on every usage row while cost and turns
+ * stay unchanged. A reported field records one report per turn; an unreported
+ * one records none, so the display must not treat its value as a real zero.
  */
-function zeroCacheResponse(reported: boolean): UsageResponse {
+function cachePresenceResponse({
+  cacheReadTokens,
+  cacheWriteTokens,
+  readReported,
+  writeReported,
+}: {
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  readReported: boolean;
+  writeReported: boolean;
+}): UsageResponse {
   const base = makeUsageResponse();
-  const zero = (row: { turns: number }) => ({
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    cacheReadReportedTurns: reported ? row.turns : 0,
-    cacheWriteReportedTurns: reported ? row.turns : 0,
+  const cache = (row: { turns: number }) => ({
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheReadReportedTurns: readReported ? row.turns : 0,
+    cacheWriteReportedTurns: writeReported ? row.turns : 0,
   });
   return {
     ...base,
-    totals: { ...base.totals, ...zero(base.totals) },
-    series: base.series.map((row) => ({ ...row, ...zero(row) })),
-    byModel: base.byModel.map((row) => ({ ...row, ...zero(row) })),
-    byCell: base.byCell.map((row) => ({ ...row, ...zero(row) })),
-    byRequest: base.byRequest.map((row) => ({ ...row, ...zero(row) })),
-    byCellSegment: base.byCellSegment.map((row) => ({ ...row, ...zero(row) })),
+    totals: { ...base.totals, ...cache(base.totals) },
+    series: base.series.map((row) => ({ ...row, ...cache(row) })),
+    byModel: base.byModel.map((row) => ({ ...row, ...cache(row) })),
+    byCell: base.byCell.map((row) => ({ ...row, ...cache(row) })),
+    byRequest: base.byRequest.map((row) => ({ ...row, ...cache(row) })),
+    byCellSegment: base.byCellSegment.map((row) => ({ ...row, ...cache(row) })),
   };
+}
+
+function zeroCacheResponse(reported: boolean): UsageResponse {
+  return cachePresenceResponse({
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    readReported: reported,
+    writeReported: reported,
+  });
 }
 
 afterEach(() => {
@@ -194,15 +213,61 @@ describe('UsagePage', () => {
     expect(screen.getAllByText('≈ $0.0160').length).toBeGreaterThan(0);
   }, USAGE_TEST_TIMEOUT_MS);
 
-  it('renders — when no turn reported cache reads, even with input tokens', async () => {
+  it('renders — when no turn reported cache fields, even with input tokens', async () => {
     installFetch(zeroCacheResponse(false));
     renderUsage();
 
     expect(await screen.findByText('Cache hit rate')).toBeInTheDocument();
-    expect(screen.getAllByText('0 / 0')).toHaveLength(5);
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(6);
+    expect(screen.getAllByText('— / —')).toHaveLength(5);
+    expect(screen.queryByText('0 / 0')).not.toBeInTheDocument();
+    expect(screen.getByText('Cache read').nextElementSibling).toHaveTextContent('—');
+    expect(screen.getByText('Cache write').nextElementSibling).toHaveTextContent('—');
+    expect(await screen.findByTitle('No turn in this range reported cache reads')).toBeInTheDocument();
+    expect(screen.getByTitle('No turn in this range reported cache writes')).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
     expect(screen.queryByText('7.4%')).not.toBeInTheDocument();
+    expect(screen.getAllByText('≈ $0.0160').length).toBeGreaterThan(0);
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('renders — for cache reads with no read report while showing reported writes', async () => {
+    installFetch(
+      cachePresenceResponse({
+        cacheReadTokens: 0,
+        cacheWriteTokens: 5,
+        readReported: false,
+        writeReported: true,
+      }),
+    );
+    renderUsage();
+
+    expect(await screen.findByText('Cache hit rate')).toBeInTheDocument();
+    expect(screen.getAllByText('— / 5')).toHaveLength(5);
+    expect(screen.getByText('Cache read').nextElementSibling).toHaveTextContent('—');
+    expect(screen.getByText('Cache write').nextElementSibling).toHaveTextContent('5');
+    expect(screen.getByText('Cache hit rate').nextElementSibling).toHaveTextContent('—');
+    expect(screen.queryByText('0 / 0')).not.toBeInTheDocument();
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+    expect(screen.getAllByText('≈ $0.0160').length).toBeGreaterThan(0);
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('renders — for cache writes with no write report while keeping the read rate', async () => {
+    installFetch(
+      cachePresenceResponse({
+        cacheReadTokens: 10,
+        cacheWriteTokens: 0,
+        readReported: true,
+        writeReported: false,
+      }),
+    );
+    renderUsage();
+
+    expect(await screen.findByText('Cache hit rate')).toBeInTheDocument();
+    expect(screen.getAllByText('10 / —')).toHaveLength(5);
+    expect(screen.getByText('Cache read').nextElementSibling).toHaveTextContent('10');
+    expect(screen.getByText('Cache write').nextElementSibling).toHaveTextContent('—');
+    expect(screen.getByText('Cache hit rate').nextElementSibling).toHaveTextContent('7.7%');
+    expect(screen.getAllByText('7.7%')).toHaveLength(6);
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
     expect(screen.getAllByText('≈ $0.0160').length).toBeGreaterThan(0);
   }, USAGE_TEST_TIMEOUT_MS);
 

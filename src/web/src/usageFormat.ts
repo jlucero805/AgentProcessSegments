@@ -14,6 +14,8 @@ export function formatTokens(value: number): string {
 type CacheTokenCounts = {
   cacheReadTokens: number | null | undefined;
   cacheWriteTokens: number | null | undefined;
+  cacheReadReportedTurns?: number | null | undefined;
+  cacheWriteReportedTurns?: number | null | undefined;
 };
 
 type CacheRateCounts = CacheTokenCounts & {
@@ -26,17 +28,25 @@ function isTokenCount(value: number | null | undefined): value is number {
 }
 
 /**
- * A missing cache token count is unknown, not zero. The API currently sends
- * numeric fields, but defensive payloads may omit them.
+ * A cache token count is only displayable when the provider reported the field.
+ * `reportedTurns` is the number of turns that supplied it: an explicit 0 means
+ * no turn reported it, so the value is unknown even if the stored sum is
+ * non-zero. Omitting the count keeps the numeric behavior for pre-presence
+ * data, which the usage contract treats as reported.
  */
-export function formatCacheTokens(value: number | null | undefined): string {
-  return isTokenCount(value) ? formatTokens(value) : '—';
+export function formatCacheTokens(
+  value: number | null | undefined,
+  reportedTurns?: number | null | undefined,
+): string {
+  if (!isTokenCount(value)) return '—';
+  if (reportedTurns === undefined || reportedTurns === null) return formatTokens(value);
+  return isTokenCount(reportedTurns) && reportedTurns > 0 ? formatTokens(value) : '—';
 }
 
 /** Compact read/write pair for a table cell; each side keeps its own unknown state. */
 export function formatCachePair(totals: CacheTokenCounts): string {
-  const read = formatCacheTokens(totals.cacheReadTokens);
-  const write = formatCacheTokens(totals.cacheWriteTokens);
+  const read = formatCacheTokens(totals.cacheReadTokens, totals.cacheReadReportedTurns);
+  const write = formatCacheTokens(totals.cacheWriteTokens, totals.cacheWriteReportedTurns);
   return `${read} / ${write}`;
 }
 

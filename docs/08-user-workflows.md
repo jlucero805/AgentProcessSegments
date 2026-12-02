@@ -433,10 +433,13 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)
-  means no turn in the selected range reported cache reads (or the denominator is zero).
-  A provider-reported zero is a real `0%`, including when both cache totals are zero.
+  on a cache value means no turn in the selected range reported that field; read and
+  write are independent, and a reported zero renders `0`. For the rate, a dash means no
+  turn reported cache reads (or the denominator is zero), while a provider-reported zero
+  is a real `0%`, including when both cache totals are zero.
 - The request drawer's compact Usage card shows that request's cache read/write pair and
-  hit rate using the same rule; a dash means no turn reported cache reads, never `0%`.
+  hit rate using the same rule; a dash on either value means no turn reported that field,
+  and a dash on the rate means no turn reported cache reads, never `0%`.
 - A turn uses the harness-reported cost whenever there is one. Only unreported turns can
   use a price. An exact model with no effective price stays unknown, and a mixed total is
   shown as a lower bound (`≥`) rather than a precise number.

@@ -102,12 +102,62 @@ describe('usage cache formatting', () => {
     expect(formatCacheTokens(Number.NaN)).toBe('—');
   });
 
+  it('uses reported-turn presence so a reported zero stays distinct from unknown', () => {
+    expect(formatCacheTokens(0, 2)).toBe('0');
+    expect(formatCacheTokens(10, 2)).toBe('10');
+    expect(formatCacheTokens(0, 0)).toBe('—');
+    expect(formatCacheTokens(10, 0)).toBe('—');
+    expect(formatCacheTokens(0, null)).toBe('0');
+    expect(formatCacheTokens(10, undefined)).toBe('10');
+    expect(formatCacheTokens(null, 2)).toBe('—');
+    expect(formatCacheTokens(10, Number.NaN)).toBe('—');
+    expect(formatCacheTokens(10, Number.POSITIVE_INFINITY)).toBe('—');
+  });
+
   it('formats the read/write pair and keeps each side unknown independently', () => {
     expect(formatCachePair(makeUsageTotals())).toBe('10 / 5');
     expect(
       formatCachePair(makeUsageTotals({ cacheReadTokens: 0, cacheWriteTokens: 0 })),
     ).toBe('0 / 0');
     expect(formatCachePair({ cacheReadTokens: 10, cacheWriteTokens: null })).toBe('10 / —');
+  });
+
+  it('gates each side of the pair on its own reported-turn count', () => {
+    expect(
+      formatCachePair({
+        cacheReadTokens: 0,
+        cacheWriteTokens: 5,
+        cacheReadReportedTurns: 0,
+        cacheWriteReportedTurns: 1,
+      }),
+    ).toBe('— / 5');
+    expect(
+      formatCachePair({
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cacheReadReportedTurns: 1,
+        cacheWriteReportedTurns: 0,
+      }),
+    ).toBe('0 / —');
+    expect(
+      formatCachePair({
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cacheReadReportedTurns: 1,
+        cacheWriteReportedTurns: 1,
+      }),
+    ).toBe('0 / 0');
+    expect(
+      formatCachePair({
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cacheReadReportedTurns: 0,
+        cacheWriteReportedTurns: 0,
+      }),
+    ).toBe('— / —');
+    expect(
+      formatCachePair({ cacheReadTokens: 10, cacheWriteTokens: 5 }),
+    ).toBe('10 / 5');
   });
 
   it('derives the hit rate from input plus cache tokens only', () => {

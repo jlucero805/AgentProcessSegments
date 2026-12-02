@@ -127,8 +127,9 @@ built and vended by the brain; real-CLI verification is still pending.
   all-time totals survive pruning. The **Usage** page shows the overall and per-cell
   timeline with reported-versus-estimated chart segments, per-cell/per-segment cost and
   cycle time, the raw/rollup boundary, the retention window, and provider-reported cache
-  read/write totals with a derived hit rate. The rate uses the recorded cache-read
-  presence, so an omitted field renders `—` while a provider-reported zero renders `0%`.
+  read/write totals with a derived hit rate. The cache values and the rate use the
+  recorded presence: an unreported field renders `—` independently, while a
+  provider-reported zero renders `0` (or `0%` for the rate).
   The request drawer's compact per-request card shows the same cache pair and hit rate.
   Unknown cost stays null and renders as unknown, never zero.
 - Model pricing: an operator-maintained `model_pricing` table stores effective-dated USD
@@ -523,7 +524,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1648 vitest cases (one environmental root-skip): 1166 server across 59 files and 482 web across 35 files,
+- 1653 vitest cases (one environmental root-skip): 1166 server across 59 files and 487 web across 35 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

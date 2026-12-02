@@ -413,6 +413,26 @@ describe('RequestDetail usage cache card', () => {
     expect(within(card).getByText('0%')).toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
+  it('renders a dash for an unreported cache read while keeping the reported write', async () => {
+    installFetch(undefined, undefined, undefined, {
+      usage: usageWithTotals({
+        inputTokens: 120,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 5,
+        cacheReadReportedTurns: 0,
+        cacheWriteReportedTurns: 2,
+      }),
+    });
+    renderDetail();
+
+    const card = await screen.findByTestId('request-usage-card', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(within(card).getByText('— / 5')).toBeInTheDocument();
+    expect(within(card).getByText('—')).toBeInTheDocument();
+    expect(within(card).queryByText('0%')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
   it('keeps the card hidden when the usage request fails', async () => {
     const { urls } = installFetch();
     renderDetail();

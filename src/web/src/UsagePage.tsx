@@ -350,7 +350,7 @@ function BreakdownTable({
                 <th className="pb-2 text-right font-medium">Tokens</th>
                 <th
                   className="pb-2 text-right font-medium"
-                  title="Provider-reported cache read / cache write tokens"
+                  title="Provider-reported cache read / cache write tokens; — when no turn reported that field"
                 >
                   Cache R/W
                 </th>
@@ -420,7 +420,7 @@ function CellSegmentTable({ rows }: { rows: UsageCellSegmentGroup[] }) {
                 <th className="pb-2 text-right font-medium">Tokens</th>
                 <th
                   className="pb-2 text-right font-medium"
-                  title="Provider-reported cache read / cache write tokens"
+                  title="Provider-reported cache read / cache write tokens; — when no turn reported that field"
                 >
                   Cache R/W
                 </th>
@@ -589,6 +589,8 @@ function CostChart({ data }: { data: UsageResponse }) {
 function Summary({ totals }: { totals: UsageTotals }) {
   const breakdown = costBreakdown(totals);
   const hitRate = formatCacheHitRate(totals);
+  const cacheRead = formatCacheTokens(totals.cacheReadTokens, totals.cacheReadReportedTurns);
+  const cacheWrite = formatCacheTokens(totals.cacheWriteTokens, totals.cacheWriteReportedTurns);
   const cacheTitle =
     hitRate === '—'
       ? 'No cache read reports or denominator in this range'
@@ -614,13 +616,15 @@ function Summary({ totals }: { totals: UsageTotals }) {
     },
     {
       label: 'Cache read',
-      value: formatCacheTokens(totals.cacheReadTokens),
+      value: cacheRead,
       hint: 'provider-reported cache reads',
+      title: cacheRead === '—' ? 'No turn in this range reported cache reads' : undefined,
     },
     {
       label: 'Cache write',
-      value: formatCacheTokens(totals.cacheWriteTokens),
+      value: cacheWrite,
       hint: 'provider-reported cache writes',
+      title: cacheWrite === '—' ? 'No turn in this range reported cache writes' : undefined,
     },
     {
       label: 'Cache hit rate',

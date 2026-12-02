@@ -3687,3 +3687,32 @@ unchanged; write presence does not gate the rate.
 
 **Cost.** Two optional formatter parameters and a pair that reads two existing fields; no
 API, schema, cost, pricing, chart, or layout change.
+
+## D143. Terminal panel restores its browser state and evicts exited sessions at the cap
+
+**Context.** The desktop terminal is server-owned: a websocket detach never kills the PTY,
+and `GET /api/terminals` keeps listing a shell until an explicit close or brain exit. A
+browser refresh therefore preserved the shell but lost the panel's local state, so the
+panel disappeared and reopening selected the newest tab instead of the one in use. A second
+confirmed defect: `exit` leaves a session listed as `alive: false` by design, but the
+four-session cap counted those dead entries, so four exited shells blocked every new
+terminal until the operator closed them by hand. Shutdown also relied on the pty master
+closing to reap children even though `TerminalService.closeAll()` existed.
+
+**Decision.** Persist only the panel `open` flag and the selected session id, under
+`aps-terminal-layout:v1` in `localStorage`; maximize stays session-only, matching the chat
+layout's fullscreen rule. The panel validates the stored id after `GET /api/terminals` and
+restores it only when it still exists; otherwise it picks the newest live session, then
+the newest exited one, then falls back to the existing auto-create-on-empty behavior. A
+create at the four-session cap evicts exited sessions oldest-first (emitting `closed` to
+any listener) and still refuses when all four shells are alive. `buildServer` registers an
+`onClose` hook that calls `closeAll()` so shutdown and test teardown reap the PTYs. If the
+panel unmounts while the initial auto-create is in flight, it deletes the just-created
+session instead of leaving an unreachable shell. A failed `/api/terminal` poll keeps the
+last known availability rather than hiding an open panel.
+
+**Cost.** A per-browser preference is shared by multiple tabs, so tabs do not have
+independent restore targets; the simultaneous empty-list create race between two tabs
+remains. PTYs still do not survive a brain restart, and scrollback transport
+(mid-escape replay, per-chunk string copy, backpressure, heartbeat) is unchanged. Those
+are separate work.

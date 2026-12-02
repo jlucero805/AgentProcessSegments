@@ -55,10 +55,38 @@ describe('TerminalService', () => {
     expect(service.list()).toEqual([]);
   });
 
-  it('caps the number of visible sessions', () => {
+  it('caps the number of visible sessions when every shell is alive', () => {
     const service = new TerminalService(true, tmpDir('terminal'));
     for (let index = 0; index < 4; index += 1) service.create();
     expect(() => service.create()).toThrowError(/too many terminals/);
     service.closeAll();
+  });
+
+  it('evicts exited sessions before refusing a new terminal', async () => {
+    const service = new TerminalService(true, tmpDir('terminal'));
+    const ids = Array.from({ length: 4 }, () => service.create({ cols: 80, rows: 24 }).id);
+    for (const id of ids) service.write(id, 'exit\n');
+
+    await vi.waitFor(() => expect(service.list().every((session) => !session.alive)).toBe(true), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+
+    const created = service.create({ cols: 80, rows: 24 });
+    expect(service.list()).toHaveLength(4);
+    expect(service.list().some((session) => session.id === created.id)).toBe(true);
+    expect(service.list().filter((session) => !session.alive)).toHaveLength(3);
+    service.closeAll();
+  });
+
+  it('closeAll ends every session and notifies attached listeners', () => {
+    const service = new TerminalService(true, tmpDir('terminal'));
+    const created = service.create();
+    const events: TerminalEvent[] = [];
+    service.attach(created.id, (event) => events.push(event));
+
+    service.closeAll();
+
+    expect(service.list()).toEqual([]);
+    expect(events.some((event) => event.t === 'closed')).toBe(true);
   });
 });

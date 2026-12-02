@@ -757,7 +757,10 @@ function Summary({ totals }: { totals: UsageTotals }) {
     },
   ];
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <div
+      data-testid="usage-summary"
+      className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+    >
       {cards.map((card) => (
         <Card key={card.label} className="space-y-1 p-3">
           <p className="text-[10px] uppercase tracking-wide text-zinc-600">{card.label}</p>
@@ -820,7 +823,10 @@ export function UsagePage({
   }, [load]);
 
   return (
-    <div className="mx-auto h-full w-full max-w-5xl space-y-4 overflow-y-auto p-4 md:p-6">
+    <div
+      data-testid="usage-page"
+      className="mx-auto h-full w-full max-w-5xl space-y-4 overflow-y-auto p-4 md:p-6"
+    >
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-zinc-100">Usage</h1>
@@ -836,11 +842,15 @@ export function UsagePage({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-zinc-800 p-0.5">
+          <div
+            data-testid="usage-range"
+            className="flex rounded-lg border border-zinc-800 p-0.5"
+          >
             {RANGES.map((option) => (
               <button
                 key={option.key}
                 type="button"
+                data-range={option.key}
                 onClick={() => {
                   if (option.key === range) return;
                   setLoading(true);

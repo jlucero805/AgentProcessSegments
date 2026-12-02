@@ -214,6 +214,7 @@ export function TerminalPanel({
 
   return (
     <section
+      data-testid="terminal-panel"
       className={cn(
         'fixed z-50 hidden flex-col border-t border-zinc-800 bg-zinc-950 shadow-2xl md:flex',
         maximized ? 'inset-0' : 'inset-x-0 bottom-0 h-[45vh] md:left-56',
@@ -310,6 +311,7 @@ export function TerminalPanel({
       ) : active ? (
         <div
           ref={containerRef}
+          data-testid="terminal-body"
           className="min-h-0 flex-1 overflow-hidden bg-zinc-950 p-1"
           onClick={() => containerRef.current?.querySelector('textarea')?.focus()}
         />

@@ -65,7 +65,7 @@ export function SkillsPage({ onError }: SkillsPageProps) {
   }
 
   return (
-    <div className="mx-auto h-full w-full max-w-4xl overflow-y-auto p-6">
+    <div data-testid="skills-page" className="mx-auto h-full w-full max-w-4xl overflow-y-auto p-6">
       <div className="mb-6">
         <h1 className="text-lg font-semibold text-zinc-100">Skills and commands</h1>
         <p className="mt-1 text-sm text-zinc-500">
@@ -110,7 +110,11 @@ export function SkillsPage({ onError }: SkillsPageProps) {
       ) : (
         <div className="space-y-2">
           {plugins.map((plugin) => (
-            <Card key={plugin.name} className="flex items-start justify-between gap-4 p-4">
+            <Card
+              key={plugin.name}
+              testId="skill-plugin"
+              className="flex items-start justify-between gap-4 p-4"
+            >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-sm text-zinc-200">{plugin.name}</span>

@@ -44,9 +44,45 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const appPath = path.join(root, 'src', 'server', 'dist', 'app.js');
 const webIndex = path.join(root, 'src', 'web', 'dist', 'index.html');
 const shotsDir = path.join(root, 'docs', 'screenshots');
-const boardShot = path.join(shotsDir, 'board.png');
-const masterShot = path.join(shotsDir, 'master.png');
-const helpShot = path.join(shotsDir, 'help-getting-started.png');
+// Host paths are visible in the Skills and Terminal screenshots. Keep them
+// stable and outside the checkout so a capture does not depend on the worktree.
+const demoRoot = path.join(os.tmpdir(), 'aps-screenshots-demo');
+const pluginsDir = path.join(demoRoot, 'plugins');
+const terminalCwd = path.join(demoRoot, 'repo');
+const shots = Object.freeze({
+  board: path.join(shotsDir, 'board.png'),
+  master: path.join(shotsDir, 'master.png'),
+  request: path.join(shotsDir, 'request.png'),
+  usage: path.join(shotsDir, 'usage.png'),
+  scorecards: path.join(shotsDir, 'scorecards.png'),
+  kb: path.join(shotsDir, 'kb.png'),
+  skills: path.join(shotsDir, 'skills.png'),
+  config: path.join(shotsDir, 'config.png'),
+  wizard: path.join(shotsDir, 'cell-wizard.png'),
+  terminal: path.join(shotsDir, 'terminal.png'),
+  help: path.join(shotsDir, 'help-getting-started.png'),
+});
+const {
+  board: boardShot,
+  master: masterShot,
+  request: requestShot,
+  usage: usageShot,
+  scorecards: scorecardsShot,
+  kb: kbShot,
+  skills: skillsShot,
+  config: configShot,
+  wizard: wizardShot,
+  terminal: terminalShot,
+  help: helpShot,
+} = shots;
+const COMMITTED_SHOTS = Object.freeze(
+  Object.entries(shots).map(([name, file]) => ({
+    label: `docs/screenshots/${path.basename(file)}`,
+    file,
+    name,
+  })),
+);
+const DESKTOP_SHOT_SIZE = Object.freeze({ width: 2880, height: 1900 });
 const DEADLINE_MS = 5 * 60_000;
 const MASTER_INTERVAL_MINUTES = 15;
 const HELP_VIEWPORT_WIDTH = 1440;
@@ -59,16 +95,24 @@ const HELP_SLUG = 'getting-started';
 const BRAND_TITLE = 'Agent Process Segments';
 const OLD_BRAND_TAGLINE = 'process segments for agents';
 const SEED_CHAT_MESSAGE = 'Give me a quick status for this cell.';
+const SEED_REQUEST_MESSAGE = 'Which files does the search ranking change touch?';
+const TERMINAL_MARKER = 'wrote docs/screenshots/terminal.png';
+const PLUGIN_SEEDS = Object.freeze([
+  {
+    slug: 'release-checklist',
+    description: 'Checks changelog and release notes before a merge is marked ready.',
+  },
+  {
+    slug: 'testing-helper',
+    description: 'Suggests the smallest test run for the files a request changes.',
+  },
+]);
 
 // The guard runs before the build check so --allow-missing-puppeteer also works
 // on an unbuilt tree; a deliberate skip wins over "run npm run build first".
 const guard = await resolvePuppeteer({
   argv: process.argv.slice(2),
-  outputs: [
-    { label: 'docs/screenshots/board.png', file: boardShot },
-    { label: 'docs/screenshots/master.png', file: masterShot },
-    { label: 'docs/screenshots/help-getting-started.png', file: helpShot },
-  ],
+  outputs: COMMITTED_SHOTS.map(({ label, file }) => ({ label, file })),
 });
 if (!guard.ok) {
   for (const line of guard.lines) console.error(line);
@@ -244,6 +288,10 @@ async function freePort() {
   });
 }
 
+function settle(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function waitFor(check, label, timeout = 20_000) {
   const deadline = Date.now() + timeout;
   let lastError;
@@ -354,6 +402,166 @@ function seed() {
       );
     }
 
+    const detailRequestId = ids.get('Search ranking');
+    assert(detailRequestId, 'staged request drawer request is missing');
+    db.prepare(
+      `UPDATE requests
+          SET body = ?, acceptance_criteria = ?, context = ?, target_repo = ?,
+              branch = ?, cr_url = ?
+        WHERE id = ?`,
+    ).run(
+      'Search ranking currently re-ranks every result on each keystroke. Cache the ' +
+        'candidate set and add a regression test for the empty-query path.',
+      '- [ ] Ranking stays stable for an unchanged query\n' +
+        '- [ ] The empty-query path returns the default order\n' +
+        '- [ ] The request drawer still shows the review handoff',
+      'The index is rebuilt by the nightly job. Keep the change inside the search ' +
+        'package and do not touch the auth middleware.',
+      'https://github.com/example/search-service',
+      'feat/search-ranking-cache',
+      'https://github.com/example/search-service/pull/42',
+      detailRequestId,
+    );
+
+    const insertKb = db.prepare(
+      `INSERT INTO kb_entries (id, request_id, title, content, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    const kbSeed = [
+      [
+        'Search ranking handoff',
+        'The search package owns the candidate cache. Empty queries must keep the ' +
+          'default order, and the nightly index rebuild is the only writer outside ' +
+          'requests.',
+        'API pagination',
+        4 * 60 * 60_000,
+      ],
+      [
+        'Billing webhook retry rules',
+        'Retries use exponential backoff capped at fifteen minutes. Duplicate events ' +
+          'are keyed by provider event id, so a replay never double-charges a request.',
+        'Billing webhook retries',
+        2 * day,
+      ],
+      [
+        'Worktree cleanup policy',
+        'A request worktree is removed after merge unless its branch has unmerged ' +
+          'commits. The final transcript and digest remain in the data directory.',
+        'Worktree cleanup',
+        5 * day,
+      ],
+    ];
+    for (const [title, content, requestTitle, ageMs] of kbSeed) {
+      insertKb.run(randomUUID(), ids.get(requestTitle), title, content, now - ageMs);
+    }
+
+    const insertPrice = db.prepare(
+      `INSERT INTO model_pricing
+         (id, model, effective_from, input_usd_per_mtok, output_usd_per_mtok,
+          cache_read_usd_per_mtok, cache_write_usd_per_mtok, reasoning_usd_per_mtok,
+          source, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const prices = [
+      ['claude-sonnet-4-5', 3, 15, 0.3, 3.75, 15, 'Anthropic list price'],
+      ['opencode-go/deepseek-v4.1-flash', 0.3, 1.2, 0.03, 0.3, 1.2, 'Opencode catalog'],
+    ];
+    for (const [model, input, output, cacheRead, cacheWrite, reasoning, source] of prices) {
+      insertPrice.run(
+        randomUUID(),
+        model,
+        now - 30 * day,
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        reasoning,
+        source,
+        'Staged demo price',
+        now - 30 * day,
+      );
+    }
+
+    const insertUsage = db.prepare(
+      `INSERT INTO usage_events
+         (id, turn_id, session_id, scope, cell_id, request_id, model, effort,
+          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+          cache_read_reported, cache_write_reported, reasoning_tokens, cost_usd,
+          segment, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    // Reported rows keep the harness cost; null-cost rows use the staged prices
+    // above, except the last model, which stays deliberately unpriced.
+    const usageSeed = [
+      ['Search ranking', 'claude-sonnet-4-5', 'review', 2 * 60 * 60_000, 148_000, 21_000, 320_000, 42_000, 3_100, 1.42],
+      ['API pagination', 'claude-sonnet-4-5', 'implement', 6 * 60 * 60_000, 96_000, 14_000, 210_000, 24_000, 1_800, null],
+      ['Billing webhook retries', 'opencode-go/deepseek-v4.1-flash', 'dispatch', 9 * 60 * 60_000, 182_000, 33_000, 540_000, 61_000, 4_200, 0.68],
+      ['Merge billing retries', 'opencode-go/deepseek-v4.1-flash', 'merge', 26 * 60 * 60_000, 74_000, 9_000, 160_000, 18_000, 1_100, null],
+      ['Worktree cleanup', 'claude-sonnet-4-5', 'review', 2 * day + 3 * 60 * 60_000, 121_000, 17_000, 280_000, 35_000, 2_400, 1.12],
+      ['Refactor auth middleware', 'claude-sonnet-4-5', 'plan', 3 * day + 5 * 60 * 60_000, 88_000, 12_000, 190_000, 22_000, 1_500, null],
+      ['Home lab notes', 'local/staged-unpriced', 'implement', 4 * day + 2 * 60 * 60_000, 42_000, 6_000, 90_000, 10_000, 700, null],
+      ['Mobile nav polish', 'opencode-go/deepseek-v4.1-flash', 'finalize', 5 * day + 4 * 60 * 60_000, 133_000, 19_000, 300_000, 38_000, 2_600, 0.54],
+      ['Add ranking load test', 'claude-sonnet-4-5', 'intake', 6 * day + 6 * 60 * 60_000, 67_000, 8_000, 150_000, 16_000, 900, null],
+    ];
+    for (const [
+      title,
+      model,
+      segment,
+      ageMs,
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      reasoning,
+      cost,
+    ] of usageSeed) {
+      const requestId = ids.get(title) ?? null;
+      const cellId = title === 'Home lab notes' ? personalId : workId;
+      insertUsage.run(
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        requestId === null ? 'master' : 'request',
+        cellId,
+        requestId,
+        model,
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        1,
+        1,
+        reasoning,
+        cost,
+        segment,
+        now - ageMs,
+      );
+    }
+
+    const insertVisit = db.prepare(
+      `INSERT INTO request_segment_visits
+         (id, request_id, cell_id, segment, entered_at, exited_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    const insertSegmentTurn = db.prepare(
+      `INSERT INTO request_segment_turns
+         (turn_id, request_id, cell_id, segment, started_at, ended_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    const segmentSeed = [
+      ['Search ranking', workId, 'review', 3 * 60 * 60_000, 20 * 60_000, 45 * 60_000],
+      ['API pagination', workId, 'implement', 8 * 60 * 60_000, 50 * 60_000, 110 * 60_000],
+      ['Billing webhook retries', workId, 'dispatch', 12 * 60 * 60_000, 70 * 60_000, 95 * 60_000],
+      ['Merge billing retries', workId, 'merge', 30 * 60 * 60_000, 25 * 60_000, 55 * 60_000],
+      ['Home lab notes', personalId, 'implement', 4 * day, 15 * 60_000, 40 * 60_000],
+    ];
+    for (const [title, cellId, segment, ageMs, activeMs, wallMs] of segmentSeed) {
+      const requestId = ids.get(title);
+      const start = now - ageMs;
+      insertVisit.run(randomUUID(), requestId, cellId, segment, start, start + wallMs);
+      insertSegmentTurn.run(randomUUID(), requestId, cellId, segment, start, start + activeMs);
+    }
+
     // A current scorecard keeps the summary scheduler from generating one (and
     // starting a model turn) during capture.
     const stats = {
@@ -442,6 +650,97 @@ function seed() {
       now,
     );
 
+    const insertSummary = db.prepare(
+      `INSERT INTO cell_summaries
+         (id, cell_id, window_start, window_end, window_minutes, content, stats_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const personalStats = {
+      ...stats,
+      cell: { id: personalId, name: 'Personal' },
+      requests: {
+        ...stats.requests,
+        total: 0,
+        byState: {
+          clarify: 0,
+          dispatch: 0,
+          review: 0,
+          merge: 0,
+          finalize: 0,
+          done: 0,
+          dropped: 0,
+        },
+        created: 0,
+        updated: 0,
+        unchecked: 0,
+        agentStatus: { none: 0, idle: 0, working: 0, blocked: 0, error: 0 },
+      },
+      activity: {
+        cycles: 0,
+        started: 0,
+        prodded: 0,
+        reviewed: 0,
+        advanced: 0,
+        followUps: 0,
+        skipped: 0,
+        followUpTitles: [],
+        skipReasons: [],
+      },
+      previous: {
+        created: 0,
+        completed: 0,
+        dropped: 0,
+        activity: {
+          cycles: 0,
+          started: 0,
+          prodded: 0,
+          reviewed: 0,
+          advanced: 0,
+          followUps: 0,
+          skipped: 0,
+        },
+      },
+    };
+    insertSummary.run(
+      randomUUID(),
+      personalId,
+      now - 6 * 60 * 60_000,
+      now,
+      360,
+      [
+        '## Summary',
+        'A quiet window: no requests are assigned to this cell yet.',
+        '',
+        '## Throughput',
+        '- 0 created, 0 completed, 0 dropped',
+        '',
+        '## Risks',
+        '- Add a request to this cell to start its pipeline.',
+      ].join('\n'),
+      JSON.stringify(personalStats),
+      now - 30 * 60_000,
+    );
+    // A second Work repo report becomes the "Earlier scorecards" disclosure.
+    insertSummary.run(
+      randomUUID(),
+      workId,
+      now - 42 * 60 * 60_000,
+      now - 36 * 60 * 60_000,
+      360,
+      [
+        '## Summary',
+        'An earlier window with the same steady pipeline and one follow-up.',
+        '',
+        '## Throughput',
+        '- 2 created, 1 completed, 0 dropped',
+        '',
+        '## Automation',
+        '- 2 cycles · 1 started · 2 prodded',
+      ].join('\n'),
+      JSON.stringify(stats),
+      now - 36 * 60 * 60_000,
+    );
+
     const masterDir = path.join(dataDir, 'requests', `__master__:${workId}`);
     mkdirSync(masterDir, { recursive: true });
     writeFileSync(
@@ -469,7 +768,47 @@ function seed() {
       ),
     );
 
-    return { requestIds: ids, cellIds: { personal: personalId, work: workId } };
+    const detailDir = path.join(dataDir, 'requests', detailRequestId);
+    mkdirSync(detailDir, { recursive: true });
+    writeFileSync(
+      path.join(detailDir, 'transcript.json'),
+      JSON.stringify(
+        [
+          {
+            role: 'you',
+            kind: 'text',
+            text: SEED_REQUEST_MESSAGE,
+            ts: now - 90_000,
+          },
+          {
+            role: 'agent',
+            kind: 'text',
+            text:
+              'The change is limited to src/search/ranking.ts and the candidate cache. ' +
+              'I added the empty-query regression in src/search/ranking.test.ts; the ' +
+              'full search package passes.',
+            ts: now - 75_000,
+          },
+        ],
+        null,
+        2,
+      ),
+    );
+
+    for (const plugin of PLUGIN_SEEDS) {
+      const dir = path.join(pluginsDir, plugin.slug);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        path.join(dir, 'plugin.json'),
+        `${JSON.stringify({ name: plugin.slug, description: plugin.description }, null, 2)}\n`,
+      );
+    }
+
+    return {
+      requestIds: ids,
+      detailRequestId,
+      cellIds: { personal: personalId, work: workId },
+    };
   } finally {
     db.close();
   }
@@ -495,23 +834,26 @@ function writeConfig() {
 }
 
 function startServer(port) {
+  const pins = buildScreenshotPins({
+    root,
+    temp,
+    dbPath,
+    dataDir,
+    configPath,
+    processPath,
+    errorLogPath: errorLog,
+    xdgConfig,
+    xdgState,
+    port,
+  });
+  // Stable paths keep the visible Skills and Terminal locations identical on
+  // every capture and keep the request worktree out of the image.
+  pins.APS_PLUGINS_DIR = pluginsDir;
+  pins.APS_TERMINAL_CWD = terminalCwd;
+
   return spawn(process.execPath, [appPath], {
     cwd: root,
-    env: buildPinnedEnv(
-      process.env,
-      buildScreenshotPins({
-        root,
-        temp,
-        dbPath,
-        dataDir,
-        configPath,
-        processPath,
-        errorLogPath: errorLog,
-        xdgConfig,
-        xdgState,
-        port,
-      }),
-    ),
+    env: buildPinnedEnv(process.env, pins),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
@@ -526,6 +868,77 @@ function markWorking() {
   } finally {
     db.close();
   }
+}
+
+async function openRoute(page, url, label) {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await waitFor(
+    () =>
+      page.evaluate(
+        (title) =>
+          document.querySelector('[data-testid="brand-title"]')?.textContent?.trim() === title,
+        BRAND_TITLE,
+      ),
+    `the ${label} branding`,
+  );
+}
+
+/**
+ * Stage a live PTY with fixed output so the terminal screenshot never depends
+ * on the host prompt, user, or working directory. The shell stays alive; the
+ * browser attaches to the same session and replays this buffer.
+ */
+async function stageTerminal(base, port) {
+  const response = await fetch(`${base}/api/terminals`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(response.status, 201, `terminal create returned ${response.status}`);
+  const session = await response.json();
+  assert(typeof session.id === 'string' && session.id !== '', 'terminal create returned no id');
+
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${port}/ws/terminal?sessionId=${encodeURIComponent(session.id)}&cols=120&rows=30`,
+  );
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', () => reject(new Error('terminal websocket failed')), {
+      once: true,
+    });
+  });
+
+  // The command is echoed before `clear` runs, so the marker appears twice:
+  // once in the echo and once in the fixed output. Waiting for both proves the
+  // command finished instead of only reaching the shell.
+  const command =
+    "export PS1='$ '; stty -echo; clear; printf '\\033[32m$\\033[0m git status\\nOn branch main\\nnothing to commit, working tree clean\\n\\n\\033[32m$\\033[0m npm run check:docs\\nchecked 13 Help pages, 96 links\\n\\n\\033[32m$\\033[0m node scripts/screenshots.mjs\\nwrote docs/screenshots/board.png\\nwrote docs/screenshots/master.png\\nwrote docs/screenshots/terminal.png\\n'; stty echo\r";
+
+  await new Promise((resolve, reject) => {
+    let seen = 0;
+    const timer = setTimeout(() => reject(new Error('terminal output marker not seen')), 15_000);
+    socket.addEventListener('message', (event) => {
+      let message;
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (message.t !== 'data' || typeof message.data !== 'string') return;
+      if (!message.data.includes(TERMINAL_MARKER)) return;
+      seen += message.data.split(TERMINAL_MARKER).length - 1;
+      if (seen < 2) return;
+      clearTimeout(timer);
+      resolve();
+    });
+    socket.send(JSON.stringify({ type: 'input', data: command }));
+  });
+
+  // Let the final prompt paint before detaching; the buffer is what the panel
+  // replays, and the shell remains alive for the browser attachment.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  socket.close();
+  return session;
 }
 
 async function helpDiagramState(page) {
@@ -685,6 +1098,9 @@ function pngSize(file) {
 }
 
 async function capture() {
+  rmSync(demoRoot, { recursive: true, force: true });
+  mkdirSync(terminalCwd, { recursive: true });
+  mkdirSync(pluginsDir, { recursive: true });
   const seeded = seed();
   writeConfig();
   mkdirSync(shotsDir, { recursive: true });
@@ -706,6 +1122,10 @@ async function capture() {
   // Startup reconcile rewrites persisted `working` to `idle`; apply the staged
   // working card once the server is up.
   markWorking();
+
+  // The terminal screenshot needs a live session with fixed output. Staging it
+  // before the browser opens keeps the PTY buffer deterministic.
+  await stageTerminal(base, port);
 
   browser = await puppeteer.launch({
     headless: true,
@@ -733,16 +1153,7 @@ async function capture() {
     }
   });
 
-  await page.goto(base, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await waitFor(
-    () =>
-      page.evaluate(
-        (title) =>
-          document.querySelector('[data-testid="brand-title"]')?.textContent?.trim() === title,
-        BRAND_TITLE,
-      ),
-    'the current branding',
-  );
+  await openRoute(page, base, 'Floor');
 
   const tagline = await page.evaluate(
     () => document.querySelector('[data-testid="brand-tagline"]')?.textContent?.trim() ?? '',
@@ -773,13 +1184,14 @@ async function capture() {
     });
   }
 
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await settle(300);
   await page.screenshot({ path: boardShot, captureBeyondViewport: false });
 
-  await page.click(`[data-testid="cell-option"][data-cell-id="${seeded.cellIds.work}"]`);
-  await page.waitForSelector('[data-testid="nav-master"]', { visible: true, timeout: 10_000 });
-  await page.click('[data-testid="nav-master"]');
-
+  await openRoute(
+    page,
+    `${base}/?cell=${encodeURIComponent(seeded.cellIds.work)}&master=1`,
+    'cell master',
+  );
   await page.waitForSelector('[data-testid="master-detail"]', { timeout: 15_000 });
   await page.waitForSelector('[data-testid="master-cron-loop"]', { visible: true, timeout: 15_000 });
   await page.waitForSelector('[data-testid="master-title"]', { visible: true, timeout: 10_000 });
@@ -803,10 +1215,121 @@ async function capture() {
   );
 
   // Let the drawer's first layout/paint settle before capturing the viewport.
-  await new Promise((resolve) => setTimeout(resolve, 750));
+  await settle(750);
   await page.screenshot({ path: masterShot, captureBeyondViewport: false });
 
-  await page.click('[data-testid="nav-help"]');
+  await openRoute(
+    page,
+    `${base}/?request=${encodeURIComponent(seeded.detailRequestId)}`,
+    'request drawer',
+  );
+  await page.waitForSelector('[data-testid="request-detail"]', { timeout: 15_000 });
+  await page.waitForSelector('[data-testid="request-title"]', { visible: true, timeout: 10_000 });
+  await page.waitForSelector('[data-testid="chat-panel"]', { visible: true, timeout: 15_000 });
+  await page.waitForFunction(
+    ({ selector, message }) =>
+      document.querySelector(selector)?.textContent?.includes(message) ?? false,
+    { timeout: 20_000 },
+    { selector: '[data-testid="chat-panel"]', message: SEED_REQUEST_MESSAGE },
+  );
+  // The drawer header stays pinned; scroll to the thread so the staged
+  // transcript is visible instead of only the metadata form.
+  await page.evaluate(() => {
+    document.querySelector('[data-testid="chat-panel"]')?.scrollIntoView({ block: 'center' });
+  });
+  await settle(500);
+  await page.screenshot({ path: requestShot, captureBeyondViewport: false });
+
+  await openRoute(page, `${base}/?page=usage`, 'Usage');
+  await page.waitForSelector('[data-testid="usage-page"]', { visible: true, timeout: 15_000 });
+  await page.waitForSelector('[data-testid="usage-summary"]', { visible: true, timeout: 15_000 });
+  // The page opens on 30d; the canonical shot is the tighter 7d window, which
+  // holds every staged turn.
+  await page.click('[data-testid="usage-range"] [data-range="7d"]');
+  await settle(900);
+  await page.screenshot({ path: usageShot, captureBeyondViewport: false });
+
+  await openRoute(page, `${base}/?page=scorecards`, 'Scorecards');
+  await page.waitForSelector('[data-testid="scorecards-page"]', {
+    visible: true,
+    timeout: 15_000,
+  });
+  await waitFor(
+    () =>
+      page.evaluate(
+        () => document.querySelectorAll('[data-testid="scorecard-report"]').length >= 2,
+      ),
+    'the staged scorecards',
+  );
+  await settle(500);
+  await page.screenshot({ path: scorecardsShot, captureBeyondViewport: false });
+
+  await openRoute(page, `${base}/?page=kb`, 'Knowledge base');
+  await page.waitForSelector('[data-testid="kb-page"]', { visible: true, timeout: 15_000 });
+  await waitFor(
+    () =>
+      page.evaluate(() => document.querySelectorAll('[data-testid="kb-entry"]').length >= 3),
+    'the staged knowledge-base entries',
+  );
+  await page.click('[data-testid="kb-entry"]');
+  await page.waitForSelector('[data-testid="kb-article"]', { visible: true, timeout: 10_000 });
+  await settle(300);
+  await page.screenshot({ path: kbShot, captureBeyondViewport: false });
+
+  await openRoute(page, `${base}/?page=skills`, 'Skills');
+  await page.waitForSelector('[data-testid="skills-page"]', { visible: true, timeout: 15_000 });
+  await waitFor(
+    () =>
+      page.evaluate(() => document.querySelectorAll('[data-testid="skill-plugin"]').length === 2),
+    'the two staged plugins',
+  );
+  await settle(300);
+  await page.screenshot({ path: skillsShot, captureBeyondViewport: false });
+
+  await openRoute(page, `${base}/?page=config`, 'Config');
+  await page.waitForSelector('[data-testid="config-heading"]', { visible: true, timeout: 15_000 });
+  await page.waitForSelector('[data-testid="config-pricing"]', { visible: true, timeout: 15_000 });
+  await page.evaluate(() => {
+    document
+      .querySelector('[data-testid="config-pricing"]')
+      ?.scrollIntoView({ block: 'start' });
+  });
+  await settle(300);
+  await page.screenshot({ path: configShot, captureBeyondViewport: false });
+
+  await openRoute(page, base, 'cell wizard');
+  await page.waitForSelector('[data-testid="new-cell"]', { visible: true, timeout: 10_000 });
+  await page.click('[data-testid="new-cell"]');
+  await page.waitForSelector('[role="dialog"] [data-testid="cell-name"]', {
+    visible: true,
+    timeout: 15_000,
+  });
+  await page.waitForSelector('[role="dialog"] [data-testid="chat-panel"]', {
+    visible: true,
+    timeout: 30_000,
+  });
+  await settle(500);
+  await page.screenshot({ path: wizardShot, captureBeyondViewport: false });
+
+  await openRoute(page, base, 'terminal');
+  await page.waitForSelector('[data-testid="nav-terminal"]', { visible: true, timeout: 10_000 });
+  await page.click('[data-testid="nav-terminal"]');
+  await page.waitForSelector('[data-testid="terminal-panel"]', {
+    visible: true,
+    timeout: 10_000,
+  });
+  await page.waitForSelector('[data-testid="terminal-body"]', { visible: true, timeout: 10_000 });
+  await page.waitForFunction(
+    (marker) =>
+      document.querySelector('[data-testid="terminal-body"]')?.textContent?.includes(marker) ??
+      false,
+    { timeout: 20_000 },
+    TERMINAL_MARKER,
+  );
+  await settle(500);
+  await page.screenshot({ path: terminalShot, captureBeyondViewport: false });
+
+  await openRoute(page, `${base}/?help=${encodeURIComponent(HELP_SLUG)}`, 'Help');
   await page.waitForSelector(HELP_DIALOG, { visible: true, timeout: 10_000 });
   await page.waitForSelector(`${HELP_ARTICLE}[data-slug="${HELP_SLUG}"]`, {
     visible: true,
@@ -816,7 +1339,7 @@ async function capture() {
   helpCaptureHeight = await fitHelpViewport(page);
 
   // Let the resized Help layout paint before capturing.
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await settle(250);
   await page.screenshot({ path: helpShot, captureBeyondViewport: false });
 
   if (pageErrors.length > 0) throw new Error(`browser errors:\n${pageErrors.join('\n')}`);
@@ -832,12 +1355,14 @@ const deadline = new Promise((_, reject) => {
 
 try {
   await Promise.race([capture(), deadline]);
-  assert.deepEqual(pngSize(boardShot), { width: 2880, height: 1900 });
-  assert.deepEqual(pngSize(masterShot), { width: 2880, height: 1900 });
+  for (const shot of COMMITTED_SHOTS) {
+    if (shot.name === 'help') continue;
+    assert.deepEqual(pngSize(shot.file), DESKTOP_SHOT_SIZE, `${shot.label} has the wrong size`);
+  }
   assert.deepEqual(pngSize(helpShot), { width: 2880, height: helpCaptureHeight * 2 });
-  console.log(`wrote ${path.relative(root, boardShot)}`);
-  console.log(`wrote ${path.relative(root, masterShot)}`);
-  console.log(`wrote ${path.relative(root, helpShot)}`);
+  for (const shot of COMMITTED_SHOTS) {
+    console.log(`wrote ${path.relative(root, shot.file)}`);
+  }
 } catch (error) {
   console.error('screenshot capture failed:', error.message);
   if (serverLogs.length > 0) {

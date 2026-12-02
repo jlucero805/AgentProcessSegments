@@ -462,6 +462,7 @@ export function App() {
             <Button
               variant="secondary"
               className="hidden w-full md:inline-flex"
+              data-testid="nav-terminal"
               aria-label="Terminal"
               onClick={() => {
                 setTerminalOpen(true);

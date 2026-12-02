@@ -2630,7 +2630,7 @@ export function ConfigPage({
         onSave={() => void saveProcess()}
       />
 
-      <Card className="space-y-4 p-4">
+      <Card testId="config-pricing" className="space-y-4 p-4">
         <div>
           <SectionTitle>Model pricing</SectionTitle>
           <p className="mt-1 text-sm text-zinc-500">

@@ -3614,3 +3614,23 @@ roughly 1,024 tokens for most current models (2,048 for some small models).
 stable prefix is still a prefix, not a whole-request guarantee, and providers that cache
 automatically may report zero cache tokens even when the prefix is reusable. The app
 still writes no guessed cache values: usage reflects only what the harness reports.
+
+## D140. The Usage page derives a read-only cache hit rate
+
+**Context.** Both harnesses already report prompt-cache read and write tokens, and the
+server stores and aggregates them, but the Usage page dropped them. Operators could not
+see cache reuse or judge whether a prompt or pricing change was helping.
+
+**Decision.** Add cache read and cache write cards to the Usage summary and a compact
+`Cache R/W` plus `Hit rate` column to the model, cell, request, and cell/segment tables.
+The rate is computed in the SPA as
+`cacheReadTokens / (inputTokens + cacheReadTokens + cacheWriteTokens)`; it is display-only
+and never changes cost, estimates, or rollups. A reported zero token count renders `0`.
+The rate renders `—` when the denominator is zero or when no cache activity was recorded,
+because ingestion currently collapses an absent provider cache field to zero. A
+write-only group (read zero, write greater than zero) is real cache activity and shows
+`0%`. True presence tracking is a separate follow-up, as is showing the same fields in
+the request drawer.
+
+**Cost.** The page adds three summary cards and two narrow table columns; both tables
+already scroll horizontally. The API and schema are unchanged.

@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TerminalPanel, TerminalUnavailable } from './TerminalPanel';
+import {
+  TERMINAL_SESSIONS_SYNC_KEY,
+  TerminalPanel,
+  TerminalUnavailable,
+} from './TerminalPanel';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import { jsonResponse } from './test/fixtures';
 import type { TerminalSessionInfo, TerminalStatus } from './types';
@@ -189,6 +193,17 @@ async function flush(): Promise<void> {
 async function advance(ms: number): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+async function remoteSessionsChanged(): Promise<void> {
+  await act(async () => {
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: TERMINAL_SESSIONS_SYNC_KEY,
+        newValue: `remote-${Date.now()}`,
+      }),
+    );
   });
 }
 
@@ -665,6 +680,186 @@ describe('TerminalPanel resize ownership', () => {
     fireEvent(document, new Event('visibilitychange'));
 
     expect(socket.sent).toEqual([]);
+  });
+});
+
+describe('TerminalPanel cross-tab sync', () => {
+  it('refreshes the strip when another tab announces a change', async () => {
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([session('existing', 1, { cwd: '/tmp/one' })]),
+      list: () =>
+        jsonResponse([
+          session('existing', 1, { cwd: '/tmp/one' }),
+          session('remote', 2, { cwd: '/tmp/two' }),
+        ]),
+    });
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=existing'))).toBe(true),
+    );
+    expect(screen.queryByTitle('/bin/bash · /tmp/two · pid 2')).not.toBeInTheDocument();
+
+    await remoteSessionsChanged();
+
+    await waitFor(() =>
+      expect(screen.getByTitle('/bin/bash · /tmp/two · pid 2')).toBeInTheDocument(),
+    );
+    expect(
+      calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET'),
+    ).toHaveLength(1);
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+    expect(
+      calls.some((call) => call.url === '/api/terminals' && call.method === 'POST'),
+    ).toBe(false);
+  });
+
+  it('falls back when the active session closes in another tab', async () => {
+    updateTerminalLayout({ activeId: 'old' });
+    stubFetch({
+      ensure: () => ensureResponse([session('old', 1), session('new', 2)]),
+      list: () => jsonResponse([session('new', 2)]),
+    });
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=old'))).toBe(true),
+    );
+
+    await remoteSessionsChanged();
+
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=new'))).toBe(true),
+    );
+    expect(readTerminalLayout().activeId).toBe('new');
+    expect(screen.queryByTitle('/bin/bash · /tmp · pid 1')).not.toBeInTheDocument();
+  });
+
+  it('shows the empty state and clears the stored id when the last session closes', async () => {
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([session('only', 1)], true),
+      list: () => jsonResponse([]),
+    });
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=only'))).toBe(true),
+    );
+
+    await remoteSessionsChanged();
+
+    await waitFor(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    expect(readTerminalLayout().activeId).toBeNull();
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+    expect(
+      calls.some((call) => call.url === '/api/terminals' && call.method === 'POST'),
+    ).toBe(false);
+  });
+
+  it('announces the session list after ensure, create, and close', async () => {
+    stubFetch({
+      ensure: () => ensureResponse([session('initial', 1)], true),
+      create: () => jsonResponse(session('manual', 20)),
+      list: () => jsonResponse([session('initial', 1), session('manual', 20)]),
+    });
+    renderPanel();
+    await waitFor(() =>
+      expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).toBeTruthy(),
+    );
+    const afterEnsure = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
+    await waitFor(() =>
+      expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).not.toBe(afterEnsure),
+    );
+    const afterCreate = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Close terminal 1' }));
+    await waitFor(() =>
+      expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).not.toBe(afterCreate),
+    );
+  });
+
+  it('ignores unrelated storage keys', async () => {
+    const { calls } = stubFetch({});
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'other-key', newValue: 'x' }));
+    });
+
+    expect(
+      calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET'),
+    ).toHaveLength(0);
+  });
+
+  it('ignores an older list response after a newer one applied', async () => {
+    updateTerminalLayout({ activeId: 'old' });
+    const resolvers: Array<(response: Response) => void> = [];
+    stubFetch({
+      ensure: () => ensureResponse([session('old', 1), session('keep', 2)]),
+      list: () =>
+        new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    });
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=old'))).toBe(true),
+    );
+
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: TERMINAL_SESSIONS_SYNC_KEY, newValue: 'one' }),
+      );
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: TERMINAL_SESSIONS_SYNC_KEY, newValue: 'two' }),
+      );
+    });
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+
+    await act(async () => {
+      resolvers[1]?.(jsonResponse([session('keep', 2)]));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=keep'))).toBe(true),
+    );
+
+    await act(async () => {
+      resolvers[0]?.(jsonResponse([session('old', 1), session('keep', 2)]));
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTitle('/bin/bash · /tmp · pid 1')).not.toBeInTheDocument();
+    expect(screen.getByTitle('/bin/bash · /tmp · pid 2')).toBeInTheDocument();
+  });
+
+  it('keeps working when the sync write throws', async () => {
+    const onError = vi.fn();
+    stubFetch({
+      ensure: () => ensureResponse([session('initial', 1)], true),
+      create: () => jsonResponse(session('manual', 20)),
+      list: () => jsonResponse([session('initial', 1), session('manual', 20)]),
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    renderPanel({ onError });
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTitle('/bin/bash · /tmp · pid 20')).toBeInTheDocument(),
+    );
+    expect(onError).not.toHaveBeenCalled();
   });
 });
 

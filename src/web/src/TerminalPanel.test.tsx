@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TerminalPanel } from './TerminalPanel';
+import { TerminalPanel, TerminalUnavailable } from './TerminalPanel';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import { jsonResponse } from './test/fixtures';
-import type { TerminalSessionInfo } from './types';
+import type { TerminalSessionInfo, TerminalStatus } from './types';
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
@@ -123,16 +123,30 @@ function stubFetch(handlers: {
   return { calls };
 }
 
+const DEFAULT_STATUS: TerminalStatus = {
+  available: true,
+  cwd: '/tmp/terminal',
+  sessions: 0,
+  alive: 0,
+  exited: 0,
+  persistent: true,
+};
+
 function renderPanel(
-  props: { onSessionsChanged?: () => void; onError?: (message: string) => void } = {},
+  props: {
+    status?: TerminalStatus | null;
+    onSessionsChanged?: () => void;
+    onError?: (message: string) => void;
+  } = {},
 ): ReturnType<typeof render> {
   return render(
     <TerminalPanel
       maximized={false}
+      status={props.status === undefined ? DEFAULT_STATUS : props.status}
       onToggleMaximize={() => {}}
       onClose={() => {}}
       onError={props.onError ?? (() => {})}
-      {...props}
+      onSessionsChanged={props.onSessionsChanged}
     />,
   );
 }
@@ -171,6 +185,30 @@ beforeEach(() => {
 });
 
 describe('TerminalPanel', () => {
+  it('labels daemon-backed shells as persistent', () => {
+    renderPanel();
+
+    expect(screen.getByTestId('terminal-persistence')).toHaveTextContent(
+      'Persistent — shells survive a brain restart',
+    );
+  });
+
+  it('warns that in-process shells stop when the brain restarts', () => {
+    renderPanel({ status: { ...DEFAULT_STATUS, persistent: false } });
+
+    expect(screen.getByTestId('terminal-persistence')).toHaveTextContent(
+      'In-process: shells stop when the brain restarts',
+    );
+  });
+
+  it('treats a legacy status without persistence as in-process', () => {
+    renderPanel({ status: { available: true, cwd: '/tmp/terminal', sessions: 0 } });
+
+    expect(screen.getByTestId('terminal-persistence')).toHaveTextContent(
+      'In-process: shells stop when the brain restarts',
+    );
+  });
+
   it('restores the stored active session when it still exists', async () => {
     updateTerminalLayout({ activeId: 'session-2' });
     stubFetch({
@@ -414,5 +452,19 @@ describe('TerminalPanel reconnect', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
     await flush();
     expect(FakeWebSocket.instances).toHaveLength(7);
+  });
+});
+
+describe('TerminalUnavailable', () => {
+  it('explains the unavailable backend and can be dismissed', () => {
+    const onClose = vi.fn();
+    render(<TerminalUnavailable onClose={onClose} />);
+
+    expect(screen.getByTestId('terminal-unavailable')).toHaveTextContent(
+      'Terminal unavailable — the server has terminals disabled or cannot reach the terminal daemon.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss terminal unavailable' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

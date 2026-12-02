@@ -70,6 +70,18 @@ The terminal panel has:
 - **Reconnect** for the active session
 - **Maximize/Restore**
 - **Hide** (does not kill the shell)
+- a status line naming the backend
+
+The status line under the header reads `Persistent — shells survive a brain restart` when
+a reachable daemon owns the sessions. It reads `In-process: shells stop when the brain
+restarts` for `APS_TERMINAL_DAEMON=0` and for older servers that omit `persistent`.
+
+If `aps-terminal-layout:v1` restored an open panel and `GET /api/terminal` reports
+`available:false`, the panel shows an explicit **Terminal unavailable** notice with a
+dismiss button instead of silently disappearing. The sidebar **Terminal** action stays
+hidden while unavailable, a fresh `APS_TERMINAL=0` install with no stored open panel shows
+nothing, and the notice makes no terminal API calls. Because the status payload does not
+yet name the cause, the copy covers both a disabled terminal and an unreachable daemon.
 
 The sidebar **Terminal** button shows the session counts whenever sessions exist, even
 when the panel is hidden, so detached shells are never invisible. The badge names exited

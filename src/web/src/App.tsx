@@ -35,8 +35,12 @@ import { useCells } from './useCells';
 
 type Page = 'board' | 'kb' | 'skills' | 'usage' | 'scorecards' | 'config';
 
+const loadTerminalModule = () => import('./TerminalPanel');
 const TerminalPanel = lazy(() =>
-  import('./TerminalPanel').then((module) => ({ default: module.TerminalPanel })),
+  loadTerminalModule().then((module) => ({ default: module.TerminalPanel })),
+);
+const TerminalUnavailable = lazy(() =>
+  loadTerminalModule().then((module) => ({ default: module.TerminalUnavailable })),
 );
 
 function readRoute(): {
@@ -156,6 +160,9 @@ export function App() {
   const [cellModalOpen, setCellModalOpen] = useState(false);
   const [editingCell, setEditingCell] = useState<CellDetail | null>(null);
   const [terminalStatus, setTerminalStatus] = useState<TerminalStatus | null>(null);
+  // A reload restores an open panel; only then should an unavailable backend show
+  // an explanatory state instead of looking like the panel vanished.
+  const [terminalRestoredOpen] = useState(() => readTerminalLayout().open);
   const [terminalOpen, setTerminalOpen] = useState(() => readTerminalLayout().open);
   const [terminalMaximized, setTerminalMaximized] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -168,6 +175,8 @@ export function App() {
   const budgetFeed = useBudgets(setError);
   const cellsFeed = useCells(setError);
   const terminalAvailable = terminalStatus?.available ?? false;
+  const showTerminalUnavailable =
+    terminalRestoredOpen && terminalOpen && terminalStatus !== null && !terminalStatus.available;
   const terminalBadgeState = terminalBadge(terminalStatus ?? {});
 
   const selectCell = useCallback((id: string | null) => {
@@ -727,18 +736,28 @@ export function App() {
         />
       ) : null}
 
-      {terminalOpen && terminalAvailable ? (
+      {terminalOpen && (terminalAvailable || showTerminalUnavailable) ? (
         <Suspense fallback={null}>
-          <TerminalPanel
-            maximized={terminalMaximized}
-            onToggleMaximize={() => setTerminalMaximized((value) => !value)}
-            onClose={() => {
-              setTerminalOpen(false);
-              setTerminalMaximized(false);
-            }}
-            onError={setError}
-            onSessionsChanged={refreshTerminalStatus}
-          />
+          {terminalAvailable ? (
+            <TerminalPanel
+              maximized={terminalMaximized}
+              status={terminalStatus}
+              onToggleMaximize={() => setTerminalMaximized((value) => !value)}
+              onClose={() => {
+                setTerminalOpen(false);
+                setTerminalMaximized(false);
+              }}
+              onError={setError}
+              onSessionsChanged={refreshTerminalStatus}
+            />
+          ) : (
+            <TerminalUnavailable
+              onClose={() => {
+                setTerminalOpen(false);
+                setTerminalMaximized(false);
+              }}
+            />
+          )}
         </Suspense>
       ) : null}
 

@@ -88,9 +88,12 @@ built and vended by the brain; real-CLI verification is still pending.
   The daemon is a separate user unit, so shells and scrollback survive a brain restart;
   a daemon restart or host reboot still loses them. In daemon mode a normal brain
   shutdown only disposes client sockets; the in-process fallback still closes its PTYs.
-  `GET /api/terminal` reports `persistent`; `APS_TERMINAL=0` disables it, and
-  `APS_TERMINAL_DAEMON=0` is the explicit in-process escape hatch. A missing daemon
-  returns `available:false` and `503` for session work. The UI hides the action below
+  `GET /api/terminal` reports `persistent`; the panel labels daemon-backed sessions
+  `Persistent` and the in-process fallback with a restart warning. A restored panel that
+  finds the terminal unavailable shows an explicit notice with a dismiss button instead of
+  vanishing. `APS_TERMINAL=0` disables it, and `APS_TERMINAL_DAEMON=0` is the explicit
+  in-process escape hatch. A missing daemon returns `available:false` and `503` for session
+  work. The UI hides the action below
   `md`, but the session API is live and same-origin-checked, so the brain must stay
   behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`.
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
@@ -794,7 +797,7 @@ GET    /api/usage[?cellId=…][&requestId=…][&from=…][&to=…][&bucket=hour|
 GET    /api/pricing
 POST   /api/pricing                       {model,effectiveFrom,rates,source,note?}
 DELETE /api/pricing/:id
-GET    /api/terminal                      {available, cwd, sessions, persistent}
+GET    /api/terminal                      {available, cwd, sessions, alive, exited, persistent}
 GET    /api/terminals
 POST   /api/terminals                     {cols?, rows?}
 POST   /api/terminals/ensure              {cols?, rows?} -> {session, created, sessions}

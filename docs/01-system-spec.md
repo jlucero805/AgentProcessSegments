@@ -694,9 +694,11 @@ observed, so the timestamp answers "is the job running" rather than "did it succ
 ### `usage_daily`
 
 `day_start` (UTC midnight epoch ms), `scope`, `cell_id`, `request_id`, `model` (empty
-strings stand in for null ids/models), `turns`, the five token sums, and separate
+strings stand in for null ids/models), `turns`, the five token sums,
+`cache_read_reported_turns`/`cache_write_reported_turns`, and separate
 `reported_cost_usd`/`reported_cost_turns` plus `estimated_cost_usd`/
-`estimated_cost_turns`. Primary key `(day_start, scope, cell_id, request_id, model)`;
+`estimated_cost_turns`. Primary key `(day_start, scope, cell_id, request_id, model,
+segment)`;
 the table is `WITHOUT ROWID`. One row covers a whole UTC day and grouping dimension, not
 a turn. Estimated cost is computed at rollup time and frozen once the raw rows are
 deleted, so later `model_pricing` corrections apply only to days still in the raw window.

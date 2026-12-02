@@ -23,6 +23,9 @@ interface TerminalPanelProps {
 
 type Connection = 'connecting' | 'connected' | 'closed' | 'error' | 'reconnecting';
 
+/** The daemon's error frame for an id that no longer exists. */
+const MISSING_SESSION_ERROR = 'terminal session not found';
+
 /** Cross-tab signal: other tabs re-fetch the session list when this value changes. */
 export const TERMINAL_SESSIONS_SYNC_KEY = 'aps-terminal-sessions:v1';
 
@@ -116,8 +119,19 @@ export function TerminalPanel({
   const persistedActiveId = useRef<string | null | undefined>(undefined);
   // Older list responses lose to a newer request or a local create/close.
   const listSeq = useRef(0);
+  const recoveryAttempted = useRef(false);
+  const recoveryPending = useRef(false);
+  const mounted = useRef(true);
+  const activeIdRef = useRef<string | null>(null);
 
   useEffect(() => {
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
     reconnectAttempts.current = 0;
   }, [activeId]);
 
@@ -207,6 +221,55 @@ export function TerminalPanel({
       onError(describeError(error));
     }
   }, [onError, onSessionsChanged, refreshSessions]);
+
+  const abandonMissingSession = useCallback(
+    (staleId: string, message: string) => {
+      listSeq.current += 1;
+      setSessions((current) => current.filter((session) => session.id !== staleId));
+      setActiveId(null);
+      updateTerminalLayout({ activeId: null });
+      setConnection('error');
+      termRef.current?.write(`\r\n\x1b[31m${message}\x1b[0m\r\n`);
+      onError(message);
+      onSessionsChanged?.();
+      announceTerminalSessionsChanged();
+    },
+    [onError, onSessionsChanged],
+  );
+
+  const recoverMissingSession = useCallback(
+    async (staleId: string) => {
+      try {
+        const result = await api.ensureTerminal();
+        if (!mounted.current || activeIdRef.current !== staleId) {
+          // The panel closed or the user chose another tab while the re-ensure
+          // was in flight. Only the tab that created the shell may clean it up.
+          if (result.created) {
+            void api
+              .closeTerminal(result.session.id, { onlyIfUnattached: true })
+              .then(() => announceTerminalSessionsChanged())
+              .catch(() => {});
+          }
+          return;
+        }
+        if (result.session.id === staleId) {
+          abandonMissingSession(staleId, MISSING_SESSION_ERROR);
+          return;
+        }
+        listSeq.current += 1;
+        setSessions(result.sessions);
+        setActiveId(result.session.id);
+        onSessionsChanged?.();
+        if (result.created) announceTerminalSessionsChanged();
+      } catch (error) {
+        if (!mounted.current || activeIdRef.current !== staleId) return;
+        abandonMissingSession(staleId, describeError(error));
+      } finally {
+        recoveryPending.current = false;
+      }
+    },
+    [abandonMissingSession, onSessionsChanged],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -340,6 +403,7 @@ export function TerminalPanel({
 
     let disposed = false;
     let intentional = false;
+    let recovering = false;
     let lastError: string | null = null;
 
     setConnection(reconnectAttempts.current > 0 ? 'reconnecting' : 'connecting');
@@ -381,6 +445,9 @@ export function TerminalPanel({
     const markClosed = (event: CloseEvent): void => {
       if (disposed) return;
       if (socketRef.current === socket) socketRef.current = null;
+      // The one-shot re-ensure owns the recoverable close; another socket may
+      // also close with the stale id while that attempt is still running.
+      if (recovering || recoveryPending.current) return;
       if (intentional || !shouldAutoReconnect(event.code)) {
         if (lastError !== null) {
           term.write(`\r\n\x1b[31m${lastError}\x1b[0m\r\n`);
@@ -434,9 +501,24 @@ export function TerminalPanel({
           // Settle alive/attached from the server after a successful attach.
           void refreshSessions();
         } else if (message.t === 'error') {
+          const errorMessage = message.message ?? 'terminal error';
+          if (
+            errorMessage === MISSING_SESSION_ERROR &&
+            !recoveryAttempted.current &&
+            !recoveryPending.current
+          ) {
+            // A shared auto-created shell can disappear before this tab attaches.
+            // Try one fresh ensure instead of treating the session as fatal.
+            recoveryAttempted.current = true;
+            recoveryPending.current = true;
+            recovering = true;
+            setConnection('connecting');
+            void recoverMissingSession(activeId);
+            return;
+          }
           // Do not paint yet: a 1013 attach failure is retryable, and painting on
           // every failed attempt would fill the scrollback with red noise.
-          lastError = message.message ?? 'terminal error';
+          lastError = errorMessage;
         } else if (message.t === 'exit') {
           intentional = true;
           term.write(
@@ -461,7 +543,7 @@ export function TerminalPanel({
       if (socketRef.current === socket) socketRef.current = null;
       socket.close();
     };
-  }, [activeId, reconnectKey, refreshSessions]);
+  }, [activeId, recoverMissingSession, reconnectKey, refreshSessions]);
 
   async function closeSession(id: string) {
     try {

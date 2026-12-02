@@ -93,6 +93,18 @@ export function isReportedTokenCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
+/** A provider-supplied token count as a non-negative integer; malformed values become 0. */
+export function tokenCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.trunc(value))
+    : 0;
+}
+
+/** A provider-reported cost in USD, or null when it is not a finite number. */
+export function reportedCost(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 /**
  * The agent substrate seam. A harness knows how to prepare a session config,
  * spawn its CLI, parse its event stream, and discover models. Adding another

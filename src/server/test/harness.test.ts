@@ -4,7 +4,7 @@ import { tmpDir, tmpRoot } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EFFORT_LEVELS } from '../src/domain/request.js';
 import type { HarnessSession } from '../src/clarify/harness.js';
-import { isReportedTokenCount, isStaleSessionLocationFailure } from '../src/clarify/harness.js';
+import { isReportedTokenCount, isStaleSessionLocationFailure, reportedCost, tokenCount } from '../src/clarify/harness.js';
 import { ClaudeHarness, claudeUserMcpServers } from '../src/clarify/harnesses/claude.js';
 import {
   findIgnoredProjectOpencodeConfig,
@@ -1919,6 +1919,30 @@ describe('isReportedTokenCount', () => {
 
     for (const value of [undefined, null, '5', Number.NaN, Infinity, -Infinity, -1, {}]) {
       expect(isReportedTokenCount(value)).toBe(false);
+    }
+  });
+});
+
+describe('tokenCount', () => {
+  it('truncates fractions, clamps negatives, and zeroes malformed values', () => {
+    expect(tokenCount(0)).toBe(0);
+    expect(tokenCount(40)).toBe(40);
+    expect(tokenCount(3.9)).toBe(3);
+
+    for (const value of [undefined, null, '5', Number.NaN, Infinity, -Infinity, -1, -3.9, {}]) {
+      expect(tokenCount(value)).toBe(0);
+    }
+  });
+});
+
+describe('reportedCost', () => {
+  it('returns only finite numbers verbatim, including negative values', () => {
+    expect(reportedCost(0)).toBe(0);
+    expect(reportedCost(0.0042)).toBe(0.0042);
+    expect(reportedCost(-1)).toBe(-1);
+
+    for (const value of [undefined, null, '1', Number.NaN, Infinity, -Infinity, {}]) {
+      expect(reportedCost(value)).toBeNull();
     }
   });
 });

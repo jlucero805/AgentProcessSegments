@@ -1,21 +1,11 @@
 import type { ClarifyEvent, TranscriptMsg } from '../domain/request.js';
 import { asRecord } from '../util/json.js';
-import { isReportedTokenCount, type TurnUsage } from './harness.js';
+import { isReportedTokenCount, reportedCost, tokenCount, type TurnUsage } from './harness.js';
 
 const TOOL_RESULT_CAP = 8_000;
 
-function tokenCount(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? Math.max(0, Math.trunc(value))
-    : 0;
-}
-
 function hasOwnField(record: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
-}
-
-function reportedCost(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function readUsage(event: Record<string, unknown>): TurnUsage | null {

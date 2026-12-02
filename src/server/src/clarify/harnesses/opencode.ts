@@ -12,6 +12,8 @@ import { warnOnce } from '../../util/warn-once.js';
 import {
   HARNESS_MCP_SERVER,
   isReportedTokenCount,
+  reportedCost,
+  tokenCount,
   type AgentHarness,
   type HarnessCommand,
   type HarnessSession,
@@ -582,16 +584,6 @@ export class OpencodeTurnParser implements TurnParserLike {
   finalize(): TranscriptMsg[] {
     return this.transcript;
   }
-}
-
-function tokenCount(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? Math.max(0, Math.trunc(value))
-    : 0;
-}
-
-function reportedCost(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function errorText(event: Record<string, unknown>): string {

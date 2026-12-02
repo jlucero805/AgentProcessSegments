@@ -508,7 +508,7 @@ function CostChart({ data }: { data: UsageResponse }) {
   );
 
   return (
-    <Card className="space-y-3 p-4">
+    <Card className="space-y-3 p-4" testId="cost-chart">
       <div className="flex items-start justify-between gap-3">
         <div>
           <SectionTitle>Cost over time</SectionTitle>
@@ -555,7 +555,8 @@ function CostChart({ data }: { data: UsageResponse }) {
               return (
                 <div
                   key={row.bucketStart}
-                  className="group relative min-w-[2px] flex-1"
+                  className="group relative flex h-full min-w-[2px] flex-1 flex-col justify-end"
+                  data-testid="usage-bar"
                   title={title}
                 >
                   {effective === 0 ? (
@@ -663,7 +664,8 @@ function TokensChart({ data }: { data: UsageResponse }) {
               return (
                 <div
                   key={row.bucketStart}
-                  className="group relative min-w-[2px] flex-1"
+                  className="group relative flex h-full min-w-[2px] flex-1 flex-col justify-end"
+                  data-testid="usage-bar"
                   title={title}
                   role="img"
                   aria-label={title}

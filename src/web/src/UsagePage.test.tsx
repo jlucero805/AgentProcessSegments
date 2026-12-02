@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UsagePage } from './UsagePage';
 import {
@@ -807,6 +807,25 @@ describe('UsagePage', () => {
 
     expect(await screen.findByText('Tokens over time')).toBeInTheDocument();
     expect(screen.getByTestId('tokens-chart')).toHaveTextContent('No turns in this range.');
+  });
+
+  it('gives both timelines bar columns a definite height', async () => {
+    installFetch();
+    renderUsage();
+
+    expect(await screen.findByText('Cost over time')).toBeInTheDocument();
+    expect(await screen.findByText('Tokens over time')).toBeInTheDocument();
+
+    for (const chart of ['cost-chart', 'tokens-chart']) {
+      const bars = within(screen.getByTestId(chart)).getAllByTestId('usage-bar');
+      expect(bars).toHaveLength(2);
+      for (const bar of bars) {
+        expect(bar).toHaveClass('h-full', 'flex-col', 'justify-end');
+        const fill = bar.firstElementChild as HTMLElement | null;
+        expect(fill).not.toBeNull();
+        expect(Number.parseFloat(fill?.style.height ?? '')).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('shows a retryable failure instead of pretending there are no budgets', async () => {

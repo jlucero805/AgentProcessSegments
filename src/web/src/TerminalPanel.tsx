@@ -101,27 +101,43 @@ export function TerminalPanel({
     if (activeId) updateTerminalLayout({ activeId });
   }, [activeId]);
 
-  const refreshSessions = useCallback(async () => {
-    try {
-      const list = await api.getTerminals();
-      setSessions(list);
-      setActiveId((current) => pickTerminalSession(list, current));
-      onSessionsChanged?.();
-    } catch (error) {
-      onError(describeError(error));
-    }
-  }, [onError, onSessionsChanged]);
+  const refreshSessions = useCallback(
+    async (preferredId?: string | null): Promise<TerminalSessionInfo[] | null> => {
+      try {
+        const list = await api.getTerminals();
+        setSessions(list);
+        setActiveId((current) => pickTerminalSession(list, preferredId ?? current));
+        onSessionsChanged?.();
+        return list;
+      } catch (error) {
+        onError(describeError(error));
+        return null;
+      }
+    },
+    [onError, onSessionsChanged],
+  );
 
   const newTerminal = useCallback(async () => {
     try {
       const created = await api.createTerminal();
-      setSessions((current) => [...current, created]);
+      // A create can evict exited sessions at the cap. Re-read the list so the
+      // strip matches the server instead of keeping tabs the daemon removed.
+      const list = await refreshSessions(created.id);
+      if (list) return;
+
+      // The refresh failed after the shell was created. Keep the new tab visible
+      // rather than hiding a shell the operator just opened; the next refresh
+      // will reconcile any stale exited tabs.
+      setSessions((current) => [
+        ...current.filter((session) => session.id !== created.id),
+        created,
+      ]);
       setActiveId(created.id);
       onSessionsChanged?.();
     } catch (error) {
       onError(describeError(error));
     }
-  }, [onError, onSessionsChanged]);
+  }, [onError, onSessionsChanged, refreshSessions]);
 
   useEffect(() => {
     let cancelled = false;

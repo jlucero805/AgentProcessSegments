@@ -1007,17 +1007,42 @@ describe('UsagePage', () => {
     expect(await screen.findByText('Tokens over time')).toBeInTheDocument();
     expect(screen.getByText('Cache read tokens')).toBeInTheDocument();
     expect(screen.getByText('Cache write tokens')).toBeInTheDocument();
-    const titles = screen
-      .getAllByRole('img')
-      .map((bar) => bar.getAttribute('aria-label') ?? '')
-      .filter((title) => title.includes('tokens'));
-    expect(titles.length).toBe(2);
+    const bars = within(screen.getByTestId('tokens-chart')).getAllByRole('img');
+    expect(bars).toHaveLength(2);
+    const titles = bars.map((bar) => bar.getAttribute('aria-label') ?? '');
     expect(titles[0]).toContain('120 input');
     expect(titles[0]).toContain('40 output');
     expect(titles[0]).toContain('10 cache read');
     expect(titles[0]).toContain('5 cache write');
     expect(titles[0]).toContain('2 reasoning');
     expect(screen.getByTestId('tokens-chart')).toHaveTextContent('2 turns');
+  });
+
+  it('exposes the cost timeline bars to screen readers', async () => {
+    installFetch();
+    renderUsage();
+
+    expect(await screen.findByText('Cost over time')).toBeInTheDocument();
+    const bars = within(screen.getByTestId('cost-chart')).getAllByRole('img');
+    expect(bars).toHaveLength(2);
+
+    for (const bar of bars) {
+      const label = bar.getAttribute('aria-label');
+      expect(label).toBeTruthy();
+      expect(label).toBe(bar.getAttribute('title'));
+    }
+
+    const labels = bars.map((bar) => bar.getAttribute('aria-label') ?? '');
+    expect(labels[0]).toContain('$0.0100');
+    expect(labels[0]).toContain('$0.0100 reported');
+    expect(labels[0]).toContain('$0 estimated');
+    expect(labels[0]).toContain('0 unpriced');
+    expect(labels[0]).toContain('177 tokens');
+    expect(labels[0]).toContain('1 turns');
+    expect(labels[1]).toContain('$0.0040');
+    expect(labels[1]).toContain('$0 reported');
+    expect(labels[1]).toContain('$0.0040 estimated');
+    expect(labels[1]).toContain('0 unpriced');
   });
 
   it('shows the token timeline empty state when the series has no turns', async () => {

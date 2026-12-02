@@ -23,6 +23,23 @@ interface TerminalPanelProps {
 
 type Connection = 'connecting' | 'connected' | 'closed' | 'error' | 'reconnecting';
 
+/** Cross-tab signal: other tabs re-fetch the session list when this value changes. */
+export const TERMINAL_SESSIONS_SYNC_KEY = 'aps-terminal-sessions:v1';
+
+let sessionSyncNonce = 0;
+
+/** Best-effort ping; storage can be unavailable, private, or full. */
+function announceTerminalSessionsChanged(): void {
+  try {
+    window.localStorage.setItem(
+      TERMINAL_SESSIONS_SYNC_KEY,
+      `${Date.now()}-${++sessionSyncNonce}-${Math.random().toString(36).slice(2)}`,
+    );
+  } catch {
+    // Without storage the panel still updates from its own socket and actions.
+  }
+}
+
 function wsUrl(sessionId: string, cols: number, rows: number): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const query = new URLSearchParams({
@@ -92,32 +109,77 @@ export function TerminalPanel({
   const termRef = useRef<Terminal | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const hasOutput = useRef(false);
+  const persistedActiveId = useRef<string | null | undefined>(undefined);
+  // Older list responses lose to a newer request or a local create/close.
+  const listSeq = useRef(0);
 
   useEffect(() => {
     reconnectAttempts.current = 0;
   }, [activeId]);
 
   useEffect(() => {
-    if (activeId) updateTerminalLayout({ activeId });
+    // Skip the mount value so the restored id is not overwritten with null before
+    // ensure answers; persist every later transition, including null.
+    if (persistedActiveId.current === undefined) {
+      persistedActiveId.current = activeId;
+      return;
+    }
+    if (persistedActiveId.current === activeId) return;
+    persistedActiveId.current = activeId;
+    updateTerminalLayout({ activeId });
   }, [activeId]);
 
-  const refreshSessions = useCallback(async () => {
-    try {
-      const list = await api.getTerminals();
+  const applySessionList = useCallback(
+    (list: TerminalSessionInfo[]) => {
       setSessions(list);
       setActiveId((current) => pickTerminalSession(list, current));
       onSessionsChanged?.();
+    },
+    [onSessionsChanged],
+  );
+
+  const refreshSessions = useCallback(async () => {
+    const seq = ++listSeq.current;
+    try {
+      const list = await api.getTerminals();
+      if (seq !== listSeq.current) return;
+      applySessionList(list);
     } catch (error) {
-      onError(describeError(error));
+      if (seq === listSeq.current) onError(describeError(error));
     }
-  }, [onError, onSessionsChanged]);
+  }, [applySessionList, onError]);
+
+  const syncSessions = useCallback(async () => {
+    const seq = ++listSeq.current;
+    try {
+      const list = await api.getTerminals();
+      if (seq !== listSeq.current) return;
+      applySessionList(list);
+    } catch {
+      // A sibling tab's announcement is advisory. Keep the current strip; the
+      // next signal or reconnect retries.
+    }
+  }, [applySessionList]);
+
+  // Another tab created or closed a session. Re-fetch rather than trusting the
+  // signal, and never delete or attach from this path.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== TERMINAL_SESSIONS_SYNC_KEY) return;
+      void syncSessions();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [syncSessions]);
 
   const newTerminal = useCallback(async () => {
     try {
       const created = await api.createTerminal();
+      listSeq.current += 1;
       setSessions((current) => [...current, created]);
       setActiveId(created.id);
       onSessionsChanged?.();
+      announceTerminalSessionsChanged();
     } catch (error) {
       onError(describeError(error));
     }
@@ -136,13 +198,16 @@ export function TerminalPanel({
           if (result.created) {
             void api
               .closeTerminal(result.session.id, { onlyIfUnattached: true })
+              .then(() => announceTerminalSessionsChanged())
               .catch(() => {});
           }
           return;
         }
+        listSeq.current += 1;
         setSessions(result.sessions);
         setActiveId(pickTerminalSession(result.sessions, restoreId));
         onSessionsChanged?.();
+        announceTerminalSessionsChanged();
       } catch (error) {
         if (!cancelled) onError(describeError(error));
       } finally {
@@ -347,15 +412,15 @@ export function TerminalPanel({
   async function closeSession(id: string) {
     try {
       await api.closeTerminal(id);
+      listSeq.current += 1;
       const next = sessions.filter((session) => session.id !== id);
       setSessions(next);
       if (id === activeId) {
-        const nextActive = pickTerminalSession(next, null);
-        setActiveId(nextActive);
-        if (!nextActive) updateTerminalLayout({ activeId: null });
+        setActiveId(pickTerminalSession(next, null));
         setConnection('closed');
       }
       onSessionsChanged?.();
+      announceTerminalSessionsChanged();
     } catch (error) {
       onError(describeError(error));
     }

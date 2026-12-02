@@ -24,6 +24,13 @@ including after the brain restarts.
 - **Reopen Terminal:** the panel restores the stored session when it is still present,
   and otherwise attaches to the newest live session (or the newest exited one when none
   are live) from the `ensure` response.
+- **Same-origin tabs:** every create, close, and applied `ensure` writes an opaque nonce
+  to `localStorage` under `aps-terminal-sessions:v1`. Other tabs with the panel open
+  re-fetch `GET /api/terminals` and reconcile their session strip. Only the list is
+  shared; each tab keeps its own WebSocket, input, and scrollback. If the selected
+  session was closed in another tab, the panel falls back to the newest live session
+  (or the newest exited one when none are live). The signal carries no session data,
+  never closes a session, and a failed background refresh is silent.
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
   removes it from the list. This is the only UI action that ends a shell.
 - **Closed while opening:** if the panel unmounts before the `ensure` response is applied,
@@ -152,6 +159,11 @@ Socket frames:
 - After a successful `ready` frame the panel refreshes the list so `alive`/`attached`
   settle and resets the backoff to 1 s. The first `buffer` of a reattach resets the
   terminal before writing the daemon's full replay, so output is not duplicated.
+- A sibling tab's create/close/`ensure` is announced by a `storage` event on
+  `aps-terminal-sessions:v1`. The panel re-fetches `GET /api/terminals`, keeps the
+  current id while it still exists, and otherwise reapplies the normal selection rule.
+  This path only reads the list: it never closes a session, writes to xterm, or sends
+  input, and it does not sync scrollback or attachment state between tabs.
 - It does **not** reconnect after a shell `exit`/normal close (`1000`), a `closed` frame,
   a missing session (`1008`), a terminal error (`1011`), when the panel unmounts, or when
   the session tab changes. Manual **Reconnect** resets the backoff and connects at once.

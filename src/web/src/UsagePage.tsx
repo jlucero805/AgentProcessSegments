@@ -92,6 +92,23 @@ function segmentScopeLabel(
   return segment === 'unattributed' ? 'Unattributed' : segmentLabel(cell, globalProcess, segment);
 }
 
+/**
+ * The server keeps canonical labels so the query contract never depends on a
+ * cell's editable process. Substitute the effective label for display only.
+ * Missing cells keep the server label: a deleted cell must not borrow the
+ * global template or another cell's names.
+ */
+function cellSegmentLabel(
+  row: UsageCellSegmentGroup,
+  cells: CellDetail[],
+  globalProcess: ProcessConfig | null,
+): string {
+  if (row.segment === null) return row.label;
+  const cell = cells.find((item) => item.id === row.cellId) ?? null;
+  if (cell === null) return row.label;
+  return segmentLabel(cell, globalProcess, row.segment);
+}
+
 const TOKEN_PARTS = [
   { key: 'inputTokens', label: 'Input', className: 'bg-emerald-600/70' },
   { key: 'outputTokens', label: 'Output', className: 'bg-sky-600/70' },
@@ -470,10 +487,14 @@ function BreakdownTable({
 
 function CellSegmentTable({
   rows,
+  cells,
+  globalProcess,
   canScope,
   onScope,
 }: {
   rows: UsageCellSegmentGroup[];
+  cells: CellDetail[];
+  globalProcess: ProcessConfig | null;
   canScope: (row: UsageCellSegmentGroup) => boolean;
   onScope: (row: UsageCellSegmentGroup) => void;
 }) {
@@ -518,7 +539,8 @@ function CellSegmentTable({
             <tbody className="divide-y divide-zinc-900">
               {rows.map((row) => {
                 const scopeable = canScope(row);
-                const scopeLabel = `Scope usage to ${row.cellLabel} · ${row.label}`;
+                const label = cellSegmentLabel(row, cells, globalProcess);
+                const scopeLabel = `Scope usage to ${row.cellLabel} · ${label}`;
                 return (
                   <tr
                     key={row.key}
@@ -548,10 +570,10 @@ function CellSegmentTable({
                             onScope(row);
                           }}
                         >
-                          {row.label}
+                          {label}
                         </button>
                       ) : (
-                        row.label
+                        label
                       )}
                     </td>
                     <td className="py-2 text-right text-zinc-400">{formatCost(row)}</td>
@@ -891,9 +913,16 @@ export function UsagePage({
 
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
   const inheritsProcess = selectedCell !== null && selectedCell.process === null;
+  // The all-cells table can show inherited cells too, so load the global
+  // template as soon as a displayed row needs it, not only when one is focused.
+  const tableNeedsGlobalProcess =
+    data?.byCellSegment.some(
+      (row) => cellsFeed.cells.find((cell) => cell.id === row.cellId)?.process === null,
+    ) ?? false;
+  const needsGlobalProcess = inheritsProcess || tableNeedsGlobalProcess;
 
   useEffect(() => {
-    if (!inheritsProcess) return;
+    if (!needsGlobalProcess) return;
     let cancelled = false;
     api
       .getProcess()
@@ -908,7 +937,7 @@ export function UsagePage({
     return () => {
       cancelled = true;
     };
-  }, [inheritsProcess]);
+  }, [needsGlobalProcess]);
 
   const canScopeCell = (id: string) =>
     id !== '' && cellsFeed.cells.some((cell) => cell.id === id);
@@ -1086,6 +1115,8 @@ export function UsagePage({
               />
               <CellSegmentTable
                 rows={data.byCellSegment}
+                cells={cellsFeed.cells}
+                globalProcess={globalProcess}
                 canScope={(row) => canScopeCell(row.cellId)}
                 onScope={(row) =>
                   scopeToCellSegment(row.cellId, row.segment ?? 'unattributed')

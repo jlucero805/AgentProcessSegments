@@ -738,7 +738,6 @@ describe('UsagePage', () => {
     const urls = fetchMock.mock.calls.map(([input]) => String(input));
     expect(urls.some((url) => url === '/api/budgets')).toBe(false);
     expect(urls.some((url) => url === '/api/cells')).toBe(false);
-    expect(urls.some((url) => url === '/api/process')).toBe(false);
   });
 
   it('falls back to all cells when the shared list is empty', async () => {
@@ -810,6 +809,64 @@ describe('UsagePage', () => {
 
     expect(await screen.findByText('Effective cost')).toBeInTheDocument();
     expect(await screen.findByRole('option', { name: 'Implement' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Scope usage to Alpha · Implement' }),
+    ).toBeInTheDocument();
+  });
+
+  it('uses a cell-owned segment label in the table and its accessible name', async () => {
+    const process = makeProcessResponse();
+    const customCell: CellDetail = {
+      ...CELLS[0]!,
+      process: {
+        version: process.version,
+        segments: process.segments.map((segment) =>
+          segment.id === 'implement' ? { ...segment, label: 'Build' } : segment,
+        ),
+      },
+    };
+    const fetchMock = installFetch();
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [customCell] }), {
+      onSelectCell,
+      onSelectSegment,
+    });
+    await screen.findByText('Effective cost');
+
+    const button = screen.getByRole('button', { name: 'Scope usage to Alpha · Build' });
+    expect(button).toHaveTextContent('Build');
+    expect(
+      screen.queryByRole('button', { name: 'Scope usage to Alpha · Implement' }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(button);
+    expect(onSelectCell).toHaveBeenCalledWith(customCell.id);
+    expect(onSelectSegment).toHaveBeenCalledWith('implement');
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).not.toContain('/api/process');
+  });
+
+  it('uses an inherited global segment label in the all-cells table', async () => {
+    const process = makeProcessResponse();
+    const customGlobal: ProcessResponse = {
+      ...process,
+      segments: process.segments.map((segment) =>
+        segment.id === 'implement' ? { ...segment, label: 'Build' } : segment,
+      ),
+    };
+    const fetchMock = installFetch(makeUsageResponse(), customGlobal);
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }));
+    await screen.findByText('Effective cost');
+
+    const button = await screen.findByRole('button', {
+      name: 'Scope usage to Alpha · Build',
+    });
+    expect(button).toHaveTextContent('Build');
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).toContain('/api/process');
   });
 
   it('lists cell segment labels plus unattributed and forwards the selection', async () => {

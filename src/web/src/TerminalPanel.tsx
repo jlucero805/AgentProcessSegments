@@ -23,13 +23,13 @@ interface TerminalPanelProps {
 
 type Connection = 'connecting' | 'connected' | 'closed' | 'error' | 'reconnecting';
 
-function wsUrl(sessionId: string, cols: number, rows: number): string {
+function wsUrl(sessionId: string, cols: number, rows: number, includeSize: boolean): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const query = new URLSearchParams({
-    sessionId,
-    cols: String(cols),
-    rows: String(rows),
-  });
+  const query = new URLSearchParams({ sessionId });
+  if (includeSize) {
+    query.set('cols', String(cols));
+    query.set('rows', String(rows));
+  }
   return `${protocol}//${window.location.host}/ws/terminal?${query.toString()}`;
 }
 
@@ -91,6 +91,7 @@ export function TerminalPanel({
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
+  const claimRef = useRef<(() => void) | null>(null);
   const hasOutput = useRef(false);
 
   useEffect(() => {
@@ -192,7 +193,9 @@ export function TerminalPanel({
       const socket = socketRef.current;
       if (socket?.readyState === 1) socket.send(JSON.stringify(value));
     };
+    const visible = (): boolean => document.visibilityState === 'visible';
     const resize = (): void => {
+      if (!visible()) return;
       try {
         fit.fit();
         send({ type: 'resize', cols: term.cols, rows: term.rows });
@@ -200,17 +203,35 @@ export function TerminalPanel({
         // Ignore a resize before layout.
       }
     };
+    const claim = (): void => {
+      if (!visible()) return;
+      try {
+        fit.fit();
+      } catch {
+        // Ignore a focus before layout.
+      }
+      send({ type: 'focus', cols: term.cols, rows: term.rows });
+    };
+    claimRef.current = claim;
 
     const dataSubscription = term.onData((data) => send({ type: 'input', data }));
 
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     window.addEventListener('resize', resize);
+    window.addEventListener('focus', claim);
+    const onVisibilityChange = (): void => {
+      if (visible()) claim();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     term.focus();
 
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', resize);
+      window.removeEventListener('focus', claim);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      claimRef.current = null;
       dataSubscription.dispose();
       term.dispose();
       termRef.current = null;
@@ -230,7 +251,9 @@ export function TerminalPanel({
 
     setConnection(reconnectAttempts.current > 0 ? 'reconnecting' : 'connecting');
 
-    const socket = new WebSocket(wsUrl(activeId, term.cols, term.rows));
+    const socket = new WebSocket(
+      wsUrl(activeId, term.cols, term.rows, document.visibilityState === 'visible'),
+    );
     socketRef.current = socket;
 
     async function probeAndReconnect(): Promise<void> {
@@ -277,8 +300,8 @@ export function TerminalPanel({
     };
 
     socket.onopen = () => {
-      // A `ready` frame is the attach confirmation; an accepted socket may still
-      // be closed before the server has attached to the PTY.
+      // A `ready` frame is the attach confirmation; ownership is claimed there,
+      // after the server has registered its message handler.
     };
     socket.onerror = () => {
       // The close handler classifies the failure; retryable attempts stay quiet.
@@ -306,6 +329,9 @@ export function TerminalPanel({
         } else if (message.t === 'ready' && message.session) {
           reconnectAttempts.current = 0;
           setConnection('connected');
+          // The server has attached and registered its message handler; claim the
+          // PTY size now so a visible tab takes over from a hidden owner.
+          claimRef.current?.();
           setSessions((current) => {
             const next = current.some((item) => item.id === message.session?.id)
               ? current.map((item) => (item.id === message.session?.id ? message.session! : item))

@@ -49,6 +49,8 @@ export interface TerminalOpenOptions {
 
 export interface TerminalAttachment {
   write(data: string): void;
+  /** Claim resize ownership; apply the supplied size when both values are present. */
+  focus(cols?: number, rows?: number): void;
   resize(cols: number, rows: number): void;
   detach(): void;
 }

@@ -41,6 +41,9 @@ including after the brain restarts.
   you accept losing the shells.
 - **Brain shutdown:** in daemon mode the brain only disposes client sockets, so the
   shells keep running; the explicit in-process fallback still calls `closeAll()`.
+- **Two tabs on one shell:** both attach to the same session, but only the focused,
+  visible tab owns resizing. Switching tabs transfers ownership on focus; a background tab
+  never resizes the PTY. See [Resize ownership](#resize-ownership).
 - **Limit:** up to four sessions total. At the cap, exited sessions are evicted
   oldest-first; creation is refused only when all four are alive.
 
@@ -123,11 +126,34 @@ DELETE /api/terminals/:id?onlyIfUnattached=1
 GET    /ws/terminal?sessionId=…&cols=…&rows=…
 ```
 
+The attach `cols`/`rows` are optional and ownership-aware: they size the PTY only when no
+tab owns it. A visible panel sends them; a hidden panel omits them and claims the correct
+size when it becomes visible.
+
 Socket frames:
 
 - server → client: `{t:'ready', session}`, `{t:'buffer', data}`, `{t:'data', data}`,
   `{t:'exit', code}`, `{t:'closed'}`, `{t:'error', message}`
-- client → server: `{type:'input', data}` and `{type:'resize', cols, rows}`
+- client → server: `{type:'input', data}`, `{type:'resize', cols, rows}`, and
+  `{type:'focus', cols?, rows?}`
+
+## Resize ownership
+
+A PTY has one size, so a session has one resize owner. `focus` claims ownership and may
+carry the claiming tab's `cols`/`rows`; a later `focus` from another attachment transfers
+ownership. While an owner exists, only its `resize` frames reach `node-pty`.
+
+The browser panel sends `focus` when its socket confirms the attach (`ready`) while
+visible, when the window regains focus, and when the tab becomes visible again. It sends
+`resize` only while `document.visibilityState === 'visible'`, and it omits `cols`/`rows`
+from the attach URL while hidden, so a background tab never sizes the shell.
+
+If the owner detaches, ownership clears; the next `focus` claims it, or a `resize` applies
+under the no-owner fallback. That fallback is also the compatibility path: an older client
+that only sends `input`/`resize` never claims focus, so a single tab and the original
+last-write-wins behavior still work. The daemon carries the same frames and keeps
+`TERMINAL_PROTOCOL_VERSION` unchanged; an older daemon ignores `focus` and falls back to
+legacy resizing.
 
 ## Transport and recovery
 

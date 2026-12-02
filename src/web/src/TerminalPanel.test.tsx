@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalPanel, TerminalUnavailable } from './TerminalPanel';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import { jsonResponse } from './test/fixtures';
@@ -198,6 +198,21 @@ function current(): FakeWebSocket {
   return socket;
 }
 
+function sentFrames(socket = current()): Array<Record<string, unknown>> {
+  return socket.sent.map((value) => JSON.parse(value) as Record<string, unknown>);
+}
+
+function setVisibility(value: DocumentVisibilityState): void {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => value,
+  });
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(document, 'visibilityState');
+});
+
 beforeEach(() => {
   xtermMock.terminals = [];
   FakeWebSocket.instances = [];
@@ -387,6 +402,71 @@ describe('TerminalPanel', () => {
         calls.some((call) => call.url === '/api/terminals' && call.method === 'POST'),
       ).toBe(true),
     );
+  });
+});
+
+describe('TerminalPanel resize ownership', () => {
+  it('claims ownership and resizes after attach confirms while visible', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    current().open();
+    current().message({ t: 'ready', session: session() });
+    expect(sentFrames()).toContainEqual({ type: 'focus', cols: 80, rows: 24 });
+
+    fireEvent(window, new Event('resize'));
+    expect(sentFrames()).toContainEqual({ type: 'resize', cols: 80, rows: 24 });
+  });
+
+  it('does not claim or resize while the tab is hidden, then claims when visible', async () => {
+    setVisibility('hidden');
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    expect(current().url).not.toContain('cols=');
+    expect(current().url).not.toContain('rows=');
+
+    current().open();
+    current().message({ t: 'ready', session: session() });
+    fireEvent(window, new Event('resize'));
+    fireEvent(document, new Event('visibilitychange'));
+    expect(sentFrames()).toEqual([]);
+
+    setVisibility('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(sentFrames()).toContainEqual({ type: 'focus', cols: 80, rows: 24 });
+
+    fireEvent(window, new Event('resize'));
+    expect(sentFrames()).toContainEqual({ type: 'resize', cols: 80, rows: 24 });
+  });
+
+  it('reclaims ownership when the window regains focus', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    current().open();
+    current().message({ t: 'ready', session: session() });
+    current().sent.length = 0;
+
+    fireEvent(window, new Event('focus'));
+    expect(sentFrames()).toEqual([{ type: 'focus', cols: 80, rows: 24 }]);
+  });
+
+  it('removes the focus and resize listeners on unmount', async () => {
+    const view = renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    const socket = current();
+    socket.open();
+    socket.message({ t: 'ready', session: session() });
+    socket.sent.length = 0;
+
+    view.unmount();
+    fireEvent(window, new Event('focus'));
+    fireEvent(window, new Event('resize'));
+    fireEvent(document, new Event('visibilitychange'));
+
+    expect(socket.sent).toEqual([]);
   });
 });
 

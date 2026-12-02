@@ -9,6 +9,39 @@ import type { TerminalEvent, TerminalStreamEvent } from '../src/terminal/types.j
 // default test timeout.
 const WAIT_TIMEOUT_MS = 2000;
 
+let sizeMarker = 0;
+
+/**
+ * `stty size` reports the PTY's current rows and columns. Give every probe a unique
+ * marker so output from an earlier resize cannot satisfy a later assertion.
+ */
+async function expectPtySizeWith(
+  write: (data: string) => void,
+  events: TerminalStreamEvent[],
+  cols: number,
+  rows: number,
+): Promise<void> {
+  const marker = `APS_SIZE_${(sizeMarker += 1)}`;
+  write(`printf "${marker}:%s\\n" "$(stty size)"\n`);
+  await vi.waitFor(
+    () =>
+      expect(
+        events.some((event) => event.t === 'data' && event.data.includes(`${marker}:${rows} ${cols}`)),
+      ).toBe(true),
+    { timeout: WAIT_TIMEOUT_MS },
+  );
+}
+
+async function expectPtySize(
+  store: SessionStore,
+  id: string,
+  events: TerminalStreamEvent[],
+  cols: number,
+  rows: number,
+): Promise<void> {
+  await expectPtySizeWith((data) => store.write(id, data), events, cols, rows);
+}
+
 describe('SessionStore', () => {
   it('reports availability, lists sessions, and refuses to create when disabled', () => {
     const store = new SessionStore(false, tmpDir('terminal'));
@@ -93,6 +126,90 @@ describe('SessionStore', () => {
     const store = new SessionStore(false, tmpDir('terminal'));
     expect(() => store.ensure()).toThrowError(TerminalError);
     expect(store.list()).toEqual([]);
+  });
+
+  it('lets a single attachment resize without a focus claim', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const created = store.create({ cols: 80, rows: 24 });
+    const events: TerminalStreamEvent[] = [];
+    const attachment = store.attach(created.id, (event) => events.push(event));
+    expect(attachment).not.toBeNull();
+
+    attachment?.resize(90, 30);
+    await expectPtySize(store, created.id, events, 90, 30);
+
+    attachment?.resize(100, 40);
+    await expectPtySize(store, created.id, events, 100, 40);
+
+    attachment?.detach();
+    store.closeAll();
+  });
+
+  it('lets only the focused attachment resize while an owner exists', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const created = store.create({ cols: 80, rows: 24 });
+    const eventsA: TerminalStreamEvent[] = [];
+    const eventsB: TerminalStreamEvent[] = [];
+    const first = store.attach(created.id, (event) => eventsA.push(event));
+    const second = store.attach(created.id, (event) => eventsB.push(event));
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+
+    first?.focus(80, 24);
+    await expectPtySize(store, created.id, eventsA, 80, 24);
+
+    second?.resize(120, 40);
+    await expectPtySize(store, created.id, eventsA, 80, 24);
+
+    second?.focus(120, 40);
+    await expectPtySize(store, created.id, eventsB, 120, 40);
+
+    first?.resize(100, 30);
+    await expectPtySize(store, created.id, eventsB, 120, 40);
+
+    first?.focus(100, 30);
+    await expectPtySize(store, created.id, eventsA, 100, 30);
+
+    first?.detach();
+    second?.detach();
+    store.closeAll();
+  });
+
+  it('keeps legacy last-write-wins when no attachment claims focus', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const created = store.create({ cols: 80, rows: 24 });
+    const events: TerminalStreamEvent[] = [];
+    const first = store.attach(created.id, (event) => events.push(event));
+    const second = store.attach(created.id, (event) => events.push(event));
+
+    first?.resize(80, 24);
+    await expectPtySize(store, created.id, events, 80, 24);
+
+    second?.resize(120, 40);
+    await expectPtySize(store, created.id, events, 120, 40);
+
+    first?.detach();
+    second?.detach();
+    store.closeAll();
+  });
+
+  it('releases resize ownership when the owner detaches', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const created = store.create({ cols: 80, rows: 24 });
+    const events: TerminalStreamEvent[] = [];
+    const owner = store.attach(created.id, () => {});
+    const other = store.attach(created.id, (event) => events.push(event));
+
+    owner?.focus(80, 24);
+    other?.resize(120, 40);
+    await expectPtySize(store, created.id, events, 80, 24);
+
+    owner?.detach();
+    other?.resize(120, 40);
+    await expectPtySize(store, created.id, events, 120, 40);
+
+    other?.detach();
+    store.closeAll();
   });
 
   it('keeps a shell alive across detach/attach and replays scrollback', async () => {
@@ -236,6 +353,27 @@ describe('InProcessTerminal', () => {
     expect(replay).not.toBeNull();
     await terminal.dispose();
     expect(await terminal.list()).toEqual([]);
+  });
+
+  it('does not let an attach-time size override the focused attachment', async () => {
+    const terminal = new InProcessTerminal(true, tmpDir('terminal'));
+    const events: TerminalStreamEvent[] = [];
+    const session = await terminal.create({ cols: 80, rows: 24 });
+    const owner = await terminal.attach(session.id, (event) => events.push(event), {
+      cols: 80,
+      rows: 24,
+    });
+    expect(owner).not.toBeNull();
+    owner?.focus(80, 24);
+    await expectPtySizeWith((data) => owner?.write(data), events, 80, 24);
+
+    const second = await terminal.attach(session.id, () => {}, { cols: 120, rows: 40 });
+    expect(second).not.toBeNull();
+    await expectPtySizeWith((data) => second?.write(data), events, 80, 24);
+
+    owner?.detach();
+    second?.detach();
+    await terminal.dispose();
   });
 
   it('reports the in-process fallback as non-persistent', async () => {

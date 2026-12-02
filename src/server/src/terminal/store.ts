@@ -20,17 +20,29 @@ export class TerminalError extends Error {
 
 export const MAX_SESSIONS = 4;
 
+type TerminalListener = (event: TerminalEvent) => void;
+
 interface Session {
   info: Omit<TerminalSessionInfo, 'attached'>;
   pty: IPty;
   scrollback: Scrollback;
-  listeners: Set<(event: TerminalEvent) => void>;
+  listeners: Set<TerminalListener>;
+  /**
+   * The attachment allowed to resize the PTY. Null keeps the legacy last-write
+   * behavior for one tab and for clients that never send a focus frame.
+   */
+  resizeOwner: TerminalListener | null;
 }
 
 export interface SessionAttachment {
   session: TerminalSessionInfo;
   /** Bounded scrollback, oldest first. */
   buffer: string;
+  write: (data: string) => void;
+  /** Claim resize ownership; apply the supplied size when both values are present. */
+  focus: (cols?: number, rows?: number) => void;
+  /** Resize only while this attachment owns resizing, or while nobody owns it. */
+  resize: (cols: number, rows: number) => void;
   detach: () => void;
 }
 
@@ -138,6 +150,7 @@ export class SessionStore {
       pty,
       scrollback: new Scrollback(),
       listeners: new Set(),
+      resizeOwner: null,
     };
     this.sessions.set(id, session);
 
@@ -157,7 +170,7 @@ export class SessionStore {
 
   attach(
     id: string,
-    listener: (event: TerminalEvent) => void,
+    listener: TerminalListener,
   ): SessionAttachment | null {
     const session = this.sessions.get(id);
     if (!session) return null;
@@ -166,8 +179,21 @@ export class SessionStore {
     return {
       session: this.info(session),
       buffer: session.scrollback.snapshot(),
+      write: (data) => this.write(session.info.id, data),
+      focus: (cols, rows) => {
+        if (!session.listeners.has(listener)) return;
+        session.resizeOwner = listener;
+        if (cols !== undefined || rows !== undefined) {
+          this.applyResize(session, cols ?? 100, rows ?? 30);
+        }
+      },
+      resize: (cols, rows) => {
+        if (session.resizeOwner !== null && session.resizeOwner !== listener) return;
+        this.applyResize(session, cols, rows);
+      },
       detach: () => {
-        session.listeners.delete(listener);
+        if (!session.listeners.delete(listener)) return;
+        if (session.resizeOwner === listener) session.resizeOwner = null;
       },
     };
   }
@@ -179,9 +205,8 @@ export class SessionStore {
     session.pty.write(data);
   }
 
-  resize(id: string, cols: number, rows: number): void {
-    const session = this.sessions.get(id);
-    if (!session || !session.info.alive) return;
+  private applyResize(session: Session, cols: number, rows: number): void {
+    if (!session.info.alive) return;
     try {
       session.pty.resize(clamp(cols, 20, 500, 100), clamp(rows, 5, 200, 30));
     } catch {

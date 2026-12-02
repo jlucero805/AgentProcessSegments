@@ -390,6 +390,176 @@ describe('TerminalPanel', () => {
   });
 });
 
+describe('TerminalPanel missing session recovery', () => {
+  const NOT_FOUND = { t: 'error', message: 'terminal session not found' };
+
+  it('re-ensures once and attaches to the replacement session', async () => {
+    const onError = vi.fn();
+    let ensures = 0;
+    const { calls } = stubFetch({
+      ensure: () => {
+        ensures += 1;
+        return ensures === 1
+          ? ensureResponse([session('shared', 2)])
+          : ensureResponse([session('replacement', 3)]);
+      },
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+
+    current().message(NOT_FOUND);
+    current().drop(1008);
+
+    await waitFor(() =>
+      expect(
+        FakeWebSocket.urls.some((url) => url.includes('sessionId=replacement')),
+      ).toBe(true),
+    );
+
+    expect(ensures).toBe(2);
+    expect(
+      calls.filter((call) => call.url === '/api/terminals/ensure' && call.method === 'POST'),
+    ).toHaveLength(2);
+    expect(
+      calls.some((call) => call.url === '/api/terminals' && call.method === 'POST'),
+    ).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+    expect(xtermMock.terminals.flatMap((term) => term.writes).join('')).not.toContain(
+      'terminal session not found',
+    );
+    await waitFor(() => expect(readTerminalLayout().activeId).toBe('replacement'));
+  });
+
+  it('does not loop when the replacement session also disappears', async () => {
+    let ensures = 0;
+    stubFetch({
+      ensure: () => {
+        ensures += 1;
+        return ensures === 1
+          ? ensureResponse([session('shared', 2)])
+          : ensureResponse([session('replacement', 3)]);
+      },
+      list: () => jsonResponse([]),
+    });
+
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+
+    current().message(NOT_FOUND);
+    current().drop(1008);
+    await waitFor(() =>
+      expect(
+        FakeWebSocket.urls.some((url) => url.includes('sessionId=replacement')),
+      ).toBe(true),
+    );
+    expect(ensures).toBe(2);
+
+    current().message(NOT_FOUND);
+    current().drop(1008);
+    await waitFor(() => expect(screen.getByText('error')).toBeInTheDocument());
+
+    expect(ensures).toBe(2);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(xtermMock.terminals.flatMap((term) => term.writes).join('')).toContain(
+      'terminal session not found',
+    );
+  });
+
+  it('surfaces one error when a restored session cannot be recovered', async () => {
+    updateTerminalLayout({ activeId: 'restored' });
+    const onError = vi.fn();
+    let ensures = 0;
+    stubFetch({
+      ensure: () => {
+        ensures += 1;
+        return ensures === 1
+          ? ensureResponse([session('restored', 2)])
+          : Promise.reject(new Error('offline'));
+      },
+      list: () => jsonResponse([]),
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=restored'))).toBe(true),
+    );
+
+    current().message(NOT_FOUND);
+    current().drop(1008);
+
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    expect(onError).toHaveBeenCalledWith('offline');
+    expect(ensures).toBe(2);
+    expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument();
+    expect(readTerminalLayout().activeId).toBeNull();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('conditionally deletes a session created by recovery after unmount', async () => {
+    let ensures = 0;
+    let resolveRecovery!: (response: Response) => void;
+    const pendingRecovery = new Promise<Response>((resolve) => {
+      resolveRecovery = resolve;
+    });
+    const { calls } = stubFetch({
+      ensure: () => {
+        ensures += 1;
+        return ensures === 1
+          ? ensureResponse([session('shared', 2)])
+          : pendingRecovery;
+      },
+    });
+
+    const view = renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+
+    current().message(NOT_FOUND);
+    current().drop(1008);
+    await waitFor(() => expect(ensures).toBe(2));
+
+    view.unmount();
+    resolveRecovery(ensureResponse([session('replacement', 3)], true));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'DELETE' &&
+            call.url.includes('replacement') &&
+            call.url.includes('onlyIfUnattached=1'),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it('does not re-ensure for a non-missing session error', async () => {
+    let ensures = 0;
+    stubFetch({
+      ensure: () => {
+        ensures += 1;
+        return ensureResponse([session()]);
+      },
+    });
+
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    current().message({ t: 'error', message: 'pty failed' });
+    current().drop(1011);
+    await flush();
+
+    expect(ensures).toBe(1);
+    expect(screen.getByText('error')).toBeInTheDocument();
+  });
+});
+
 describe('TerminalPanel reconnect', () => {
   it('reconnects after a transient close with the first backoff delay', async () => {
     renderPanel();

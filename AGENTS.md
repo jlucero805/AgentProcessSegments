@@ -45,7 +45,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1886 vitest cases: 1272 server across 65 files (one environmental root-skip) and 614 web across 42 files, all green.
+- 1889 vitest cases: 1272 server across 65 files (one environmental root-skip) and 617 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -126,7 +126,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1272 server + 614 web, the umask re-runs, and the e2e env guard
+npm test                       # 1272 server + 617 web, the umask re-runs, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -468,9 +468,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     `GET /api/terminals` lists every session. Auto-open uses the atomic
     `POST /api/terminals/ensure` (a daemon/store `ensure` op), so two tabs share one
     shell instead of each creating one; the creator's unmount cleanup is conditional and
-    never kills an attached session. After `+` creates a shell, the panel re-reads
-    `GET /api/terminals` so exited tabs evicted at the cap disappear immediately. Open
-    panels announce create/close/ensure through the same-origin
+    never kills an attached session. Only the tab in the focused browser window may size a
+    shared PTY; a visible but unfocused tab never resizes it. After `+` creates a shell,
+    the panel re-reads `GET /api/terminals` so exited tabs evicted at the cap disappear
+    immediately. Open panels announce create/close/ensure through the same-origin
     `aps-terminal-sessions:v1` ping and also reconcile every 5 s while visible (with an
     immediate visible/focus refresh); the read-only poll pauses while hidden, is quiet on
     failure, and keeps the active session when it still exists.

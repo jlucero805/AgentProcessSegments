@@ -225,8 +225,16 @@ function setVisibility(value: DocumentVisibilityState): void {
   });
 }
 
+function setHasFocus(value: boolean): void {
+  Object.defineProperty(document, 'hasFocus', {
+    configurable: true,
+    value: () => value,
+  });
+}
+
 afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState');
+  Reflect.deleteProperty(document, 'hasFocus');
 });
 
 beforeEach(() => {
@@ -234,6 +242,7 @@ beforeEach(() => {
   FakeWebSocket.instances = [];
   FakeWebSocket.urls = [];
   window.localStorage.clear();
+  setHasFocus(true);
   vi.stubGlobal('WebSocket', FakeWebSocket);
   vi.stubGlobal(
     'fetch',
@@ -620,9 +629,14 @@ describe('TerminalPanel', () => {
 });
 
 describe('TerminalPanel resize ownership', () => {
-  it('claims ownership and resizes after attach confirms while visible', async () => {
+  it('claims ownership and resizes after attach confirms while focused', async () => {
+    setVisibility('visible');
+    setHasFocus(true);
     renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    expect(current().url).toContain('cols=80');
+    expect(current().url).toContain('rows=24');
 
     current().open();
     current().message({ t: 'ready', session: session() });
@@ -634,6 +648,7 @@ describe('TerminalPanel resize ownership', () => {
 
   it('does not claim or resize while the tab is hidden, then claims when visible', async () => {
     setVisibility('hidden');
+    setHasFocus(false);
     renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
@@ -647,6 +662,7 @@ describe('TerminalPanel resize ownership', () => {
     expect(sentFrames()).toEqual([]);
 
     setVisibility('visible');
+    setHasFocus(true);
     fireEvent(document, new Event('visibilitychange'));
     expect(sentFrames()).toContainEqual({ type: 'focus', cols: 80, rows: 24 });
 
@@ -654,7 +670,32 @@ describe('TerminalPanel resize ownership', () => {
     expect(sentFrames()).toContainEqual({ type: 'resize', cols: 80, rows: 24 });
   });
 
-  it('reclaims ownership when the window regains focus', async () => {
+  it('does not claim or resize in a visible but unfocused window', async () => {
+    setVisibility('visible');
+    setHasFocus(false);
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    expect(current().url).not.toContain('cols=');
+    expect(current().url).not.toContain('rows=');
+
+    current().open();
+    current().message({ t: 'ready', session: session() });
+    fireEvent(window, new Event('resize'));
+    fireEvent(document, new Event('visibilitychange'));
+    expect(sentFrames()).toEqual([]);
+
+    setHasFocus(true);
+    fireEvent(window, new Event('focus'));
+    expect(sentFrames()).toEqual([{ type: 'focus', cols: 80, rows: 24 }]);
+
+    fireEvent(window, new Event('resize'));
+    expect(sentFrames()).toContainEqual({ type: 'resize', cols: 80, rows: 24 });
+  });
+
+  it('stops resizing after losing focus and reclaims on return', async () => {
+    setVisibility('visible');
+    setHasFocus(true);
     renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
@@ -662,11 +703,60 @@ describe('TerminalPanel resize ownership', () => {
     current().message({ t: 'ready', session: session() });
     current().sent.length = 0;
 
+    setHasFocus(false);
+    fireEvent(window, new Event('resize'));
+    expect(sentFrames()).toEqual([]);
+
+    setHasFocus(true);
     fireEvent(window, new Event('focus'));
     expect(sentFrames()).toEqual([{ type: 'focus', cols: 80, rows: 24 }]);
   });
 
+  it('ignores ResizeObserver notifications while the window is unfocused', async () => {
+    const observers: Array<() => void> = [];
+    class CapturingResizeObserver {
+      constructor(notify: () => void) {
+        observers.push(notify);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal('ResizeObserver', CapturingResizeObserver);
+    setVisibility('visible');
+    setHasFocus(false);
+
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    current().open();
+    current().message({ t: 'ready', session: session() });
+    expect(observers).toHaveLength(1);
+
+    observers[0]();
+    expect(sentFrames()).toEqual([]);
+
+    setHasFocus(true);
+    observers[0]();
+    expect(sentFrames()).toContainEqual({ type: 'resize', cols: 80, rows: 24 });
+  });
+
+  it('claims ownership when the terminal body is clicked', async () => {
+    setVisibility('visible');
+    setHasFocus(true);
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    current().open();
+    current().message({ t: 'ready', session: session() });
+    current().sent.length = 0;
+
+    fireEvent.click(screen.getByTestId('terminal-body'));
+    expect(sentFrames()).toEqual([{ type: 'focus', cols: 80, rows: 24 }]);
+  });
+
   it('removes the focus and resize listeners on unmount', async () => {
+    setVisibility('visible');
+    setHasFocus(true);
     const view = renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 

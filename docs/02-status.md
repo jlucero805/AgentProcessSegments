@@ -84,18 +84,19 @@ built and vended by the brain; real-CLI verification is still pending.
   (maximize stays session-only). Opening the panel uses the atomic
   `POST /api/terminals/ensure`, so two tabs opening together share one auto-created
   shell; the creator's unmount cleanup is conditional (`onlyIfUnattached=1`) and never
-  kills an attached session. If the shared session disappears before this tab attaches,
-  the first `terminal session not found` makes one re-ensure and reattach; a second
-  failure clears the stale id and surfaces the error instead of looping. Open panels are
-  kept in sync by a same-origin `aps-terminal-sessions:v1` storage ping: a create, close,
-  or ensure re-fetches the list in the other tabs, and a removed selected session falls
-  back to a live one. A visible panel also reconciles every 5 s and on visible/focus,
-  which catches natural exits and changes from another client while hidden panels pause.
-  Only the strip is shared, not scrollback or input. An explicit tab
-  close kills the shell; at the four-session cap the oldest exited sessions are evicted
-  before creation is refused with an actionable error that says to close a terminal tab.
-  After `+` creates a shell, the panel re-reads `GET /api/terminals` so any evicted exited
-  tabs disappear immediately.
+  kills an attached session. Only the tab in the focused browser window sizes a shared
+  PTY; a visible but unfocused tab is a passive viewer. If the shared session disappears
+  before this tab attaches, the first `terminal session not found` makes one re-ensure and
+  reattach; a second failure clears the stale id and surfaces the error instead of
+  looping. Open panels are kept in sync by a same-origin `aps-terminal-sessions:v1`
+  storage ping: a create, close, or ensure re-fetches the list in the other tabs, and a
+  removed selected session falls back to a live one. A visible panel also reconciles every
+  5 s and on visible/focus, which catches natural exits and changes from another client
+  while hidden panels pause. Only the strip is shared, not scrollback or input. An
+  explicit tab close kills the shell; at the four-session cap the oldest exited sessions
+  are evicted before creation is refused with an actionable error that says to close a
+  terminal tab. After `+` creates a shell, the panel re-reads `GET /api/terminals` so any
+  evicted exited tabs disappear immediately.
   The daemon is a separate user unit, so shells and scrollback survive a brain restart;
   a daemon restart or host reboot still loses them. In daemon mode a normal brain
   shutdown only disposes client sockets; the in-process fallback still closes its PTYs.
@@ -567,7 +568,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1886 vitest cases (one environmental root-skip): 1272 server across 65 files and 614 web across 42 files,
+- 1889 vitest cases (one environmental root-skip): 1272 server across 65 files and 617 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

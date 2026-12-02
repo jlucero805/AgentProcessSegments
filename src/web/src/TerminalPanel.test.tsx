@@ -6,6 +6,7 @@ import {
   TerminalUnavailable,
 } from './TerminalPanel';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
+import { TERMINAL_SYNC_INTERVAL_MS } from './terminalSync';
 import { jsonResponse } from './test/fixtures';
 import type { TerminalSessionInfo, TerminalStatus } from './types';
 
@@ -860,6 +861,238 @@ describe('TerminalPanel cross-tab sync', () => {
       expect(screen.getByTitle('/bin/bash · /tmp · pid 20')).toBeInTheDocument(),
     );
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe('TerminalPanel polling fallback', () => {
+  function listCalls(calls: FakeFetch['calls']): number {
+    return calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET').length;
+  }
+
+  it('discovers a session created outside the storage signal', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const two = session('two', 2, { cwd: '/tmp/two' });
+    let list = [one];
+    const onSessionsChanged = vi.fn();
+    stubFetch({ ensure: () => ensureResponse([one]), list: () => jsonResponse(list) });
+
+    renderPanel({ onSessionsChanged });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true),
+    );
+    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+
+    list = [one, two];
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+
+    expect(screen.getByTitle('/bin/bash · /tmp/two · pid 2')).toBeInTheDocument();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(onSessionsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks a shell that exited outside the storage signal as exited', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    updateTerminalLayout({ activeId: 'one' });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const two = session('two', 2, { cwd: '/tmp/two' });
+    let list = [one, two];
+    const onSessionsChanged = vi.fn();
+    stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
+
+    renderPanel({ onSessionsChanged });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true),
+    );
+    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+
+    list = [one, session('two', 2, { cwd: '/tmp/two', alive: false })];
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+
+    const tab = screen.getByTitle('/bin/bash · /tmp/two · pid 2');
+    expect(tab.querySelector('span')?.className).toContain('bg-zinc-600');
+    expect(onSessionsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back when the active session is removed outside the storage signal', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    updateTerminalLayout({ activeId: 'two' });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const two = session('two', 2, { cwd: '/tmp/two' });
+    let list = [one, two];
+    stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
+
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=two'))).toBe(true),
+    );
+
+    list = [one];
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+
+    await waitFor(() => expect(readTerminalLayout().activeId).toBe('one'));
+    expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('shows the empty state when the last session disappears outside the signal', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    let list = [one];
+    stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
+
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    list = [];
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+
+    expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument();
+    expect(readTerminalLayout().activeId).toBeNull();
+    expect(FakeWebSocket.instances[0]?.readyState).toBe(3);
+  });
+
+  it('keeps the strip and stays quiet when a background poll fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const two = session('two', 2, { cwd: '/tmp/two' });
+    let list = [one];
+    let fail = true;
+    const onError = vi.fn();
+    stubFetch({
+      ensure: () => ensureResponse([one]),
+      list: () => (fail ? jsonResponse({ error: 'offline' }, 500) : jsonResponse(list)),
+    });
+
+    renderPanel({ onError });
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.queryByTitle('/bin/bash · /tmp/two · pid 2')).not.toBeInTheDocument();
+
+    fail = false;
+    list = [one, two];
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+
+    expect(screen.getByTitle('/bin/bash · /tmp/two · pid 2')).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('pauses while hidden and reconciles immediately when visible or focused', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const two = session('two', 2, { cwd: '/tmp/two' });
+    const three = session('three', 3, { cwd: '/tmp/three' });
+    let list = [one];
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([one]),
+      list: () => jsonResponse(list),
+    });
+
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    expect(listCalls(calls)).toBe(0);
+
+    setVisibility('hidden');
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+    expect(listCalls(calls)).toBe(0);
+
+    list = [one, two];
+    setVisibility('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+
+    expect(listCalls(calls)).toBe(1);
+    expect(screen.getByTitle('/bin/bash · /tmp/two · pid 2')).toBeInTheDocument();
+
+    list = [one, two, three];
+    window.dispatchEvent(new Event('focus'));
+    await flush();
+
+    expect(listCalls(calls)).toBe(2);
+    expect(screen.getByTitle('/bin/bash · /tmp/three · pid 3')).toBeInTheDocument();
+  });
+
+  it('does not start a second background poll while one is outstanding', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    let resolveFirst!: (response: Response) => void;
+    let calls = 0;
+    stubFetch({
+      ensure: () => ensureResponse([one]),
+      list: () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return jsonResponse([one]);
+      },
+    });
+
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await advance(TERMINAL_SYNC_INTERVAL_MS * 3);
+    expect(calls).toBe(1);
+
+    resolveFirst(jsonResponse([one]));
+    await flush();
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+
+    expect(calls).toBe(2);
+  });
+
+  it('notifies the sidebar only when a poll changes the list', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const two = session('two', 2, { cwd: '/tmp/two' });
+    let list = [one];
+    const onSessionsChanged = vi.fn();
+    stubFetch({ ensure: () => ensureResponse([one]), list: () => jsonResponse(list) });
+
+    renderPanel({ onSessionsChanged });
+    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+    expect(onSessionsChanged).toHaveBeenCalledTimes(1);
+
+    list = [one, two];
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+    expect(onSessionsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops polling after unmount', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([one]),
+      list: () => jsonResponse([one]),
+    });
+
+    const view = renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const before = listCalls(calls);
+
+    view.unmount();
+    await advance(60_000);
+
+    expect(listCalls(calls)).toBe(before);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

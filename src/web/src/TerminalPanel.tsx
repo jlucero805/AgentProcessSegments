@@ -9,6 +9,7 @@ import {
   readTerminalLayout,
   updateTerminalLayout,
 } from './terminalLayout';
+import { sameTerminalSessions, TERMINAL_SYNC_INTERVAL_MS } from './terminalSync';
 import type { TerminalSessionInfo, TerminalStatus } from './types';
 import { Button, IconButton, cn } from './ui';
 
@@ -119,6 +120,8 @@ export function TerminalPanel({
   const persistedActiveId = useRef<string | null | undefined>(undefined);
   // Older list responses lose to a newer request or a local create/close.
   const listSeq = useRef(0);
+  const sessionsRef = useRef<TerminalSessionInfo[]>([]);
+  const backgroundSync = useRef(false);
   const recoveryAttempted = useRef(false);
   const recoveryPending = useRef(false);
   const mounted = useRef(true);
@@ -149,6 +152,7 @@ export function TerminalPanel({
 
   const applySessionList = useCallback(
     (list: TerminalSessionInfo[], preferredId?: string | null) => {
+      sessionsRef.current = list;
       setSessions(list);
       setActiveId((current) => pickTerminalSession(list, preferredId ?? current));
       onSessionsChanged?.();
@@ -176,11 +180,12 @@ export function TerminalPanel({
     const seq = ++listSeq.current;
     try {
       const list = await api.getTerminals();
-      if (seq !== listSeq.current) return;
+      if (!mounted.current || seq !== listSeq.current) return;
+      if (sameTerminalSessions(sessionsRef.current, list)) return;
       applySessionList(list);
     } catch {
-      // A sibling tab's announcement is advisory. Keep the current strip; the
-      // next signal or reconnect retries.
+      // A sibling tab's announcement or a background poll is advisory. Keep the
+      // current strip; the next signal, poll, or reconnect retries.
     }
   }, [applySessionList]);
 
@@ -194,6 +199,38 @@ export function TerminalPanel({
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [syncSessions]);
+
+  const pollSessions = useCallback(async () => {
+    if (backgroundSync.current) return;
+    backgroundSync.current = true;
+    try {
+      await syncSessions();
+    } finally {
+      backgroundSync.current = false;
+    }
+  }, [syncSessions]);
+
+  // The storage ping is immediate but only same-origin and only on create, close,
+  // or ensure. A visible poll also catches natural exits, evictions from another
+  // client, and tabs that missed the ping. It never creates or kills a shell.
+  useEffect(() => {
+    if (loading) return;
+    const reconcile = (): void => {
+      if (document.visibilityState === 'hidden') return;
+      void pollSessions();
+    };
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState !== 'hidden') reconcile();
+    };
+    const timer = window.setInterval(reconcile, TERMINAL_SYNC_INTERVAL_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', reconcile);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', reconcile);
+    };
+  }, [loading, pollSessions]);
 
   const newTerminal = useCallback(async () => {
     try {
@@ -210,10 +247,11 @@ export function TerminalPanel({
       // The refresh failed or was superseded after the shell was created. Keep
       // the new tab visible rather than hiding a shell the operator just opened;
       // the next refresh will reconcile any stale exited tabs.
-      setSessions((current) => [
-        ...current.filter((session) => session.id !== created.id),
-        created,
-      ]);
+      setSessions((current) => {
+        const next = [...current.filter((session) => session.id !== created.id), created];
+        sessionsRef.current = next;
+        return next;
+      });
       setActiveId(created.id);
       onSessionsChanged?.();
       announceTerminalSessionsChanged();
@@ -225,7 +263,11 @@ export function TerminalPanel({
   const abandonMissingSession = useCallback(
     (staleId: string, message: string) => {
       listSeq.current += 1;
-      setSessions((current) => current.filter((session) => session.id !== staleId));
+      setSessions((current) => {
+        const next = current.filter((session) => session.id !== staleId);
+        sessionsRef.current = next;
+        return next;
+      });
       setActiveId(null);
       updateTerminalLayout({ activeId: null });
       setConnection('error');
@@ -257,6 +299,7 @@ export function TerminalPanel({
           return;
         }
         listSeq.current += 1;
+        sessionsRef.current = result.sessions;
         setSessions(result.sessions);
         setActiveId(result.session.id);
         onSessionsChanged?.();
@@ -290,6 +333,7 @@ export function TerminalPanel({
           return;
         }
         listSeq.current += 1;
+        sessionsRef.current = result.sessions;
         setSessions(result.sessions);
         setActiveId(pickTerminalSession(result.sessions, restoreId));
         onSessionsChanged?.();
@@ -496,6 +540,7 @@ export function TerminalPanel({
             const next = current.some((item) => item.id === message.session?.id)
               ? current.map((item) => (item.id === message.session?.id ? message.session! : item))
               : [...current, message.session!];
+            sessionsRef.current = next;
             return next;
           });
           // Settle alive/attached from the server after a successful attach.
@@ -549,7 +594,8 @@ export function TerminalPanel({
     try {
       await api.closeTerminal(id);
       listSeq.current += 1;
-      const next = sessions.filter((session) => session.id !== id);
+      const next = sessionsRef.current.filter((session) => session.id !== id);
+      sessionsRef.current = next;
       setSessions(next);
       if (id === activeId) {
         setActiveId(pickTerminalSession(next, null));

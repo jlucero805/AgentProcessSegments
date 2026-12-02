@@ -3963,3 +3963,28 @@ request on the rare race, and no server, protocol, schema, or dependency change.
 shell's scrollback is not preserved because the replacement is a different PTY. This
 recovery is independent of the cross-tab session sync and resize ownership added around
 the same terminal transport.
+
+## D153. Open terminal panels sync from a storage ping and a visible poll
+
+**Context.** D147 made the auto-open path atomic, but a tab whose socket stayed connected
+did not learn about a session another tab created, closed, exited, or evicted. A
+same-origin `storage` ping now makes create/close/ensure changes feel immediate, but it
+cannot announce a natural exit, an eviction triggered by another client, or a change from
+another browser. `GET /api/terminal` only carries counts, so the strip needs the full
+`GET /api/terminals` list.
+
+**Decision.** Keep the `aps-terminal-sessions:v1` storage ping as the fast same-origin
+signal. While the panel is mounted and visible, also reconcile `GET /api/terminals` every
+5 s and immediately on visible/focus. The list stays authoritative: the active id is kept
+when it still exists, otherwise `pickTerminalSession` falls back and an empty result clears
+the stored id. The poll is read-only, skips while hidden, keeps one background request in
+flight, stays quiet on failure, and only notifies the sidebar when a material field
+changes. The existing list sequence invalidates a response superseded by a newer request
+or a local create/close.
+
+**Cost.** One read-only GET every five seconds while a panel is visible, plus a small pure
+comparison module and one background in-flight ref. No server, daemon, API, WebSocket
+frame, dependency, or lockfile change. Same-origin tabs still get the immediate ping;
+cross-browser and external-client changes arrive on the next poll. Server-push events
+would cut that latency but would expand the daemon/frame contract, so they remain
+separate work.

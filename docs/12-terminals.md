@@ -29,7 +29,10 @@ including after the brain restarts.
   are live) from the `ensure` response.
 - **Same-origin tabs:** every create, close, and applied `ensure` writes an opaque nonce
   to `localStorage` under `aps-terminal-sessions:v1`. Other tabs with the panel open
-  re-fetch `GET /api/terminals` and reconcile their session strip. Only the list is
+  re-fetch `GET /api/terminals` and reconcile their session strip. A visible panel also
+  re-reads the list every 5 s and immediately when the tab becomes visible or the window
+  is focused, which catches natural exits, evictions from another client, and a missed
+  signal; hidden panels pause. Only the list is
   shared; each tab keeps its own WebSocket, input, and scrollback. If the selected
   session was closed in another tab, the panel falls back to the newest live session
   (or the newest exited one when none are live). The signal carries no session data,
@@ -215,6 +218,11 @@ legacy resizing.
   current id while it still exists, and otherwise reapplies the normal selection rule.
   This path only reads the list: it never closes a session, writes to xterm, or sends
   input, and it does not sync scrollback or attachment state between tabs.
+- A visible panel also reconciles the same list every 5 s and immediately on
+  visible/focus. The poll is quiet on failure, skips while hidden, keeps at most one
+  background request in flight, and applies only a response that a newer request or local
+  create/close has not superseded. It catches exits, evictions, and external-client
+  changes that the same-origin storage ping cannot signal.
 - It does **not** reconnect after a shell `exit`/normal close (`1000`), a `closed` frame,
   a missing session (`1008`) once the one-shot recovery below is spent, a terminal error
   (`1011`), when the panel unmounts, or when the session tab changes. Manual **Reconnect**

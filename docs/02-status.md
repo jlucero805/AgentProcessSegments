@@ -197,8 +197,11 @@ built and vended by the brain; real-CLI verification is still pending.
   `opencode run --format json --auto --standalone` per turn, injects config through
   `OPENCODE_CONFIG_DIR`, sets `OPENCODE_CONFIG_PROJECT_DISABLE=1` so project/ancestor
   config cannot override it, strips `OPENCODE_CONFIG`/`OPENCODE_CONFIG_CONTENT` from the
-  child env, resumes with `--session`, and probes `opencode models`. Session ids are
-  pinned to their adapter in `session.json`; model catalogs are per harness.
+  child env, resumes with `--session`, and probes `opencode models`. Known ids carry
+  catalogue labels (`opencode-go/deepseek-v4.1-flash` is `DeepSeek V4.1 Flash 1017`),
+  and `OPENCODE_FALLBACK_MODELS` keeps the cell picker usable when the probe fails.
+  Session ids are pinned to their adapter in `session.json`; model catalogs are per
+  harness.
 - User MCP servers are merged into request sessions: Claude reads user/local/project
   definitions from `~/.claude.json` and `<cwd>/.mcp.json` and adds
   `mcp__<server>__*` allow rules, merging in the CLI's local > project > user precedence
@@ -524,7 +527,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1656 vitest cases (one environmental root-skip): 1169 server across 59 files and 487 web across 35 files,
+- 1658 vitest cases (one environmental root-skip): 1171 server across 59 files and 487 web across 35 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

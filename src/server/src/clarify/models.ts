@@ -29,6 +29,27 @@ export const HARDCODED_MODELS: ModelOption[] = [
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5' },
 ];
 
+/**
+ * Catalogue names for OpenCode ids whose bare id is ambiguous. `opencode-go`
+ * maps `deepseek-v4.1-flash` to the 2026-10-17 snapshot, but the id does not
+ * carry the build date. Unknown ids keep the id as the label.
+ */
+export const OPENCODE_MODEL_LABELS: Readonly<Record<string, string>> = {
+  'opencode-go/deepseek-v4.1-flash': 'DeepSeek V4.1 Flash 1017',
+  'opencode-go/deepseek-v4-pro': 'DeepSeek V4 Pro',
+  'opencode/deepseek-v4.1-flash-free': 'DeepSeek V4.1 Flash Free',
+};
+
+export function opencodeModelLabel(id: string): string {
+  return OPENCODE_MODEL_LABELS[id] ?? id;
+}
+
+/** Offline fallback for the OpenCode CLI. The probe wins whenever it answers. */
+export const OPENCODE_FALLBACK_MODELS: readonly ModelOption[] = [
+  'opencode-go/deepseek-v4.1-flash',
+  'opencode-go/deepseek-v4-pro',
+].map((id) => ({ id, label: opencodeModelLabel(id) }));
+
 const CACHE_MS = 10 * 60 * 1000;
 
 export class ModelCatalog {

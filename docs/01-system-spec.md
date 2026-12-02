@@ -1033,7 +1033,10 @@ defaults.
 
 `EFFORT_LEVELS = low|medium|high|xhigh|max`. Each harness has its own model catalog and
 ten-minute cache: Claude probes the CLI (there is no `claude models` command) and falls
-back to `HARDCODED_MODELS`; OpenCode probes `opencode models` and has no offline fallback.
+back to `HARDCODED_MODELS`; OpenCode probes `opencode models`, labels known ids with
+catalogue names via `opencodeModelLabel` (`opencode-go/deepseek-v4.1-flash` →
+`DeepSeek V4.1 Flash 1017`), and falls back to `OPENCODE_FALLBACK_MODELS` when the probe
+fails. Unknown OpenCode ids keep the id as the label.
 `GET /api/models?harness=<id>` or `?cellId=<id>` returns that adapter's list,
 `supportsEffort` (Claude only), and its default model. No query uses the process default;
 passing both parameters or an unknown harness is a 400.

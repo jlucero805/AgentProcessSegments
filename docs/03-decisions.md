@@ -3889,6 +3889,10 @@ cell's policy.
 **Cost.** One page-local metadata fetch and a three-level label resolver; no server, API,
 schema, migration, rollup, pricing, chart, or dependency change.
 
+**Superseded in part (D151).** The cross-cell **By cell and process segment** table now
+resolves each row's own cell policy, or the inherited global template, with canonical
+fallback. D149's selector and scope-line behavior stands.
+
 ## D150. Both workspaces run Vitest 5
 
 **Context.** The web workspace moved to Vite 8 and Vitest 5 while the server stayed on
@@ -3911,3 +3915,23 @@ and 60 seconds for the mode matrix in `src/server/test/dev-preflight.test.ts`. A
 60 seconds to fail. npm may keep a separate Vitest copy per workspace instead of hoisting
 one; that is accepted rather than hand-editing the lockfile. Converting the tests to
 async child processes would let Vitest cancel them, but that is separate work.
+
+## D151. Usage table labels each cell with its effective process
+
+**Context.** D149 made the focused cell's selector and scope line honor the cell policy
+or inherited global template, but deliberately left the cross-cell **By cell and process
+segment** table canonical. A cell that renamed `implement` to `Build` therefore appeared
+as `Build` in the selector but `Implement` in the table, and the table has no single
+focused process to borrow.
+
+**Decision.** `UsagePage` resolves the segment label per row from that row's own
+`cellId`: the cell policy first, the fetched global template second, and `SEGMENT_LABELS`
+last. `UsageCellSegmentGroup.label` stays canonical for API consumers. The page fetches
+`/api/process` when the focused cell inherits or when any known cell in the shared feed
+inherits, because the all-cells table can display inherited cells. Missing cells use the
+global label when available and otherwise canonical, and remain inert for click-through.
+`Unattributed` keeps its fixed label. A failed process request remains non-fatal and falls
+back to canonical labels.
+
+**Cost.** One page-local resolver and a broader condition on the existing metadata fetch.
+No server, API, SQL, schema, rollup, response-shape, or dependency change.

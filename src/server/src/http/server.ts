@@ -57,6 +57,8 @@ import {
   type TerminalBackend,
 } from '../terminal/service.js';
 import {
+  MAX_TERMINAL_FRAME_BYTES,
+  MAX_TERMINAL_INPUT_CHARS,
   createJsonSocketSender,
   startHeartbeat,
   type Heartbeat,
@@ -1434,7 +1436,10 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return reply.code(204).send();
   });
 
-  await app.register(fastifyWebsocket);
+  // The plugin owns one `ws` server, so this caps both `/ws` and `/ws/terminal`.
+  await app.register(fastifyWebsocket, {
+    options: { maxPayload: MAX_TERMINAL_FRAME_BYTES },
+  });
   app.get('/ws', { websocket: true }, (socket) => {
     socket.send(JSON.stringify({ t: 'hello' }));
     socket.on('message', (raw: Buffer) => socket.send(raw.toString()));
@@ -1538,6 +1543,13 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
           rows?: number;
         };
         if (message.type === 'input' && typeof message.data === 'string') {
+          if (message.data.length > MAX_TERMINAL_INPUT_CHARS) {
+            if (socket.readyState === 1) {
+              socket.close(1009, 'terminal input too large');
+            }
+            finish();
+            return;
+          }
           attachment.write(message.data);
         } else if (message.type === 'resize') {
           attachment.resize(Number(message.cols), Number(message.rows));

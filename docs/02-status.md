@@ -76,9 +76,10 @@ built and vended by the brain; real-CLI verification is still pending.
 - Desktop terminal: a sidebar **Terminal** action attaches to a PTY (`node-pty`) owned by
   `agent-process-segments-terminal.service`, independent of every agent session. Hiding
   the panel only detaches; sessions stay listed with a status dot, the sidebar shows live
-  and exited session counts, and reopening replays scrollback. Replay starts at a safe ANSI boundary;
-  each socket has an 8 MiB backlog cap and a 30 s heartbeat, and the panel auto-reconnects
-  after transient drops. The panel open flag and selected session are stored in
+  and exited session counts, and reopening replays scrollback. Replay starts at a safe
+  ANSI boundary; each socket has an 8 MiB outbound backlog cap, a 1 MiB inbound frame
+  cap, a 256 KiB input cap, and a 30 s heartbeat, and the panel auto-reconnects after
+  transient drops. The panel open flag and selected session are stored in
   `aps-terminal-layout:v1`, so a reload restores the panel and tab
   (maximize stays session-only). Opening the panel uses the atomic
   `POST /api/terminals/ensure`, so two tabs opening together share one auto-created
@@ -552,7 +553,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1804 vitest cases (one environmental root-skip): 1247 server across 65 files and 557 web across 41 files,
+- 1808 vitest cases (one environmental root-skip): 1251 server across 65 files and 557 web across 41 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

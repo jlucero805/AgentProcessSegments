@@ -7,6 +7,12 @@
 /** Enough for one JSON-escaped 200 KB replay; a hard per-socket memory bound. */
 export const MAX_SOCKET_BACKLOG_BYTES = 8 * 1024 * 1024;
 
+/** `ws` rejects a larger inbound message with 1009 before the route sees it. */
+export const MAX_TERMINAL_FRAME_BYTES = 1024 * 1024;
+
+/** Largest decoded terminal input forwarded to a PTY; comfortably paste-sized. */
+export const MAX_TERMINAL_INPUT_CHARS = 256 * 1024;
+
 const OPEN = 1;
 const CLOSED = 3;
 const TERMINATE_GRACE_MS = 5_000;

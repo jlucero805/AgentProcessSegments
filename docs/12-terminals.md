@@ -125,6 +125,12 @@ Socket frames:
   would exceed it, the server stops sending, detaches that attachment, and closes with
   `1013` (`terminal output backlog exceeded`). After five seconds it terminates the
   socket if the close has not completed. Other attachments and the PTY are unaffected.
+- Inbound is bounded too. One WebSocket message may be at most 1 MiB; `ws` rejects a
+  larger frame with `1009` before the route sees it. A decoded `{type:'input', data}`
+  string may be at most 256 KiB (UTF-16 units); a longer one closes the socket with
+  `1009` (`terminal input too large`) and is never written to the PTY. Non-string
+  `data` is ignored. Both limits are defensive and comfortably above clipboard-sized
+  pastes; the frame cap also applies to `/ws`.
 - Every 30 s the server pings; a socket that misses a pong is terminated and detached, so
   a half-open connection cannot keep collecting output.
 - The SPA reconnects automatically after a transient close (`1001`, `1006`, `1011`,

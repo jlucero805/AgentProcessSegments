@@ -38,6 +38,9 @@ digests.
 13. `docs/13-cell-wizard.md` is the cell creation chat and policy setup workflow.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
+15. `docs/15-security-model.md` is the app-wide operator auth and Host-allowlist design
+    (D151). It is designed, not built; `docs/02-status.md` is the built/not-built
+    authority.
 
 ## State at handoff
 
@@ -471,7 +474,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
     the local in-process escape hatch. The terminal API and socket are same-origin-checked
     with the rest of `/api` and `/ws`, and a non-loopback bind requires
-    `APS_ALLOW_REMOTE_BIND=1` because there is no in-process auth.
+    `APS_ALLOW_REMOTE_BIND=1` because there is no in-process auth today. The app-wide
+    auth and Host-allowlist design is `docs/15-security-model.md` (D151), not built.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and
@@ -953,6 +957,9 @@ by mutating the global file.
    its idle window; add a `chain` flag only if operators want same-cycle handoff.
 2. **KB embeddings.** Search is now ranked literal terms (`GET /api/kb?q=`); semantic
    recall still needs an embedding provider.
+3. **Operator auth and Host allowlist.** Implement `docs/15-security-model.md` in the
+   order it lists: exact Host allowlist, server auth core, SPA login, then MCP/script
+   credentials. Keep the tunnel/SSO as the audience gate.
 
 ## Conventions
 

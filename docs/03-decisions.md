@@ -505,10 +505,11 @@ dot and an explicit close that kills it. Up to four sessions exist at once.
 `APS_TERMINAL=0` disables creation and `APS_TERMINAL_CWD` moves the start directory.
 
 **Cost.** A direct shell is more powerful than the agent tools. The route has no
-in-process user auth; `/api` and `/ws/terminal` reject a foreign browser origin, but the
-brain must still stay loopback-only or behind an authenticated tunnel (a non-loopback bind
-needs `APS_ALLOW_REMOTE_BIND=1`). The UI hides the action below `md`, but the session API
-remains reachable.
+in-process user auth today; `/api` and `/ws/terminal` reject a foreign browser origin.
+The app-wide auth and Host-allowlist design in `docs/15-security-model.md` (D151) is the
+planned replacement; until it lands, the brain must stay loopback-only or behind an
+authenticated tunnel (a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`). The UI hides
+the action below `md`, but the session API remains reachable.
 
 ## D30. Per-cell concurrency and model defaults
 
@@ -3911,3 +3912,27 @@ and 60 seconds for the mode matrix in `src/server/test/dev-preflight.test.ts`. A
 60 seconds to fail. npm may keep a separate Vitest copy per workspace instead of hoisting
 one; that is accepted rather than hand-editing the lockfile. Converting the tests to
 async child processes would let Vitest cancel them, but that is separate work.
+
+## D151. The brain authenticates one operator and enforces an exact Host allowlist
+
+**Context.** The same-origin guard rejects a foreign browser `Origin`, but it cannot stop
+DNS rebinding: a rebound page presents a matching `Origin` and `Host`, so the two agree.
+The desktop terminal is a direct shell, so an unauthenticated visitor who reaches the port
+through a tunnel mistake gets full control. The docs said "no in-process auth by design";
+the tunnel was the only gate.
+
+**Decision.** Design a single-operator security model in `docs/15-security-model.md`: one
+bearer token from `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (mode `0600`), an opaque
+`aps_session` cookie (`HttpOnly`, `SameSite=Strict`, `Secure` on https) backed by an
+`auth_sessions` table, login/logout/status endpoints, and a default-deny auth guard for
+`/api/*` and `/ws*`. Add an exact, additive `APS_ALLOWED_HOSTS` allowlist with the Host
+check before the origin check and before routing. Keep the tunnel/SSO as the audience
+gate; add no multi-user accounts or in-process SSO. Status: designed here, not built. The
+Host allowlist, server auth core, SPA login, and MCP/script credentials are separate
+requests.
+
+**Cost.** A login step and a 30-day session; a token file to create and rotate; a session
+table and migration; login/logout UI and client credential plumbing; test churn; and a
+new required Host entry for a Tailscale-only deployment. A leaked token or an XSS on the
+brain origin is full operator control. `APS_AUTH=off` remains a loopback-only escape
+hatch.

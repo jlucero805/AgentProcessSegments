@@ -80,6 +80,13 @@ export const HELP_MANIFEST: readonly DocManifestEntry[] = Object.freeze([
     source: 'docs/12-terminals.md',
   },
   {
+    slug: '15-security-model',
+    title: 'Security model',
+    group: 'Operations',
+    description: 'Operator auth, the Host allowlist, and the loopback/tunnel boundary.',
+    source: 'docs/15-security-model.md',
+  },
+  {
     slug: '01-system-spec',
     title: 'System spec',
     group: 'Reference',

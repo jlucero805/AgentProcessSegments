@@ -282,7 +282,7 @@ describe('documents links and anchors', () => {
   });
 
   it('keeps the real Help manifest honest', () => {
-    expect(HELP_MANIFEST).toHaveLength(13);
+    expect(HELP_MANIFEST).toHaveLength(14);
     expect(HELP_MANIFEST.map((entry) => entry.source)).toEqual(
       expect.arrayContaining(['README.md', 'deploy/vps.md', 'docs/08-user-workflows.md']),
     );

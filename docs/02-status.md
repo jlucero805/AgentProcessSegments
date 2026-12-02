@@ -96,7 +96,8 @@ built and vended by the brain; real-CLI verification is still pending.
   in-process escape hatch. A missing daemon returns `available:false` and `503` for session
   work. The UI hides the action below
   `md`, but the session API is live and same-origin-checked, so the brain must stay
-  behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`.
+  behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`. There
+  is no in-process auth yet; the design is `docs/15-security-model.md` (D151).
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -715,6 +716,11 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ## Not built yet
 
+- In-process operator auth and the exact Host allowlist: designed in
+  `docs/15-security-model.md` (D151), not built. Today the `/api` and `/ws/terminal`
+  routes are same-origin-checked but unauthenticated, DNS rebinding remains open, and the
+  tunnel/SSO is the only gate. The implementation is split into the Host allowlist,
+  server auth core, SPA login, and MCP/script credential requests.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic
@@ -810,7 +816,8 @@ GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
 
 Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with
 `403`; a missing `Origin` (non-browser client) is allowed. `/health` and the SPA are
-exempt.
+exempt. There is no in-process auth or Host allowlist yet; see
+`docs/15-security-model.md` (D151) for the design and the split implementation requests.
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

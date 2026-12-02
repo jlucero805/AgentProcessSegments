@@ -63,8 +63,13 @@ carries a foreign browser `Origin` is rejected with `403` before the route runs.
 `Origin` is a non-browser client and is allowed; loopback-to-loopback origins are allowed
 for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a reverse proxy
 that rewrites `Host` (Tailscale Serve preserves it). This is an origin check, not
-authentication: DNS rebinding that makes `Origin` and `Host` agree is left to the
-app-wide auth follow-up.
+authentication: DNS rebinding that makes `Origin` and `Host` agree is not stopped by it.
+The app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151); it is
+designed, not built. Today the tunnel remains the only gate and that gap is open.
+
+The design adds one operator bearer token, a host-only `aps_session` cookie, a
+default-deny `/api`/`/ws*` guard, and an exact additive `APS_ALLOWED_HOSTS` allowlist.
+Until it lands, do not expose the port without an authenticated tunnel or SSO.
 
 The agent child is non-interactive and auto-approves exactly the tools in its
 `--allowedTools` allowlist,
@@ -104,12 +109,15 @@ contains merged global user settings) applies.
 
 - **Entry:** `src/server/app.ts` opens the database, constructs `RequestRepository`,
   `KbRepository`, `CellRepository`, `PluginManager`, and the engine, builds the server,
-  and listens. Loopback only by default; no in-process auth, because the tunnel is the
-  gate. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`.
+  and listens. Loopback only by default; no in-process auth today, because the tunnel is
+  the gate. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. The app-wide auth and
+  Host-allowlist design is `docs/15-security-model.md` (D151), not built.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)
   - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off; adds no auth)
+  - **Planned, not read today:** `APS_AUTH` (default on), `APS_AUTH_TOKEN` or
+    `<dataDir>/auth-token`, and `APS_ALLOWED_HOSTS`; see `docs/15-security-model.md`.
   - `dbPath` = `APS_DB` ?? `agent-process-segments.sqlite`
   - `webDir` = `APS_WEB_DIR` ?? `<cwd>/src/web/dist`
   - `dataDir` = `APS_DATA_DIR` ?? `~/.agent-process-segments` (per-request workdirs)

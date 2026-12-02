@@ -82,6 +82,7 @@ export class DaemonTerminal implements TerminalBackend {
         alive: 0,
         exited: 0,
         persistent: false,
+        unavailableReason: 'disabled',
       };
     }
     try {
@@ -96,6 +97,7 @@ export class DaemonTerminal implements TerminalBackend {
         alive: result.alive ?? result.sessions,
         exited: result.exited ?? 0,
         persistent: true,
+        ...(result.available ? {} : { unavailableReason: 'disabled' as const }),
       };
     } catch (error) {
       this.noteFailure(error);
@@ -106,6 +108,7 @@ export class DaemonTerminal implements TerminalBackend {
         alive: 0,
         exited: 0,
         persistent: false,
+        unavailableReason: 'daemon_unreachable',
       };
     }
   }

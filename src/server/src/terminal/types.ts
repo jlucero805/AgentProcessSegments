@@ -29,6 +29,9 @@ export type TerminalStreamEvent =
   | { t: 'error'; message: string }
   | TerminalEvent;
 
+/** Why the terminal is unavailable; omitted while it is available. */
+export type TerminalUnavailableReason = 'disabled' | 'daemon_unreachable';
+
 /** Aggregate counts for the sidebar badge; `sessions` is live plus exited. */
 export interface TerminalStatus {
   available: boolean;
@@ -38,6 +41,8 @@ export interface TerminalStatus {
   exited: number;
   /** True when a reachable daemon owns the sessions. */
   persistent: boolean;
+  /** Present only when `available` is false. */
+  unavailableReason?: TerminalUnavailableReason;
 }
 
 export interface TerminalOpenOptions {

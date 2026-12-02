@@ -842,11 +842,34 @@ describe('TerminalUnavailable', () => {
     const onClose = vi.fn();
     render(<TerminalUnavailable onClose={onClose} />);
 
-    expect(screen.getByTestId('terminal-unavailable')).toHaveTextContent(
+    const notice = screen.getByTestId('terminal-unavailable');
+    expect(notice).toHaveAttribute('aria-label', 'Terminal unavailable');
+    expect(notice).toHaveTextContent(
       'Terminal unavailable — the server has terminals disabled or cannot reach the terminal daemon.',
     );
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss terminal unavailable' }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a disabled terminal', () => {
+    render(<TerminalUnavailable reason="disabled" onClose={() => {}} />);
+
+    const notice = screen.getByTestId('terminal-unavailable');
+    expect(notice).toHaveAttribute('aria-label', 'Terminal disabled');
+    expect(notice).toHaveTextContent('Terminal disabled');
+    expect(notice).toHaveTextContent(
+      'Terminal disabled — this server was started with APS_TERMINAL=0, so the terminal is turned off.',
+    );
+  });
+
+  it('names an unreachable daemon', () => {
+    render(<TerminalUnavailable reason="daemon_unreachable" onClose={() => {}} />);
+
+    const notice = screen.getByTestId('terminal-unavailable');
+    expect(notice).toHaveAttribute('aria-label', 'Terminal unavailable');
+    expect(notice).toHaveTextContent(
+      'Terminal unavailable — the server cannot reach the terminal daemon.',
+    );
   });
 });

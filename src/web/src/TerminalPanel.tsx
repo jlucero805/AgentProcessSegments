@@ -9,7 +9,11 @@ import {
   readTerminalLayout,
   updateTerminalLayout,
 } from './terminalLayout';
-import type { TerminalSessionInfo, TerminalStatus } from './types';
+import type {
+  TerminalSessionInfo,
+  TerminalStatus,
+  TerminalUnavailableReason,
+} from './types';
 import { Button, IconButton, cn } from './ui';
 
 interface TerminalPanelProps {
@@ -41,30 +45,58 @@ function shortCwd(cwd: string): string {
 // The terminal API does not expose the server's MAX_SESSIONS, so mirror it for copy.
 const TERMINAL_SESSION_LIMIT = 4;
 
+interface TerminalUnavailableCopy {
+  heading: string;
+  body: string;
+}
+
+function unavailableCopy(reason?: TerminalUnavailableReason): TerminalUnavailableCopy {
+  if (reason === 'disabled') {
+    return {
+      heading: 'Terminal disabled',
+      body: 'Terminal disabled — this server was started with APS_TERMINAL=0, so the terminal is turned off.',
+    };
+  }
+  if (reason === 'daemon_unreachable') {
+    return {
+      heading: 'Terminal unavailable',
+      body: 'Terminal unavailable — the server cannot reach the terminal daemon.',
+    };
+  }
+  return {
+    heading: 'Terminal unavailable',
+    body: 'Terminal unavailable — the server has terminals disabled or cannot reach the terminal daemon.',
+  };
+}
+
 /**
  * Shown when a restored panel cannot reach a working terminal backend. It stays
  * visible instead of silently disappearing, and never opens a session API call.
  */
-export function TerminalUnavailable({ onClose }: { onClose: () => void }) {
+export function TerminalUnavailable({
+  onClose,
+  reason,
+}: {
+  onClose: () => void;
+  reason?: TerminalUnavailableReason;
+}) {
+  const copy = unavailableCopy(reason);
   return (
     <section
       data-testid="terminal-unavailable"
       className="fixed inset-x-0 bottom-0 z-50 hidden flex-col border-t border-zinc-800 bg-zinc-950 shadow-2xl md:left-56 md:flex"
-      aria-label="Terminal unavailable"
+      aria-label={copy.heading}
     >
       <header className="flex items-center gap-2 border-b border-zinc-800 px-3 py-1.5">
         <span className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
-          Terminal unavailable
+          {copy.heading}
         </span>
         <span className="min-w-0 flex-1" />
         <IconButton label="Dismiss terminal unavailable" onClick={onClose}>
           ×
         </IconButton>
       </header>
-      <p className="px-3 py-4 text-xs text-amber-300">
-        Terminal unavailable — the server has terminals disabled or cannot reach the terminal
-        daemon.
-      </p>
+      <p className="px-3 py-4 text-xs text-amber-300">{copy.body}</p>
     </section>
   );
 }

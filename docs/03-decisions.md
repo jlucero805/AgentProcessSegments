@@ -3767,7 +3767,9 @@ daemon per operation and proxies the existing WebSocket frames; the daemon owns 
 sessions, the 200 KB buffer, dead-session eviction, and attach counts. The brain never
 spawns the daemon because `KillMode=mixed` would kill a child with the brain cgroup.
 `GET /api/terminal` gains `persistent`; a missing or version-mismatched daemon reports
-`available:false` and terminal requests return `503`, rather than silently falling back.
+`available:false` with `unavailableReason:'daemon_unreachable'`, while `APS_TERMINAL=0`
+reports `unavailableReason:'disabled'`, and terminal requests return `503` rather than
+silently falling back.
 `APS_TERMINAL_DAEMON=0` is an explicit in-process escape hatch for local work and tests.
 tmux was rejected because it adds a runtime dependency and its line-oriented scrollback
 would lose the current raw byte buffer and lifecycle metadata.

@@ -345,6 +345,9 @@ export interface CellDraft {
   updatedAt: number;
 }
 
+/** Why the terminal is unavailable; omitted by older servers. */
+export type TerminalUnavailableReason = 'disabled' | 'daemon_unreachable';
+
 export interface TerminalStatus {
   available: boolean;
   cwd: string;
@@ -354,6 +357,8 @@ export interface TerminalStatus {
   exited?: number;
   /** True when a detached daemon owns the sessions. */
   persistent?: boolean;
+  /** Present only when the terminal is unavailable. */
+  unavailableReason?: TerminalUnavailableReason;
 }
 
 export interface ClarifyState {

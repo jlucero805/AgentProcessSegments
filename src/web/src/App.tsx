@@ -752,6 +752,7 @@ export function App() {
             />
           ) : (
             <TerminalUnavailable
+              reason={terminalStatus?.unavailableReason}
               onClose={() => {
                 setTerminalOpen(false);
                 setTerminalMaximized(false);

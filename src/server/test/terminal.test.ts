@@ -244,12 +244,26 @@ describe('InProcessTerminal', () => {
 
   it('reports the in-process fallback as non-persistent', async () => {
     const terminal = new InProcessTerminal(true, tmpDir('terminal'));
-    expect(await terminal.status()).toMatchObject({
+    const status = await terminal.status();
+    expect(status).toMatchObject({
       available: true,
       sessions: 0,
       alive: 0,
       exited: 0,
       persistent: false,
+    });
+    expect(status).not.toHaveProperty('unavailableReason');
+  });
+
+  it('reports a disabled in-process terminal with its cause', async () => {
+    const terminal = new InProcessTerminal(false, tmpDir('terminal'));
+    expect(await terminal.status()).toMatchObject({
+      available: false,
+      sessions: 0,
+      alive: 0,
+      exited: 0,
+      persistent: false,
+      unavailableReason: 'disabled',
     });
   });
 });

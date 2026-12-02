@@ -45,13 +45,15 @@ describe('terminal daemon', () => {
     await start(socketPath, cwd);
     const terminal = client(socketPath, cwd);
 
-    expect(await terminal.status()).toMatchObject({
+    const status = await terminal.status();
+    expect(status).toMatchObject({
       available: true,
       persistent: true,
       sessions: 0,
       alive: 0,
       exited: 0,
     });
+    expect(status).not.toHaveProperty('unavailableReason');
 
     const created = await terminal.create({ cols: 80, rows: 24 });
     expect(created.cwd).toBe(cwd);
@@ -342,7 +344,25 @@ describe('terminal daemon', () => {
       alive: 0,
       exited: 0,
       persistent: false,
+      unavailableReason: 'daemon_unreachable',
     });
     await expect(terminal.create()).rejects.toBeInstanceOf(TerminalUnavailableError);
+  });
+
+  it('reports a reachable daemon with terminals disabled as disabled', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-disabled'), 'terminal.sock');
+    openDaemons.push(
+      await startTerminalDaemon({ socketPath, enabled: false, cwd, log: () => {} }),
+    );
+    const terminal = client(socketPath, cwd);
+    expect(await terminal.status()).toMatchObject({
+      available: false,
+      persistent: true,
+      sessions: 0,
+      alive: 0,
+      exited: 0,
+      unavailableReason: 'disabled',
+    });
   });
 });

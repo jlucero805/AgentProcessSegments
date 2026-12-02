@@ -454,6 +454,7 @@ describe('http api', () => {
       exited: 0,
       persistent: false,
     });
+    expect(status.json()).not.toHaveProperty('unavailableReason');
 
     const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
     expect(created.status).toBe(201);
@@ -549,12 +550,25 @@ describe('http api', () => {
     expect(status.json()).toMatchObject({
       available: false,
       persistent: false,
+      unavailableReason: 'daemon_unreachable',
     });
 
     const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
     expect(created.status).toBe(503);
     expect(created.json()).toMatchObject({ error: 'terminal_unavailable' });
     expect((await call('GET', '/api/terminals')).status).toBe(503);
+  });
+
+  it('reports a disabled terminal distinctly from an unreachable daemon', async () => {
+    await makeApp({ terminalEnabled: false });
+
+    const status = await call('GET', '/api/terminal');
+    expect(status.status).toBe(200);
+    expect(status.json()).toMatchObject({
+      available: false,
+      persistent: false,
+      unavailableReason: 'disabled',
+    });
   });
 
   it('rejects a foreign Origin before the API handler runs', async () => {

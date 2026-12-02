@@ -65,11 +65,14 @@ including after the brain restarts.
 - `APS_TERMINAL_DAEMON=0` is an explicit opt-out that keeps the old in-process PTYs for
   local work. Do not use it on a VPS: sessions then stop with the brain and
   `GET /api/terminal` reports `persistent: false`.
-- `GET /api/terminal` reports `{available, cwd, sessions, alive, exited, persistent}`.
-  `sessions` is the total, `alive + exited` equals it, and an older daemon that predates
-  the split reports its total as live so the SPA keeps the legacy badge. A missing,
-  stale, or version-mismatched daemon reports `available: false`; create/close/attach
-  return `503 terminal_unavailable` rather than waiting or silently degrading.
+- `GET /api/terminal` reports
+  `{available, cwd, sessions, alive, exited, persistent, unavailableReason?}`. `sessions`
+  is the total, `alive + exited` equals it, and an older daemon that predates the split
+  reports its total as live so the SPA keeps the legacy badge. `unavailableReason` is
+  `disabled` when the server is configured with `APS_TERMINAL=0` and `daemon_unreachable`
+  when a missing, stale, or version-mismatched daemon cannot be reached; it is omitted
+  while the terminal is available. Create/close/attach return `503 terminal_unavailable`
+  rather than waiting or silently degrading.
 
 ## UI
 
@@ -89,11 +92,14 @@ a reachable daemon owns the sessions. It reads `In-process: shells stop when the
 restarts` for `APS_TERMINAL_DAEMON=0` and for older servers that omit `persistent`.
 
 If `aps-terminal-layout:v1` restored an open panel and `GET /api/terminal` reports
-`available:false`, the panel shows an explicit **Terminal unavailable** notice with a
-dismiss button instead of silently disappearing. The sidebar **Terminal** action stays
-hidden while unavailable, a fresh `APS_TERMINAL=0` install with no stored open panel shows
-nothing, and the notice makes no terminal API calls. Because the status payload does not
-yet name the cause, the copy covers both a disabled terminal and an unreachable daemon.
+`available:false`, the panel shows an explicit notice with a dismiss button instead of
+silently disappearing. The sidebar **Terminal** action stays hidden while unavailable, a
+fresh `APS_TERMINAL=0` install with no stored open panel shows nothing, and the notice
+makes no terminal API calls. The notice names the cause: `unavailableReason:'disabled'`
+renders **Terminal disabled** and explains that the server was started with
+`APS_TERMINAL=0`; `unavailableReason:'daemon_unreachable'` renders **Terminal
+unavailable** and says the server cannot reach the terminal daemon. Older servers that
+omit the field keep the generic copy covering both cases.
 
 The sidebar **Terminal** button shows the session counts whenever sessions exist, even
 when the panel is hidden, so detached shells are never invisible. The badge names exited
@@ -123,7 +129,8 @@ the turn ends. Unlike the server terminal panel, nothing in Agent log is persist
 ## API and socket
 
 ```text
-GET    /api/terminal          status: available, cwd, sessions (total), alive, exited, persistent
+GET    /api/terminal          status: available, cwd, sessions (total), alive, exited,
+                              persistent, unavailableReason?
 GET    /api/terminals         visible sessions (id, shell, cwd, pid, attached, alive)
 POST   /api/terminals         {cols?, rows?} -> create (always a new shell)
                               400 {error:'terminal', message} when all four are live

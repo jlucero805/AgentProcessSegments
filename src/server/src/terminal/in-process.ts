@@ -21,7 +21,12 @@ export class InProcessTerminal implements TerminalBackend {
   }
 
   async status(): Promise<TerminalStatus> {
-    return { ...this.store.status(), persistent: false };
+    const status = this.store.status();
+    return {
+      ...status,
+      persistent: false,
+      ...(status.available ? {} : { unavailableReason: 'disabled' as const }),
+    };
   }
 
   async list(): Promise<TerminalSessionInfo[]> {

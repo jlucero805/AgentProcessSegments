@@ -3,11 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { api, describeError } from './api';
-import {
-  MAX_RECONNECT_ATTEMPTS,
-  reconnectDelay,
-  shouldAutoReconnect,
-} from './terminalConnection';
+import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
 import {
   pickTerminalSession,
   readTerminalLayout,
@@ -24,7 +20,7 @@ interface TerminalPanelProps {
   onSessionsChanged?: () => void;
 }
 
-type Connection = 'connecting' | 'connected' | 'closed' | 'error';
+type Connection = 'connecting' | 'connected' | 'closed' | 'error' | 'reconnecting';
 
 function wsUrl(sessionId: string, cols: number, rows: number): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -53,7 +49,7 @@ export function TerminalPanel({
   onSessionsChanged,
 }: TerminalPanelProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  // Read the stored id once, but do not make it live until GET /api/terminals has
+  // Read the stored id once, but do not make it live until the session list has
   // confirmed it still exists; otherwise the socket would open against a stale id.
   const [restoreId] = useState<string | null>(() => readTerminalLayout().activeId);
   const [sessions, setSessions] = useState<TerminalSessionInfo[]>([]);
@@ -61,8 +57,12 @@ export function TerminalPanel({
   const [connection, setConnection] = useState<Connection>('connecting');
   const [reconnectKey, setReconnectKey] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [seenActiveId, setSeenActiveId] = useState<string | null>(null);
   const reconnectAttempts = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const socketRef = useRef<WebSocket | null>(null);
+  const hasOutput = useRef(false);
 
   useEffect(() => {
     reconnectAttempts.current = 0;
@@ -127,6 +127,15 @@ export function TerminalPanel({
 
   const active = sessions.find((session) => session.id === activeId) ?? null;
 
+  // A tab switch starts a fresh attach. Adjust during render instead of writing
+  // state from the socket effect, which must stay free of synchronous setState.
+  if (seenActiveId !== activeId) {
+    setSeenActiveId(activeId);
+    setConnection(activeId ? 'connecting' : 'closed');
+  }
+
+  // The terminal outlives socket reconnects. Recreating it on every retry would
+  // discard the visible scrollback before the daemon can replay its bounded buffer.
   useEffect(() => {
     if (!activeId) return;
     const container = containerRef.current;
@@ -153,15 +162,12 @@ export function TerminalPanel({
     } catch {
       // The panel may mount while its height is still settling.
     }
-
-    const socket = new WebSocket(wsUrl(activeId, term.cols, term.rows));
-    setConnection('connecting');
-
-    let disposed = false;
-    let sawTerminalEnd = false;
+    termRef.current = term;
+    hasOutput.current = false;
 
     const send = (value: unknown): void => {
-      if (socket.readyState === 1) socket.send(JSON.stringify(value));
+      const socket = socketRef.current;
+      if (socket?.readyState === 1) socket.send(JSON.stringify(value));
     };
     const resize = (): void => {
       try {
@@ -171,37 +177,86 @@ export function TerminalPanel({
         // Ignore a resize before layout.
       }
     };
-    const retryLater = (): void => {
-      if (disposed || sawTerminalEnd) return;
-      if (reconnectAttempts.current >= MAX_RECONNECT_ATTEMPTS) {
-        setConnection((current) => (current === 'error' ? current : 'closed'));
-        return;
-      }
 
-      const delay = reconnectDelay(reconnectAttempts.current);
-      reconnectAttempts.current += 1;
-      setConnection('connecting');
+    const dataSubscription = term.onData((data) => send({ type: 'input', data }));
+
+    const observer = new ResizeObserver(resize);
+    observer.observe(container);
+    window.addEventListener('resize', resize);
+    term.focus();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
+      dataSubscription.dispose();
+      term.dispose();
+      termRef.current = null;
+    };
+  }, [activeId]);
+
+  // The socket effect can re-run for a retry or an explicit Reconnect without
+  // touching the terminal above.
+  useEffect(() => {
+    if (!activeId) return;
+    const term = termRef.current;
+    if (!term) return;
+
+    let disposed = false;
+    let intentional = false;
+    let lastError: string | null = null;
+
+    const socket = new WebSocket(wsUrl(activeId, term.cols, term.rows));
+    socketRef.current = socket;
+
+    async function probeAndReconnect(): Promise<void> {
+      try {
+        const list = await api.getTerminals();
+        if (disposed) return;
+        const session = list.find((item) => item.id === activeId);
+        if (!session || !session.alive) {
+          setConnection((current) => (current === 'error' ? current : 'closed'));
+          void refreshSessions();
+          return;
+        }
+        setReconnectKey((key) => key + 1);
+      } catch {
+        // The brain is still restarting. The probe failing is expected, not a
+        // reason to stop; keep backing off until it answers.
+        if (!disposed) scheduleRetry();
+      }
+    }
+
+    function scheduleRetry(): void {
+      if (disposed || intentional) return;
+      const attempt = reconnectAttempts.current;
+      reconnectAttempts.current = attempt + 1;
+      setConnection('reconnecting');
       reconnectTimer.current = setTimeout(() => {
         reconnectTimer.current = null;
-        if (!disposed) setReconnectKey((key) => key + 1);
-      }, delay);
-    };
+        if (!disposed) void probeAndReconnect();
+      }, reconnectDelay(attempt));
+    }
+
     const markClosed = (event: CloseEvent): void => {
       if (disposed) return;
-      void refreshSessions();
-      if (sawTerminalEnd || !shouldAutoReconnect(event.code)) {
-        setConnection((current) => (current === 'error' ? current : 'closed'));
+      if (socketRef.current === socket) socketRef.current = null;
+      if (intentional || !shouldAutoReconnect(event.code)) {
+        if (lastError !== null) {
+          term.write(`\r\n\x1b[31m${lastError}\x1b[0m\r\n`);
+        }
+        setConnection(event.code === 1008 || event.code === 1011 ? 'error' : 'closed');
+        void refreshSessions();
         return;
       }
-      retryLater();
+      scheduleRetry();
     };
 
-    term.onData((data) => send({ type: 'input', data }));
-
-    socket.onopen = () => setConnection('connected');
+    socket.onopen = () => {
+      // A `ready` frame is the attach confirmation; an accepted socket may still
+      // be closed before the server has attached to the PTY.
+    };
     socket.onerror = () => {
-      setConnection('error');
-      term.write('\r\n\x1b[31mterminal connection failed\x1b[0m\r\n');
+      // The close handler classifies the failure; retryable attempts stay quiet.
     };
     socket.onclose = markClosed;
     socket.onmessage = (event) => {
@@ -214,11 +269,16 @@ export function TerminalPanel({
           code?: number;
           session?: TerminalSessionInfo;
         };
-        if (message.t === 'data' && typeof message.data === 'string') term.write(message.data);
-        else if (message.t === 'buffer' && typeof message.data === 'string') term.write(message.data);
-        else if (message.t === 'ready' && message.session) {
-          // A ready frame is the first proof that the attach succeeded. Resetting on
-          // open instead would let an accept-then-drop server retry forever.
+        if (message.t === 'data' && typeof message.data === 'string') {
+          term.write(message.data);
+          hasOutput.current = true;
+        } else if (message.t === 'buffer' && typeof message.data === 'string') {
+          // The daemon replays its whole bounded buffer, not a delta. Clear the
+          // old view first so a reattach does not duplicate the surviving output.
+          if (hasOutput.current) term.reset();
+          term.write(message.data);
+          hasOutput.current = true;
+        } else if (message.t === 'ready' && message.session) {
           reconnectAttempts.current = 0;
           setConnection('connected');
           setSessions((current) => {
@@ -227,16 +287,19 @@ export function TerminalPanel({
               : [...current, message.session!];
             return next;
           });
+          // Settle alive/attached from the server after a successful attach.
+          void refreshSessions();
         } else if (message.t === 'error') {
-          setConnection('error');
-          term.write(`\r\n\x1b[31m${message.message ?? 'terminal error'}\x1b[0m\r\n`);
+          // Do not paint yet: a 1013 attach failure is retryable, and painting on
+          // every failed attempt would fill the scrollback with red noise.
+          lastError = message.message ?? 'terminal error';
         } else if (message.t === 'exit') {
-          sawTerminalEnd = true;
+          intentional = true;
           term.write(
             `\r\n\x1b[90m[shell exited${message.code == null ? '' : `: ${message.code}`}]\x1b[0m\r\n`,
           );
         } else if (message.t === 'closed') {
-          sawTerminalEnd = true;
+          intentional = true;
           term.write('\r\n\x1b[90m[terminal closed]\x1b[0m\r\n');
         }
       } catch {
@@ -244,21 +307,15 @@ export function TerminalPanel({
       }
     };
 
-    const observer = new ResizeObserver(resize);
-    observer.observe(container);
-    window.addEventListener('resize', resize);
-    term.focus();
-
     return () => {
       disposed = true;
+      intentional = true;
       if (reconnectTimer.current !== null) {
         clearTimeout(reconnectTimer.current);
         reconnectTimer.current = null;
       }
-      observer.disconnect();
-      window.removeEventListener('resize', resize);
+      if (socketRef.current === socket) socketRef.current = null;
       socket.close();
-      term.dispose();
     };
   }, [activeId, reconnectKey, refreshSessions]);
 
@@ -350,7 +407,7 @@ export function TerminalPanel({
                 : 'text-amber-400',
           )}
         >
-          {connection}
+          {connection === 'reconnecting' ? 'reconnecting…' : connection}
         </span>
         <Button
           variant="ghost"
@@ -358,6 +415,7 @@ export function TerminalPanel({
           disabled={!active}
           onClick={() => {
             reconnectAttempts.current = 0;
+            setConnection('connecting');
             setReconnectKey((key) => key + 1);
           }}
         >

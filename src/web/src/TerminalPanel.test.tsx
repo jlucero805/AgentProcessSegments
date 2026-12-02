@@ -5,16 +5,41 @@ import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import { jsonResponse } from './test/fixtures';
 import type { TerminalSessionInfo } from './types';
 
+const xtermMock = vi.hoisted(() => ({
+  terminals: [] as Array<{
+    writes: string[];
+    resets: number;
+    type: (data: string) => void;
+  }>,
+}));
+
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80;
     rows = 24;
+    writes: string[] = [];
+    resets = 0;
+    dataHandler: ((data: string) => void) | null = null;
+
+    constructor() {
+      xtermMock.terminals.push(this);
+    }
+
     loadAddon(): void {}
     open(): void {}
-    write(): void {}
+    write(data: string): void {
+      this.writes.push(data);
+    }
+    reset(): void {
+      this.resets += 1;
+    }
+    type(data: string): void {
+      this.dataHandler?.(data);
+    }
     focus(): void {}
     dispose(): void {}
-    onData(): { dispose: () => void } {
+    onData(handler: (data: string) => void): { dispose: () => void } {
+      this.dataHandler = handler;
       return { dispose: () => {} };
     }
   },
@@ -98,6 +123,7 @@ function stubFetch(handlers: {
   ensure?: () => Response | Promise<Response>;
   create?: () => Response | Promise<Response>;
   remove?: () => Response | Promise<Response>;
+  list?: () => Response | Promise<Response>;
 }): FakeFetch {
   const calls: FakeFetch['calls'] = [];
   vi.stubGlobal(
@@ -110,6 +136,9 @@ function stubFetch(handlers: {
         return handlers.ensure
           ? handlers.ensure()
           : ensureResponse([session('created', 10)], true);
+      }
+      if (url === '/api/terminals' && method === 'GET') {
+        return handlers.list ? handlers.list() : jsonResponse([session()]);
       }
       if (url === '/api/terminals' && method === 'POST') {
         return handlers.create ? handlers.create() : jsonResponse(session('created', 10));
@@ -156,6 +185,7 @@ function current(): FakeWebSocket {
 }
 
 beforeEach(() => {
+  xtermMock.terminals = [];
   FakeWebSocket.instances = [];
   FakeWebSocket.urls = [];
   window.localStorage.clear();
@@ -328,59 +358,117 @@ describe('TerminalPanel reconnect', () => {
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    current().drop(1013);
+    current().drop(1006);
     await flush();
-    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(screen.getByText('reconnecting…')).toBeInTheDocument();
 
-    await advance(499);
+    await advance(999);
     expect(FakeWebSocket.instances).toHaveLength(1);
     await advance(1);
+    await flush();
     expect(FakeWebSocket.instances).toHaveLength(2);
+
+    current().message({ t: 'ready', session: session() });
+    await flush();
+    expect(screen.getByText('connected')).toBeInTheDocument();
+    expect(xtermMock.terminals).toHaveLength(1);
+
+    xtermMock.terminals[0]?.type('echo hi\n');
+    expect(current().sent).toContain(JSON.stringify({ type: 'input', data: 'echo hi\n' }));
   });
 
-  it('resets the attempt count only after a ready frame', async () => {
+  it('backs off 1 s, then 2 s, then 4 s while the socket never becomes ready', async () => {
     renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
-    current().open();
-    current().message({ t: 'ready', session: session() });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    current().drop(1006);
+    await advance(1_000);
     await flush();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    current().drop(1006);
+    await advance(1_999);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    await advance(1);
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(3);
+
+    current().drop(1006);
+    await advance(3_999);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    await advance(1);
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(4);
+  });
+
+  it('resets the backoff only after a ready frame', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    current().message({ t: 'ready', session: session() });
     current().drop(1006);
-    await advance(500);
+    await advance(1_000);
+    await flush();
     expect(FakeWebSocket.instances).toHaveLength(2);
 
     // The second socket opened but never became ready, so the next delay backs off.
-    current().open();
     current().drop(1006);
-    await advance(500);
+    await advance(1_000);
     expect(FakeWebSocket.instances).toHaveLength(2);
-    await advance(500);
+    await advance(1_000);
+    await flush();
     expect(FakeWebSocket.instances).toHaveLength(3);
+
+    current().message({ t: 'ready', session: session() });
+    current().drop(1006);
+    await advance(1_000);
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(4);
   });
 
-  it('does not reconnect after a shell exit or explicit close', async () => {
+  it.each<[string, () => void]>([
+    [
+      'a shell exit',
+      () => {
+        current().message({ t: 'exit', code: 0 });
+        current().drop(1_000);
+      },
+    ],
+    [
+      'a closed frame',
+      () => {
+        current().message({ t: 'closed' });
+        current().drop(1_000);
+      },
+    ],
+    ['a normal close', () => current().drop(1_000)],
+  ])('does not reconnect after %s', async (_name, finish) => {
     renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    current().message({ t: 'exit', code: 0 });
-    current().drop(1000);
-    await advance(10_000);
+    finish();
+    await advance(60_000);
 
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
-  it('does not reconnect when the session is gone', async () => {
+  it.each([1008, 1011])('does not reconnect after close code %i', async (code) => {
     renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    current().drop(1008);
-    await advance(10_000);
+    if (code === 1011) current().message({ t: 'error', message: 'pty failed' });
+    current().drop(code);
+    await flush();
+    await advance(60_000);
 
     expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(screen.getByText('error')).toBeInTheDocument();
   });
 
   it('cancels a pending reconnect when the panel unmounts', async () => {
@@ -390,29 +478,125 @@ describe('TerminalPanel reconnect', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(1006);
     view.unmount();
-    await advance(10_000);
+    await advance(60_000);
 
     expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('stops after five failed attempts and reconnects manually', async () => {
+  it('stops retrying when the session was deleted and falls back to the empty state', async () => {
+    stubFetch({ list: () => jsonResponse([]) });
+
     renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-    for (const delay of [500, 1_000, 2_000, 4_000, 8_000]) {
-      current().drop(1006);
-      await advance(delay);
-    }
-    expect(FakeWebSocket.instances).toHaveLength(6);
-
     current().drop(1006);
-    await advance(10_000);
-    expect(FakeWebSocket.instances).toHaveLength(6);
+    await advance(1_000);
+    await flush();
+    await flush();
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument();
+  });
+
+  it('stops retrying when the shell is no longer alive', async () => {
+    stubFetch({
+      ensure: () => ensureResponse([session('dead', 1)]),
+      list: () => jsonResponse([session('dead', 1, { alive: false })]),
+    });
+
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    await advance(1_000);
+    await flush();
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
     expect(screen.getByText('closed')).toBeInTheDocument();
+    expect(screen.getByTitle('/bin/bash · /tmp · pid 1')).toBeInTheDocument();
+  });
+
+  it('keeps retrying while the brain probe is unreachable', async () => {
+    const onError = vi.fn();
+    let probes = 0;
+    stubFetch({
+      list: () => {
+        probes += 1;
+        if (probes === 1) return Promise.reject(new Error('offline'));
+        return jsonResponse([session()]);
+      },
+    });
+
+    renderPanel({ onError });
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    await advance(1_000);
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    await advance(2_000);
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(onError).not.toHaveBeenCalled();
+    expect(probes).toBeGreaterThanOrEqual(2);
+  });
+
+  it('reuses the terminal and resets it before replaying the daemon buffer', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    current().message({ t: 'buffer', data: 'old output' });
+    await flush();
+    expect(xtermMock.terminals[0]?.writes).toContain('old output');
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    await advance(1_000);
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(xtermMock.terminals).toHaveLength(1);
+
+    current().message({ t: 'ready', session: session() });
+    current().message({ t: 'buffer', data: 'replayed output' });
+    await flush();
+
+    expect(xtermMock.terminals[0]?.resets).toBe(1);
+    expect(xtermMock.terminals[0]?.writes).toContain('replayed output');
+  });
+
+  it('reconnects immediately when the user clicks Reconnect during a pending retry', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
     await flush();
-    expect(FakeWebSocket.instances).toHaveLength(7);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(xtermMock.terminals).toHaveLength(1);
+
+    await advance(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('does not paint the red connection error for retryable attempts', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().onerror?.();
+    current().drop(1006);
+    await advance(1_000);
+    await flush();
+
+    expect(xtermMock.terminals[0]?.writes.join('')).not.toContain('terminal connection failed');
   });
 });

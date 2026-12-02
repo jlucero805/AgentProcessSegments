@@ -540,15 +540,10 @@ function pathOnly(url: string): string {
   return query === -1 ? url : url.slice(0, query);
 }
 
-/** The API and both WebSocket routes are browser-reachable; health and the SPA are not. */
+/** The API and terminal WebSocket route are browser-reachable; health and the SPA are not. */
 function needsOriginCheck(url: string): boolean {
   const path = pathOnly(url);
-  return (
-    path === '/api' ||
-    path.startsWith('/api/') ||
-    path === '/ws' ||
-    path.startsWith('/ws/')
-  );
+  return path === '/api' || path.startsWith('/api/') || path.startsWith('/ws/');
 }
 
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
@@ -1435,11 +1430,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   await app.register(fastifyWebsocket);
-  app.get('/ws', { websocket: true }, (socket) => {
-    socket.send(JSON.stringify({ t: 'hello' }));
-    socket.on('message', (raw: Buffer) => socket.send(raw.toString()));
-  });
-
   app.get('/ws/terminal', { websocket: true }, async (socket, request) => {
     const query = request.query as { sessionId?: string; cols?: string; rows?: string };
     const sessionId = typeof query.sessionId === 'string' ? query.sessionId : '';

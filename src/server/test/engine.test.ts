@@ -203,6 +203,8 @@ describe('turn engine', () => {
       output_tokens: 40,
       cache_read_tokens: 10,
       cache_write_tokens: 5,
+      cache_read_reported: 1,
+      cache_write_reported: 1,
       reasoning_tokens: 0,
       cost_usd: 0.0123,
     });
@@ -237,6 +239,49 @@ describe('turn engine', () => {
     expect(rows).toEqual([
       { input_tokens: 10, cost_usd: 0.1 },
       { input_tokens: 15, cost_usd: 0.15 },
+    ]);
+  });
+
+  it('keeps reported presence on a cumulative cache total that does not grow', async () => {
+    let call = 0;
+    const h = fresh(() => {
+      call += 1;
+      return [
+        initLine(`sess-${call}`),
+        resultLine(
+          'done',
+          {
+            input_tokens: 10,
+            output_tokens: 0,
+            cache_read_input_tokens: 10,
+            cache_creation_input_tokens: 0,
+          },
+          0.1,
+        ),
+      ];
+    });
+    const request = h.repo.create({ title: 'Cumulative cache' });
+
+    const first = await h.engine.start(request.id);
+    await first.promise;
+    await settle();
+    const second = await h.engine.send(request.id, 'again');
+    await second.promise;
+    await settle();
+
+    const rows = h.db
+      .prepare(
+        `SELECT cache_read_tokens, cache_read_reported, cache_write_reported
+           FROM usage_events ORDER BY rowid`,
+      )
+      .all() as Array<{
+        cache_read_tokens: number;
+        cache_read_reported: number;
+        cache_write_reported: number;
+      }>;
+    expect(rows).toEqual([
+      { cache_read_tokens: 10, cache_read_reported: 1, cache_write_reported: 1 },
+      { cache_read_tokens: 0, cache_read_reported: 1, cache_write_reported: 1 },
     ]);
   });
 

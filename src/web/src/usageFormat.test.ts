@@ -122,8 +122,18 @@ describe('usage cache formatting', () => {
     expect(formatCacheHitRate(totals)).toBe('0%');
   });
 
-  it('does not invent a rate when no cache activity was recorded', () => {
-    const totals = makeUsageTotals({ cacheReadTokens: 0, cacheWriteTokens: 0 });
+  it('renders a reported zero as a real zero percent', () => {
+    const totals = makeUsageTotals({
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadReportedTurns: 2,
+    });
+    expect(cacheHitRate(totals)).toBe(0);
+    expect(formatCacheHitRate(totals)).toBe('0%');
+  });
+
+  it('does not invent a rate when no turn reported cache reads', () => {
+    const totals = makeUsageTotals({ cacheReadReportedTurns: 0 });
     expect(cacheHitRate(totals)).toBeNull();
     expect(formatCacheHitRate(totals)).toBe('—');
   });
@@ -138,6 +148,14 @@ describe('usage cache formatting', () => {
       formatCacheHitRate({
         inputTokens: 120,
         cacheReadTokens: null,
+        cacheWriteTokens: 5,
+        cacheReadReportedTurns: 1,
+      }),
+    ).toBe('—');
+    expect(
+      formatCacheHitRate({
+        inputTokens: 120,
+        cacheReadTokens: 10,
         cacheWriteTokens: 5,
       }),
     ).toBe('—');

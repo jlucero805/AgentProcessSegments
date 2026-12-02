@@ -630,7 +630,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                     <span className="text-zinc-500">Hit rate</span>
                     <span
                       className="text-zinc-300"
-                      title="cache read ÷ (input + cache read + cache write); — when no cache activity"
+                      title="cache read ÷ (input + cache read + cache write); — when no cache read reports"
                     >
                       {formatCacheHitRate(usage.totals)}
                     </span>

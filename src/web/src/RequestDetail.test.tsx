@@ -359,12 +359,13 @@ describe('RequestDetail usage cache card', () => {
     expect(within(card).getByText('Unpriced')).toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
-  it('renders reported zero cache tokens without inventing a hit rate', async () => {
+  it('renders a provider-reported zero as a real zero hit rate', async () => {
     installFetch(undefined, undefined, undefined, {
       usage: usageWithTotals({
         inputTokens: 120,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        cacheReadReportedTurns: 1,
       }),
     });
     renderDetail();
@@ -373,8 +374,8 @@ describe('RequestDetail usage cache card', () => {
       timeout: ASYNC_TIMEOUT_MS,
     });
     expect(within(card).getByText('0 / 0')).toBeInTheDocument();
-    expect(within(card).getByText('—')).toBeInTheDocument();
-    expect(within(card).queryByText('0%')).not.toBeInTheDocument();
+    expect(within(card).getByText('0%')).toBeInTheDocument();
+    expect(within(card).queryByText('—')).not.toBeInTheDocument();
     expect(within(card).getByText('≈ $0.0160')).toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 

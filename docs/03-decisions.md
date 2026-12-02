@@ -3634,3 +3634,36 @@ the request drawer.
 
 **Cost.** The page adds three summary cards and two narrow table columns; both tables
 already scroll horizontally. The API and schema are unchanged.
+
+**Superseded (unknown gate).** D141 records whether the provider supplied each cache
+field. After D141, `—` means no turn in the group reported cache reads; a reported zero
+is a real `0%` even when both cache totals are zero.
+
+## D141. Cache-token presence is recorded per turn
+
+**Context.** Both parsers normalized a missing provider cache field to `0` with
+`tokenCount(...)`, and SQL `COALESCE(SUM(...), 0)` kept it at zero. The Usage page could
+not distinguish an omitted field from a provider-reported miss, so its `—` rule could
+only guess from zero activity. That guess is wrong for a harness that genuinely reports a
+zero cache hit and for a provider that reports writes but omits reads.
+
+**Decision.** `TurnUsage` and `usage_events` carry `cacheReadReported` /
+`cacheWriteReported` (raw columns `cache_read_reported` / `cache_write_reported`). A field
+is reported only when the provider supplied a finite non-negative number; an explicit
+zero counts, while missing, malformed, or negative values do not. Claude checks the two
+usage fields it writes, and OpenCode ORs each step's `tokens.cache.read/write` presence so
+a multi-step turn keeps a reported field. The engine passes the current sample's presence
+through the cumulative Claude delta instead of deriving it from a non-zero delta.
+`usage_daily` stores `cache_read_reported_turns` / `cache_write_reported_turns`, and
+`UsageTotals` exposes them on totals, groups, series, and cell/segment rows. The Usage
+hit rate is `cacheRead / (input + cacheRead + cacheWrite)` and renders only when
+`cacheReadReportedTurns > 0`; a zero denominator stays `—`.
+
+Pre-migration raw rows default to reported (`1`) and daily rows are backfilled with
+`turns`, because the old evidence cannot be recovered. Historical zero-cache groups
+therefore keep the old `0%` behavior instead of becoming unknown; new rows can show `—`.
+
+**Cost.** Two nullable-free integer flags per raw row and two count columns per daily
+row, one idempotent migration, and a small amount of parser/engine plumbing. Token totals,
+cost estimates, pricing, rollup boundaries, and retention are unchanged. Showing `—` for
+an individual unreported cache read/write value remains a UI follow-up.

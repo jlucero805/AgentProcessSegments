@@ -64,6 +64,8 @@ function asUsageTotals(totals: BudgetUsageTotals): UsageTotals {
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
+    cacheReadReportedTurns: 0,
+    cacheWriteReportedTurns: 0,
     reasoningTokens: 0,
     totalTokens: 0,
     totalCostUsd:
@@ -1412,6 +1414,8 @@ describe('budget totals from the usage repository', () => {
       outputTokens: 1,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
     };
     usage.record({

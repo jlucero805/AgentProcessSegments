@@ -43,6 +43,10 @@ describe('db migrations', () => {
     expect(columns(db, 'cells')).toContain('pause_on_unknown_cost');
     expect(columns(db, 'cells')).toContain('autocompact_percent');
     expect(columns(db, 'notification_event_deliveries')).toContain('cell_id');
+    expect(columns(db, 'usage_events')).toContain('cache_read_reported');
+    expect(columns(db, 'usage_events')).toContain('cache_write_reported');
+    expect(columns(db, 'usage_daily')).toContain('cache_read_reported_turns');
+    expect(columns(db, 'usage_daily')).toContain('cache_write_reported_turns');
     expect(columns(db, 'spend_cap_overrides')).toContain('extended_at');
     expect(columns(db, 'spend_cap_overrides')).toContain('extension_count');
     expect(columns(db, 'spend_cap_overrides')).toContain('expiry_handled_at');
@@ -286,6 +290,10 @@ describe('db migrations', () => {
       db.prepare('SELECT id, kind, status, cell_id FROM notification_event_deliveries').get(),
     ).toEqual({ id: 'old', kind: 'turn.failed', status: 'delivered', cell_id: null });
     expect(columns(db, 'notification_event_deliveries')).toContain('cell_id');
+    expect(columns(db, 'usage_events')).toContain('cache_read_reported');
+    expect(columns(db, 'usage_events')).toContain('cache_write_reported');
+    expect(columns(db, 'usage_daily')).toContain('cache_read_reported_turns');
+    expect(columns(db, 'usage_daily')).toContain('cache_write_reported_turns');
     const insert = db.prepare(
       `INSERT INTO notification_event_deliveries
          (id, dedupe_key, kind, channel, format, destination_hash, payload_json,
@@ -668,8 +676,58 @@ describe('db migrations', () => {
     const db = openDb(file);
     expect(columns(db, 'usage_daily')).toContain('segment');
     expect(
-      db.prepare('SELECT segment, turns, reported_cost_usd FROM usage_daily').get(),
-    ).toEqual({ segment: '', turns: 3, reported_cost_usd: 0.5 });
+      db
+        .prepare(
+          `SELECT segment, turns, reported_cost_usd, cache_read_reported_turns,
+                  cache_write_reported_turns
+             FROM usage_daily`,
+        )
+        .get(),
+    ).toEqual({
+      segment: '',
+      turns: 3,
+      reported_cost_usd: 0.5,
+      cache_read_reported_turns: 3,
+      cache_write_reported_turns: 3,
+    });
+    db.close();
+  });
+
+  it('backfills reported flags on legacy usage events', () => {
+    const dir = tmpDir('usage-events-legacy');
+    const file = path.join(dir, 'legacy.sqlite');
+    const legacy = new Database(file);
+    legacy.exec(`CREATE TABLE usage_events (
+      id                 TEXT PRIMARY KEY,
+      turn_id            TEXT NOT NULL,
+      session_id         TEXT NOT NULL,
+      scope              TEXT NOT NULL,
+      cell_id            TEXT,
+      request_id         TEXT,
+      model              TEXT,
+      effort             TEXT,
+      input_tokens       INTEGER NOT NULL DEFAULT 0,
+      output_tokens      INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+      cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+      reasoning_tokens   INTEGER NOT NULL DEFAULT 0,
+      cost_usd           REAL,
+      segment            TEXT,
+      created_at         INTEGER NOT NULL
+    )`);
+    legacy
+      .prepare(
+        `INSERT INTO usage_events
+           (id, turn_id, session_id, scope, cache_read_tokens, cache_write_tokens, created_at)
+         VALUES ('e1', 't1', 's1', 'request', 0, 0, 1)`,
+      )
+      .run();
+    legacy.close();
+
+    const db = openDb(file);
+    expect(
+      db.prepare('SELECT cache_read_reported, cache_write_reported FROM usage_events').get(),
+    ).toEqual({ cache_read_reported: 1, cache_write_reported: 1 });
     db.close();
   });
 

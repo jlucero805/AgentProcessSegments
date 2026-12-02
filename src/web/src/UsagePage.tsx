@@ -349,16 +349,24 @@ function BudgetSummary({ feed }: { feed: BudgetFeed }) {
   );
 }
 
+interface RowScope {
+  canScope: (row: UsageGroup) => boolean;
+  label: (row: UsageGroup) => string;
+  onSelect: (row: UsageGroup) => void;
+}
+
 function BreakdownTable({
   title,
   rows,
   empty,
   showCell = false,
+  rowScope,
 }: {
   title: string;
   rows: UsageGroup[];
   empty: string;
   showCell?: boolean;
+  rowScope?: RowScope;
 }) {
   return (
     <Card className="space-y-3 p-4">
@@ -390,30 +398,58 @@ function BreakdownTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-900">
-              {rows.map((row) => (
-                <tr key={row.key || row.label}>
-                  <td className="max-w-[18rem] truncate py-2 pr-3 text-zinc-300" title={row.label}>
-                    {row.label}
-                  </td>
-                  {showCell ? (
-                    <td
-                      className="max-w-[12rem] truncate py-2 pr-3 text-zinc-500"
-                      title={row.cellLabel ?? 'Unassigned'}
-                    >
-                      {row.cellLabel ?? '—'}
+              {rows.map((row) => {
+                const scope = rowScope?.canScope(row) ? rowScope : null;
+                const scopeLabel = scope ? `Scope usage to ${scope.label(row)}` : null;
+                return (
+                  <tr
+                    key={row.key || row.label}
+                    {...(scope && scopeLabel
+                      ? {
+                          onClick: () => scope.onSelect(row),
+                          title: scopeLabel,
+                          className: 'cursor-pointer hover:bg-zinc-900/40',
+                        }
+                      : {})}
+                  >
+                    <td className="max-w-[18rem] truncate py-2 pr-3 text-zinc-300" title={row.label}>
+                      {scope && scopeLabel ? (
+                        <button
+                          type="button"
+                          aria-label={scopeLabel}
+                          title={scopeLabel}
+                          className="block max-w-full truncate text-left hover:underline"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            scope.onSelect(row);
+                          }}
+                        >
+                          {row.label}
+                        </button>
+                      ) : (
+                        row.label
+                      )}
                     </td>
-                  ) : null}
-                  <td className="py-2 text-right text-zinc-400">{formatCost(row)}</td>
-                  <td className="py-2 text-right text-zinc-400">
-                    {formatTokens(row.totalTokens)}
-                  </td>
-                  <td className="py-2 text-right text-zinc-400">{formatCachePair(row)}</td>
-                  <td className="py-2 text-right text-zinc-400">
-                    {formatCacheHitRate(row)}
-                  </td>
-                  <td className="py-2 text-right text-zinc-500">{row.turns}</td>
-                </tr>
-              ))}
+                    {showCell ? (
+                      <td
+                        className="max-w-[12rem] truncate py-2 pr-3 text-zinc-500"
+                        title={row.cellLabel ?? 'Unassigned'}
+                      >
+                        {row.cellLabel ?? '—'}
+                      </td>
+                    ) : null}
+                    <td className="py-2 text-right text-zinc-400">{formatCost(row)}</td>
+                    <td className="py-2 text-right text-zinc-400">
+                      {formatTokens(row.totalTokens)}
+                    </td>
+                    <td className="py-2 text-right text-zinc-400">{formatCachePair(row)}</td>
+                    <td className="py-2 text-right text-zinc-400">
+                      {formatCacheHitRate(row)}
+                    </td>
+                    <td className="py-2 text-right text-zinc-500">{row.turns}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -422,7 +458,15 @@ function BreakdownTable({
   );
 }
 
-function CellSegmentTable({ rows }: { rows: UsageCellSegmentGroup[] }) {
+function CellSegmentTable({
+  rows,
+  canScope,
+  onScope,
+}: {
+  rows: UsageCellSegmentGroup[];
+  canScope: (row: UsageCellSegmentGroup) => boolean;
+  onScope: (row: UsageCellSegmentGroup) => void;
+}) {
   return (
     <Card className="space-y-3 p-4">
       <div>
@@ -462,32 +506,62 @@ function CellSegmentTable({ rows }: { rows: UsageCellSegmentGroup[] }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-900">
-              {rows.map((row) => (
-                <tr key={row.key}>
-                  <td
-                    className="max-w-[12rem] truncate py-2 pr-3 text-zinc-500"
-                    title={row.cellLabel}
+              {rows.map((row) => {
+                const scopeable = canScope(row);
+                const scopeLabel = `Scope usage to ${row.cellLabel} · ${row.label}`;
+                return (
+                  <tr
+                    key={row.key}
+                    {...(scopeable
+                      ? {
+                          onClick: () => onScope(row),
+                          title: scopeLabel,
+                          className: 'cursor-pointer hover:bg-zinc-900/40',
+                        }
+                      : {})}
                   >
-                    {row.cellLabel}
-                  </td>
-                  <td className="py-2 pr-3 text-zinc-300">{row.label}</td>
-                  <td className="py-2 text-right text-zinc-400">{formatCost(row)}</td>
-                  <td className="py-2 text-right text-zinc-400">
-                    {formatTokens(row.totalTokens)}
-                  </td>
-                  <td className="py-2 text-right text-zinc-400">{formatCachePair(row)}</td>
-                  <td className="py-2 text-right text-zinc-400">
-                    {formatCacheHitRate(row)}
-                  </td>
-                  <td className="py-2 text-right text-zinc-500">{row.turns}</td>
-                  <td className="py-2 text-right text-zinc-400">
-                    {formatDuration(row.wallMs)}
-                  </td>
-                  <td className="py-2 text-right text-zinc-400">
-                    {formatDuration(row.activeMs)}
-                  </td>
-                </tr>
-              ))}
+                    <td
+                      className="max-w-[12rem] truncate py-2 pr-3 text-zinc-500"
+                      title={row.cellLabel}
+                    >
+                      {row.cellLabel}
+                    </td>
+                    <td className="py-2 pr-3 text-zinc-300">
+                      {scopeable ? (
+                        <button
+                          type="button"
+                          aria-label={scopeLabel}
+                          title={scopeLabel}
+                          className="block max-w-full truncate text-left hover:underline"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onScope(row);
+                          }}
+                        >
+                          {row.label}
+                        </button>
+                      ) : (
+                        row.label
+                      )}
+                    </td>
+                    <td className="py-2 text-right text-zinc-400">{formatCost(row)}</td>
+                    <td className="py-2 text-right text-zinc-400">
+                      {formatTokens(row.totalTokens)}
+                    </td>
+                    <td className="py-2 text-right text-zinc-400">{formatCachePair(row)}</td>
+                    <td className="py-2 text-right text-zinc-400">
+                      {formatCacheHitRate(row)}
+                    </td>
+                    <td className="py-2 text-right text-zinc-500">{row.turns}</td>
+                    <td className="py-2 text-right text-zinc-400">
+                      {formatDuration(row.wallMs)}
+                    </td>
+                    <td className="py-2 text-right text-zinc-400">
+                      {formatDuration(row.activeMs)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -800,6 +874,22 @@ export function UsagePage({
 
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
 
+  const canScopeCell = (id: string) =>
+    id !== '' && cellsFeed.cells.some((cell) => cell.id === id);
+
+  const scopeToCell = (id: string) => {
+    // A cell click means "focus this cell"; the parent clears the segment so
+    // clicking the focused cell also widens back to all segments.
+    if (id === cellId && segment === null) return;
+    onSelectCell(id);
+  };
+
+  const scopeToCellSegment = (id: string, next: UsageSegment) => {
+    if (id === cellId && next === segment) return;
+    if (id !== cellId) onSelectCell(id);
+    onSelectSegment(next);
+  };
+
   const load = useCallback(async () => {
     try {
       const query = rangeQuery(range);
@@ -940,6 +1030,11 @@ export function UsagePage({
                   title="By cell"
                   rows={data.byCell}
                   empty="No cells reported usage."
+                  rowScope={{
+                    canScope: (row) => canScopeCell(row.key),
+                    label: (row) => row.label,
+                    onSelect: (row) => scopeToCell(row.key),
+                  }}
                 />
               </div>
               <BreakdownTable
@@ -948,7 +1043,13 @@ export function UsagePage({
                 empty="No request turns in this range."
                 showCell
               />
-              <CellSegmentTable rows={data.byCellSegment} />
+              <CellSegmentTable
+                rows={data.byCellSegment}
+                canScope={(row) => canScopeCell(row.cellId)}
+                onScope={(row) =>
+                  scopeToCellSegment(row.cellId, row.segment ?? 'unattributed')
+                }
+              />
             </>
           )}
           {loading ? (

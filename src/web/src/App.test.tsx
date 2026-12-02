@@ -1,7 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { jsonResponse, makeProcessResponse, makeRequest, makeUsageResponse } from './test/fixtures';
+import {
+  jsonResponse,
+  makeProcessResponse,
+  makeRequest,
+  makeUsageResponse,
+  makeUsageTotals,
+} from './test/fixtures';
 import { readTerminalLayout } from './terminalLayout';
 import type { BudgetAlert, CellDetail, Request } from './types';
 
@@ -87,6 +93,42 @@ function makeCell(id = 'c1', name = 'Alpha'): CellDetail {
     process: { version: process.version, segments: process.segments },
     createdAt: 1,
   };
+}
+
+function makeScopedUsageResponse() {
+  return makeUsageResponse({
+    byCell: [{ key: 'c1', label: 'Alpha', ...makeUsageTotals() }],
+    byCellSegment: [
+      {
+        key: 'c1:implement',
+        label: 'Implement',
+        cellId: 'c1',
+        cellLabel: 'Alpha',
+        segment: 'implement',
+        wallMs: 3_600_000,
+        activeMs: 600_000,
+        ...makeUsageTotals(),
+      },
+    ],
+  });
+}
+
+function installScopedUsage(cells: CellDetail[]) {
+  const usageUrls: string[] = [];
+  const usage = makeScopedUsageResponse();
+  const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Row scope' }), [], cells);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/usage')) {
+        usageUrls.push(url);
+        return jsonResponse(usage);
+      }
+      return baseFetch(input, init);
+    }),
+  );
+  return usageUrls;
 }
 
 function makeBudgetAlert(overrides: Partial<BudgetAlert> = {}): BudgetAlert {
@@ -688,6 +730,97 @@ describe('App', () => {
       { timeout: ASYNC_TIMEOUT_MS },
     );
     expect(window.location.search).not.toContain('segment=');
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('scopes Usage to a cell from a breakdown row and records it in the URL', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    const usageUrls = installScopedUsage(cells);
+    window.history.replaceState(null, '', '/?page=usage');
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Scope usage to Alpha' },
+        { timeout: ASYNC_TIMEOUT_MS },
+      ),
+    );
+
+    await waitFor(() => expect(window.location.search).toContain('cell=c1'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(window.location.search).not.toContain('segment=');
+    await waitFor(
+      () =>
+        expect(
+          usageUrls.some((url) => url.includes('cellId=c1') && !url.includes('segment=')),
+        ).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('scopes Usage to a cell and segment from a breakdown row', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    const usageUrls = installScopedUsage(cells);
+    window.history.replaceState(null, '', '/?page=usage');
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Scope usage to Alpha · Implement' },
+        { timeout: ASYNC_TIMEOUT_MS },
+      ),
+    );
+
+    await waitFor(
+      () => {
+        expect(window.location.search).toContain('cell=c1');
+        expect(window.location.search).toContain('segment=implement');
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    await waitFor(
+      () =>
+        expect(
+          usageUrls.some(
+            (url) => url.includes('cellId=c1') && url.includes('segment=implement'),
+          ),
+        ).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('clears the Usage segment when its cell row is clicked', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    const usageUrls = installScopedUsage(cells);
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
+
+    render(<App />);
+
+    await screen.findByLabelText('Filter usage by process segment', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    fireEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Scope usage to Alpha' },
+        { timeout: ASYNC_TIMEOUT_MS },
+      ),
+    );
+
+    await waitFor(() => expect(window.location.search).not.toContain('segment='), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    await waitFor(
+      () =>
+        expect(
+          usageUrls.some((url) => url.includes('cellId=c1') && !url.includes('segment=')),
+        ).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
   }, APP_TEST_TIMEOUT_MS);
 
   it('drops an invalid Usage segment from the URL', async () => {

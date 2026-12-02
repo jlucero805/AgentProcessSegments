@@ -769,7 +769,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1803 vitest cases: 1246 server cases across 65 files (state machine,
+`npm test` runs 1804 vitest cases: 1247 server cases across 65 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -795,6 +795,10 @@ budget and alert-delivery cards including chat bot routing, delivery history, an
 spend-cap overrides, budget banner, master detail and scorecard, the usage page and
 formatters, the scorecards page, and the app shell with the drawer and chat mounted
 under jsdom).
+
+`npm test` also re-runs the repair permission suites under `umask 0077` (`npm run test:umask`,
+`scripts/test-repair-umask.mjs`), so fixture modes cannot depend on the caller's umask; it
+skips on Windows, where those mode assertions do not run.
 
 Those totals are collected Vitest cases, so skipped cases still count toward them.
 When a case or test file is added or removed, refresh all five numbers from a clean

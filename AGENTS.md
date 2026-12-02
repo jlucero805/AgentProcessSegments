@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1834 vitest cases: 1263 server across 65 files (one environmental root-skip) and 571 web across 41 files, all green.
+- 1835 vitest cases: 1264 server across 65 files (one environmental root-skip) and 571 web across 41 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -123,7 +123,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1263 server + 571 web, the umask re-runs, and the e2e env guard
+npm test                       # 1264 server + 571 web, the umask re-runs, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -199,7 +199,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
   fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules.
   `npm test` runs the whole server suite at the inherited umask and again under `077`
-  (root `test:server-umask`, guarded by `scripts/test-umask-gate.test.mjs`), and also
+  (root `test:server-umask`, guarded by `scripts/test-umask-gate.test.mjs`; the CI
+  `npm test` step is guarded by `src/server/test/ci-workflow.test.ts`), and also
   re-runs the fixture and four permission-repair suites under `077` through
   `scripts/test-repair-umask.mjs` (`npm run test:umask`, guarded by
   `scripts/test-repair-umask.test.mjs`). From `src/server`, run the suites under both

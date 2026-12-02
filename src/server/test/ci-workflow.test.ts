@@ -80,6 +80,24 @@ describe('deploy/ci-workflow.yml', () => {
     expect(compact).toContain('run: NODE_ENV=production npm test --workspace src/web');
   });
 
+  it('runs the root test gate that includes the umask 077 server pass', () => {
+    // The full-suite umask pass lives in the root `test` script, so CI has to
+    // keep invoking the bare command; a workspace-only variant would skip it.
+    const step = '\n      - run: npm test\n';
+    expect(workflow).toContain(step);
+
+    const gate = workflow.indexOf(step);
+    const install = workflow.indexOf('- run: npm ci');
+    const webProduction = workflow.indexOf(
+      'run: NODE_ENV=production npm test --workspace src/web',
+    );
+    expect(gate).toBeGreaterThan(install);
+    expect(gate).toBeLessThan(webProduction);
+
+    const block = workflow.slice(gate + 1).split('\n      - ')[0] ?? '';
+    expect(block).not.toMatch(/continue-on-error|^ {8}if:|\|\| true|; true/m);
+  });
+
   it('fails on high runtime advisories before lint', () => {
     const block = stepBlock('Runtime dependency audit');
     expect(block).toContain('run: npm audit --omit=dev --audit-level=high\n');

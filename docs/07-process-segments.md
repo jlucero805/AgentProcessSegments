@@ -16,6 +16,9 @@ There are two layers:
    one, its master uses it instead of the global default. Existing cells without a
    policy keep inheriting the global default.
 
+Usage names segments from the focused cell's own policy, or from the global template when
+the cell inherits it.
+
 The store upgrades old files on read: a five-segment file gets the disabled Merge
 segment, and any segment missing `maxConcurrent` inherits the cell cap (`null`). This
 keeps pre-Merge prompts and settings instead of falling back to the default policy.

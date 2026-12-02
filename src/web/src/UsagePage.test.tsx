@@ -11,6 +11,7 @@ import type {
   BudgetAlert,
   BudgetsResponse,
   CellDetail,
+  ProcessResponse,
   UsageResponse,
   UsageSegment,
 } from './types';
@@ -133,10 +134,17 @@ function renderUsage(
   return { ...view, budgetFeed, cellsFeed, onError, onSelectCell, onSelectSegment };
 }
 
-function installFetch(response = makeUsageResponse()) {
+function installFetch(
+  response = makeUsageResponse(),
+  processResponse: ProcessResponse | Error = makeProcessResponse(),
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith('/api/usage')) return jsonResponse(response);
+    if (url === '/api/process') {
+      if (processResponse instanceof Error) throw processResponse;
+      return jsonResponse(processResponse);
+    }
     return jsonResponse([]);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -719,6 +727,7 @@ describe('UsagePage', () => {
     const urls = fetchMock.mock.calls.map(([input]) => String(input));
     expect(urls.some((url) => url === '/api/budgets')).toBe(false);
     expect(urls.some((url) => url === '/api/cells')).toBe(false);
+    expect(urls.some((url) => url === '/api/process')).toBe(false);
   });
 
   it('falls back to all cells when the shared list is empty', async () => {
@@ -730,6 +739,66 @@ describe('UsagePage', () => {
     expect(screen.getByRole('option', { name: 'All cells' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Alpha' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();
+  });
+
+  it('labels an inherited cell from the global process template', async () => {
+    const process = makeProcessResponse();
+    const customGlobal: ProcessResponse = {
+      ...process,
+      segments: process.segments.map((segment) =>
+        segment.id === 'implement' ? { ...segment, label: 'Build' } : segment,
+      ),
+    };
+    const fetchMock = installFetch(makeUsageResponse(), customGlobal);
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+      segment: 'implement',
+    });
+
+    expect(await screen.findByText('Effective cost')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Build' })).toBeInTheDocument();
+    expect(screen.getByTestId('usage-scope')).toHaveTextContent('Showing Alpha · Build.');
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).toContain('/api/process');
+  });
+
+  it('keeps a cell-owned segment label and skips the global process fetch', async () => {
+    const process = makeProcessResponse();
+    const customGlobal: ProcessResponse = {
+      ...process,
+      segments: process.segments.map((segment) =>
+        segment.id === 'implement' ? { ...segment, label: 'Global Build' } : segment,
+      ),
+    };
+    const customCell: CellDetail = {
+      ...CELLS[0]!,
+      process: {
+        version: process.version,
+        segments: process.segments.map((segment) =>
+          segment.id === 'implement' ? { ...segment, label: 'Cell Build' } : segment,
+        ),
+      },
+    };
+    const fetchMock = installFetch(makeUsageResponse(), customGlobal);
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [customCell] }), {
+      cellId: customCell.id,
+    });
+
+    expect(await screen.findByText('Effective cost')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Cell Build' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Global Build' })).not.toBeInTheDocument();
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls).not.toContain('/api/process');
+  });
+
+  it('falls back to canonical segment labels when the global process fails', async () => {
+    installFetch(makeUsageResponse(), new Error('process unavailable'));
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+    });
+
+    expect(await screen.findByText('Effective cost')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Implement' })).toBeInTheDocument();
   });
 
   it('lists cell segment labels plus unattributed and forwards the selection', async () => {

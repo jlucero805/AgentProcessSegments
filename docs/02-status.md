@@ -143,8 +143,10 @@ built and vended by the brain; real-CLI verification is still pending.
   `?segment=`). The **By cell** and **By cell and process segment** rows are click-through
   scope controls: a cell row focuses that cell and clears the segment, and a cell/segment
   row focuses both (null segment becomes `unattributed`). Unassigned and deleted-cell
-  rows stay inert. It shows reported-versus-estimated cost and a stacked token timeline
-  (input, output, cache, and reasoning) for the same buckets, per-cell/per-segment cost
+  rows stay inert. Segment names follow the effective process: the cell's own policy, or
+  the global template for a cell that inherits it. It shows reported-versus-estimated cost
+  and a stacked token timeline (input, output, cache, and reasoning) for the same buckets,
+  per-cell/per-segment cost
   and cycle time, the raw/rollup boundary, the retention window, and provider-reported
   cache read/write totals with a derived hit rate. The cache values and the rate use the
   recorded presence: an unreported field renders `—` independently, while a
@@ -550,7 +552,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1798 vitest cases (one environmental root-skip): 1245 server across 65 files and 553 web across 41 files,
+- 1801 vitest cases (one environmental root-skip): 1245 server across 65 files and 556 web across 41 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

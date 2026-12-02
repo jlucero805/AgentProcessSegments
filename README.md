@@ -181,12 +181,12 @@ The brain's systemd unit exports `NODE_ENV=production`, and agent shells inherit
 a bare `npm install` or `npm ci` installs production dependencies only and
 `npm run typecheck` fails with `tsc: not found`. Use the `npm ci --include=dev` above
 (or `NODE_ENV=development npm ci`); a fresh `npm ci` under the inherited env prunes
-`typescript`, `vite`, `vitest`, and ESLint again, so pass the flag every time. The root
-`typecheck`, `test`, `lint`, `build`, `dev`, and `e2e` commands, direct workspace
-`test`/`typecheck`/`build`/`dev`/`preview` invocations, and `npm run lint:js`/`lint:md`
-check for the project-local binaries first and print the `npm ci --include=dev` hint if
-they are missing. See the `AGENTS.md` environment-facts bullet for the sibling failures
-and the `npm config get omit` check.
+`typescript`, `vite`, `vitest`, and ESLint again, so pass the flag every time. Direct
+workspace `test`/`typecheck`/`build`/`dev`/`preview` invocations, root `dev`, and
+`npm run lint:js`/`lint:md` check for the project-local binaries first and print the
+`npm ci --include=dev` hint if they are missing; root `typecheck`, `test`, `build`, and
+`e2e` inherit that check from their workspace scripts. See the `AGENTS.md`
+environment-facts bullet for the sibling failures and the `npm config get omit` check.
 
 The brain binds `127.0.0.1:7391` unless `APS_HOST` / `APS_PORT` say otherwise. Do not
 widen the bind. A tunnel is the audience gate, not the process.
@@ -776,8 +776,9 @@ override in `eslint.config.mjs` rejects `setTimeout`, `setInterval`, and
 reviewed `eslint-disable-next-line no-restricted-syntax -- <reason>` exemptions, and
 `src/server/test/lint-gate.test.ts` checks that no other exception appears.
 
-`npm test` also runs `npm run test:e2e-env`, a `node:test` guard for the proof scripts: the
-environments they hand to their children, the missing-Puppeteer policy, the interrupt
+`npm test` also runs `npm run test:e2e-env`, a `node:test` guard auto-discovered from
+`scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their
+children, the missing-Puppeteer policy, the interrupt
 cleanup coordinator, the GitHub credential-scope preflight, and the offline external-link
 classifier; it is not counted in the vitest totals.
 

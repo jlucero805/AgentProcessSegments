@@ -372,7 +372,7 @@ describe('gate isolation', () => {
       assert.doesNotMatch(pkg.scripts[name], /scripts\/check-external-links\.mjs/);
     }
     assert.equal(pkg.scripts['check:docs'], 'npm test --workspace src/web -- doc-links');
-    assert.match(pkg.scripts['test:e2e-env'], /scripts\/check-external-links\.test\.mjs/);
+    assert.equal(pkg.scripts['test:e2e-env'], 'node --test "scripts/**/*.test.mjs"');
 
     // The checker is dependency-free: only Node built-ins and the shared core.
     const source = readFileSync(path.join(repoRoot, 'scripts/check-external-links.mjs'), 'utf8');

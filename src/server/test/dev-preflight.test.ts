@@ -25,17 +25,14 @@ const webPackageJson = readManifest('src/web/package.json');
 const MODES: ReadonlyArray<{ mode: string; tools: readonly string[] }> = [
   { mode: 'typecheck', tools: ['tsc'] },
   { mode: 'test', tools: ['vitest'] },
-  { mode: 'lint', tools: ['eslint', 'markdownlint-cli2'] },
   { mode: 'lint-js', tools: ['eslint'] },
   { mode: 'lint-md', tools: ['markdownlint-cli2'] },
-  { mode: 'build', tools: ['tsc', 'vite'] },
   { mode: 'build-web', tools: ['vite'] },
   { mode: 'build-server', tools: ['tsc'] },
   { mode: 'dev', tools: ['concurrently', 'tsx', 'vite'] },
   { mode: 'dev-web', tools: ['vite'] },
   { mode: 'dev-server', tools: ['tsx'] },
   { mode: 'preview-web', tools: ['vite'] },
-  { mode: 'e2e', tools: ['tsc', 'vite'] },
 ];
 
 function run(mode: string, args: string[] = [], env: NodeJS.ProcessEnv = process.env) {
@@ -219,17 +216,23 @@ describe('root dev dependency preflight', () => {
 
   it('wires the preflight into the root and workspace scripts', () => {
     const rootHooks: ReadonlyArray<readonly [string, string]> = [
-      ['pretypecheck', 'node scripts/check-dev-deps.mjs typecheck'],
-      ['pretest', 'node scripts/check-dev-deps.mjs test'],
-      ['prelint', 'node scripts/check-dev-deps.mjs lint'],
       ['prelint:js', 'node scripts/check-dev-deps.mjs lint-js'],
       ['prelint:md', 'node scripts/check-dev-deps.mjs lint-md'],
-      ['prebuild', 'node scripts/check-dev-deps.mjs build'],
       ['predev', 'node scripts/check-dev-deps.mjs dev'],
-      ['pree2e', 'node scripts/check-dev-deps.mjs e2e'],
     ];
     for (const [hook, command] of rootHooks) {
       expect(packageJson.scripts?.[hook], hook).toBe(command);
+    }
+    for (const hook of [
+      'prebuild',
+      'pretypecheck',
+      'prelint',
+      'pretest',
+      'pree2e',
+    ]) {
+      expect(packageJson.scripts?.[hook], `${hook} is covered by a workspace hook`).toBe(
+        undefined,
+      );
     }
 
     const workspaces: ReadonlyArray<readonly [string, Manifest]> = [
@@ -282,7 +285,7 @@ describe('root dev dependency preflight', () => {
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('unknown mode: bogus');
     expect(result.stderr).toContain(
-      'Usage: node scripts/check-dev-deps.mjs <typecheck|test|lint|lint-js|lint-md|build|build-web|build-server|dev|dev-web|dev-server|preview-web|e2e> [--root <dir>]',
+      'Usage: node scripts/check-dev-deps.mjs <typecheck|test|lint-js|lint-md|build-web|build-server|dev|dev-web|dev-server|preview-web> [--root <dir>]',
     );
   });
 });

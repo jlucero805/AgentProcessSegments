@@ -196,10 +196,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
   fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules.
-  `npm test` re-runs those suites under `umask 0077` through `scripts/test-repair-umask.mjs`
-  (`npm run test:umask`, guarded by `scripts/test-repair-umask.test.mjs`), so a fixture
-  that regresses still fails CI under the runner's default 0022 umask. From `src/server`,
-  run the suites under both umasks when touching fixture creation.
+  `npm test` re-runs the fixture and four permission-repair suites under `umask 0077`
+  through `scripts/test-repair-umask.mjs` (`npm run test:umask`, guarded by
+  `scripts/test-repair-umask.test.mjs`), so a fixture that regresses still fails CI under
+  the runner's default 0022 umask. From `src/server`, run the suites under both umasks
+  when touching fixture creation.
 - **Every JavaScript proof script's child env is hermetic.** `scripts/e2e/env.mjs` is the shared
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always

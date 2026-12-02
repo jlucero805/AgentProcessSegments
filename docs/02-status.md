@@ -645,8 +645,8 @@ built and vended by the brain; real-CLI verification is still pending.
   E2E workflow, `scripts/smoke.sh`, and `scripts/mcp-smoke.mjs` on pushes to `main` and
   on pull requests. It also re-runs the web suite with `NODE_ENV=production` to exercise
   the inherited-production React resolution. The `npm test` chain additionally re-runs the
-  repair permission suites under `umask 0077` so fixture modes cannot regress on a
-  hardened host. Edit the template, copy it over the published file, and let
+  fixture and four permission-repair suites under `umask 0077` so fixture modes cannot
+  regress on a hardened host. Edit the template, copy it over the published file, and let
   `src/server/test/ci-workflow.test.ts` fail if the two diverge.
   A push that adds or edits a file under `.github/workflows/` also needs a
   `workflow`-scoped credential: run `npm run check:github-scope` first (exit 0 is the only

@@ -17,6 +17,7 @@ const FILES = [
   'test/repair-run-permissions.test.ts',
   'test/repair-permissions.test.ts',
   'test/repair-upgrade-permissions.test.ts',
+  'test/permission-repair.test.ts',
 ];
 
 test('npm test runs the repair suites under umask 0077', () => {

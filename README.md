@@ -796,9 +796,9 @@ spend-cap overrides, budget banner, master detail and scorecard, the usage page 
 formatters, the scorecards page, and the app shell with the drawer and chat mounted
 under jsdom).
 
-`npm test` also re-runs the repair permission suites under `umask 0077` (`npm run test:umask`,
-`scripts/test-repair-umask.mjs`), so fixture modes cannot depend on the caller's umask; it
-skips on Windows, where those mode assertions do not run.
+`npm test` also re-runs the fixture and four permission-repair suites under `umask 0077`
+(`npm run test:umask`, `scripts/test-repair-umask.mjs`), so fixture modes cannot depend on
+the caller's umask; it skips on Windows, where those mode assertions do not run.
 
 Those totals are collected Vitest cases, so skipped cases still count toward them.
 When a case or test file is added or removed, refresh all five numbers from a clean

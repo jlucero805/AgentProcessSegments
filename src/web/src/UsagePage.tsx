@@ -642,6 +642,8 @@ function CostChart({ data }: { data: UsageResponse }) {
                   className="group relative flex h-full min-w-[2px] flex-1 flex-col justify-end"
                   data-testid="usage-bar"
                   title={title}
+                  role="img"
+                  aria-label={title}
                 >
                   {effective === 0 ? (
                     <div

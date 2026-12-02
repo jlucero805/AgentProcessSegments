@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db.js';
 import type { SegmentId } from '../process/definition.js';
+import type { UsageSegment } from './types.js';
 
 export interface SegmentTimeFilter {
   cellId?: string | undefined;
   requestId?: string | undefined;
+  segment?: UsageSegment | undefined;
   from?: number | undefined;
   to?: number | undefined;
 }
@@ -126,6 +128,9 @@ export class RequestSegmentRepository {
    * a range never reports time outside it.
    */
   durations(filter: SegmentTimeFilter = {}): SegmentDuration[] {
+    // A visit always belongs to a pipeline segment, so unattributed spend has
+    // no cycle time to report.
+    if (filter.segment === 'unattributed') return [];
     const from = filter.from ?? 0;
     const to = filter.to ?? Date.now();
     if (to <= from) return [];
@@ -142,6 +147,11 @@ export class RequestSegmentRepository {
       wallClauses.push('request_id = @requestId');
       activeClauses.push('request_id = @requestId');
       params['requestId'] = filter.requestId;
+    }
+    if (filter.segment !== undefined) {
+      wallClauses.push('segment = @segment');
+      activeClauses.push('segment = @segment');
+      params['segment'] = filter.segment;
     }
 
     const wall = this.db

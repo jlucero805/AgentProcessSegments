@@ -269,6 +269,99 @@ describe('usage repository', () => {
     expect(review?.totalCostUsd).toBeCloseTo(0.25);
   });
 
+  it('filters cost, tokens, and cycle time by process segment', () => {
+    const h = setup();
+    const cell = h.cells.create('Alpha');
+    const request = h.requests.create({ title: 'Segmented', cellId: cell.id });
+    const start = BASE + DAY;
+
+    h.usage.segments.enter(request.id, cell.id, 'implement', start);
+    h.usage.segments.enter(request.id, cell.id, 'review', start + 2 * HOUR);
+    h.usage.segments.recordTurn({
+      turnId: 'turn-implement',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      startedAt: start + 30 * MIN,
+      endedAt: start + 90 * MIN,
+    });
+    h.usage.record(
+      event({
+        turnId: 'turn-implement',
+        sessionId: request.id,
+        requestId: request.id,
+        cellId: cell.id,
+        segment: 'implement',
+        costUsd: 0.5,
+        createdAt: start + 90 * MIN,
+      }),
+    );
+    h.usage.record(
+      event({
+        turnId: 'turn-review',
+        sessionId: request.id,
+        requestId: request.id,
+        cellId: cell.id,
+        segment: 'review',
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        costUsd: 0.25,
+        createdAt: start + 2 * HOUR + 10 * MIN,
+      }),
+    );
+    h.usage.record(
+      event({
+        turnId: 'turn-master',
+        sessionId: request.id,
+        scope: 'master',
+        requestId: null,
+        cellId: cell.id,
+        segment: null,
+        costUsd: 0.1,
+        createdAt: start + 3 * HOUR,
+      }),
+    );
+
+    const implement = h.usage.query({
+      cellId: cell.id,
+      segment: 'implement',
+      from: start,
+      to: start + 4 * HOUR,
+    });
+    expect(implement.totals.turns).toBe(1);
+    expect(implement.totals.totalTokens).toBe(167);
+    expect(implement.totals.totalCostUsd).toBeCloseTo(0.5);
+    expect(implement.byModel).toHaveLength(1);
+    expect(implement.byCell).toHaveLength(1);
+    expect(implement.byRequest).toHaveLength(1);
+    expect(implement.byCellSegment).toHaveLength(1);
+    expect(implement.byCellSegment[0]).toMatchObject({
+      segment: 'implement',
+      wallMs: 2 * HOUR,
+      activeMs: 1 * HOUR,
+    });
+    expect(implement.series.reduce((sum, row) => sum + row.turns, 0)).toBe(1);
+
+    const unattributed = h.usage.query({
+      cellId: cell.id,
+      segment: 'unattributed',
+      from: start,
+      to: start + 4 * HOUR,
+    });
+    expect(unattributed.totals.turns).toBe(1);
+    expect(unattributed.totals.totalCostUsd).toBeCloseTo(0.1);
+    expect(unattributed.byCellSegment).toHaveLength(1);
+    expect(unattributed.byCellSegment[0]).toMatchObject({
+      segment: null,
+      label: 'Unattributed',
+      wallMs: 0,
+      activeMs: 0,
+    });
+  });
+
   it('records a visit for every process segment the request passes through', () => {
     const h = setup();
     const cell = h.cells.create('Alpha');

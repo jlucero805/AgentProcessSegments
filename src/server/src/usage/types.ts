@@ -2,10 +2,14 @@
  * Pure usage contract shared by the brain and the SPA. Keep this module free of
  * Node imports so Vite can bundle it through `src/web/src/types.ts`.
  */
-import type { SegmentId } from '../process/definition.js';
+import { SEGMENT_IDS, type SegmentId } from '../process/definition.js';
 
 export const USAGE_SCOPES = ['request', 'master', 'kb', 'setup'] as const;
 export type UsageScope = (typeof USAGE_SCOPES)[number];
+
+/** A process segment, or the explicit bucket for spend outside the pipeline. */
+export const USAGE_SEGMENTS = [...SEGMENT_IDS, 'unattributed'] as const;
+export type UsageSegment = (typeof USAGE_SEGMENTS)[number];
 
 export const USAGE_BUCKETS = ['hour', 'day'] as const;
 export type UsageBucket = (typeof USAGE_BUCKETS)[number];
@@ -44,6 +48,8 @@ export interface UsageFilter {
   requestId?: string | undefined;
   from?: number | undefined;
   to?: number | undefined;
+  /** One process segment, or `unattributed` for non-pipeline spend. */
+  segment?: UsageSegment | undefined;
   bucket?: UsageBucket | undefined;
   limit?: number | undefined;
 }

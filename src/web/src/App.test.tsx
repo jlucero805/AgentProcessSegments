@@ -547,6 +547,73 @@ describe('App', () => {
     expect(window.location.search).toContain('page=usage');
   });
 
+  it('restores the Usage cell and segment scopes and clears the segment when the cell changes', async () => {
+    const cells = [makeCell('c1', 'Alpha'), makeCell('c2', 'Beta')];
+    const usageUrls: string[] = [];
+    const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Scope card' }), [], cells);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/usage')) usageUrls.push(url);
+        return baseFetch(input, init);
+      }),
+    );
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
+
+    render(<App />);
+
+    const segmentSelect = await screen.findByLabelText(
+      'Filter usage by process segment',
+      undefined,
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
+    expect(segmentSelect).toHaveValue('review');
+    await waitFor(
+      () =>
+        expect(
+          usageUrls.some((url) => url.includes('cellId=c1') && url.includes('segment=review')),
+        ).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(window.location.search).toContain('segment=review');
+
+    fireEvent.change(screen.getByLabelText('Filter usage by cell'), {
+      target: { value: 'c2' },
+    });
+
+    await waitFor(
+      () => expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue(''),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    await waitFor(
+      () => {
+        const last = usageUrls.at(-1) ?? '';
+        expect(last).toContain('cellId=c2');
+        expect(last).not.toContain('segment=');
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(window.location.search).not.toContain('segment=');
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('drops an invalid Usage segment from the URL', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    installFetch(makeRequest({ id: 'a', title: 'Bad segment' }), [], cells);
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=bogus');
+
+    render(<App />);
+
+    expect(
+      await screen.findByText('Tokens over time', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('');
+    await waitFor(() => expect(window.location.search).not.toContain('segment='), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+  }, APP_TEST_TIMEOUT_MS);
+
   it('opens the scorecards page and records it in the URL', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 

@@ -3687,3 +3687,32 @@ unchanged; write presence does not gate the rate.
 
 **Cost.** Two optional formatter parameters and a pair that reads two existing fields; no
 API, schema, cost, pricing, chart, or layout change.
+
+## D143. Usage is scoped to the focused cell and one process segment
+
+**Context.** The Usage page carried its own cell dropdown while the sidebar owned the
+SPA's focused cell, and the page's only timeline plotted cost. Operators could not see the
+same focus on Usage, could not isolate one process segment's spend or cycle time, and had
+no token-over-time view even though every series row already carried all six token sums.
+
+**Decision.** Usage follows the same focused cell as Board and Scorecards and shares the
+page selector with it through `?cell=`. Inside a focused cell, a second select scopes the
+whole page to one of the six segments or to `unattributed` (master/setup spend outside the
+pipeline). The selector lists every segment regardless of enabled state, uses the cell's
+own labels with canonical fallback, and is URL-persisted as `?segment=`; changing the cell
+clears it. The API gains one optional `segment` filter on `GET /api/usage` rather than a
+new grouped-series shape: the repository filters raw/daily rows, and the segment
+wall/active-time ledger is filtered by the same value. `unattributed` maps to the
+normalized empty segment and has no cycle time. Monthly budgets remain cell/overall and
+the page says so when a segment filter is active.
+
+A separate **Tokens over time** chart below **Cost over time** reuses the same buckets and
+stacks input, output, cache read, cache write, and reasoning. Cache slices plot recorded
+values; the tooltip uses the existing reported-turn evidence to mark an unreported field
+as `—`, never a reported zero. Tables stay read-only; click-through scoping is a
+follow-up.
+
+**Cost.** One optional query parameter, one nullable per-cell UI state plus its URL
+parameter, and a hand-built chart using existing series fields. No schema, migration,
+rollup, estimate, pricing, or response-shape change. The unfiltered aggregate view and
+all existing tables and cache rules are unchanged.

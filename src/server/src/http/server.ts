@@ -51,7 +51,7 @@ import type { BudgetService } from '../usage/budgets.js';
 import { SpendCapError, SpendCapOverrideError } from '../usage/spend-cap.js';
 import { TerminalService, TerminalError } from '../terminal/service.js';
 import type { UsageRepository } from '../usage/repository.js';
-import { USAGE_BUCKETS, USAGE_BUCKET_MS } from '../usage/types.js';
+import { USAGE_BUCKETS, USAGE_BUCKET_MS, USAGE_SEGMENTS } from '../usage/types.js';
 import { errorMessage } from '../util/errors.js';
 
 export interface ServerDeps {
@@ -268,6 +268,7 @@ const usageQuerySchema = z
   .object({
     cellId: z.string().optional(),
     requestId: z.string().optional(),
+    segment: z.enum(USAGE_SEGMENTS).optional(),
     from: z.coerce.number().int().nonnegative().optional(),
     to: z.coerce.number().int().nonnegative().optional(),
     bucket: z.enum(USAGE_BUCKETS).optional(),

@@ -1,8 +1,19 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UsagePage } from './UsagePage';
-import { jsonResponse, makeCellsFeed, makeUsageResponse } from './test/fixtures';
-import type { BudgetAlert, BudgetsResponse, CellDetail, UsageResponse } from './types';
+import {
+  jsonResponse,
+  makeCellsFeed,
+  makeProcessResponse,
+  makeUsageResponse,
+} from './test/fixtures';
+import type {
+  BudgetAlert,
+  BudgetsResponse,
+  CellDetail,
+  UsageResponse,
+  UsageSegment,
+} from './types';
 import type { BudgetFeed } from './useBudgets';
 
 // The page loads usage and budgets before rendering. Give its slow async cases room
@@ -98,12 +109,28 @@ function renderUsage(
   overrides: Partial<BudgetFeed> = {},
   onError = vi.fn(),
   cellsFeed = makeCellsFeed({ cells: CELLS }),
+  scope: {
+    cellId?: string | null;
+    segment?: UsageSegment | null;
+    onSelectCell?: (cellId: string | null) => void;
+    onSelectSegment?: (segment: UsageSegment | null) => void;
+  } = {},
 ) {
   const budgetFeed = makeFeed(overrides);
+  const onSelectCell = scope.onSelectCell ?? vi.fn();
+  const onSelectSegment = scope.onSelectSegment ?? vi.fn();
   const view = render(
-    <UsagePage onError={onError} budgetFeed={budgetFeed} cellsFeed={cellsFeed} />,
+    <UsagePage
+      onError={onError}
+      budgetFeed={budgetFeed}
+      cellsFeed={cellsFeed}
+      cellId={scope.cellId ?? null}
+      onSelectCell={onSelectCell}
+      segment={scope.segment ?? null}
+      onSelectSegment={onSelectSegment}
+    />,
   );
-  return { ...view, budgetFeed, cellsFeed, onError };
+  return { ...view, budgetFeed, cellsFeed, onError, onSelectCell, onSelectSegment };
 }
 
 function installFetch(response = makeUsageResponse()) {
@@ -665,19 +692,23 @@ describe('UsagePage', () => {
     });
   });
 
-  it('refetches with the selected cell', async () => {
+  it('requests the shared focused cell and hands changes to the parent', async () => {
     const fetchMock = installFetch();
-    renderUsage();
+    const onSelectCell = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+      onSelectCell,
+    });
     await screen.findByText('Effective cost');
 
-    fireEvent.change(screen.getByLabelText('Filter usage by cell'), {
-      target: { value: 'cell-1' },
-    });
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls.some((url) => url.includes('cellId=cell-1'))).toBe(true);
 
-    await waitFor(() => {
-      const urls = fetchMock.mock.calls.map(([input]) => String(input));
-      expect(urls.some((url) => url.includes('cellId=cell-1'))).toBe(true);
+    fireEvent.change(screen.getByLabelText('Filter usage by cell'), {
+      target: { value: '' },
     });
+    expect(onSelectCell).toHaveBeenCalledWith(null);
   });
 
   it('does not fetch budgets or cells itself', async () => {
@@ -698,38 +729,84 @@ describe('UsagePage', () => {
     expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('');
     expect(screen.getByRole('option', { name: 'All cells' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Alpha' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();
   });
 
-  it('drops a selected cell from the filter when the shared list removes it', async () => {
-    const fetchMock = installFetch();
-    const { budgetFeed, cellsFeed, onError, rerender } = renderUsage();
+  it('lists cell segment labels plus unattributed and forwards the selection', async () => {
+    const process = makeProcessResponse();
+    const customCell: CellDetail = {
+      ...CELLS[0]!,
+      process: {
+        version: process.version,
+        segments: process.segments.map((segment) =>
+          segment.id === 'implement' ? { ...segment, label: 'Build' } : segment,
+        ),
+      },
+    };
+    const onSelectSegment = vi.fn();
+    installFetch();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [customCell] }), {
+      cellId: customCell.id,
+      onSelectSegment,
+    });
     await screen.findByText('Effective cost');
 
-    fireEvent.change(screen.getByLabelText('Filter usage by cell'), {
-      target: { value: 'cell-1' },
-    });
-    await waitFor(() => {
-      const urls = fetchMock.mock.calls.map(([input]) => String(input));
-      expect(urls.some((url) => url.includes('cellId=cell-1'))).toBe(true);
-    });
+    const select = screen.getByLabelText('Filter usage by process segment');
+    expect(select).toHaveValue('');
+    expect(screen.getByRole('option', { name: 'Build' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('option', { name: 'Unattributed (outside pipeline)' }),
+    ).toBeInTheDocument();
 
-    rerender(
-      <UsagePage
-        onError={onError}
-        budgetFeed={budgetFeed}
-        cellsFeed={{ ...cellsFeed, cells: [] }}
-      />,
+    fireEvent.change(select, { target: { value: 'implement' } });
+    expect(onSelectSegment).toHaveBeenCalledWith('implement');
+  });
+
+  it('requests the selected segment and explains the budget scope', async () => {
+    const fetchMock = installFetch();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+      segment: 'review',
+    });
+    await screen.findByText('Effective cost');
+
+    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
+    expect(screen.getByTestId('usage-scope')).toHaveTextContent('Showing Alpha · Review.');
+    expect(
+      screen.getByText(/Monthly budgets are tracked per cell and overall/),
+    ).toBeInTheDocument();
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls.some((url) => url.includes('cellId=cell-1') && url.includes('segment=review'))).toBe(
+      true,
     );
+  });
 
-    await waitFor(() => {
-      expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('');
-    });
-    await waitFor(() => {
-      const usageUrls = fetchMock.mock.calls
-        .map(([input]) => String(input))
-        .filter((url) => url.startsWith('/api/usage'));
-      expect(usageUrls.at(-1)).not.toContain('cellId=');
-    });
+  it('renders a stacked token timeline with per-kind tooltips', async () => {
+    installFetch();
+    renderUsage();
+
+    expect(await screen.findByText('Tokens over time')).toBeInTheDocument();
+    expect(screen.getByText('Cache read tokens')).toBeInTheDocument();
+    expect(screen.getByText('Cache write tokens')).toBeInTheDocument();
+    const titles = screen
+      .getAllByRole('img')
+      .map((bar) => bar.getAttribute('aria-label') ?? '')
+      .filter((title) => title.includes('tokens'));
+    expect(titles.length).toBe(2);
+    expect(titles[0]).toContain('120 input');
+    expect(titles[0]).toContain('40 output');
+    expect(titles[0]).toContain('10 cache read');
+    expect(titles[0]).toContain('5 cache write');
+    expect(titles[0]).toContain('2 reasoning');
+    expect(screen.getByTestId('tokens-chart')).toHaveTextContent('2 turns');
+  });
+
+  it('shows the token timeline empty state when the series has no turns', async () => {
+    installFetch(makeUsageResponse({ series: [] }));
+    renderUsage();
+
+    expect(await screen.findByText('Tokens over time')).toBeInTheDocument();
+    expect(screen.getByTestId('tokens-chart')).toHaveTextContent('No turns in this range.');
   });
 
   it('shows a retryable failure instead of pretending there are no budgets', async () => {

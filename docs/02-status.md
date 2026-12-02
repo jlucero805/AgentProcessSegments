@@ -124,10 +124,12 @@ built and vended by the brain; real-CLI verification is still pending.
   per-request segment visits record
   wall-clock and active turn time; the breakdown sums every revisit. Older history is
   preserved as daily rollups (including the segment dimension) before raw pruning, so
-  all-time totals survive pruning. The **Usage** page shows the overall and per-cell
-  timeline with reported-versus-estimated chart segments, per-cell/per-segment cost and
-  cycle time, the raw/rollup boundary, the retention window, and provider-reported cache
-  read/write totals with a derived hit rate. The cache values and the rate use the
+  all-time totals survive pruning. The **Usage** page follows the sidebar's focused cell,
+  with an optional process-segment scope and a URL that restores both (`?cell=`,
+  `?segment=`). It shows reported-versus-estimated cost and a stacked token timeline
+  (input, output, cache, and reasoning) for the same buckets, per-cell/per-segment cost
+  and cycle time, the raw/rollup boundary, the retention window, and provider-reported
+  cache read/write totals with a derived hit rate. The cache values and the rate use the
   recorded presence: an unreported field renders `—` independently, while a
   provider-reported zero renders `0` (or `0%` for the rate).
   The request drawer's compact per-request card shows the same cache pair and hit rate.
@@ -250,8 +252,9 @@ built and vended by the brain; real-CLI verification is still pending.
 - Mobile shell: the sidebar is off-canvas with a hamburger below `md`, board columns
   scroll horizontally with snap, and the drawer fills the screen. A 390 px Chromium run
   verified the menu, board scroll, and full-width drawer.
-- Durable route and chat: `?page=`, `?cell=`, and `?request=` restore the view on reload,
-  as do the Scorecards period and `?view=flat` layout; `GET /clarify` reports `active`;
+- Durable route and chat: `?page=`, `?cell=`, `?request=`, and the Usage `?segment=` scope
+  restore the view on reload, as do the Scorecards period and `?view=flat` layout;
+  `GET /clarify` reports `active`;
   the chat hydrates the snapshot and reattaches to a live turn, showing a working
   indicator and streaming text. Verified by reloading Chromium mid-turn and seeing the
   same turn continue.
@@ -284,8 +287,9 @@ built and vended by the brain; real-CLI verification is still pending.
   request drawer. A sidebar delete, create, or save and a Config master toggle appear
   everywhere without a remount or a second per-page cell load; page mounts and the master
   poll do not fetch cells. Deleting the selected cell clears the sidebar selection and
-  closes the master drawer; an open Usage filter resets to All cells, Scorecards drops
-  the focused report, the master drawer shows a non-actionable deleted state, and an open
+  closes the master drawer; an open Usage view clears its cell and segment scope,
+  Scorecards drops the focused report, the master drawer shows a non-actionable deleted
+  state, and an open
   request assigned to that cell shows Unassigned so a save cannot send the missing id.
 - Cell master detail: a `Cell master` button above `+ New request` opens a dedicated
   drawer with status, last/next run, the enabled cron loop and prompts, activity, and the
@@ -529,7 +533,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1679 vitest cases (one environmental root-skip): 1178 server across 59 files and 501 web across 37 files,
+- 1685 vitest cases (one environmental root-skip): 1179 server across 59 files and 506 web across 37 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

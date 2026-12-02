@@ -557,6 +557,7 @@ export const api = {
       withQuery('/api/usage', {
         cellId: filters.cellId,
         requestId: filters.requestId,
+        segment: filters.segment,
         from: filters.from,
         to: filters.to,
         bucket: filters.bucket,

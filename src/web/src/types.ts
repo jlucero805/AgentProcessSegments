@@ -159,9 +159,15 @@ export type {
   UsageGroup,
   UsagePruneSummary,
   UsageResponse,
+  UsageSegment,
   UsageTotals,
 } from '../../server/src/usage/types';
-export { USAGE_BUCKETS, USAGE_BUCKET_MS, usageBucketStart } from '../../server/src/usage/types';
+export {
+  USAGE_BUCKETS,
+  USAGE_BUCKET_MS,
+  USAGE_SEGMENTS,
+  usageBucketStart,
+} from '../../server/src/usage/types';
 export type {
   CellDetail,
   FollowUpPolicy,
@@ -171,6 +177,7 @@ export type {
 } from '../../server/src/process/definition';
 export {
   SEGMENT_IDS,
+  SEGMENT_LABELS,
   SEGMENT_STATES,
   isSchedulableSegment,
 } from '../../server/src/process/definition';

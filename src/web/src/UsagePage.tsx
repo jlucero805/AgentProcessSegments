@@ -21,17 +21,20 @@ import {
 } from './ui';
 import type {
   BudgetStatus,
+  CellDetail,
+  SegmentId,
   UsageBucket,
   UsageCellSegmentGroup,
   UsageCoverage,
   UsageGroup,
   UsageResponse,
+  UsageSegment,
   UsageTotals,
 } from './types';
 import { SpendOverrideControl, overrideExpiryLabel } from './SpendOverrideControl';
 import type { BudgetFeed } from './useBudgets';
 import type { CellsFeed } from './useCells';
-import { USAGE_BUCKET_MS } from './types';
+import { SEGMENT_IDS, SEGMENT_LABELS, USAGE_BUCKET_MS } from './types';
 
 type RangeKey = '24h' | '7d' | '30d' | 'all';
 
@@ -63,6 +66,29 @@ function rangeQuery(range: RangeKey): {
     bucket: range === '24h' ? 'hour' : 'day',
   };
 }
+
+/** The bucket the series is already in, inferred from its spacing. */
+function seriesBucket(series: UsageResponse['series']): UsageBucket {
+  const step =
+    series.length > 1 ? (series[1]?.bucketStart ?? 0) - (series[0]?.bucketStart ?? 0) : 0;
+  return step > 0 && step < USAGE_BUCKET_MS.day ? 'hour' : 'day';
+}
+
+function segmentLabel(cell: CellDetail | null, id: SegmentId): string {
+  return cell?.process?.segments.find((segment) => segment.id === id)?.label ?? SEGMENT_LABELS[id];
+}
+
+function segmentScopeLabel(cell: CellDetail | null, segment: UsageSegment): string {
+  return segment === 'unattributed' ? 'Unattributed' : segmentLabel(cell, segment);
+}
+
+const TOKEN_PARTS = [
+  { key: 'inputTokens', label: 'Input', className: 'bg-emerald-600/70' },
+  { key: 'outputTokens', label: 'Output', className: 'bg-sky-600/70' },
+  { key: 'cacheReadTokens', label: 'Cache read tokens', className: 'bg-violet-600/70' },
+  { key: 'cacheWriteTokens', label: 'Cache write tokens', className: 'bg-amber-600/70' },
+  { key: 'reasoningTokens', label: 'Reasoning', className: 'bg-rose-600/70' },
+] as const;
 
 /**
  * Explain how much history is raw versus daily, how far back raw rows are
@@ -471,12 +497,7 @@ function CellSegmentTable({ rows }: { rows: UsageCellSegmentGroup[] }) {
 }
 
 function CostChart({ data }: { data: UsageResponse }) {
-  const step =
-    data.series.length > 1
-      ? (data.series[1]?.bucketStart ?? 0) - (data.series[0]?.bucketStart ?? 0)
-      : 0;
-  const chartBucket: UsageBucket =
-    step > 0 && step < USAGE_BUCKET_MS.day ? 'hour' : 'day';
+  const chartBucket = seriesBucket(data.series);
   const max = Math.max(0, ...data.series.map((row) => row.totalCostUsd ?? 0));
   const totals = data.series.reduce(
     (sum, row) => ({
@@ -586,6 +607,108 @@ function CostChart({ data }: { data: UsageResponse }) {
   );
 }
 
+function TokensChart({ data }: { data: UsageResponse }) {
+  const chartBucket = seriesBucket(data.series);
+  const max = Math.max(0, ...data.series.map((row) => row.totalTokens));
+  const turns = data.series.reduce((sum, row) => sum + row.turns, 0);
+
+  return (
+    <Card className="space-y-3 p-4" testId="tokens-chart">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <SectionTitle>Tokens over time</SectionTitle>
+          <p className="mt-1 text-[11px] text-zinc-600">
+            Input, output, cache, and reasoning tokens reported by the harness. An
+            unreported cache field is marked in the tooltip, never drawn as a real zero.
+          </p>
+        </div>
+        <div className="text-right">
+          <span className="text-xs text-zinc-500">
+            {formatTokens(data.totals.totalTokens)} tokens
+          </span>
+          <div className="mt-1 flex max-w-xs flex-wrap items-center justify-end gap-2 text-[10px] text-zinc-600">
+            {TOKEN_PARTS.map((part) => (
+              <span key={part.key} className="inline-flex items-center gap-1">
+                <span className={`h-2 w-2 rounded-sm ${part.className}`} /> {part.label}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+      {data.series.length === 0 || (max === 0 && turns === 0) ? (
+        <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-zinc-800 text-xs text-zinc-600">
+          No turns in this range.
+        </div>
+      ) : (
+        <>
+          <div className="flex h-40 items-end gap-1 border-b border-zinc-800 pb-1">
+            {data.series.map((row) => {
+              const total = row.totalTokens;
+              const height = max > 0 ? (total / max) * 100 : 0;
+              const cacheRead = formatCacheTokens(
+                row.cacheReadTokens,
+                row.cacheReadReportedTurns,
+              );
+              const cacheWrite = formatCacheTokens(
+                row.cacheWriteTokens,
+                row.cacheWriteReportedTurns,
+              );
+              const title = `${bucketLabel(row.bucketStart, chartBucket)}: ${formatTokens(
+                total,
+              )} tokens · ${formatTokens(row.inputTokens)} input · ${formatTokens(
+                row.outputTokens,
+              )} output · ${cacheRead} cache read · ${cacheWrite} cache write · ${formatTokens(
+                row.reasoningTokens,
+              )} reasoning · ${row.turns} turns`;
+              return (
+                <div
+                  key={row.bucketStart}
+                  className="group relative min-w-[2px] flex-1"
+                  title={title}
+                  role="img"
+                  aria-label={title}
+                >
+                  {total === 0 ? (
+                    <div className="h-1 w-full rounded-t-sm bg-zinc-700" />
+                  ) : (
+                    <div
+                      className="flex w-full flex-col justify-end overflow-hidden rounded-t-sm"
+                      style={{ height: `${Math.max(height, 2)}%` }}
+                    >
+                      {TOKEN_PARTS.map((part) => {
+                        const share = total > 0 ? (row[part.key] / total) * 100 : 0;
+                        return (
+                          <div
+                            key={part.key}
+                            className={`w-full ${part.className} group-hover:brightness-110`}
+                            style={{ height: `${share}%` }}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex justify-between text-[10px] text-zinc-600">
+            <span>{bucketLabel(data.series[0]?.bucketStart ?? 0, chartBucket)}</span>
+            <span>
+              {turns} turn{turns === 1 ? '' : 's'}
+            </span>
+            <span>
+              {bucketLabel(
+                data.series[data.series.length - 1]?.bucketStart ?? 0,
+                chartBucket,
+              )}
+            </span>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
 function Summary({ totals }: { totals: UsageTotals }) {
   const breakdown = costBreakdown(totals);
   const hitRate = formatCacheHitRate(totals);
@@ -655,31 +778,32 @@ export function UsagePage({
   onError,
   budgetFeed,
   cellsFeed,
+  cellId,
+  onSelectCell,
+  segment,
+  onSelectSegment,
 }: {
   onError: (message: string) => void;
   budgetFeed: BudgetFeed;
   cellsFeed: CellsFeed;
+  cellId: string | null;
+  onSelectCell: (cellId: string | null) => void;
+  segment: UsageSegment | null;
+  onSelectSegment: (segment: UsageSegment | null) => void;
 }) {
   const [range, setRange] = useState<RangeKey>('30d');
-  const [cellId, setCellId] = useState('');
   const [data, setData] = useState<UsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // A deleted cell must not stay selected in the local filter. Once the shared
-  // list has loaded, membership is authoritative; a failed refresh keeps the
-  // last good list rather than reverting to a deleted id.
-  const selectedCellGone =
-    cellsFeed.loaded &&
-    cellId !== '' &&
-    !cellsFeed.cells.some((cell) => cell.id === cellId);
-  const effectiveCellId = selectedCellGone ? '' : cellId;
+  const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
 
   const load = useCallback(async () => {
     try {
       const query = rangeQuery(range);
       const result = await api.getUsage({
         ...query,
-        ...(effectiveCellId ? { cellId: effectiveCellId } : {}),
+        ...(cellId ? { cellId } : {}),
+        ...(cellId && segment ? { segment } : {}),
       });
       setData(result);
     } catch (error) {
@@ -687,7 +811,7 @@ export function UsagePage({
     } finally {
       setLoading(false);
     }
-  }, [effectiveCellId, onError, range]);
+  }, [cellId, onError, range, segment]);
 
   useEffect(() => {
     void (async () => {
@@ -705,6 +829,10 @@ export function UsagePage({
             cost comes from the harness; an unreported turn uses an effective-dated model
             price when one exists. Anything still unpriced stays unknown, never zero. Prices
             are managed in <span className="text-zinc-300">Config</span>.
+          </p>
+          <p className="mt-1 text-xs text-zinc-400" data-testid="usage-scope">
+            Showing {cellId ? selectedCell?.name ?? 'focused cell' : 'all cells'}
+            {segment ? ` · ${segmentScopeLabel(selectedCell, segment)}` : ''}.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -730,11 +858,12 @@ export function UsagePage({
           </div>
           <Select
             aria-label="Filter usage by cell"
-            value={effectiveCellId}
+            value={cellId ?? ''}
             onChange={(event) => {
-              if (event.target.value === cellId) return;
+              const next = event.target.value || null;
+              if (next === cellId) return;
               setLoading(true);
-              setCellId(event.target.value);
+              onSelectCell(next);
             }}
           >
             <option value="">All cells</option>
@@ -744,6 +873,26 @@ export function UsagePage({
               </option>
             ))}
           </Select>
+          {cellId ? (
+            <Select
+              aria-label="Filter usage by process segment"
+              value={segment ?? ''}
+              onChange={(event) => {
+                const next = event.target.value === '' ? null : (event.target.value as UsageSegment);
+                if (next === segment) return;
+                setLoading(true);
+                onSelectSegment(next);
+              }}
+            >
+              <option value="">All segments</option>
+              {SEGMENT_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {segmentLabel(selectedCell, id)}
+                </option>
+              ))}
+              <option value="unattributed">Unattributed (outside pipeline)</option>
+            </Select>
+          ) : null}
         </div>
       </div>
 
@@ -755,8 +904,15 @@ export function UsagePage({
         <>
           <Summary totals={data.totals} />
           <p className="text-[11px] text-zinc-600">{coverageNote(data.coverage)}</p>
+          {segment ? (
+            <p className="text-[11px] text-zinc-600">
+              Monthly budgets are tracked per cell and overall; the segment filter does not
+              change budget status.
+            </p>
+          ) : null}
           <BudgetSummary feed={budgetFeed} />
           <CostChart data={data} />
+          <TokensChart data={data} />
           {data.totals.turns === 0 ? (
             <EmptyState
               title="No usage in this range"

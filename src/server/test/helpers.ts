@@ -116,6 +116,7 @@ export class FakeAgentProcess implements AgentProcess {
   killed = false;
 
   private readonly lineHandlers: Array<(line: string) => void> = [];
+  private readonly stderrHandlers: Array<(line: string) => void> = [];
   private readonly exitHandlers: Array<(code: number | null) => void> = [];
 
   constructor(private readonly respond: (text: string) => string[] = () => []) {}
@@ -139,10 +140,19 @@ export class FakeAgentProcess implements AgentProcess {
 
   emitStderr(text: string): void {
     this.stderrText += this.stderrText === '' ? text : `\n${text}`;
+    for (const line of text.split(/\r?\n/)) {
+      const live = line.trimEnd();
+      if (live === '') continue;
+      for (const handler of this.stderrHandlers) handler(live);
+    }
   }
 
   onLine(handler: (line: string) => void): void {
     this.lineHandlers.push(handler);
+  }
+
+  onStderr(handler: (line: string) => void): void {
+    this.stderrHandlers.push(handler);
   }
 
   onExit(handler: (code: number | null) => void): void {

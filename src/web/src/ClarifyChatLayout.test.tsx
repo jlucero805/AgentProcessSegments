@@ -79,7 +79,12 @@ describe('ClarifyChat view and layout controls', () => {
       'aria-pressed',
       'false',
     );
+    expect(screen.getByRole('button', { name: 'Agent log' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
     expect(screen.queryByTestId('terminal-transcript')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('agent-log-transcript')).not.toBeInTheDocument();
     unmount();
 
     renderChat('req-layout-off', false);
@@ -102,14 +107,23 @@ describe('ClarifyChat view and layout controls', () => {
       height: 416,
     });
 
+    fireEvent.click(screen.getByRole('button', { name: 'Agent log' }));
+    expect(screen.getByTestId('chat-panel')).toHaveAttribute('data-view', 'agent');
+    expect(screen.getByTestId('agent-log-transcript')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Ask a question...')).toHaveValue('keep this draft');
+    expect(JSON.parse(window.localStorage.getItem('aps-chat-layout:v1') ?? '{}')).toEqual({
+      view: 'agent',
+      height: 416,
+    });
+
     view.unmount();
     stubIdleClarify();
     renderChat('req-layout-toggle');
-    expect(await screen.findByRole('button', { name: 'Terminal' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'Agent log' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    expect(screen.getByTestId('terminal-transcript')).toBeInTheDocument();
+    expect(screen.getByTestId('agent-log-transcript')).toBeInTheDocument();
   }, CASE_TIMEOUT_MS);
 
   it('renders a hydrated transcript in the terminal view', async () => {
@@ -164,6 +178,16 @@ describe('ClarifyChat view and layout controls', () => {
         encoder.encode('{"t":"tool_result","id":"tool-1","text":"contents","isError":false}\n'),
       );
       live.controller.enqueue(encoder.encode('{"t":"error","message":"boom"}\n'));
+      live.controller.enqueue(
+        encoder.encode(
+          '{"t":"agent_log","harness":"claude","stream":"stdout","text":"{\\"ready\\":true}","ts":1}\n',
+        ),
+      );
+      live.controller.enqueue(
+        encoder.encode(
+          '{"t":"agent_log","harness":"claude","stream":"stderr","text":"raw warning","ts":2}\n',
+        ),
+      );
     });
 
     expect(
@@ -172,11 +196,48 @@ describe('ClarifyChat view and layout controls', () => {
     expect(screen.getByText('▸ aps_read {"file":"a"}')).toBeInTheDocument();
     expect(screen.getByText('↳ contents')).toBeInTheDocument();
     expect(screen.getByText('⚠ boom')).toHaveClass('text-red-400');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agent log' }));
+    expect(await screen.findByText(/"ready": true/, undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    expect(screen.getByText('raw warning')).toBeInTheDocument();
+    expect(urls.filter((url) => url.endsWith('/clarify/send'))).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+    expect(screen.queryByText('raw warning')).not.toBeInTheDocument();
+    expect(screen.getByText('streamed')).toBeInTheDocument();
     expect(urls.filter((url) => url.endsWith('/clarify/send'))).toHaveLength(0);
 
     await act(async () => {
       live.controller.close();
     });
+  }, CASE_TIMEOUT_MS);
+
+  it('clears raw agent lines when the turn ends', async () => {
+    const live = controllableStream();
+    const urls: string[] = [];
+    stubLiveClarify(live, urls);
+    renderChat('req-layout-agent-done');
+
+    await screen.findByText(WORKING_BANNER, undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Agent log' }));
+
+    await act(async () => {
+      live.controller.enqueue(
+        encoder.encode('{"t":"agent_log","harness":"claude","stream":"stdout","text":"raw line","ts":1}\n'),
+      );
+    });
+    expect(await screen.findByText('raw line', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+
+    await act(async () => {
+      live.controller.enqueue(
+        encoder.encode('{"t":"done","request":null,"transcript":[]}\n'),
+      );
+      live.controller.close();
+    });
+
+    expect(await screen.findByText(/No live agent output/, undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    expect(screen.queryByText('raw line')).not.toBeInTheDocument();
+    expect(urls.filter((url) => url.endsWith('/clarify/send'))).toHaveLength(0);
   }, CASE_TIMEOUT_MS);
 
   it('enters fullscreen, locks body scroll, and exits with Escape and the control', async () => {

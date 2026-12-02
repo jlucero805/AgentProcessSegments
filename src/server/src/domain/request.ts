@@ -136,10 +136,30 @@ export interface TranscriptMsg {
   ts: number;
 }
 
+/** Caps shared by the server's per-turn raw buffer and the browser scrollback. */
+export const AGENT_LOG_MAX_LINES = 2_000;
+export const AGENT_LOG_MAX_BYTES = 256 * 1024;
+export const AGENT_LOG_MAX_LINE_CHARS = 16 * 1024;
+
+export type AgentLogStream = 'stdout' | 'stderr';
+
+/**
+ * One raw CLI line for the live Agent log view. Ephemeral per-turn data: it is
+ * never persisted, and only the bounded ring buffer keeps a copy.
+ */
+export interface AgentLogEvent {
+  t: 'agent_log';
+  harness: HarnessId;
+  stream: AgentLogStream;
+  text: string;
+  ts: number;
+}
+
 export type ClarifyEvent =
   | { t: 'text'; text: string }
   | { t: 'tool'; id: string; name: string; input: string }
   | { t: 'tool_result'; id: string; text: string; isError: boolean }
   | { t: 'paused'; pause: SpendPause }
   | { t: 'done'; request: Request | null; transcript: TranscriptMsg[] }
-  | { t: 'error'; message: string };
+  | { t: 'error'; message: string }
+  | AgentLogEvent;

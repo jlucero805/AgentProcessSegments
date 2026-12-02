@@ -20,6 +20,12 @@ import { OpencodeTurnParser } from '../src/clarify/harnesses/opencode.js';
 import type { ErrorSink } from '../src/logging/errors.js';
 import { requestDir } from '../src/config.js';
 import { masterSessionId, setupSessionId, summarySessionId } from '../src/domain/sessions.js';
+import {
+  AGENT_LOG_MAX_BYTES,
+  AGENT_LOG_MAX_LINES,
+  AGENT_LOG_MAX_LINE_CHARS,
+  type AgentLogEvent,
+} from '../src/domain/request.js';
 import type { SpendPause } from '../src/domain/budget.js';
 import type { TurnFailureNotification } from '../src/domain/notifications.js';
 import { SpendCapError } from '../src/usage/spend-cap.js';
@@ -389,7 +395,7 @@ describe('turn engine', () => {
     await turn.promise;
     await settle();
 
-    expect(seen).toEqual(['text', 'done']);
+    expect(seen.filter((type) => type !== 'agent_log')).toEqual(['text', 'done']);
     expect(h.engine.hasLive(request.id)).toBe(false);
     expect(h.engine.attach(request.id, () => {})).toBe(false);
   });
@@ -1875,6 +1881,190 @@ describe('turn engine', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('agent log', () => {
+  it('forwards raw stdout and stderr without touching the transcript', async () => {
+    const h = fresh(() => []);
+    const request = h.repo.create({ title: 'Raw log' });
+    const turn = await h.engine.start(request.id);
+    await settle();
+
+    const raw: AgentLogEvent[] = [];
+    const structured: string[] = [];
+    expect(
+      h.engine.attach(request.id, (event) => {
+        if (event.t === 'agent_log') raw.push(event);
+        else structured.push(event.t);
+      }),
+    ).toBe(true);
+
+    h.harness.process?.emit('RAW_STDOUT_MARKER');
+    h.harness.process?.emitStderr('RAW_STDERR_MARKER');
+    h.harness.process?.emit(textLine('structured text'));
+    h.harness.process?.emit(resultLine());
+    await settle();
+    await turn.promise;
+    await settle();
+
+    expect(raw.slice(0, 2).map((event) => [event.stream, event.text, event.harness])).toEqual([
+      ['stdout', 'RAW_STDOUT_MARKER', 'claude'],
+      ['stderr', 'RAW_STDERR_MARKER', 'claude'],
+    ]);
+    expect(raw.at(-1)?.text).toContain('"type":"result"');
+    expect(raw.every((event) => Number.isFinite(event.ts) && event.ts > 0)).toBe(true);
+    expect(structured).toEqual(['text', 'done']);
+    expect(turn.events.some((event) => event.t === 'agent_log')).toBe(false);
+
+    const transcript = h.engine.transcript(request.id);
+    expect(transcript.some((message) => message.text.includes('RAW_'))).toBe(false);
+    expect(
+      readFileSync(path.join(requestDir(h.config, request.id), 'transcript.json'), 'utf8'),
+    ).not.toContain('RAW_');
+  });
+
+  it('replays buffered raw lines before live lines', async () => {
+    const h = fresh(() => []);
+    const request = h.repo.create({ title: 'Replay' });
+    const turn = await h.engine.start(request.id);
+    await settle();
+
+    h.harness.process?.emit('RAW_ONE');
+    h.harness.process?.emitStderr('RAW_TWO');
+    await settle();
+
+    const seen: string[] = [];
+    expect(
+      h.engine.attach(request.id, (event) => {
+        if (event.t === 'agent_log') seen.push(event.text);
+      }),
+    ).toBe(true);
+    expect(seen).toEqual(['RAW_ONE', 'RAW_TWO']);
+
+    h.harness.process?.emit('RAW_THREE');
+    await settle();
+    expect(seen).toEqual(['RAW_ONE', 'RAW_TWO', 'RAW_THREE']);
+
+    h.harness.process?.emit(resultLine());
+    await settle();
+    await turn.promise;
+    await settle();
+  });
+
+  it('bounds the raw line count and keeps the newest lines', async () => {
+    const h = fresh(() => []);
+    const request = h.repo.create({ title: 'Cap lines' });
+    const turn = await h.engine.start(request.id);
+    await settle();
+
+    for (let index = 0; index < AGENT_LOG_MAX_LINES + 5; index += 1) {
+      h.harness.process?.emit(`LINE_${index}`);
+    }
+    h.harness.process?.emit('X'.repeat(AGENT_LOG_MAX_LINE_CHARS + 50));
+    await settle();
+
+    const raw: AgentLogEvent[] = [];
+    h.engine.attach(request.id, (event) => {
+      if (event.t === 'agent_log') raw.push(event);
+    });
+    expect(raw).toHaveLength(AGENT_LOG_MAX_LINES);
+    expect(raw[0]?.text).toBe('LINE_6');
+    expect(raw.at(-1)?.text.endsWith('… [truncated]')).toBe(true);
+    expect(raw.at(-1)?.text.length).toBe(
+      AGENT_LOG_MAX_LINE_CHARS + '… [truncated]'.length,
+    );
+
+    h.harness.process?.emit(resultLine());
+    await settle();
+    await turn.promise;
+    await settle();
+  });
+
+  it('bounds the raw byte total when lines are large', async () => {
+    const h = fresh(() => []);
+    const request = h.repo.create({ title: 'Cap bytes' });
+    const turn = await h.engine.start(request.id);
+    await settle();
+
+    const body = 'x'.repeat(AGENT_LOG_MAX_LINE_CHARS);
+    for (let index = 0; index < 40; index += 1) {
+      h.harness.process?.emit(`B${index}:${body}`);
+    }
+    await settle();
+
+    const raw: AgentLogEvent[] = [];
+    h.engine.attach(request.id, (event) => {
+      if (event.t === 'agent_log') raw.push(event);
+    });
+    expect(raw.length).toBeGreaterThan(0);
+    expect(raw.length).toBeLessThan(40);
+    expect(raw.at(-1)?.text.startsWith('B39:')).toBe(true);
+    expect(
+      raw.reduce((total, event) => total + Buffer.byteLength(event.text, 'utf8'), 0),
+    ).toBeLessThanOrEqual(AGENT_LOG_MAX_BYTES);
+
+    h.harness.process?.emit(resultLine());
+    await settle();
+    await turn.promise;
+    await settle();
+  });
+
+  it('clears the raw buffer when the turn ends', async () => {
+    const h = fresh(() => []);
+    const request = h.repo.create({ title: 'Clear raw' });
+    const first = await h.engine.start(request.id);
+    await settle();
+    h.harness.process?.emit('RAW_BEFORE_DONE');
+    h.harness.process?.emit(resultLine());
+    await settle();
+    await first.promise;
+    await settle();
+
+    expect(h.engine.hasLive(request.id)).toBe(false);
+    const seen: string[] = [];
+    expect(
+      h.engine.attach(request.id, (event) => {
+        if (event.t === 'agent_log') seen.push(event.text);
+      }),
+    ).toBe(false);
+    expect(seen).toEqual([]);
+
+    const second = await h.engine.start(request.id);
+    await settle();
+    const secondSeen: string[] = [];
+    expect(
+      h.engine.attach(request.id, (event) => {
+        if (event.t === 'agent_log') secondSeen.push(event.text);
+      }),
+    ).toBe(true);
+    expect(secondSeen).toEqual([]);
+
+    h.harness.process?.emit(resultLine());
+    await settle();
+    await second.promise;
+    await settle();
+  });
+
+  it('never forwards raw lines to the error sink', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const errors: ErrorSink = {
+      error: (source, error, context) => calls.push({ source, error, ...(context ?? {}) }),
+    };
+    const h = freshWithErrors(() => [], errors);
+    const request = h.repo.create({ title: 'No raw errors' });
+    const turn = await h.engine.start(request.id);
+    await settle();
+
+    h.harness.process?.emit('RAW_STDOUT_SECRET');
+    h.harness.process?.emitStderr('RAW_STDERR_SECRET');
+    h.harness.process?.emit(resultLine());
+    await settle();
+    await turn.promise;
+    await settle();
+
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(calls)).not.toContain('RAW_');
   });
 });
 

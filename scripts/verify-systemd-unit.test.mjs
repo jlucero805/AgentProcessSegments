@@ -20,6 +20,10 @@ const realUnit = readFileSync(
   path.join(repoRoot, 'deploy/agent-process-segments.service'),
   'utf8',
 );
+const realTerminalUnit = readFileSync(
+  path.join(repoRoot, 'deploy/agent-process-segments-terminal.service'),
+  'utf8',
+);
 const hardenedLines = Object.entries(HARDENING_REQUIRED).map(
   ([key, value]) => `${key}=${value}`,
 );
@@ -74,6 +78,10 @@ test('returns no diagnostics for clean or empty output', () => {
 
 test('the deploy unit carries the reviewed hardening directives', () => {
   assert.deepEqual(hardeningProblems(realUnit), []);
+});
+
+test('the terminal daemon unit carries the reviewed hardening directives', () => {
+  assert.deepEqual(hardeningProblems(realTerminalUnit), []);
 });
 
 test('reports a missing hardening directive', () => {

@@ -12,7 +12,8 @@
     "pretest": "node ../../scripts/check-dev-deps.mjs test",
     "test": "vitest run",
     "predev": "node ../../scripts/check-dev-deps.mjs dev-server",
-    "dev": "tsx watch src/app.ts"
+    "dev": "tsx watch src/app.ts",
+    "terminal:daemon": "tsx src/terminal/daemon-main.ts"
   },
   "dependencies": {
     "@fastify/static": "^10.1.12",

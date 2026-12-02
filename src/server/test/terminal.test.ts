@@ -1,32 +1,33 @@
 import { tmpDir } from './tmp.js';
 import { describe, expect, it, vi } from 'vitest';
-import { TerminalError, TerminalService } from '../src/terminal/service.js';
-import type { TerminalEvent } from '../src/terminal/types.js';
+import { InProcessTerminal } from '../src/terminal/in-process.js';
+import { SessionStore, TerminalError } from '../src/terminal/store.js';
+import type { TerminalEvent, TerminalStreamEvent } from '../src/terminal/types.js';
 
 // A PTY spends an unpredictable amount of time starting and exiting under load; waits are
 // bounded but generous so a slow host passes and a regression still fails inside the
 // default test timeout.
 const WAIT_TIMEOUT_MS = 2000;
 
-describe('TerminalService', () => {
+describe('SessionStore', () => {
   it('reports availability, lists sessions, and refuses to create when disabled', () => {
-    const service = new TerminalService(false, tmpDir('terminal'));
-    expect(service.status().available).toBe(false);
-    expect(service.list()).toEqual([]);
-    expect(() => service.create()).toThrowError(TerminalError);
+    const store = new SessionStore(false, tmpDir('terminal'));
+    expect(store.status().available).toBe(false);
+    expect(store.list()).toEqual([]);
+    expect(() => store.create()).toThrowError(TerminalError);
   });
 
   it('keeps a shell alive across detach/attach and replays scrollback', async () => {
     const cwd = tmpDir('terminal');
-    const service = new TerminalService(true, cwd);
-    const created = service.create({ cols: 80, rows: 24 });
-    expect(service.list()).toHaveLength(1);
+    const store = new SessionStore(true, cwd);
+    const created = store.create({ cols: 80, rows: 24 });
+    expect(store.list()).toHaveLength(1);
     expect(created.cwd).toBe(cwd);
 
-    const firstEvents: TerminalEvent[] = [];
-    const first = service.attach(created.id, (event) => firstEvents.push(event));
+    const firstEvents: TerminalStreamEvent[] = [];
+    const first = store.attach(created.id, (event) => firstEvents.push(event));
     expect(first).not.toBeNull();
-    service.write(created.id, 'printf "TERMINAL_OK\\n"\n');
+    store.write(created.id, 'printf "TERMINAL_OK\\n"\n');
     await vi.waitFor(
       () =>
         expect(
@@ -36,57 +37,105 @@ describe('TerminalService', () => {
     );
     first?.detach();
 
-    const secondEvents: TerminalEvent[] = [];
-    const second = service.attach(created.id, (event) => secondEvents.push(event));
+    const second = store.attach(created.id, () => {});
     expect(second?.buffer).toContain('TERMINAL_OK');
     expect(second?.session.alive).toBe(true);
     second?.detach();
 
     // Attach before writing so a fast exit cannot land before a listener exists.
-    const exitEvents: TerminalEvent[] = [];
-    service.attach(created.id, (event) => exitEvents.push(event));
-    service.write(created.id, 'exit\n');
+    const exitEvents: TerminalStreamEvent[] = [];
+    store.attach(created.id, (event) => exitEvents.push(event));
+    store.write(created.id, 'exit\n');
     await vi.waitFor(() => expect(exitEvents.some((event) => event.t === 'exit')).toBe(true), {
       timeout: WAIT_TIMEOUT_MS,
     });
-    expect(service.list()[0]?.alive).toBe(false);
-    expect(service.list()[0]?.exitCode).not.toBeNull();
-    expect(service.close(created.id)).toBe(true);
-    expect(service.list()).toEqual([]);
+    expect(store.list()[0]?.alive).toBe(false);
+    expect(store.list()[0]?.exitCode).not.toBeNull();
+    expect(store.close(created.id)).toBe(true);
+    expect(store.list()).toEqual([]);
   });
 
-  it('caps the number of visible sessions when every shell is alive', () => {
-    const service = new TerminalService(true, tmpDir('terminal'));
-    for (let index = 0; index < 4; index += 1) service.create();
-    expect(() => service.create()).toThrowError(/too many terminals/);
-    service.closeAll();
+  it('caps live sessions and evicts the oldest exited session at the limit', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    for (let index = 0; index < 4; index += 1) store.create();
+    expect(() => store.create()).toThrowError(/too many terminals/);
+
+    const exitedId = store.list()[0]!.id;
+    store.write(exitedId, 'exit\n');
+    await vi.waitFor(() => expect(store.list().find((session) => session.id === exitedId)?.alive).toBe(false), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+    const created = store.create({ cols: 80, rows: 24 });
+    expect(store.list()).toHaveLength(4);
+    expect(store.list().some((session) => session.id === created.id)).toBe(true);
+    expect(store.list().some((session) => session.id === exitedId)).toBe(false);
+    store.closeAll();
   });
 
-  it('evicts exited sessions before refusing a new terminal', async () => {
-    const service = new TerminalService(true, tmpDir('terminal'));
-    const ids = Array.from({ length: 4 }, () => service.create({ cols: 80, rows: 24 }).id);
-    for (const id of ids) service.write(id, 'exit\n');
+  it('evicts every exited session when they fill the cap', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const ids = Array.from({ length: 4 }, () => store.create({ cols: 80, rows: 24 }).id);
+    for (const id of ids) store.write(id, 'exit\n');
 
-    await vi.waitFor(() => expect(service.list().every((session) => !session.alive)).toBe(true), {
+    await vi.waitFor(() => expect(store.list().every((session) => !session.alive)).toBe(true), {
       timeout: WAIT_TIMEOUT_MS,
     });
 
-    const created = service.create({ cols: 80, rows: 24 });
-    expect(service.list()).toHaveLength(4);
-    expect(service.list().some((session) => session.id === created.id)).toBe(true);
-    expect(service.list().filter((session) => !session.alive)).toHaveLength(3);
-    service.closeAll();
+    const created = store.create({ cols: 80, rows: 24 });
+    expect(store.list()).toHaveLength(4);
+    expect(store.list().some((session) => session.id === created.id)).toBe(true);
+    expect(store.list().filter((session) => !session.alive)).toHaveLength(3);
+    store.closeAll();
   });
 
   it('closeAll ends every session and notifies attached listeners', () => {
-    const service = new TerminalService(true, tmpDir('terminal'));
-    const created = service.create();
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const created = store.create();
     const events: TerminalEvent[] = [];
-    service.attach(created.id, (event) => events.push(event));
+    store.attach(created.id, (event) => events.push(event));
 
-    service.closeAll();
+    store.closeAll();
 
-    expect(service.list()).toEqual([]);
+    expect(store.list()).toEqual([]);
     expect(events.some((event) => event.t === 'closed')).toBe(true);
+  });
+});
+
+describe('InProcessTerminal', () => {
+  it('emits ready, replay, and input through an attachment', async () => {
+    const terminal = new InProcessTerminal(true, tmpDir('terminal'));
+    const session = await terminal.create({ cols: 80, rows: 24 });
+    const events: TerminalStreamEvent[] = [];
+    const attachment = await terminal.attach(session.id, (event) => events.push(event), {
+      cols: 80,
+      rows: 24,
+    });
+    expect(attachment).not.toBeNull();
+    expect(events[0]).toMatchObject({ t: 'ready', session: { id: session.id } });
+
+    attachment?.write('printf "IN_PROCESS_OK\\n"\n');
+    await vi.waitFor(
+      () =>
+        expect(
+          events.some(
+            (event) => event.t === 'data' && event.data.includes('IN_PROCESS_OK'),
+          ),
+        ).toBe(true),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+
+    attachment?.detach();
+    const replay = await terminal.attach(session.id, () => {});
+    expect(replay).not.toBeNull();
+    await terminal.dispose();
+    expect(await terminal.list()).toEqual([]);
+  });
+
+  it('reports the in-process fallback as non-persistent', async () => {
+    const terminal = new InProcessTerminal(true, tmpDir('terminal'));
+    expect(await terminal.status()).toMatchObject({
+      available: true,
+      persistent: false,
+    });
   });
 });

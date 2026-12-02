@@ -134,12 +134,21 @@ The desktop SPA includes server-owned PTY sessions. They start in `APS_TERMINAL_
 (default: the brain’s working directory) and are independent of agent sessions. Hiding
 the panel detaches; reopening or reloading reattaches with scrollback. Closing a session
 tab kills it. Sessions are visible via `GET /api/terminals`, up to four at once. Disable
-creation with `APS_TERMINAL=0` in the unit. The UI hides the action on phones, but the
-session API is a direct shell: keep the brain on loopback or behind an authenticated
-tunnel. The node-pty native module is built during `npm ci --include=dev`; this host
-already has `make`, `g++`, and `python3`. Run `npm run check:native` after installing and
-before trusting a terminal session: it loads both native modules and names the missing
-piece.
+creation with `APS_TERMINAL=0` in both units.
+
+PTYs are owned by `agent-process-segments-terminal.service`, a separate user unit. That
+is what lets a shell survive a brain deploy or crash. The daemon listens on
+`$APS_DATA_DIR/terminal.sock` (`APS_TERMINAL_SOCKET` overrides it); keep `APS_DATA_DIR`,
+`PATH`, and `HOME` aligned between the two units. If the daemon is missing, the brain
+reports `available: false` and terminal requests return `503`, rather than silently
+falling back to non-persistent in-process PTYs. `APS_TERMINAL_DAEMON=0` is the explicit
+in-process escape hatch for local work only.
+
+The UI hides the action on phones, but the session API is a direct shell: keep the brain
+on loopback or behind an authenticated tunnel. The node-pty native module is built
+during `npm ci --include=dev`; this host already has `make`, `g++`, and `python3`. Run
+`npm run check:native` after installing and before trusting a terminal session: it loads
+both native modules and names the missing piece.
 
 ## Install as a systemd user unit
 
@@ -157,15 +166,17 @@ npm run build
 
 mkdir -p ~/.config/systemd/user
 cp deploy/agent-process-segments.service ~/.config/systemd/user/
+cp deploy/agent-process-segments-terminal.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now agent-process-segments
+systemctl --user enable --now agent-process-segments-terminal agent-process-segments
 
 # Start the user manager at boot without an interactive login.
 sudo loginctl enable-linger "$USER"
 loginctl show-user "$USER" -p Linger    # expect Linger=yes
 
-systemctl --user status agent-process-segments --no-pager
+systemctl --user status agent-process-segments agent-process-segments-terminal --no-pager
 curl -s http://127.0.0.1:7391/health    # {"ok":true}
+curl -s http://127.0.0.1:7391/api/terminal  # persistent:true when the daemon is up
 ```
 
 If the clone is somewhere other than `~/agent-process-segments`, add a drop-in:
@@ -184,12 +195,14 @@ systemctl --user restart agent-process-segments
 
 ## Sandboxing
 
-The unit ships a reviewed `[Service]` sandbox: `NoNewPrivileges`, `PrivateTmp`,
+Both units ship the reviewed `[Service]` sandbox: `NoNewPrivileges`, `PrivateTmp`,
 `PrivateDevices=yes`, `ProtectProc=invisible`, `ProtectSystem=full`, the kernel
 protections, `RestrictAddressFamilies`, a private keyring, and `UMask=0077`.
 `systemd-analyze security --offline=yes --user deploy/agent-process-segments.service`
-reports about 3.8; `npm run lint` pins the directives and fails above a 4.8 exposure
-ceiling.
+and the same command for `deploy/agent-process-segments-terminal.service` report about
+3.8; `npm run lint` pins both directives sets and fails above a 4.8 exposure ceiling.
+The daemon keeps home and network access because the browser terminal is a direct shell;
+do not add `ProtectHome` or restrict it to `AF_UNIX`.
 
 What changes at runtime:
 
@@ -368,6 +381,14 @@ names, including one whose own brain is orchestrating the upgrade. It pauses
 and the current `dist`/`node_modules` trees, fast-forwards the clone, installs
 dependencies only when the lockfile or a workspace `package.json` changed, rebuilds,
 restarts the unit, and verifies the new build before restoring the master setting.
+
+The upgrade script restarts only the brain unit, so a running terminal daemon and its
+shells stay up. It does not install or restart `agent-process-segments-terminal.service`;
+install that unit deliberately on an existing host as shown above. That also means a
+daemon source or protocol change needs a manual
+`systemctl --user restart agent-process-segments-terminal`, which closes every live
+shell. The daemon's version handshake makes a protocol mismatch an explicit
+`available:false` instead of a broken attach.
 Running it from inside the service requires `--detach`: the script copies itself into a
 run directory and launches it in a transient user unit, so the restart cannot kill it.
 
@@ -813,7 +834,9 @@ creates its state and socket directories `0700`, and keeps its config in
 `~/.config/herdr-core/`; `$XDG_STATE_HOME` and `$XDG_CONFIG_HOME` override those homes.
 The brain binds loopback `127.0.0.1:7391` by default and reads `APS_*`/`SBOX_*`. The
 in-app **Terminal** panel is not a herdr pane either: it is a `node-pty` shell owned by
-the brain, described in `docs/12-terminals.md`.
+`agent-process-segments-terminal.service`, described in `docs/12-terminals.md`. Like
+herdr, that daemon runs outside the brain cgroup so restarting the brain cannot take its
+shells with it.
 
 A herdr-core update therefore changes only herdr's own panes. `hc update` replaces the
 core and keeps running terminals; no brain restart and no `APS_*` change is needed. The

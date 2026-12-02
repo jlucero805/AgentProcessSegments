@@ -73,15 +73,20 @@ built and vended by the brain; real-CLI verification is still pending.
   `autoCompactEnabled`. Unassigned requests use 80; KB, master, setup, and summary
   sessions keep the harness/global behavior. No brain-side transcript summarization or
   token accounting is involved.
-- Desktop terminal: a sidebar **Terminal** action attaches to a server-owned PTY
-  (`node-pty`) in `APS_TERMINAL_CWD`, independent of every agent session. Hiding the
-  panel only detaches; sessions stay listed with a status dot, the sidebar shows a session
-  count, and reopening replays scrollback. The panel open flag and selected session are
-  stored in `aps-terminal-layout:v1`, so a reload restores the panel and tab (maximize
-  stays session-only). An explicit tab close kills the shell; at the four-session cap the
-  oldest exited sessions are evicted before creation is refused. Normal shutdown calls
-  `closeAll()`. `APS_TERMINAL=0` disables it. The UI hides the action below `md`, but the
-  session API is live, so the brain must stay behind a trusted boundary.
+- Desktop terminal: a sidebar **Terminal** action attaches to a PTY (`node-pty`) owned by
+  `agent-process-segments-terminal.service`, independent of every agent session. Hiding
+  the panel only detaches; sessions stay listed with a status dot, the sidebar shows a
+  session count, and reopening replays scrollback. The panel open flag and selected
+  session are stored in `aps-terminal-layout:v1`, so a reload restores the panel and tab
+  (maximize stays session-only). An explicit tab close kills the shell; at the
+  four-session cap the oldest exited sessions are evicted before creation is refused.
+  The daemon is a separate user unit, so shells and scrollback survive a brain restart;
+  a daemon restart or host reboot still loses them. In daemon mode a normal brain
+  shutdown only disposes client sockets; the in-process fallback still closes its PTYs.
+  `GET /api/terminal` reports `persistent`; `APS_TERMINAL=0` disables it, and
+  `APS_TERMINAL_DAEMON=0` is the explicit in-process escape hatch. A missing daemon
+  returns `available:false` and `503` for session work. The UI hides the action below
+  `md`, but the session API is live, so the brain must stay behind a trusted boundary.
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -536,7 +541,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1706 vitest cases (one environmental root-skip): 1184 server across 60 files and 522 web across 39 files,
+- 1722 vitest cases (one environmental root-skip): 1200 server across 62 files and 522 web across 39 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -775,7 +780,7 @@ GET    /api/usage[?cellId=…][&requestId=…][&from=…][&to=…][&bucket=hour|
 GET    /api/pricing
 POST   /api/pricing                       {model,effectiveFrom,rates,source,note?}
 DELETE /api/pricing/:id
-GET    /api/terminal
+GET    /api/terminal                      {available, cwd, sessions, persistent}
 GET    /api/terminals
 POST   /api/terminals                     {cols?, rows?}
 DELETE /api/terminals/:id

@@ -1,0 +1,312 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, statSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DaemonTerminal, TerminalUnavailableError } from '../src/terminal/client.js';
+import { createFrameDecoder, encodeFrame } from '../src/terminal/protocol.js';
+import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
+import type { TerminalStreamEvent } from '../src/terminal/types.js';
+import { tmpDir } from './tmp.js';
+
+const WAIT_TIMEOUT_MS = 2000;
+const DAEMON_START_TIMEOUT_MS = 15_000;
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
+const openDaemons: TerminalDaemon[] = [];
+const openChildren: ChildProcess[] = [];
+
+afterEach(async () => {
+  for (const daemon of openDaemons.splice(0)) await daemon.close();
+  for (const child of openChildren.splice(0)) {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }
+});
+
+function client(socketPath: string, cwd: string): DaemonTerminal {
+  return new DaemonTerminal({ socketPath, cwd, enabled: true, timeoutMs: 500 });
+}
+
+async function start(socketPath: string, cwd: string): Promise<TerminalDaemon> {
+  const daemon = await startTerminalDaemon({
+    socketPath,
+    enabled: true,
+    cwd,
+    log: () => {},
+  });
+  openDaemons.push(daemon);
+  return daemon;
+}
+
+describe('terminal daemon', () => {
+  it('creates, lists, attaches, closes, and reports persistent status', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const terminal = client(socketPath, cwd);
+
+    expect(await terminal.status()).toMatchObject({
+      available: true,
+      persistent: true,
+      sessions: 0,
+    });
+
+    const created = await terminal.create({ cols: 80, rows: 24 });
+    expect(created.cwd).toBe(cwd);
+    expect(await terminal.list()).toHaveLength(1);
+
+    const events: TerminalStreamEvent[] = [];
+    const attachment = await terminal.attach(created.id, (event) => events.push(event));
+    expect(attachment).not.toBeNull();
+    expect(events[0]).toMatchObject({ t: 'ready', session: { id: created.id } });
+    attachment?.write('printf "DAEMON_OK\\n"\n');
+    await vi.waitFor(
+      () =>
+        expect(
+          events.some(
+            (event) => event.t === 'data' && event.data.includes('DAEMON_OK'),
+          ),
+        ).toBe(true),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+    attachment?.detach();
+
+    expect(await terminal.close(created.id)).toBe(true);
+    expect(await terminal.close(created.id)).toBe(false);
+    expect(await terminal.list()).toEqual([]);
+    await vi.waitFor(() => expect(() => process.kill(created.pid, 0)).toThrow(), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+  });
+
+  it('keeps an exited session visible across a client restart', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const first = client(socketPath, cwd);
+    const created = await first.create({ cols: 80, rows: 24 });
+
+    const events: TerminalStreamEvent[] = [];
+    const attachment = await first.attach(created.id, (event) => events.push(event));
+    attachment?.write('exit\n');
+    await vi.waitFor(() => expect(events.some((event) => event.t === 'exit')).toBe(true), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+    attachment?.detach();
+    await first.dispose();
+
+    const restarted = client(socketPath, cwd);
+    const listed = await restarted.list();
+    expect(listed[0]).toMatchObject({ id: created.id, alive: false });
+    expect(listed[0]?.exitCode).not.toBeNull();
+    expect(await restarted.close(created.id)).toBe(true);
+    await restarted.dispose();
+  });
+
+  it('keeps sessions and scrollback when the brain client is replaced', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const first = client(socketPath, cwd);
+    const created = await first.create({ cols: 80, rows: 24 });
+
+    const events: TerminalStreamEvent[] = [];
+    const attachment = await first.attach(created.id, (event) => events.push(event));
+    attachment?.write('printf "AFTER_RESTART\\n"\n');
+    await vi.waitFor(
+      () =>
+        expect(
+          events.some(
+            (event) => event.t === 'data' && event.data.includes('AFTER_RESTART'),
+          ),
+        ).toBe(true),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+    attachment?.detach();
+    await first.dispose();
+
+    const second = client(socketPath, cwd);
+    const listed = await second.list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({
+      id: created.id,
+      pid: created.pid,
+      alive: true,
+      attached: 0,
+    });
+
+    const replayed: TerminalStreamEvent[] = [];
+    const reattached = await second.attach(created.id, (event) => replayed.push(event));
+    await vi.waitFor(
+      () =>
+        expect(
+          replayed.some(
+            (event) => event.t === 'buffer' && event.data.includes('AFTER_RESTART'),
+          ),
+        ).toBe(true),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+    reattached?.write('printf "INPUT_STILL_WORKS\\n"\n');
+    await vi.waitFor(
+      () =>
+        expect(
+          replayed.some(
+            (event) => event.t === 'data' && event.data.includes('INPUT_STILL_WORKS'),
+          ),
+        ).toBe(true),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+
+    reattached?.detach();
+    await second.close(created.id);
+    await second.dispose();
+  });
+
+  it('binds an owner-only socket and rejects an over-long path', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketDir = tmpDir('terminal-daemon-mode');
+    const socketPath = path.join(socketDir, 'terminal.sock');
+    await start(socketPath, cwd);
+
+    expect(statSync(socketPath).mode & 0o777).toBe(0o600);
+    expect(statSync(socketDir).mode & 0o777).toBe(0o700);
+
+    const tooLong = path.join(tmpDir('terminal-daemon-long'), `${'x'.repeat(120)}.sock`);
+    await expect(
+      startTerminalDaemon({ socketPath: tooLong, enabled: true, cwd, log: () => {} }),
+    ).rejects.toThrowError(/too long/);
+  });
+
+  it('refuses a second live daemon and replaces a stale socket file', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    await expect(
+      startTerminalDaemon({ socketPath, enabled: true, cwd, log: () => {} }),
+    ).rejects.toThrowError(/already running/);
+
+    const staleDir = tmpDir('terminal-daemon-stale');
+    const staleSocket = path.join(staleDir, 'terminal.sock');
+    writeFileSync(staleSocket, 'stale');
+    await start(staleSocket, cwd);
+    expect(await client(staleSocket, cwd).status()).toMatchObject({ available: true });
+    expect(existsSync(staleSocket)).toBe(true);
+  });
+
+  it('rejects a protocol mismatch instead of hanging', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const socket = net.createConnection({ path: socketPath });
+    const response = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      socket.on(
+        'data',
+        createFrameDecoder(
+          (message) => {
+            resolve(message as Record<string, unknown>);
+            socket.destroy();
+          },
+          reject,
+        ),
+      );
+      socket.on('error', reject);
+      socket.on('close', () => reject(new Error('closed before protocol error')));
+      socket.on('connect', () => {
+        socket.write(encodeFrame({ id: 'h1', op: 'hello', protocol: 99 }));
+      });
+    });
+    expect(response).toMatchObject({
+      id: 'h1',
+      ok: false,
+      error: { code: 'protocol' },
+    });
+  });
+
+  it('survives a real daemon process and a client restart', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketDir = tmpDir('terminal-daemon-child');
+    const socketPath = path.join(socketDir, 'terminal.sock');
+    const dataDir = path.join(socketDir, 'data');
+    const daemonMain = path.join(repoRoot, 'src/server/src/terminal/daemon-main.ts');
+    const child = spawn(process.execPath, ['--import', 'tsx', daemonMain], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        APS_DATA_DIR: dataDir,
+        APS_TERMINAL_SOCKET: socketPath,
+        APS_TERMINAL_CWD: cwd,
+        APS_TERMINAL: '1',
+        APS_TERMINAL_DAEMON: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    openChildren.push(child);
+    let stderr = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+
+    const terminal = client(socketPath, cwd);
+    await vi.waitFor(
+      async () => {
+        if (child.exitCode !== null) {
+          throw new Error(`terminal daemon exited early: ${stderr}`);
+        }
+        expect((await terminal.status()).available).toBe(true);
+      },
+      { timeout: DAEMON_START_TIMEOUT_MS, interval: 100 },
+    );
+
+    const created = await terminal.create({ cols: 80, rows: 24 });
+    const events: TerminalStreamEvent[] = [];
+    const attachment = await terminal.attach(created.id, (event) => events.push(event));
+    attachment?.write('printf "CHILD_DAEMON_OK\\n"\n');
+    await vi.waitFor(
+      () =>
+        expect(
+          events.some(
+            (event) => event.t === 'data' && event.data.includes('CHILD_DAEMON_OK'),
+          ),
+        ).toBe(true),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+    attachment?.detach();
+    await terminal.dispose();
+
+    const restarted = client(socketPath, cwd);
+    const listed = await restarted.list();
+    expect(listed[0]).toMatchObject({ id: created.id, pid: created.pid, alive: true });
+    const replay: TerminalStreamEvent[] = [];
+    const reattached = await restarted.attach(created.id, (event) => replay.push(event));
+    await vi.waitFor(
+      () =>
+        expect(
+          replay.some(
+            (event) => event.t === 'buffer' && event.data.includes('CHILD_DAEMON_OK'),
+          ),
+        ).toBe(true),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+    reattached?.detach();
+    await restarted.close(created.id);
+    await restarted.dispose();
+
+    child.kill('SIGTERM');
+    await vi.waitFor(() => expect(child.exitCode ?? child.signalCode).not.toBeNull(), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+  }, DAEMON_START_TIMEOUT_MS + WAIT_TIMEOUT_MS);
+
+  it('reports an unavailable error when no daemon is listening', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-missing'), 'missing.sock');
+    const terminal = client(socketPath, cwd);
+    expect(await terminal.status()).toEqual({
+      available: false,
+      cwd,
+      sessions: 0,
+      persistent: false,
+    });
+    await expect(terminal.create()).rejects.toBeInstanceOf(TerminalUnavailableError);
+  });
+});

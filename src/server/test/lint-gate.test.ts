@@ -34,7 +34,7 @@ describe('zero-warning lint gate', () => {
       'actionlint deploy/ci-workflow.yml .github/workflows/ci.yml',
     );
     expect(packageJson.scripts?.['lint:unit']).toBe(
-      'node scripts/verify-systemd-unit.mjs',
+      'node scripts/verify-systemd-unit.mjs && node scripts/verify-systemd-unit.mjs --unit deploy/agent-process-segments-terminal.service',
     );
   });
 

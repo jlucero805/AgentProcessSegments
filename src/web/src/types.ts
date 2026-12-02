@@ -346,6 +346,8 @@ export interface TerminalStatus {
   available: boolean;
   cwd: string;
   sessions?: number;
+  /** True when a detached daemon owns the sessions. */
+  persistent?: boolean;
 }
 
 export interface ClarifyState {

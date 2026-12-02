@@ -1,0 +1,65 @@
+# systemd user unit for the Agent Process Segments terminal daemon.
+#
+# The daemon owns the PTYs behind the in-app Terminal panel and listens on a
+# Unix socket in APS_DATA_DIR. It is deliberately separate from the brain unit:
+# a brain restart or deploy must not kill the shells.
+#
+# Install (single-user VPS):
+#   cp deploy/agent-process-segments-terminal.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now agent-process-segments-terminal
+#
+# The unit assumes the clone lives at ~/agent-process-segments. Use a drop-in to
+# change WorkingDirectory and the env paths; see deploy/vps.md.
+#
+# Keep PATH, HOME, and APS_DATA_DIR in sync with agent-process-segments.service.
+# APS_TERMINAL_SOCKET defaults to $APS_DATA_DIR/terminal.sock.
+
+[Unit]
+Description=Agent Process Segments terminal daemon
+Documentation=https://github.com/jlucero805/AgentProcessSegments
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/agent-process-segments
+ExecStart=/usr/bin/env node src/server/dist/terminal/daemon-main.js
+Environment=NODE_ENV=production
+Environment=HOME=%h
+Environment=APS_DATA_DIR=%h/.agent-process-segments
+Environment=APS_TERMINAL_CWD=%h/agent-process-segments
+# systemd does not read the shell profile. Shells and agent commands need the
+# same PATH as the brain unit.
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+KillMode=mixed
+
+# Sandboxing: the same reviewed set as the brain unit. This unit is a direct
+# shell backend, so it needs home, network, git, and the agent CLIs; do not add
+# ProtectHome or restrict address families to AF_UNIX.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+KeyringMode=private
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+[Install]
+WantedBy=default.target

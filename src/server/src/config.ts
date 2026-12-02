@@ -52,6 +52,9 @@ export interface Config {
   defaultModels: Record<HarnessId, string | null>;
   terminalEnabled: boolean;
   terminalCwd: string;
+  /** Default true; APS_TERMINAL_DAEMON=0 opts into the legacy in-process PTY. */
+  terminalDaemon: boolean;
+  terminalSocket: string;
   /** Legacy default paths still in use; `app.ts` warns and points at the migration. */
   legacyPaths: string[];
 }
@@ -89,6 +92,7 @@ const PATH_ENV_NAMES = [
   'DOCS_DIR',
   'PLUGINS_DIR',
   'TERMINAL_CWD',
+  'TERMINAL_SOCKET',
   'HARNESS_BIN',
   'CLAUDE_BIN',
   'OPENCODE_BIN',
@@ -242,6 +246,11 @@ export function loadConfig(
     // Disable with APS_TERMINAL=0 when the brain is exposed beyond loopback.
     terminalEnabled: readEnv(env, 'TERMINAL') !== '0',
     terminalCwd: readNonEmptyEnv(env, 'TERMINAL_CWD') ?? cwd,
+    // Detached PTYs are the default. The in-process path stays behind an explicit
+    // opt-out so a missing daemon is visible instead of silently non-persistent.
+    terminalDaemon: readEnv(env, 'TERMINAL_DAEMON') !== '0',
+    terminalSocket:
+      readNonEmptyEnv(env, 'TERMINAL_SOCKET') ?? path.join(data.path, 'terminal.sock'),
     legacyPaths,
   };
 }

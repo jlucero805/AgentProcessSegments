@@ -189,8 +189,10 @@ beyond five.
   detaches, so reopening or reloading reattaches to the same shell and scrollback.
   **Close** on a session tab kills that shell. The PTYs live in the separate
   `agent-process-segments-terminal.service`, so a brain restart or deploy leaves the
-  shells running; a daemon restart or host reboot still closes them.
-- Maximize/restore from the panel header. **Reconnect** reattaches the active session.
+  shells running and the panel reattaches automatically with `reconnecting…`; a daemon
+  restart or host reboot still closes them.
+- Maximize/restore from the panel header. **Reconnect** forces an immediate retry of the
+  active session and resets the backoff.
 - `APS_TERMINAL=0` disables creation. The action is hidden below `md`, but the endpoint
   is still a direct shell—protect the brain with loopback or an authenticated tunnel. A
   non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`.

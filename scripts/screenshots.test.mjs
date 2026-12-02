@@ -18,6 +18,14 @@ const script = path.join(repoRoot, 'scripts', 'screenshots.mjs');
 const images = [
   'docs/screenshots/board.png',
   'docs/screenshots/master.png',
+  'docs/screenshots/request.png',
+  'docs/screenshots/usage.png',
+  'docs/screenshots/scorecards.png',
+  'docs/screenshots/kb.png',
+  'docs/screenshots/skills.png',
+  'docs/screenshots/config.png',
+  'docs/screenshots/cell-wizard.png',
+  'docs/screenshots/terminal.png',
   'docs/screenshots/help-getting-started.png',
 ].map((label) => ({ label, file: path.join(repoRoot, label) }));
 
@@ -181,6 +189,28 @@ test('screenshots capture opens Help pages through slugs that exist in the manif
       manifest.includes(`slug: '${slug}'`) || manifest.includes(`slug: "${slug}"`),
       `screenshots uses Help slug "${slug}" but the Help manifest does not define it`,
     );
+  }
+});
+
+test('every committed screenshot is referenced by the README in capture order', () => {
+  const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
+  const committed = readdirSync(path.join(repoRoot, 'docs', 'screenshots'))
+    .filter((file) => file.endsWith('.png'))
+    .sort();
+  const expected = images.map(({ label }) => path.basename(label)).sort();
+
+  assert.deepEqual(
+    committed,
+    expected,
+    'docs/screenshots must contain exactly the capture output images',
+  );
+
+  let previous = -1;
+  for (const { label } of images) {
+    const index = readme.indexOf(label);
+    assert.ok(index >= 0, `README does not reference ${label}`);
+    assert.ok(index > previous, `README must reference ${label} in the documented order`);
+    previous = index;
   }
 });
 

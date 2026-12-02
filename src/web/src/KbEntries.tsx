@@ -39,7 +39,7 @@ export function KbEntries({ commands, onError }: KbEntriesProps) {
   }, [query, load]);
 
   return (
-    <div className="flex h-full flex-col md:flex-row">
+    <div data-testid="kb-page" className="flex h-full flex-col md:flex-row">
       <section className="flex h-1/2 min-h-0 w-full shrink-0 flex-col border-b border-zinc-900 md:h-auto md:w-[22rem] md:border-b-0 md:border-r">
         <div className="border-b border-zinc-900 p-3">
           <h1 className="mb-2 text-sm font-semibold text-zinc-100">Knowledge base</h1>
@@ -61,6 +61,7 @@ export function KbEntries({ commands, onError }: KbEntriesProps) {
               <button
                 key={entry.id}
                 type="button"
+                data-testid="kb-entry"
                 onClick={() => setSelected(entry)}
                 className={cn(
                   'w-full rounded-lg border p-2 text-left transition-colors',
@@ -82,7 +83,7 @@ export function KbEntries({ commands, onError }: KbEntriesProps) {
       <section className="grid min-h-0 flex-1 grid-rows-[1fr_auto]">
         <div className="overflow-y-auto p-6">
           {selected ? (
-            <article className="mx-auto max-w-3xl">
+            <article data-testid="kb-article" className="mx-auto max-w-3xl">
               <h2 className="text-lg font-semibold text-zinc-100">{selected.title}</h2>
               <p className="mt-1 text-[11px] text-zinc-600">
                 {new Date(selected.createdAt).toLocaleString()} · request{' '}

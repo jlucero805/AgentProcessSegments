@@ -370,7 +370,10 @@ export function ScorecardsPage({
   };
 
   return (
-    <div className="mx-auto h-full w-full max-w-5xl space-y-4 overflow-y-auto p-4 md:p-6">
+    <div
+      data-testid="scorecards-page"
+      className="mx-auto h-full w-full max-w-5xl space-y-4 overflow-y-auto p-4 md:p-6"
+    >
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-zinc-100">Scorecards</h1>
@@ -490,7 +493,7 @@ export function ScorecardsPage({
             {feed.reports.map((report) => {
               const name = cellNames.get(report.cellId);
               return (
-                <Card key={report.id} className="space-y-3 p-4">
+                <Card key={report.id} testId="scorecard-report" className="space-y-3 p-4">
                   <div>
                     <SectionTitle>
                       {name ? (
@@ -537,7 +540,7 @@ export function ScorecardsPage({
             const latest = reports[0];
             if (!latest) return null;
             return (
-              <Card key={cell.id} className="space-y-3 p-4">
+              <Card key={cell.id} testId="scorecard-report" className="space-y-3 p-4">
                 <div>
                   <SectionTitle>{cell.name}</SectionTitle>
                   <p className="mt-1 text-[11px] text-zinc-600">

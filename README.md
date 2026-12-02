@@ -105,24 +105,13 @@ in [`docs/08-user-workflows.md`](docs/08-user-workflows.md).
 
 ## Screens
 
-The board is the main loop: five process segments, cell filters, agent status, and
-unchecked-work markers. The drawer is the selected cell’s master: status, cron loop,
-prompts, scorecard, activity, and chat. The drawer's **Scorecard** card has the same
-generation-time period control as the **Scorecards** page, defaults to the last 72 hours,
-can use the same custom local start/end date and time range, and shows at most the newest
-five reports in the selected period. The **Usage** page
-totals tokens and cost by model, cell, and request, and the **Scorecards** page collects
-each cell’s persisted reports with its earlier history. The page defaults to reports
-generated in the last 72 hours, can widen to 24 hours, 7 days, 30 days, or all retained
-history, or use a custom local start/end date and time range. The applied period is kept
-in the URL (`72h` omitted), so a reload or shared link reopens the same range; invalid
-period parameters fall back to 72h. **All cells** loads each cell's
-latest report in one latest-per-cell request, or switches to **Flat**, one chronological
-cross-cell feed with **Load more**. In **Flat**, a report's cell name selects that cell,
-the same as the sidebar filter. **Load older** pages through each cell's history
-within the selected period.
-
 These screenshots use a staged demo board in an isolated temp database, not live data.
+Each image shows one canonical state of an app page: the Floor, the cell master drawer,
+the request drawer, Usage, Scorecards, Knowledge base, Skills, Config, the cell wizard,
+the terminal panel, and Help. The staged fixtures include requests, usage rows, KB
+entries, scorecards, model prices, plugins, and a live terminal session, so every page
+has representative content without starting an agent turn.
+
 Regenerate them against the built SPA with the optional Puppeteer tool:
 
 ```bash
@@ -136,11 +125,49 @@ The script exits non-zero when Puppeteer is missing, because a skipped capture i
 refresh of the committed images. Rerun with `--allow-missing-puppeteer` only when you
 mean to skip: it prints each image's timestamp so a stale capture stays visible.
 
-![Agent Process Segments board with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
+![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
 
-![Cell master drawer showing status, cron loop, activity, and chat](docs/screenshots/master.png)
+*Floor: six process columns, cell filters, agent status, and unchecked-work markers.*
+
+![Cell master drawer showing status, cron loop, prompts, scorecard, activity, and chat](docs/screenshots/master.png)
+
+*Cell master drawer: status, cron loop, prompts, scorecard, activity, and chat.*
+
+![Request drawer showing a review request's usage card, chat thread, and finalize digest](docs/screenshots/request.png)
+
+*Request drawer: a review request with its usage card, staged chat thread, and finalize digest.*
+
+![Usage page with cost and token totals, the cost timeline, and per-cell and per-segment breakdowns](docs/screenshots/usage.png)
+
+*Usage: totals, timeline, and per-model, per-cell, per-request, and per-segment breakdowns over 7 days.*
+
+![Scorecards page with grouped persisted reports for each cell](docs/screenshots/scorecards.png)
+
+*Scorecards: grouped persisted reports for each cell, with the period and layout controls.*
+
+![Knowledge base with searchable approved digests beside the read-only KB chat](docs/screenshots/kb.png)
+
+*Knowledge base: searchable approved digests beside the read-only KB chat.*
+
+![Skills page listing installed plugins that contribute skills and slash commands](docs/screenshots/skills.png)
+
+*Skills: installed plugins that contribute skills and slash commands.*
+
+![Config page showing the model pricing table used to estimate unreported turn cost](docs/screenshots/config.png)
+
+*Config: model pricing for estimates; earlier cards hold master, scorecard, retention, and delivery settings.*
+
+![Cell wizard with populated defaults and the setup assistant mounted](docs/screenshots/cell-wizard.png)
+
+*Cell wizard: a new cell's populated defaults with the setup assistant mounted.*
+
+![Terminal panel with a server-owned shell showing staged output](docs/screenshots/terminal.png)
+
+*Terminal panel: a server-owned shell that survives detach and reattach, shown with staged output.*
 
 ![Help Getting started page with the deployment flowchart, sequence diagram, and process-segment flowchart rendered by Mermaid](docs/screenshots/help-getting-started.png)
+
+*Help Getting started: the deployment flowchart, sequence diagram, and process-segment flowchart rendered by Mermaid.*
 
 The **Usage** page shows reported cost and, for turns a harness left unpriced, estimates
 from the operator-maintained **Model pricing** table on the Config page. It also shows

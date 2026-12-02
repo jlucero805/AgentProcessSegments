@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -359,11 +360,13 @@ function createFixture(options: FixtureOptions = {}): Fixture {
   return { root, home, clone, v1, v2, env: createEnv(root, home, clone, bin) };
 }
 
-function runScript(fixture: Fixture, args: string[], timeout = 60_000, umask?: string) {
+function runScript(fixture: Fixture, args: string[], signal?: AbortSignal, umask?: string) {
   const argv = [script, '--home', fixture.home, '--clone', fixture.clone, ...args];
-  const options = { encoding: 'utf8' as const, env: fixture.env, timeout };
-  if (umask === undefined) return spawnSync('bash', argv, options);
-  return spawnSync('bash', ['-c', `umask ${umask}; exec bash "$@"`, 'bash', ...argv], options);
+  const command =
+    umask === undefined
+      ? argv
+      : ['-c', `umask ${umask}; exec bash "$@"`, 'bash', ...argv];
+  return runProcess('bash', command, { env: fixture.env, signal });
 }
 
 function latestRun(fixture: Fixture): string {
@@ -423,8 +426,8 @@ function patchBody(fixture: Fixture): unknown {
 }
 
 describe('deploy/upgrade-vps.sh', () => {
-  it('shows usage for --help', () => {
-    const result = spawnSync('bash', [script, '--help'], { encoding: 'utf8' });
+  it('shows usage for --help', async ({ signal }) => {
+    const result = await runProcess('bash', [script, '--help'], { signal });
     expect(result.status).toBe(0);
     for (const flag of [
       '--dry-run',
@@ -446,7 +449,7 @@ describe('deploy/upgrade-vps.sh', () => {
     }
   });
 
-  it('rejects invalid retention counts before doing any work', () => {
+  it('rejects invalid retention counts before doing any work', async ({ signal }) => {
     const fixture = createFixture();
     for (const args of [
       ['--keep-runs'],
@@ -458,7 +461,7 @@ describe('deploy/upgrade-vps.sh', () => {
       ['--keep-days', 'abc'],
       ['--keep-days', '100001'],
     ]) {
-      const result = runScript(fixture, args);
+      const result = await runScript(fixture, args, signal);
       expect(result.status).toBe(2);
       expect(`${result.stdout}${result.stderr}`).toMatch(
         /needs a value|needs a non-negative integer|must be at most 100000/,
@@ -468,20 +471,20 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'restarts')).toBe('');
   });
 
-  it('previews upgrade-run retention during a dry run without changing runs', () => {
+  it('previews upgrade-run retention during a dry run without changing runs', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 4);
     const oldest = seeded[0];
     if (oldest === undefined) throw new Error('expected a seeded run');
     const before = upgradeRuns(fixture);
 
-    const result = runScript(fixture, [
+    const result = await runScript(fixture, [
       '--dry-run',
       '--keep-runs',
       '1',
       '--keep-days',
       '0',
-    ]);
+    ], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -494,11 +497,11 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'restarts')).toBe('');
   });
 
-  it('forwards custom retention settings and prunes old runs after success', () => {
+  it('forwards custom retention settings and prunes old runs after success', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 7);
 
-    const result = runScript(fixture, [
+    const result = await runScript(fixture, [
       '--detach',
       '--health-timeout',
       '10',
@@ -506,7 +509,7 @@ describe('deploy/upgrade-vps.sh', () => {
       '3',
       '--keep-days',
       '0',
-    ]);
+    ], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -520,7 +523,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(output).toContain('pruned');
   }, 30_000);
 
-  it('keeps runs modified inside the keep-days window', () => {
+  it('keeps runs modified inside the keep-days window', async ({ signal }) => {
     const fixture = createFixture();
     const recent = seedSuccessfulRuns(fixture, 2, 2);
     const old = Array.from({ length: 3 }, (_, index) => {
@@ -529,7 +532,7 @@ describe('deploy/upgrade-vps.sh', () => {
       return name;
     });
 
-    const result = runScript(fixture, [
+    const result = await runScript(fixture, [
       '--detach',
       '--health-timeout',
       '10',
@@ -537,7 +540,7 @@ describe('deploy/upgrade-vps.sh', () => {
       '0',
       '--keep-days',
       '30',
-    ]);
+    ], signal);
 
     expect(result.status).toBe(0);
     expect(stateOf(fixture)).toBe('success');
@@ -546,12 +549,12 @@ describe('deploy/upgrade-vps.sh', () => {
     for (const name of old) expect(existsSync(path.join(fixture.home, '.aps-cutover', 'upgrades', name))).toBe(false);
   }, 30_000);
 
-  it('prunes old runs after a failed upgrade', () => {
+  it('prunes old runs after a failed upgrade', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 7);
     writeFileSync(path.join(fixture.root, 'fail-build'), '1\n');
 
-    runScript(fixture, [
+    await runScript(fixture, [
       '--detach',
       '--health-timeout',
       '10',
@@ -559,7 +562,7 @@ describe('deploy/upgrade-vps.sh', () => {
       '1',
       '--keep-days',
       '0',
-    ]);
+    ], signal);
 
     expect(stateOf(fixture)).toBe('failed');
     const newest = seeded.at(-1);
@@ -570,12 +573,12 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(log.match(/prune failed \(/g)).toHaveLength(1);
   }, 30_000);
 
-  it('prunes old runs after a rollback', () => {
+  it('prunes old runs after a rollback', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 7);
     writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
 
-    runScript(fixture, [
+    await runScript(fixture, [
       '--detach',
       '--health-timeout',
       '3',
@@ -583,7 +586,7 @@ describe('deploy/upgrade-vps.sh', () => {
       '1',
       '--keep-days',
       '0',
-    ]);
+    ], signal);
 
     expect(stateOf(fixture)).toBe('rolled_back');
     const newest = seeded.at(-1);
@@ -592,11 +595,11 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(upgradeRuns(fixture)).toEqual([newest, current].sort());
   }, 30_000);
 
-  it('skips pruning with --no-prune', () => {
+  it('skips pruning with --no-prune', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 7);
 
-    const result = runScript(fixture, [
+    const result = await runScript(fixture, [
       '--detach',
       '--health-timeout',
       '10',
@@ -605,7 +608,7 @@ describe('deploy/upgrade-vps.sh', () => {
       '--keep-days',
       '0',
       '--no-prune',
-    ]);
+    ], signal);
 
     expect(result.status).toBe(0);
     expect(stateOf(fixture)).toBe('success');
@@ -617,12 +620,12 @@ describe('deploy/upgrade-vps.sh', () => {
     );
   }, 30_000);
 
-  it('prunes old runs when a detached preflight refuses', () => {
+  it('prunes old runs when a detached preflight refuses', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 7);
     writeFileSync(path.join(fixture.root, 'refuse-detached-preflight'), '1\n');
 
-    const result = runScript(fixture, [
+    const result = await runScript(fixture, [
       '--detach',
       '--health-timeout',
       '10',
@@ -630,7 +633,7 @@ describe('deploy/upgrade-vps.sh', () => {
       '1',
       '--keep-days',
       '0',
-    ]);
+    ], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(1);
@@ -646,12 +649,12 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(modeOf(latestRun(fixture))).toBe(0o700);
   }, 30_000);
 
-  it('keeps every run when a refused detached preflight opts out of pruning', () => {
+  it('keeps every run when a refused detached preflight opts out of pruning', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 7);
     writeFileSync(path.join(fixture.root, 'refuse-detached-preflight'), '1\n');
 
-    const result = runScript(fixture, [
+    const result = await runScript(fixture, [
       '--detach',
       '--health-timeout',
       '10',
@@ -660,7 +663,7 @@ describe('deploy/upgrade-vps.sh', () => {
       '--keep-days',
       '0',
       '--no-prune',
-    ]);
+    ], signal);
 
     expect(result.status).toBe(1);
     expect(stateOf(fixture)).toBe('failed');
@@ -671,13 +674,13 @@ describe('deploy/upgrade-vps.sh', () => {
     );
   }, 30_000);
 
-  it('warns instead of failing when the pruner breaks on a refusal', () => {
+  it('warns instead of failing when the pruner breaks on a refusal', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 7);
     writeFileSync(path.join(fixture.root, 'refuse-detached-preflight'), '1\n');
     writeFileSync(path.join(fixture.root, 'break-detached-pruner'), '1\n');
 
-    const result = runScript(fixture, [
+    const result = await runScript(fixture, [
       '--detach',
       '--health-timeout',
       '10',
@@ -685,7 +688,7 @@ describe('deploy/upgrade-vps.sh', () => {
       '1',
       '--keep-days',
       '0',
-    ]);
+    ], signal);
 
     expect(result.status).toBe(1);
     expect(stateOf(fixture)).toBe('failed');
@@ -697,12 +700,12 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(log).not.toContain('upgrade pruner not found');
   }, 30_000);
 
-  it('prunes old runs when the detached upgrade cannot start', () => {
+  it('prunes old runs when the detached upgrade cannot start', async ({ signal }) => {
     const fixture = createFixture();
     const seeded = seedSuccessfulRuns(fixture, 7);
     writeFileSync(path.join(fixture.root, 'fail-detached-launch'), '1\n');
 
-    const result = runScript(fixture, ['--detach', '--keep-runs', '1', '--keep-days', '0']);
+    const result = await runScript(fixture, ['--detach', '--keep-runs', '1', '--keep-days', '0'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(1);
@@ -716,17 +719,17 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(log.match(/prune failed \(/g)).toHaveLength(1);
   }, 30_000);
 
-  it('fails closed when the pruning helper is missing', () => {
+  it('fails closed when the pruning helper is missing', async ({ signal }) => {
     const fixture = createFixture();
     const checkout = path.join(fixture.root, 'script-checkout');
     mkdirSync(path.join(checkout, 'deploy'), { recursive: true });
     copyFileSync(script, path.join(checkout, 'deploy', 'upgrade-vps.sh'));
     const copiedScript = path.join(checkout, 'deploy', 'upgrade-vps.sh');
 
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [copiedScript, '--home', fixture.home, '--clone', fixture.clone, '--dry-run'],
-      { encoding: 'utf8', env: fixture.env, timeout: 60_000 },
+      { env: fixture.env, signal },
     );
     const output = `${result.stdout}${result.stderr}`;
 
@@ -734,10 +737,10 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(output).toContain('upgrade pruner not found');
     expect(output).toContain('--no-prune');
 
-    const noPrune = spawnSync(
+    const noPrune = await runProcess(
       'bash',
       [copiedScript, '--home', fixture.home, '--clone', fixture.clone, '--dry-run', '--no-prune'],
-      { encoding: 'utf8', env: fixture.env, timeout: 60_000 },
+      { env: fixture.env, signal },
     );
     expect(noPrune.status).toBe(0);
     expect(`${noPrune.stdout}${noPrune.stderr}`).toContain(
@@ -745,11 +748,11 @@ describe('deploy/upgrade-vps.sh', () => {
     );
   });
 
-  it('prints the plan and changes nothing on --dry-run', () => {
+  it('prints the plan and changes nothing on --dry-run', async ({ signal }) => {
     const fixture = createFixture();
     const before = head(fixture.clone);
 
-    const result = runScript(fixture, ['--dry-run']);
+    const result = await runScript(fixture, ['--dry-run'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -764,10 +767,10 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'upgrades'))).toBe(false);
   }, 30_000);
 
-  it('plans a missing terminal unit without writing it on --dry-run', () => {
+  it('plans a missing terminal unit without writing it on --dry-run', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
 
-    const result = runScript(fixture, ['--dry-run']);
+    const result = await runScript(fixture, ['--dry-run'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -781,10 +784,10 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'restarts')).toBe('');
   }, 30_000);
 
-  it('installs and starts a missing terminal unit during an upgrade', () => {
+  it('installs and starts a missing terminal unit during an upgrade', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -804,7 +807,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'restarts').trim()).toBe('1');
   }, 30_000);
 
-  it('leaves an identical terminal unit and active daemon alone', () => {
+  it('leaves an identical terminal unit and active daemon alone', async ({ signal }) => {
     const fixture = createFixture({
       terminalUnitV1: terminalUnitText('same'),
       terminalUnitV2: terminalUnitText('same'),
@@ -812,12 +815,12 @@ describe('deploy/upgrade-vps.sh', () => {
     });
     writeInstalledTerminalUnit(fixture, terminalUnitText('same'));
 
-    const dry = runScript(fixture, ['--dry-run']);
+    const dry = await runScript(fixture, ['--dry-run'], signal);
     expect(`${dry.stdout}${dry.stderr}`).toContain(
       'plan: terminal unit agent-process-segments-terminal.service: already current; leave the active daemon running',
     );
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -831,7 +834,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
   }, 30_000);
 
-  it('replaces a changed terminal unit without restarting an active daemon', () => {
+  it('replaces a changed terminal unit without restarting an active daemon', async ({ signal }) => {
     const fixture = createFixture({
       terminalUnitV1: terminalUnitText('v1'),
       terminalUnitV2: terminalUnitText('v2'),
@@ -839,7 +842,7 @@ describe('deploy/upgrade-vps.sh', () => {
     });
     writeInstalledTerminalUnit(fixture, terminalUnitText('v1'));
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -857,14 +860,14 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
   }, 30_000);
 
-  it('starts a changed terminal unit when the daemon was inactive', () => {
+  it('starts a changed terminal unit when the daemon was inactive', async ({ signal }) => {
     const fixture = createFixture({
       terminalUnitV1: terminalUnitText('v1'),
       terminalUnitV2: terminalUnitText('v2'),
     });
     writeInstalledTerminalUnit(fixture, terminalUnitText('v1'));
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -877,11 +880,11 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
   }, 30_000);
 
-  it('warns and keeps upgrading when the terminal unit cannot be enabled', () => {
+  it('warns and keeps upgrading when the terminal unit cannot be enabled', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
     writeFileSync(path.join(fixture.root, 'fail-terminal-install'), '1\n');
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -894,7 +897,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(false);
   }, 30_000);
 
-  it('restores a changed terminal unit on rollback without touching an active daemon', () => {
+  it('restores a changed terminal unit on rollback without touching an active daemon', async ({ signal }) => {
     const fixture = createFixture({
       terminalUnitV1: terminalUnitText('v1'),
       terminalUnitV2: terminalUnitText('v2'),
@@ -903,7 +906,7 @@ describe('deploy/upgrade-vps.sh', () => {
     writeInstalledTerminalUnit(fixture, terminalUnitText('v1'));
     writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '3']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '3'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(stateOf(fixture)).toBe('rolled_back');
@@ -914,11 +917,11 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
   }, 30_000);
 
-  it('removes a terminal unit this run installed when it rolls back', () => {
+  it('removes a terminal unit this run installed when it rolls back', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
     writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '3']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '3'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(stateOf(fixture)).toBe('rolled_back');
@@ -933,20 +936,20 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
   }, 30_000);
 
-  it('reconciles a missing terminal unit when the clone is already up to date', () => {
+  it('reconciles a missing terminal unit when the clone is already up to date', async ({ signal }) => {
     const fixture = createFixture({
       terminalUnitV1: terminalUnitText('v1'),
       terminalUnitV2: terminalUnitText('v2'),
     });
     git(fixture.clone, ['reset', '--hard', fixture.v2]);
 
-    const dry = runScript(fixture, ['--dry-run']);
+    const dry = await runScript(fixture, ['--dry-run'], signal);
     expect(`${dry.stdout}${dry.stderr}`).toContain(
       'plan: terminal unit agent-process-segments-terminal.service: install and enable (missing)',
     );
     expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
 
-    const result = runScript(fixture, []);
+    const result = await runScript(fixture, [], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -956,11 +959,11 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'upgrades'))).toBe(false);
   }, 30_000);
 
-  it('skips the terminal unit when the brain opts out of the daemon', () => {
+  it('skips the terminal unit when the brain opts out of the daemon', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
     writeFileSync(path.join(fixture.root, 'unit-extra-env'), 'APS_TERMINAL_DAEMON=0\n');
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -973,14 +976,14 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'systemctl.calls')).not.toContain('enable');
   }, 30_000);
 
-  it('skips the terminal unit when the brain uses a custom data directory', () => {
+  it('skips the terminal unit when the brain uses a custom data directory', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
     writeFileSync(
       path.join(fixture.root, 'unit-extra-env'),
       `APS_DATA_DIR=${path.join(fixture.root, 'custom-data')}\n`,
     );
 
-    const result = runScript(fixture, ['--dry-run']);
+    const result = await runScript(fixture, ['--dry-run'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -990,12 +993,12 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
   }, 30_000);
 
-  it('refuses a clone that is not a fast-forward', () => {
+  it('refuses a clone that is not a fast-forward', async ({ signal }) => {
     const fixture = createFixture();
     git(fixture.clone, ['commit', '--allow-empty', '-m', 'local work']);
     const before = head(fixture.clone);
 
-    const result = runScript(fixture, ['--dry-run']);
+    const result = await runScript(fixture, ['--dry-run'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).not.toBe(0);
@@ -1005,11 +1008,11 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'restarts')).toBe('');
   }, 30_000);
 
-  it('refuses a dirty worktree', () => {
+  it('refuses a dirty worktree', async ({ signal }) => {
     const fixture = createFixture();
     writeFileSync(path.join(fixture.clone, 'scratch.txt'), 'dirty\n');
 
-    const result = runScript(fixture, ['--dry-run']);
+    const result = await runScript(fixture, ['--dry-run'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).not.toBe(0);
@@ -1019,10 +1022,10 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'upgrades'))).toBe(false);
   }, 30_000);
 
-  it('refuses a live run without --detach or --dry-run', () => {
+  it('refuses a live run without --detach or --dry-run', async ({ signal }) => {
     const fixture = createFixture();
 
-    const result = runScript(fixture, []);
+    const result = await runScript(fixture, [], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(2);
@@ -1031,10 +1034,10 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(head(fixture.clone)).toBe(fixture.v1);
   }, 30_000);
 
-  it('fast-forwards, installs, builds, restarts, and verifies', () => {
+  it('fast-forwards, installs, builds, restarts, and verifies', async ({ signal }) => {
     const fixture = createFixture();
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -1098,10 +1101,10 @@ describe('deploy/upgrade-vps.sh', () => {
     );
   }, 30_000);
 
-  it('reuses node_modules when the lockfile did not change', () => {
+  it('reuses node_modules when the lockfile did not change', async ({ signal }) => {
     const fixture = createFixture({ lockfileChanges: false });
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
 
     expect(result.status).toBe(0);
     expect(stateOf(fixture)).toBe('success');
@@ -1113,11 +1116,11 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'restarts').trim()).toBe('1');
   }, 30_000);
 
-  it('exits 0 without changes when the clone is already up to date', () => {
+  it('exits 0 without changes when the clone is already up to date', async ({ signal }) => {
     const fixture = createFixture();
     git(fixture.clone, ['reset', '--hard', fixture.v2]);
 
-    const result = runScript(fixture, []);
+    const result = await runScript(fixture, [], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
@@ -1127,11 +1130,11 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'upgrades'))).toBe(false);
   }, 30_000);
 
-  it('rolls back in place when the build fails, without restarting', () => {
+  it('rolls back in place when the build fails, without restarting', async ({ signal }) => {
     const fixture = createFixture();
     writeFileSync(path.join(fixture.root, 'fail-build'), '1\n');
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '10']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
     const log = readFileSync(path.join(latestRun(fixture), 'upgrade.log'), 'utf8');
 
@@ -1158,11 +1161,11 @@ describe('deploy/upgrade-vps.sh', () => {
     ]);
   }, 30_000);
 
-  it('restarts the old build and marks rolled_back when the new build is unhealthy', () => {
+  it('restarts the old build and marks rolled_back when the new build is unhealthy', async ({ signal }) => {
     const fixture = createFixture();
     writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
 
-    const result = runScript(fixture, ['--detach', '--health-timeout', '3']);
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '3'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(stateOf(fixture)).toBe('rolled_back');
@@ -1185,10 +1188,10 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'keeps the run directory and snapshot owner-only under a permissive umask',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
 
-      const result = runScript(fixture, ['--detach', '--health-timeout', '10'], 30_000, '000');
+      const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal, '000');
 
       expect(result.status).toBe(0);
       expect(stateOf(fixture)).toBe('success');
@@ -1204,7 +1207,7 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'leaves a pre-existing cutover root at its mode',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       const upgrades = path.join(cutoverRoot, 'upgrades');
@@ -1212,7 +1215,7 @@ describe('deploy/upgrade-vps.sh', () => {
       chmodSync(cutoverRoot, 0o755);
       chmodSync(upgrades, 0o755);
 
-      const result = runScript(fixture, ['--detach', '--health-timeout', '10'], 30_000);
+      const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
 
       expect(result.status).toBe(0);
       expect(stateOf(fixture)).toBe('success');
@@ -1224,13 +1227,13 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'warns about a permissive cutover root without changing it',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       mkdirSync(cutoverRoot, { recursive: true });
       chmodSync(cutoverRoot, 0o755);
 
-      const result = runScript(fixture, ['--detach', '--health-timeout', '10'], 30_000);
+      const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1248,13 +1251,13 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'warns about a permissive cutover root during a dry run without changing it',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       mkdirSync(cutoverRoot, { recursive: true });
       chmodSync(cutoverRoot, 0o755);
 
-      const result = runScript(fixture, ['--dry-run', '--no-prune'], 30_000);
+      const result = await runScript(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1267,13 +1270,13 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'does not warn when the cutover root is already owner-only',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       mkdirSync(cutoverRoot, { recursive: true });
       chmodSync(cutoverRoot, 0o700);
 
-      const result = runScript(fixture, ['--dry-run', '--no-prune'], 30_000);
+      const result = await runScript(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1285,7 +1288,7 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'reports a symlinked cutover root without following it',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       const target = path.join(fixture.root, 'relocated-cutover');
@@ -1294,11 +1297,7 @@ describe('deploy/upgrade-vps.sh', () => {
       symlinkSync(target, cutoverRoot);
       const run = path.join(fixture.root, 'external-run');
 
-      const result = runScript(
-        fixture,
-        ['--run', '--run-dir', run, '--health-timeout', '10', '--no-prune'],
-        30_000,
-      );
+      const result = await runScript(fixture, ['--run', '--run-dir', run, '--health-timeout', '10', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1315,12 +1314,12 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'does not warn when the cutover root is not a directory',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       writeFileSync(cutoverRoot, 'not a directory\n');
 
-      const result = runScript(fixture, ['--dry-run', '--no-prune'], 30_000);
+      const result = await runScript(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1332,17 +1331,12 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'creates a missing cutover root owner-only when the run directory is outside it',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       const run = path.join(fixture.root, 'external-run');
 
-      const result = runScript(
-        fixture,
-        ['--run', '--run-dir', run, '--health-timeout', '10'],
-        30_000,
-        '000',
-      );
+      const result = await runScript(fixture, ['--run', '--run-dir', run, '--health-timeout', '10'], signal, '000');
 
       expect(result.status).toBe(0);
       expect(stateOf(fixture)).toBe('success');
@@ -1357,18 +1351,13 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'creates the cutover root owner-only when an external run is already up to date',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
       git(fixture.clone, ['reset', '--hard', fixture.v2]);
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       const run = path.join(fixture.root, 'external-run');
 
-      const result = runScript(
-        fixture,
-        ['--run', '--run-dir', run, '--health-timeout', '10'],
-        30_000,
-        '000',
-      );
+      const result = await runScript(fixture, ['--run', '--run-dir', run, '--health-timeout', '10'], signal, '000');
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);

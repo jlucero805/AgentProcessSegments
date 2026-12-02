@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -35,8 +35,12 @@ const MODES: ReadonlyArray<{ mode: string; tools: readonly string[] }> = [
   { mode: 'preview-web', tools: ['vite'] },
 ];
 
-function run(mode: string, args: string[] = [], env: NodeJS.ProcessEnv = process.env) {
-  return spawnSync(process.execPath, [script, mode, ...args], { encoding: 'utf8', env });
+function run(
+  mode: string,
+  args: string[] = [],
+  options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
+) {
+  return runProcess(process.execPath, [script, mode, ...args], options);
 }
 
 /** A minimal project root with no installed dev binaries. */
@@ -52,20 +56,26 @@ function executable(file: string): void {
 }
 
 describe('root dev dependency preflight', () => {
-  it('is silent on a healthy install for every mode', () => {
+  it('is silent on a healthy install for every mode', async ({ signal }) => {
     for (const { mode } of MODES) {
-      const result = run(mode, [], { ...process.env, NODE_ENV: 'production' });
+      const result = await run(mode, [], {
+        env: { ...process.env, NODE_ENV: 'production' },
+        signal,
+      });
       expect(result.status, mode).toBe(0);
       expect(result.stdout, mode).toBe('');
       expect(result.stderr, mode).toBe('');
     }
   });
 
-  it('reports each missing tool with the install hint', () => {
+  it('reports each missing tool with the install hint', async ({ signal }) => {
     const root = emptyRoot('dev-preflight-missing');
 
     for (const { mode, tools } of MODES) {
-      const result = run(mode, ['--root', root], { ...process.env, NODE_ENV: 'production' });
+      const result = await run(mode, ['--root', root], {
+        env: { ...process.env, NODE_ENV: 'production' },
+        signal,
+      });
       expect(result.status, mode).toBe(1);
       expect(result.stdout, mode).toBe('');
       expect(result.stderr, mode).toContain(
@@ -77,7 +87,7 @@ describe('root dev dependency preflight', () => {
     }
   });
 
-  it('checks only the tools each mode needs', () => {
+  it('checks only the tools each mode needs', async ({ signal }) => {
     for (const fixture of MODES) {
       const root = emptyRoot(`dev-preflight-${fixture.mode}`);
       const bin = path.join(root, 'node_modules', '.bin');
@@ -86,9 +96,9 @@ describe('root dev dependency preflight', () => {
       for (const tool of fixture.tools) executable(path.join(bin, tool));
 
       for (const candidate of MODES) {
-        const result = run(candidate.mode, ['--root', root], {
-          ...process.env,
-          NODE_ENV: 'production',
+        const result = await run(candidate.mode, ['--root', root], {
+          env: { ...process.env, NODE_ENV: 'production' },
+          signal,
         });
         const label = `${fixture.mode} fixture / ${candidate.mode}`;
         const missing = candidate.tools.filter((tool) => !installed.has(tool));
@@ -151,9 +161,9 @@ describe('root dev dependency preflight', () => {
       mkdirSync(wrongBin, { recursive: true });
       executable(path.join(wrongBin, tool));
 
-      const wrong = run(mode, ['--root', wrongRoot], {
-        ...process.env,
-        NODE_ENV: 'production',
+      const wrong = await run(mode, ['--root', wrongRoot], {
+        env: { ...process.env, NODE_ENV: 'production' },
+        signal,
       });
       const wrongLabel = `${mode} with ${tool} only in ${otherWorkspace}`;
       expect(wrong.status, wrongLabel).toBe(1);
@@ -167,9 +177,9 @@ describe('root dev dependency preflight', () => {
       mkdirSync(rightBin, { recursive: true });
       executable(path.join(rightBin, tool));
 
-      const right = run(mode, ['--root', rightRoot], {
-        ...process.env,
-        NODE_ENV: 'production',
+      const right = await run(mode, ['--root', rightRoot], {
+        env: { ...process.env, NODE_ENV: 'production' },
+        signal,
       });
       const rightLabel = `${mode} with ${tool} in ${workspace}`;
       expect(right.status, rightLabel).toBe(0);
@@ -180,7 +190,7 @@ describe('root dev dependency preflight', () => {
 
   it.skipIf(process.platform === 'win32')(
     'ignores global PATH shims and NODE_PATH packages',
-    () => {
+    async ({ signal }) => {
       const root = emptyRoot('dev-preflight-global');
       const pathDir = tmpDir('dev-preflight-path');
       for (const { tools } of MODES) {
@@ -201,11 +211,14 @@ describe('root dev dependency preflight', () => {
       }
 
       for (const { mode, tools } of MODES) {
-        const result = run(mode, ['--root', root], {
-          ...process.env,
-          NODE_ENV: 'production',
-          PATH: pathDir,
-          NODE_PATH: path.join(nodePathDir, 'node_modules'),
+        const result = await run(mode, ['--root', root], {
+          env: {
+            ...process.env,
+            NODE_ENV: 'production',
+            PATH: pathDir,
+            NODE_PATH: path.join(nodePathDir, 'node_modules'),
+          },
+          signal,
         });
         expect(result.status, mode).toBe(1);
         expect(result.stdout, mode).toBe('');
@@ -279,8 +292,8 @@ describe('root dev dependency preflight', () => {
     );
   });
 
-  it('rejects an unknown mode with a usage error', () => {
-    const result = run('bogus');
+  it('rejects an unknown mode with a usage error', async ({ signal }) => {
+    const result = await run('bogus', [], { signal });
     expect(result.status).toBe(2);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('unknown mode: bogus');

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   cpSync,
@@ -16,12 +16,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const script = path.join(repoRoot, 'deploy/cutover-vps.sh');
 const TEST_TIMEOUT = 30_000;
-const SCRIPT_TIMEOUT = 25_000;
 
 interface Fixture {
   root: string;
@@ -446,16 +446,12 @@ function createMigratedFixture(options: FixtureOptions = {}): Fixture {
   };
 }
 
-function runCutover(fixture: Fixture, args: string[], umask?: string) {
+function runCutover(fixture: Fixture, args: string[], signal?: AbortSignal, umask?: string) {
   const bashArgs =
     umask === undefined
       ? [script, ...args]
       : ['-c', `umask ${umask}; exec bash "$@"`, 'bash', script, ...args];
-  return spawnSync('bash', bashArgs, {
-    encoding: 'utf8',
-    env: fixture.env,
-    timeout: SCRIPT_TIMEOUT,
-  });
+  return runProcess('bash', bashArgs, { env: fixture.env, signal });
 }
 
 function modeOf(target: string): number {
@@ -521,10 +517,10 @@ function systemctlCalls(fixture: Fixture): string {
 }
 
 describe('deploy/cutover-vps.sh', () => {
-  it('prints a complete plan without changing the fixture', () => {
+  it('prints a complete plan without changing the fixture', async ({ signal }) => {
     const fixture = createFixture();
     const before = readdirSync(path.join(fixture.home, '.sandbox-harness', 'requests'));
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -536,7 +532,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--new-clone',
         fixture.newClone,
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     const output = `${result.stdout}${result.stderr}`;
     expect(result.status).toBe(0);
@@ -556,10 +552,10 @@ describe('deploy/cutover-vps.sh', () => {
     expect(readdirSync(path.join(fixture.home, '.sandbox-harness', 'requests'))).toEqual(before);
   });
 
-  it('refuses to split when both the old and new data directories exist', () => {
+  it('refuses to split when both the old and new data directories exist', async ({ signal }) => {
     const fixture = createFixture();
     mkdirSync(path.join(fixture.home, '.agent-process-segments'), { recursive: true });
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -571,7 +567,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--new-clone',
         fixture.newClone,
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     const output = `${result.stdout}${result.stderr}`;
     expect(result.status).not.toBe(0);
@@ -579,13 +575,13 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.sandbox-harness'))).toBe(true);
   });
 
-  it('exits 0 without changes when the host is already migrated', () => {
+  it('exits 0 without changes when the host is already migrated', async ({ signal }) => {
     const fixture = createMigratedFixture();
     const config = path.join(fixture.home, '.config', 'agent-process-segments', 'config.json');
     const configBefore = readFileSync(config, 'utf8');
     const headBefore = gitHead(fixture.newClone);
 
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -596,7 +592,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--new-clone',
         fixture.newClone,
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     const output = `${result.stdout}${result.stderr}`;
     expect(result.status).toBe(0);
@@ -608,10 +604,10 @@ describe('deploy/cutover-vps.sh', () => {
     expect(gitHead(fixture.newClone)).toBe(headBefore);
   });
 
-  it('refuses when the new unit is active but legacy paths remain', () => {
+  it('refuses when the new unit is active but legacy paths remain', async ({ signal }) => {
     const fixture = createFixture();
     markUnits(fixture.state, ['new']);
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -623,7 +619,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--new-clone',
         fixture.newClone,
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     const output = `${result.stdout}${result.stderr}`;
     expect(result.status).not.toBe(0);
@@ -631,8 +627,8 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(fixture.oldClone)).toBe(true);
   });
 
-  it('shows usage for --help', () => {
-    const result = spawnSync('bash', [script, '--help'], { encoding: 'utf8' });
+  it('shows usage for --help', async ({ signal }) => {
+    const result = await runProcess('bash', [script, '--help'], { signal });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('Usage: deploy/cutover-vps.sh');
     expect(result.stdout).toContain('--detach');
@@ -644,11 +640,11 @@ describe('deploy/cutover-vps.sh', () => {
     expect(result.stdout).toContain('default 30');
   });
 
-  it('prints the prune plan during a dry run without changing runs', () => {
+  it('prints the prune plan during a dry run without changing runs', async ({ signal }) => {
     const fixture = createFixture();
     const keep = makeRun(fixture.home, '20260102T000000Z', 'success');
     const drop = makeRun(fixture.home, '20260101T000000Z', 'failed');
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -664,7 +660,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--keep-days',
         '0',
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     const output = `${result.stdout}${result.stderr}`;
     expect(result.status).toBe(0);
@@ -677,10 +673,10 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'latest'))).toBe(false);
   });
 
-  it('forwards prune options to the detached run and logs the pre-launch plan', () => {
+  it('forwards prune options to the detached run and logs the pre-launch plan', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'stub' });
     const older = makeRun(fixture.home, '20260101T000000Z', 'success');
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -696,7 +692,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--keep-days',
         '7',
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     const output = `${result.stdout}${result.stderr}`;
     expect(result.status).toBe(0);
@@ -715,10 +711,10 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(older)).toBe(true);
   });
 
-  it('skips pruning when --no-prune is set', () => {
+  it('skips pruning when --no-prune is set', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'stub' });
     const older = makeRun(fixture.home, '20260101T000000Z', 'success');
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -731,7 +727,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--new-clone',
         fixture.newClone,
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     expect(result.status).toBe(0);
     const runDir = latestRunDir(fixture.home);
@@ -744,9 +740,9 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(older)).toBe(true);
   });
 
-  it('fails closed when the pruner is missing', () => {
+  it('fails closed when the pruner is missing', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'none' });
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -758,7 +754,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--new-clone',
         fixture.newClone,
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     const output = `${result.stdout}${result.stderr}`;
     expect(result.status).not.toBe(0);
@@ -767,9 +763,9 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'runs'))).toBe(false);
   });
 
-  it('allows --no-prune without the pruner', () => {
+  it('allows --no-prune without the pruner', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'none' });
-    const result = spawnSync(
+    const result = await runProcess(
       'bash',
       [
         script,
@@ -782,7 +778,7 @@ describe('deploy/cutover-vps.sh', () => {
         '--new-clone',
         fixture.newClone,
       ],
-      { encoding: 'utf8', env: fixture.env },
+      { env: fixture.env, signal },
     );
     expect(result.status).toBe(0);
     const runDir = latestRunDir(fixture.home);
@@ -790,25 +786,22 @@ describe('deploy/cutover-vps.sh', () => {
     expect(readRunLog(runDir)).toContain('pruning skipped (--no-prune)');
   });
 
-  it('fails a direct --run before creating the run directory when the pruner is missing', () => {
+  it('fails a direct --run before creating the run directory when the pruner is missing', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'none' });
     const runDir = path.join(fixture.root, 'run');
-    const result = runCutover(fixture, liveArgs(fixture, runDir));
+    const result = await runCutover(fixture, liveArgs(fixture, runDir), signal);
     const output = `${result.stdout}${result.stderr}`;
     expect(result.status).not.toBe(0);
     expect(output).toContain('cutover pruner not found');
     expect(existsSync(runDir)).toBe(false);
   });
 
-  it('prunes older runs after an already-migrated success', () => {
+  it('prunes older runs after an already-migrated success', async ({ signal }) => {
     const fixture = createMigratedFixture();
     const oldSuccess = makeRun(fixture.home, '20260101T000000Z', 'success');
     const oldFailed = makeRun(fixture.home, '20260102T000000Z', 'failed');
     const runDir = path.join(fixture.home, '.aps-cutover', 'runs', '20260103T000000Z');
-    const result = runCutover(
-      fixture,
-      liveArgs(fixture, runDir, ['--keep-runs', '1', '--keep-days', '0']),
-    );
+    const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--keep-runs', '1', '--keep-days', '0']), signal);
     expect(result.status).toBe(0);
     expect(readState(runDir)).toBe('success');
     expect(latestRunDir(fixture.home)).toBe(runDir);
@@ -820,10 +813,10 @@ describe('deploy/cutover-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'creates the detached run directory and its ancestors owner-only under a permissive umask',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
 
-      const result = runCutover(
+      const result = await runCutover(
         fixture,
         [
           '--detach',
@@ -834,6 +827,7 @@ describe('deploy/cutover-vps.sh', () => {
           '--new-clone',
           fixture.newClone,
         ],
+        signal,
         '000',
       );
 
@@ -847,7 +841,7 @@ describe('deploy/cutover-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'tightens a pre-existing run directory without chmodding its ancestors',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       const runsDir = path.join(cutoverRoot, 'runs');
@@ -857,7 +851,7 @@ describe('deploy/cutover-vps.sh', () => {
       chmodSync(runsDir, 0o755);
       chmodSync(runDir, 0o755);
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
 
       expect(result.status).toBe(0);
       expect(readState(runDir)).toBe('success');
@@ -870,11 +864,11 @@ describe('deploy/cutover-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'creates a missing cutover root owner-only when the run directory is outside it',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture();
       const runDir = path.join(fixture.root, 'external-run');
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), '000');
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal, '000');
 
       expect(result.status).toBe(0);
       expect(modeOf(runDir)).toBe(0o700);
@@ -888,14 +882,14 @@ describe('deploy/cutover-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'warns about a permissive cutover root without changing it',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       mkdirSync(cutoverRoot, { recursive: true });
       chmodSync(cutoverRoot, 0o755);
       const runDir = path.join(cutoverRoot, 'runs', '20260103T000000Z');
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -913,13 +907,13 @@ describe('deploy/cutover-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'warns about a permissive cutover root during a dry run without changing it',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       mkdirSync(cutoverRoot, { recursive: true });
       chmodSync(cutoverRoot, 0o755);
 
-      const result = spawnSync(
+      const result = await runProcess(
         'bash',
         [
           script,
@@ -932,7 +926,7 @@ describe('deploy/cutover-vps.sh', () => {
           fixture.newClone,
           '--no-prune',
         ],
-        { encoding: 'utf8', env: fixture.env },
+        { env: fixture.env, signal },
       );
       const output = `${result.stdout}${result.stderr}`;
 
@@ -945,14 +939,14 @@ describe('deploy/cutover-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'does not warn when the cutover root is already owner-only',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       mkdirSync(cutoverRoot, { recursive: true });
       chmodSync(cutoverRoot, 0o700);
       const runDir = path.join(cutoverRoot, 'runs', '20260103T000000Z');
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -965,7 +959,7 @@ describe('deploy/cutover-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'reports a symlinked cutover root without following it',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       const target = path.join(fixture.root, 'relocated-cutover');
@@ -974,7 +968,7 @@ describe('deploy/cutover-vps.sh', () => {
       symlinkSync(target, cutoverRoot);
       const runDir = path.join(fixture.root, 'external-run');
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -990,12 +984,12 @@ describe('deploy/cutover-vps.sh', () => {
 
   it.skipIf(process.platform === 'win32')(
     'does not warn when the cutover root is not a directory',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture();
       const cutoverRoot = path.join(fixture.home, '.aps-cutover');
       writeFileSync(cutoverRoot, 'not a directory\n');
 
-      const result = spawnSync(
+      const result = await runProcess(
         'bash',
         [
           script,
@@ -1008,7 +1002,7 @@ describe('deploy/cutover-vps.sh', () => {
           fixture.newClone,
           '--no-prune',
         ],
-        { encoding: 'utf8', env: fixture.env },
+        { env: fixture.env, signal },
       );
       const output = `${result.stdout}${result.stderr}`;
 
@@ -1021,15 +1015,12 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'keeps latest and the rollback point after a failed cutover',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ failBuild: true });
       const oldSuccess = makeRun(fixture.home, '20260101T000000Z', 'success');
       const oldFailed = makeRun(fixture.home, '20260102T000000Z', 'failed');
       const runDir = path.join(fixture.home, '.aps-cutover', 'runs', '20260103T000000Z');
-      const result = runCutover(
-        fixture,
-        liveArgs(fixture, runDir, ['--keep-runs', '0', '--keep-days', '0']),
-      );
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--keep-runs', '0', '--keep-days', '0']), signal);
       expect(result.status).not.toBe(0);
       expect(readState(runDir)).toBe('failed');
       if (process.platform !== 'win32') expect(modeOf(runDir)).toBe(0o700);
@@ -1049,15 +1040,12 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'keeps latest and the rollback point after a rolled-back cutover',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ failMv: true });
       const oldSuccess = makeRun(fixture.home, '20260101T000000Z', 'success');
       const oldFailed = makeRun(fixture.home, '20260102T000000Z', 'failed');
       const runDir = path.join(fixture.home, '.aps-cutover', 'runs', '20260103T000000Z');
-      const result = runCutover(
-        fixture,
-        liveArgs(fixture, runDir, ['--keep-runs', '0', '--keep-days', '0']),
-      );
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--keep-runs', '0', '--keep-days', '0']), signal);
       expect(result.status).not.toBe(0);
       expect(readState(runDir)).toBe('rolled-back');
       if (process.platform !== 'win32') expect(modeOf(runDir)).toBe(0o700);
@@ -1072,14 +1060,14 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'restores the master and reports failed when the drain times out',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ oldActive: true, workingRequests: true });
       const runDir = path.join(fixture.root, 'run');
       const config = path.join(fixture.home, '.config', 'sandbox-harness', 'config.json');
       const configBefore = readFileSync(config, 'utf8');
       const headBefore = gitHead(fixture.oldClone);
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--wait-seconds', '1']));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--wait-seconds', '1']), signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).not.toBe(0);
@@ -1106,7 +1094,7 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'restores the pre-build dist directories when the build fails before stopping',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ failBuild: true });
       const runDir = path.join(fixture.root, 'run');
       const headBefore = gitHead(fixture.oldClone);
@@ -1115,7 +1103,7 @@ describe('deploy/cutover-vps.sh', () => {
       const serverBefore = readFileSync(serverMarker, 'utf8');
       const webBefore = readFileSync(webMarker, 'utf8');
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir), signal);
 
       expect(result.status).not.toBe(0);
       expect(readState(runDir)).toBe('failed');
@@ -1138,7 +1126,7 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'restores the old unit when the clone move fails after the stop',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ failMv: true });
       const runDir = path.join(fixture.root, 'run');
       const config = path.join(fixture.home, '.config', 'sandbox-harness', 'config.json');
@@ -1158,7 +1146,7 @@ describe('deploy/cutover-vps.sh', () => {
         'zz-rollback.conf',
       );
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir), signal);
       const log = readRunLog(runDir);
 
       expect(result.status).not.toBe(0);
@@ -1194,7 +1182,7 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'keeps migrated data in place and restores the old unit when the new unit fails to start',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ failNewEnable: true });
       const runDir = path.join(fixture.root, 'run');
       const oldConfig = path.join(fixture.home, '.config', 'sandbox-harness', 'config.json');
@@ -1206,7 +1194,7 @@ describe('deploy/cutover-vps.sh', () => {
         'utf8',
       );
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir), signal);
       const log = readRunLog(runDir);
 
       expect(result.status).not.toBe(0);

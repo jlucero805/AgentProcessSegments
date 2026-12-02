@@ -188,6 +188,12 @@ export function App() {
     setNavOpen(false);
   }, []);
 
+  const openRequest = useCallback((id: string) => {
+    setMasterOpen(false);
+    setDetailId(id);
+    setNavOpen(false);
+  }, []);
+
   useEffect(() => {
     cellIdRef.current = cellId;
   }, [cellId]);
@@ -625,11 +631,7 @@ export function App() {
             <Board
               key={boardKey}
               cellId={cellId}
-              onOpen={(id) => {
-                setMasterOpen(false);
-                setDetailId(id);
-                setNavOpen(false);
-              }}
+              onOpen={openRequest}
               onError={setError}
             />
           ) : null}
@@ -644,6 +646,7 @@ export function App() {
               onSelectCell={selectCell}
               segment={usageSegment}
               onSelectSegment={setUsageSegment}
+              onSelectRequest={openRequest}
             />
           ) : null}
           {page === 'scorecards' ? (

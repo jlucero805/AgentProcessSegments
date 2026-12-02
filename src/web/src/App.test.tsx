@@ -830,6 +830,86 @@ describe('App', () => {
     expect(window.location.search).not.toContain('segment=');
   }, APP_TEST_TIMEOUT_MS);
 
+  it('opens the request drawer from a Top requests row and preserves the Usage scope', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    const usageUrls: string[] = [];
+    const baseFetch = installFetch(makeRequest(), [], cells);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/usage')) usageUrls.push(url);
+        return baseFetch(input, init);
+      }),
+    );
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
+
+    render(<App />);
+
+    await screen.findByLabelText('Filter usage by process segment', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    const scopedBefore = usageUrls.filter(
+      (url) => url.includes('cellId=c1') && url.includes('segment=review'),
+    ).length;
+
+    fireEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Open request A request' },
+        { timeout: ASYNC_TIMEOUT_MS },
+      ),
+    );
+
+    expect(
+      await screen.findByTestId('request-detail', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(window.location.search).toContain('request=req-1'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('page')).toBe('usage');
+    expect(params.get('cell')).toBe('c1');
+    expect(params.get('segment')).toBe('review');
+    expect(params.get('request')).toBe('req-1');
+    expect(
+      usageUrls.filter(
+        (url) => url.includes('cellId=c1') && url.includes('segment=review'),
+      ).length,
+    ).toBe(scopedBefore);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
+    await waitFor(() => expect(window.location.search).not.toContain('request='), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    const closed = new URLSearchParams(window.location.search);
+    expect(closed.get('page')).toBe('usage');
+    expect(closed.get('cell')).toBe('c1');
+    expect(closed.get('segment')).toBe('review');
+    expect(screen.queryByTestId('request-detail')).not.toBeInTheDocument();
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('restores a scoped Usage page and the request drawer from one URL', async () => {
+    installFetch(makeRequest(), [], [makeCell('c1', 'Alpha')]);
+    window.history.replaceState(
+      null,
+      '',
+      '/?page=usage&cell=c1&segment=review&request=req-1',
+    );
+
+    render(<App />);
+
+    expect(
+      await screen.findByTestId('request-detail', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('request-title', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toHaveTextContent('A request');
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
+    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
+    expect(window.location.search).toContain('request=req-1');
+  }, APP_TEST_TIMEOUT_MS);
+
   it('scopes Usage to a cell from a breakdown row and records it in the URL', async () => {
     const cells = [makeCell('c1', 'Alpha')];
     const usageUrls = installScopedUsage(cells);

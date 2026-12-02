@@ -3,10 +3,13 @@ import path from 'node:path';
 import { tmpDir } from './tmp.js';
 import { describe, expect, it } from 'vitest';
 import {
+  assertLoopbackBind,
   blankPathEnvNames,
   blankPathWarning,
+  isLoopbackHost,
   legacyPathWarning,
   loadConfig,
+  parseAllowedOrigins,
   requestDir,
 } from '../src/config.js';
 
@@ -549,6 +552,90 @@ describe('blank path env overrides', () => {
   });
 });
 
+describe('origin and bind config', () => {
+  it('defaults to no extra origins and no remote bind', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({}, base, home);
+
+    expect(config.allowedOrigins).toEqual([]);
+    expect(config.allowRemoteBind).toBe(false);
+  });
+
+  it('parses, canonicalizes, and dedupes APS_ALLOWED_ORIGINS', () => {
+    expect(parseAllowedOrigins(undefined)).toEqual([]);
+    expect(parseAllowedOrigins('')).toEqual([]);
+    expect(parseAllowedOrigins(' , ')).toEqual([]);
+    expect(
+      parseAllowedOrigins(
+        'https://APS.Example.ts.net, https://aps.example.ts.net/, https://alt.example:8443,http://plain.example:80',
+      ),
+    ).toEqual([
+      'https://aps.example.ts.net',
+      'https://alt.example:8443',
+      'http://plain.example',
+    ]);
+  });
+
+  it('rejects malformed APS_ALLOWED_ORIGINS entries', () => {
+    for (const value of [
+      'example.com',
+      'ftp://example.com',
+      'https://example.com/path',
+      'https://example.com?q=1',
+      'https://example.com#frag',
+      'https://user:pass@example.com',
+    ]) {
+      expect(() => parseAllowedOrigins(value)).toThrow(/APS_ALLOWED_ORIGINS/);
+    }
+  });
+
+  it('reads the origin and remote-bind overrides from the environment', () => {
+    const { base, home } = workspace();
+    const config = loadConfig(
+      {
+        APS_ALLOWED_ORIGINS: 'https://aps.example',
+        SBOX_ALLOWED_ORIGINS: 'https://legacy.example',
+        APS_ALLOW_REMOTE_BIND: '1',
+        SBOX_ALLOW_REMOTE_BIND: '0',
+      },
+      base,
+      home,
+    );
+
+    expect(config.allowedOrigins).toEqual(['https://aps.example']);
+    expect(config.allowRemoteBind).toBe(true);
+  });
+
+  it('accepts only 1/true for the remote-bind flag', () => {
+    const { base, home } = workspace();
+    for (const value of ['1', 'true', ' TRUE ']) {
+      expect(loadConfig({ APS_ALLOW_REMOTE_BIND: value }, base, home).allowRemoteBind).toBe(true);
+    }
+    for (const value of ['', '0', 'false', 'yes', 'on']) {
+      expect(loadConfig({ APS_ALLOW_REMOTE_BIND: value }, base, home).allowRemoteBind).toBe(false);
+    }
+  });
+
+  it('recognizes loopback host names and literals', () => {
+    for (const host of ['127.0.0.1', 'localhost', 'LOCALHOST', '::1', '[::1]', '0:0:0:0:0:0:0:1']) {
+      expect({ host, loopback: isLoopbackHost(host) }).toEqual({ host, loopback: true });
+    }
+    for (const host of ['0.0.0.0', '::', '192.168.1.10', 'brain.example', '']) {
+      expect({ host, loopback: isLoopbackHost(host) }).toEqual({ host, loopback: false });
+    }
+  });
+
+  it('refuses a non-loopback bind unless it is explicitly allowed', () => {
+    expect(() => assertLoopbackBind('127.0.0.1', false)).not.toThrow();
+    expect(() => assertLoopbackBind('localhost', false)).not.toThrow();
+    expect(() => assertLoopbackBind('[::1]', false)).not.toThrow();
+    expect(() => assertLoopbackBind('0.0.0.0', false)).toThrow(/APS_ALLOW_REMOTE_BIND/);
+    expect(() => assertLoopbackBind('::', false)).toThrow(/no in-process authentication/);
+    expect(() => assertLoopbackBind('0.0.0.0', true)).not.toThrow();
+    expect(() => assertLoopbackBind('brain.example', true)).not.toThrow();
+  });
+});
+
 describe('loadConfig environment precedence', () => {
   it('still reads every legacy SBOX_* variable', () => {
     const { base, home } = workspace();
@@ -575,6 +662,8 @@ describe('loadConfig environment precedence', () => {
         SBOX_DEFAULT_MODEL: '',
         SBOX_TERMINAL: '0',
         SBOX_TERMINAL_CWD: '/legacy/terminal',
+        SBOX_ALLOWED_ORIGINS: 'https://legacy.example',
+        SBOX_ALLOW_REMOTE_BIND: '1',
       },
       base,
       home,
@@ -601,6 +690,8 @@ describe('loadConfig environment precedence', () => {
     expect(config.defaultModels[config.harness]).toBeNull();
     expect(config.terminalEnabled).toBe(false);
     expect(config.terminalCwd).toBe('/legacy/terminal');
+    expect(config.allowedOrigins).toEqual(['https://legacy.example']);
+    expect(config.allowRemoteBind).toBe(true);
   });
 
   it('prefers APS_* when both prefixes are present, including an empty model', () => {

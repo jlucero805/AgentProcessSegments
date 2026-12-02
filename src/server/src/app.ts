@@ -6,8 +6,10 @@ import { Engine } from './clarify/engine.js';
 import { createHarnessRegistry } from './clarify/harnesses/index.js';
 import { HarnessModelCatalog } from './clarify/models.js';
 import {
+  assertLoopbackBind,
   blankPathEnvNames,
   blankPathWarning,
+  isLoopbackHost,
   legacyPathWarning,
   loadConfig,
 } from './config.js';
@@ -45,6 +47,14 @@ import { SpendCapEnforcer } from './usage/spend-cap-enforcer.js';
 
 export async function main(): Promise<void> {
   const config = loadConfig();
+  // Refuse to widen the bind by accident: the brain has no in-process auth.
+  assertLoopbackBind(config.host, config.allowRemoteBind);
+  if (!isLoopbackHost(config.host)) {
+    console.warn(
+      `WARNING: binding ${config.host}; the brain has no in-process authentication. ` +
+        'Put an authenticated tunnel or SSO in front of the port.',
+    );
+  }
   const warning = legacyPathWarning(config.legacyPaths);
   if (warning) console.warn(warning);
   const legacyEnv = legacyEnvWarning(legacyEnvNames(process.env));

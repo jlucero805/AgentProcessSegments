@@ -504,9 +504,11 @@ remain and are reattached on reopen. The session strip lists every shell with a 
 dot and an explicit close that kills it. Up to four sessions exist at once.
 `APS_TERMINAL=0` disables creation and `APS_TERMINAL_CWD` moves the start directory.
 
-**Cost.** A direct shell is more powerful than the agent tools. The route has no auth of
-its own, so the brain must stay loopback-only or behind an authenticated tunnel. The UI
-hides the action below `md`, but the session API remains reachable.
+**Cost.** A direct shell is more powerful than the agent tools. The route has no
+in-process user auth; `/api` and `/ws` reject a foreign browser origin, but the brain must
+still stay loopback-only or behind an authenticated tunnel (a non-loopback bind needs
+`APS_ALLOW_REMOTE_BIND=1`). The UI hides the action below `md`, but the session API remains
+reachable.
 
 ## D30. Per-cell concurrency and model defaults
 

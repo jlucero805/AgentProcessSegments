@@ -53,6 +53,7 @@ import { TerminalService, TerminalError } from '../terminal/service.js';
 import type { UsageRepository } from '../usage/repository.js';
 import { USAGE_BUCKETS, USAGE_BUCKET_MS, USAGE_SEGMENTS } from '../usage/types.js';
 import { errorMessage } from '../util/errors.js';
+import { isAllowedOrigin } from './origin.js';
 
 export interface ServerDeps {
   repo: RequestRepository;
@@ -516,6 +517,26 @@ const CLIENT_ERROR_BODIES: Readonly<Record<number, { error: string; message: str
   404: { error: 'not_found', message: 'Not Found' },
 };
 
+function headerValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function pathOnly(url: string): string {
+  const query = url.indexOf('?');
+  return query === -1 ? url : url.slice(0, query);
+}
+
+/** The API and both WebSocket routes are browser-reachable; health and the SPA are not. */
+function needsOriginCheck(url: string): boolean {
+  const path = pathOnly(url);
+  return (
+    path === '/api' ||
+    path.startsWith('/api/') ||
+    path === '/ws' ||
+    path.startsWith('/ws/')
+  );
+}
+
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const {
     repo,
@@ -544,6 +565,26 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   // Shutdown owns the PTYs: do not rely on the OS closing the pty master to reap them.
   app.addHook('onClose', async () => terminal.closeAll());
   const docs = deps.docs ?? new DocsService(config.docsDir);
+
+  // A WebSocket upgrade bypasses CORS, and the SPA/API/socket are intentionally
+  // single-origin. Reject a foreign browser Origin before any route or PTY
+  // attach runs; @fastify/websocket runs this hook before the handshake.
+  app.addHook('onRequest', async (request, reply) => {
+    if (!needsOriginCheck(request.url)) return;
+    const origin = headerValue(request.headers.origin);
+    const host = headerValue(request.headers.host);
+    if (isAllowedOrigin({ origin, host, allowedOrigins: config.allowedOrigins })) return;
+    // The production app uses Fastify's no-op logger, and the error sink is
+    // error-only, so a rejected browser request is recorded on the console.
+    console.warn(
+      `cross-origin request rejected: ${request.method} ${pathOnly(request.url)} ` +
+        `origin=${origin ?? ''} host=${host ?? ''}`,
+    );
+    return reply.code(403).send({
+      error: 'forbidden_origin',
+      message: 'cross-origin request rejected',
+    });
+  });
 
   const harnessForRequest = (request: Request) =>
     resolveHarness({

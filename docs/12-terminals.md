@@ -74,6 +74,7 @@ A closing WebSocket only detaches; it never calls `kill`.
 
 - `APS_TERMINAL=0` disables creation and the UI action.
 - `APS_TERMINAL_CWD` sets the starting directory.
-- The route is a direct shell with no auth of its own; keep the brain loopback-only or
-  behind an authenticated tunnel.
+- The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade are
+  same-origin-checked like the rest of the API, but there is no in-process user auth:
+  keep the brain loopback-only or behind an authenticated tunnel.
 - The terminal is independent of every harness/agent session and transcript.

@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1685 vitest cases: 1179 server across 59 files (one environmental root-skip) and 506 web across 37 files, all green.
+- 1686 vitest cases: 1180 server across 59 files (one environmental root-skip) and 506 web across 37 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -122,7 +122,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1179 server + 506 web, plus the e2e env guard
+npm test                       # 1180 server + 506 web, plus the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -192,6 +192,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   guards both the pool and the `NODE_ENV=test` pin. Do not switch to `isolate: false`:
   it shares one environment across files and breaks the HelpPanel Mermaid and ClarifyChat
   queue suites.
+- **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
+  force every directory and file mode with an explicit `chmod` so the suite passes under
+  both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
+  fixtures and `repair-run-permissions.test.ts` has the regression guard; run
+  `(umask 0077; npx vitest run test/repair-run-permissions.test.ts)` from `src/server`
+  when touching fixture creation.
 - **Every JavaScript proof script's child env is hermetic.** `scripts/e2e/env.mjs` is the shared
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always

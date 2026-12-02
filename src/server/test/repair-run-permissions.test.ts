@@ -74,6 +74,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('repair-run-permissions fixtures', () => {
+  posixIt('forces directory modes regardless of the ambient umask', () => {
+    const previous = process.umask(0o077);
+    try {
+      const fixture = workspace();
+
+      expect(modeOf(path.join(fixture.loose, 'dist'))).toBe(0o755);
+      expect(modeOf(path.join(fixture.loose, 'dist', 'server'))).toBe(0o755);
+      expect(modeOf(path.join(fixture.loose, 'backup'))).toBe(0o755);
+      expect(modeOf(path.join(fixture.loose, 'backup', 'systemd'))).toBe(0o755);
+      expect(modeOf(fixture.privateRun)).toBe(0o700);
+      expect(modeOf(path.join(fixture.loose, 'cutover.log'))).toBe(0o644);
+    } finally {
+      process.umask(previous);
+    }
+  });
+});
+
 describe('repair-run-permissions args', () => {
   it('defaults to a preview and parses every flag', () => {
     const defaults = parseArgs([]);

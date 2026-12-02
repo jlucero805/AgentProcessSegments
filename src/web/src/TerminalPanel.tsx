@@ -74,8 +74,19 @@ const TERMINAL_SESSION_LIMIT = 4;
 /**
  * Shown when a restored panel cannot reach a working terminal backend. It stays
  * visible instead of silently disappearing, and never opens a session API call.
+ * A disabled terminal is suppressed by the App before this renders.
  */
-export function TerminalUnavailable({ onClose }: { onClose: () => void }) {
+export function TerminalUnavailable({
+  onClose,
+  reason,
+}: {
+  onClose: () => void;
+  reason?: TerminalStatus['unavailableReason'];
+}) {
+  const copy =
+    reason === 'daemon-unavailable'
+      ? 'Terminal unavailable — the terminal daemon is unreachable or running an incompatible version. Check the agent-process-segments-terminal service, then reopen the terminal.'
+      : 'Terminal unavailable — the server has terminals disabled or cannot reach the terminal daemon.';
   return (
     <section
       data-testid="terminal-unavailable"
@@ -91,10 +102,7 @@ export function TerminalUnavailable({ onClose }: { onClose: () => void }) {
           ×
         </IconButton>
       </header>
-      <p className="px-3 py-4 text-xs text-amber-300">
-        Terminal unavailable — the server has terminals disabled or cannot reach the terminal
-        daemon.
-      </p>
+      <p className="px-3 py-4 text-xs text-amber-300">{copy}</p>
     </section>
   );
 }

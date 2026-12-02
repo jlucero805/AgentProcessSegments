@@ -30,8 +30,8 @@ vi.mock('./TerminalPanel', () => ({
       </button>
     </div>
   ),
-  TerminalUnavailable: ({ onClose }: { onClose: () => void }) => (
-    <div data-testid="terminal-unavailable">
+  TerminalUnavailable: ({ onClose, reason }: { onClose: () => void; reason?: string }) => (
+    <div data-testid="terminal-unavailable" data-reason={reason}>
       <button type="button" onClick={onClose}>
         Dismiss terminal unavailable
       </button>
@@ -556,6 +556,7 @@ describe('App', () => {
           cwd: '/tmp/terminal',
           sessions: 0,
           persistent: false,
+          unavailableReason: 'daemon-unavailable',
         });
       }
       return baseFetch(input, init);
@@ -564,7 +565,10 @@ describe('App', () => {
 
     render(<App />);
 
-    expect(await screen.findByTestId('terminal-unavailable')).toBeInTheDocument();
+    expect(await screen.findByTestId('terminal-unavailable')).toHaveAttribute(
+      'data-reason',
+      'daemon-unavailable',
+    );
     expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument();
     expect(screen.queryByTestId('nav-terminal')).not.toBeInTheDocument();
     expect(
@@ -577,6 +581,38 @@ describe('App', () => {
       expect(screen.queryByTestId('terminal-unavailable')).not.toBeInTheDocument(),
     );
     await waitFor(() => expect(readTerminalLayout().open).toBe(false));
+  });
+
+  it('hides a restored panel entirely when the terminal is disabled', async () => {
+    updateTerminalLayout({ open: true });
+    const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/terminal') {
+        return jsonResponse({
+          available: false,
+          cwd: '/tmp/terminal',
+          sessions: 0,
+          persistent: false,
+          unavailableReason: 'disabled',
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByText('Terminal card')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/terminal')).toBe(true),
+    );
+    expect(screen.queryByTestId('terminal-unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nav-terminal')).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/terminals')),
+    ).toBe(false);
+    expect(readTerminalLayout().open).toBe(true);
   });
 
   it('keeps an unavailable terminal hidden when no layout was restored', async () => {

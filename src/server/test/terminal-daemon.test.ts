@@ -63,13 +63,15 @@ describe('terminal daemon', () => {
     await start(socketPath, cwd);
     const terminal = client(socketPath, cwd);
 
-    expect(await terminal.status()).toMatchObject({
+    const status = await terminal.status();
+    expect(status).toMatchObject({
       available: true,
       persistent: true,
       sessions: 0,
       alive: 0,
       exited: 0,
     });
+    expect(status).not.toHaveProperty('unavailableReason');
 
     const created = await terminal.create({ cols: 80, rows: 24 });
     expect(created.cwd).toBe(cwd);
@@ -387,6 +389,26 @@ describe('terminal daemon', () => {
     });
   }, DAEMON_START_TIMEOUT_MS + WAIT_TIMEOUT_MS);
 
+  it('reports a disabled client without dialing the daemon', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-disabled'), 'missing.sock');
+    const terminal = new DaemonTerminal({
+      socketPath,
+      cwd,
+      enabled: false,
+      timeoutMs: 500,
+    });
+    expect(await terminal.status()).toEqual({
+      available: false,
+      cwd,
+      sessions: 0,
+      alive: 0,
+      exited: 0,
+      persistent: false,
+      unavailableReason: 'disabled',
+    });
+  });
+
   it('reports an unavailable error when no daemon is listening', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
     const socketPath = path.join(tmpDir('terminal-daemon-missing'), 'missing.sock');
@@ -398,6 +420,7 @@ describe('terminal daemon', () => {
       alive: 0,
       exited: 0,
       persistent: false,
+      unavailableReason: 'daemon-unavailable',
     });
     await expect(terminal.create()).rejects.toBeInstanceOf(TerminalUnavailableError);
   });

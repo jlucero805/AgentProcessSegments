@@ -175,8 +175,13 @@ export function App() {
   const budgetFeed = useBudgets(setError);
   const cellsFeed = useCells(setError);
   const terminalAvailable = terminalStatus?.available ?? false;
+  const terminalDisabled = terminalStatus?.unavailableReason === 'disabled';
   const showTerminalUnavailable =
-    terminalRestoredOpen && terminalOpen && terminalStatus !== null && !terminalStatus.available;
+    terminalRestoredOpen &&
+    terminalOpen &&
+    terminalStatus !== null &&
+    !terminalStatus.available &&
+    !terminalDisabled;
   const terminalBadgeState = terminalBadge(terminalStatus ?? {});
 
   const selectCell = useCallback((id: string | null) => {
@@ -755,6 +760,7 @@ export function App() {
             />
           ) : (
             <TerminalUnavailable
+              reason={terminalStatus?.unavailableReason}
               onClose={() => {
                 setTerminalOpen(false);
                 setTerminalMaximized(false);

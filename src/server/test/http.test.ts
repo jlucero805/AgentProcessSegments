@@ -454,6 +454,7 @@ describe('http api', () => {
       exited: 0,
       persistent: false,
     });
+    expect(status.json()).not.toHaveProperty('unavailableReason');
 
     const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
     expect(created.status).toBe(201);
@@ -475,6 +476,18 @@ describe('http api', () => {
     });
     expect((await call('GET', '/api/terminals')).json()).toEqual([]);
     expect((await call('DELETE', '/api/terminals/ghost')).status).toBe(404);
+  });
+
+  it('reports a deliberately disabled terminal with its reason', async () => {
+    await makeApp({ terminalEnabled: false });
+
+    const status = await call('GET', '/api/terminal');
+    expect(status.status).toBe(200);
+    expect(status.json()).toMatchObject({
+      available: false,
+      persistent: false,
+      unavailableReason: 'disabled',
+    });
   });
 
   it('ensures one terminal for concurrent auto-opens and guards orphan cleanup', async () => {
@@ -549,6 +562,7 @@ describe('http api', () => {
     expect(status.json()).toMatchObject({
       available: false,
       persistent: false,
+      unavailableReason: 'daemon-unavailable',
     });
 
     const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });

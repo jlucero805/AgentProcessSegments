@@ -552,7 +552,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1804 vitest cases (one environmental root-skip): 1247 server across 65 files and 557 web across 41 files,
+- 1805 vitest cases (one environmental root-skip): 1248 server across 65 files and 557 web across 41 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -799,7 +799,6 @@ POST   /api/terminals                     {cols?, rows?}
 POST   /api/terminals/ensure              {cols?, rows?} -> {session, created, sessions}
 DELETE /api/terminals/:id[?onlyIfUnattached=1]
 GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
-GET    /ws
 ```
 
 Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with

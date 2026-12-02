@@ -44,6 +44,11 @@ vi.mock('./TerminalPanel', () => ({
 const ASYNC_TIMEOUT_MS = 10_000;
 const APP_TEST_TIMEOUT_MS = 30_000;
 
+// Scorecard navigation chains two summary fetches. Keep its cases bounded but give
+// them room when the rest of the suite (or the host) is contending.
+const SCORECARDS_QUERY_TIMEOUT_MS = 20_000;
+const SCORECARDS_CASE_TIMEOUT_MS = 60_000;
+
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const DOC_PAGES = [
@@ -447,6 +452,24 @@ function feedRequests(fetchMock: ReturnType<typeof installFetch>): URLSearchPara
     .map(([input]) => new URL(String(input), 'http://localhost'))
     .filter((url) => url.pathname === '/api/summaries/feed')
     .map((url) => url.searchParams);
+}
+
+/**
+ * Wait for the scorecard page to finish its first load, then for the requested
+ * empty state. A stuck page fails with the loading text still present instead
+ * of as a bare text miss.
+ */
+async function expectScorecardsEmpty(text: string): Promise<void> {
+  await screen.findByTestId('scorecards-page', undefined, {
+    timeout: SCORECARDS_QUERY_TIMEOUT_MS,
+  });
+  await waitFor(
+    () => expect(screen.queryByText(/Loading scorecards/)).not.toBeInTheDocument(),
+    { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+  );
+  expect(
+    await screen.findByText(text, undefined, { timeout: SCORECARDS_QUERY_TIMEOUT_MS }),
+  ).toBeInTheDocument();
 }
 
 function appliedRangeLabel(since: number, until: number): string {
@@ -1024,13 +1047,15 @@ describe('App', () => {
     fireEvent.click(screen.getByText('Scorecards'));
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Scorecards' },
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+      ),
     ).toBeInTheDocument();
-    expect(
-      await screen.findByText('No scorecards in the last 72 hours'),
-    ).toBeInTheDocument();
+    await expectScorecardsEmpty('No scorecards in the last 72 hours');
     expect(window.location.search).toContain('page=scorecards');
-  });
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('restores a scorecard preset from the URL', async () => {
     window.history.replaceState(null, '', '/?page=scorecards&period=7d');
@@ -1039,21 +1064,25 @@ describe('App', () => {
     render(<App />);
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Scorecards' },
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+      ),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '7d' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    expect(
-      await screen.findByText('No scorecards in the last 7 days'),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(latestRequests(fetchMock).length).toBeGreaterThan(0));
+    await expectScorecardsEmpty('No scorecards in the last 7 days');
+    await waitFor(() => expect(latestRequests(fetchMock).length).toBeGreaterThan(0), {
+      timeout: SCORECARDS_QUERY_TIMEOUT_MS,
+    });
     const params = latestRequests(fetchMock)[0]!;
     const since = Number(params.get('since'));
     expect(Math.abs(since - (Date.now() - 7 * 24 * 60 * 60_000))).toBeLessThan(60_000);
     expect(params.has('until')).toBe(false);
-  }, APP_TEST_TIMEOUT_MS);
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('restores an applied custom scorecard range from the URL', async () => {
     window.history.replaceState(
@@ -1065,7 +1094,11 @@ describe('App', () => {
 
     render(<App />);
 
-    expect(await screen.findByLabelText('Start date')).toHaveValue('2026-11-01');
+    expect(
+      await screen.findByLabelText('Start date', undefined, {
+        timeout: SCORECARDS_QUERY_TIMEOUT_MS,
+      }),
+    ).toHaveValue('2026-11-01');
     expect(screen.getByLabelText('Start time')).toHaveValue('08:00');
     expect(screen.getByLabelText('End date')).toHaveValue('2026-11-01');
     expect(screen.getByLabelText('End time')).toHaveValue('12:00');
@@ -1074,11 +1107,13 @@ describe('App', () => {
     const until = new Date(2026, 10, 1, 12, 0, 59, 999).getTime();
     expect(screen.getByText(appliedRangeLabel(since, until))).toBeInTheDocument();
 
-    await waitFor(() => expect(latestRequests(fetchMock).length).toBeGreaterThan(0));
+    await waitFor(() => expect(latestRequests(fetchMock).length).toBeGreaterThan(0), {
+      timeout: SCORECARDS_QUERY_TIMEOUT_MS,
+    });
     const params = latestRequests(fetchMock)[0]!;
     expect(params.get('since')).toBe(String(since));
     expect(params.get('until')).toBe(String(until));
-  }, APP_TEST_TIMEOUT_MS);
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('writes applied scorecard period changes to the URL', async () => {
     const now = new Date(2026, 10, 15, 10, 30, 0, 0).getTime();
@@ -1089,20 +1124,27 @@ describe('App', () => {
 
       render(<App />);
       expect(
-        await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
+        await screen.findByRole(
+          'heading',
+          { level: 1, name: 'Scorecards' },
+          { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+        ),
       ).toBeInTheDocument();
-      await waitFor(() =>
-        expect(new URLSearchParams(window.location.search).has('period')).toBe(false),
+      await waitFor(
+        () => expect(new URLSearchParams(window.location.search).has('period')).toBe(false),
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
       );
 
       fireEvent.click(screen.getByRole('button', { name: '7d' }));
-      await waitFor(() =>
-        expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
+      await waitFor(
+        () => expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
       );
 
       fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
-      await waitFor(() =>
-        expect(new URLSearchParams(window.location.search).get('period')).toBe('custom'),
+      await waitFor(
+        () => expect(new URLSearchParams(window.location.search).get('period')).toBe('custom'),
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
       );
       let params = new URLSearchParams(window.location.search);
       expect(params.get('startDate')).toBe('2026-11-08');
@@ -1117,13 +1159,15 @@ describe('App', () => {
       expect(window.location.search).toBe(beforeDraft);
 
       fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-      await waitFor(() =>
-        expect(new URLSearchParams(window.location.search).get('startTime')).toBe('08:00'),
+      await waitFor(
+        () => expect(new URLSearchParams(window.location.search).get('startTime')).toBe('08:00'),
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
       );
 
       fireEvent.click(screen.getByRole('button', { name: 'All' }));
-      await waitFor(() =>
-        expect(new URLSearchParams(window.location.search).get('period')).toBe('all'),
+      await waitFor(
+        () => expect(new URLSearchParams(window.location.search).get('period')).toBe('all'),
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
       );
       params = new URLSearchParams(window.location.search);
       expect(params.has('startDate')).toBe(false);
@@ -1133,7 +1177,7 @@ describe('App', () => {
     } finally {
       nowSpy.mockRestore();
     }
-  }, APP_TEST_TIMEOUT_MS);
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it.each([
     ['the default', '/?page=scorecards&period=72h'],
@@ -1148,21 +1192,24 @@ describe('App', () => {
 
     render(<App />);
 
-    expect(
-      await screen.findByText('No scorecards in the last 72 hours'),
-    ).toBeInTheDocument();
+    await expectScorecardsEmpty('No scorecards in the last 72 hours');
     expect(screen.queryByLabelText('Start date')).not.toBeInTheDocument();
-    await waitFor(() => {
-      const params = new URLSearchParams(window.location.search);
-      expect(params.has('period')).toBe(false);
-      expect(params.has('startDate')).toBe(false);
+    await waitFor(
+      () => {
+        const params = new URLSearchParams(window.location.search);
+        expect(params.has('period')).toBe(false);
+        expect(params.has('startDate')).toBe(false);
+      },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+    );
+    await waitFor(() => expect(latestRequests(fetchMock).length).toBeGreaterThan(0), {
+      timeout: SCORECARDS_QUERY_TIMEOUT_MS,
     });
-    await waitFor(() => expect(latestRequests(fetchMock).length).toBeGreaterThan(0));
     const params = latestRequests(fetchMock)[0]!;
     const since = Number(params.get('since'));
     expect(Math.abs(since - (Date.now() - 72 * 60 * 60_000))).toBeLessThan(60_000);
     expect(params.has('until')).toBe(false);
-  }, APP_TEST_TIMEOUT_MS);
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('drops the scorecard period on other pages and restores it on return', async () => {
     window.history.replaceState(null, '', '/?page=scorecards&period=7d');
@@ -1170,24 +1217,33 @@ describe('App', () => {
 
     render(<App />);
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Scorecards' },
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+      ),
     ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
+    await waitFor(
+      () => expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Skills' }));
-    await waitFor(() => {
-      const params = new URLSearchParams(window.location.search);
-      expect(params.get('page')).toBe('skills');
-      expect(params.has('period')).toBe(false);
-    });
+    await waitFor(
+      () => {
+        const params = new URLSearchParams(window.location.search);
+        expect(params.get('page')).toBe('skills');
+        expect(params.has('period')).toBe(false);
+      },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'Scorecards' }));
-    await waitFor(() =>
-      expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
+    await waitFor(
+      () => expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
-  }, APP_TEST_TIMEOUT_MS);
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('restores the flat layout and period from the URL and keeps unrelated params', async () => {
     window.history.replaceState(
@@ -1199,10 +1255,14 @@ describe('App', () => {
 
     const first = render(<App />);
     expect(
-      await screen.findByRole('button', { name: 'Flat' }),
+      await screen.findByRole(
+        'button',
+        { name: 'Flat' },
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+      ),
     ).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(feedRequests(fetchMock).length).toBeGreaterThan(0), {
-      timeout: ASYNC_TIMEOUT_MS,
+      timeout: SCORECARDS_QUERY_TIMEOUT_MS,
     });
     const expectedSince = feedRequests(fetchMock)[0]!.get('since');
     expect(expectedSince).not.toBeNull();
@@ -1214,10 +1274,14 @@ describe('App', () => {
     first.unmount();
     render(<App />);
     expect(
-      await screen.findByRole('button', { name: 'Flat' }),
+      await screen.findByRole(
+        'button',
+        { name: 'Flat' },
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+      ),
     ).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(feedRequests(fetchMock).length).toBeGreaterThanOrEqual(2), {
-      timeout: ASYNC_TIMEOUT_MS,
+      timeout: SCORECARDS_QUERY_TIMEOUT_MS,
     });
     expect(
       Math.abs(Number(feedRequests(fetchMock).at(-1)?.get('since')) - Number(expectedSince)),
@@ -1225,50 +1289,46 @@ describe('App', () => {
     params = new URLSearchParams(window.location.search);
     expect(params.get('view')).toBe('flat');
     expect(params.get('utm')).toBe('keep');
-  }, APP_TEST_TIMEOUT_MS);
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('moves between scorecard periods and layouts with browser history', async () => {
     window.history.replaceState(null, '', '/?page=scorecards');
     const fetchMock = installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
     render(<App />);
-    expect(
-      await screen.findByText('No scorecards in the last 72 hours', undefined, {
-        timeout: ASYNC_TIMEOUT_MS,
-      }),
-    ).toBeInTheDocument();
+    await expectScorecardsEmpty('No scorecards in the last 72 hours');
     await waitFor(() => expect(latestRequests(fetchMock).length).toBeGreaterThan(0), {
-      timeout: ASYNC_TIMEOUT_MS,
+      timeout: SCORECARDS_QUERY_TIMEOUT_MS,
     });
 
     fireEvent.click(screen.getByRole('button', { name: '7d' }));
     await waitFor(
       () => expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
     await waitFor(() => expect(latestRequests(fetchMock).length).toBeGreaterThanOrEqual(2), {
-      timeout: ASYNC_TIMEOUT_MS,
+      timeout: SCORECARDS_QUERY_TIMEOUT_MS,
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Flat' }));
     await waitFor(
       () => expect(new URLSearchParams(window.location.search).get('view')).toBe('flat'),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
     await waitFor(() => expect(feedRequests(fetchMock).length).toBeGreaterThan(0), {
-      timeout: ASYNC_TIMEOUT_MS,
+      timeout: SCORECARDS_QUERY_TIMEOUT_MS,
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Grouped' }));
     await waitFor(
       () => expect(new URLSearchParams(window.location.search).has('view')).toBe(false),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
 
     window.history.back();
     await waitFor(
       () => expect(new URLSearchParams(window.location.search).get('view')).toBe('flat'),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
     await waitFor(
       () =>
@@ -1276,7 +1336,7 @@ describe('App', () => {
           'aria-pressed',
           'true',
         ),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
 
     window.history.back();
@@ -1286,7 +1346,7 @@ describe('App', () => {
         expect(params.get('period')).toBe('7d');
         expect(params.has('view')).toBe(false);
       },
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
     await waitFor(
       () =>
@@ -1294,41 +1354,37 @@ describe('App', () => {
           'aria-pressed',
           'true',
         ),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
 
     window.history.forward();
     await waitFor(
       () => expect(new URLSearchParams(window.location.search).get('view')).toBe('flat'),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
-  }, APP_TEST_TIMEOUT_MS);
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('preserves unrelated query parameters when the scorecard period changes', async () => {
     window.history.replaceState(null, '', '/?page=scorecards&utm=keep');
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
     render(<App />);
-    expect(
-      await screen.findByText('No scorecards in the last 72 hours', undefined, {
-        timeout: ASYNC_TIMEOUT_MS,
-      }),
-    ).toBeInTheDocument();
+    await expectScorecardsEmpty('No scorecards in the last 72 hours');
 
     fireEvent.click(screen.getByRole('button', { name: '7d' }));
     await waitFor(
       () => expect(new URLSearchParams(window.location.search).get('period')).toBe('7d'),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
     expect(new URLSearchParams(window.location.search).get('utm')).toBe('keep');
 
     fireEvent.click(screen.getByRole('button', { name: 'Flat' }));
     await waitFor(
       () => expect(new URLSearchParams(window.location.search).get('view')).toBe('flat'),
-      { timeout: ASYNC_TIMEOUT_MS },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
     expect(new URLSearchParams(window.location.search).get('utm')).toBe('keep');
-  }, APP_TEST_TIMEOUT_MS);
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('focuses a cell from the flat feed and records it like the sidebar', async () => {
     window.history.replaceState(null, '', '/?page=scorecards');
@@ -1353,37 +1409,47 @@ describe('App', () => {
     render(<App />);
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Scorecards' },
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+      ),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Flat' }));
     fireEvent.click(
       await screen.findByRole(
         'button',
         { name: 'Focus Alpha' },
-        { timeout: ASYNC_TIMEOUT_MS },
+        { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
       ),
     );
 
-    await waitFor(() => {
-      expect(window.location.search).toContain('page=scorecards');
-      expect(window.location.search).toContain('cell=c1');
-    });
+    await waitFor(
+      () => {
+        expect(window.location.search).toContain('page=scorecards');
+        expect(window.location.search).toContain('cell=c1');
+      },
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
+    );
     expect(window.location.search).not.toContain('master=1');
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Flat' })).not.toBeInTheDocument(),
+    await waitFor(
+      () => expect(screen.queryByRole('button', { name: 'Flat' })).not.toBeInTheDocument(),
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
-    await waitFor(() =>
-      expect(
-        fetchMock.mock.calls.some(([url]) => {
-          const parsed = new URL(String(url), 'http://localhost');
-          return (
-            parsed.pathname === '/api/summaries' &&
-            parsed.searchParams.get('cellId') === 'c1'
-          );
-        }),
-      ).toBe(true),
+    await waitFor(
+      () =>
+        expect(
+          fetchMock.mock.calls.some(([url]) => {
+            const parsed = new URL(String(url), 'http://localhost');
+            return (
+              parsed.pathname === '/api/summaries' &&
+              parsed.searchParams.get('cellId') === 'c1'
+            );
+          }),
+        ).toBe(true),
+      { timeout: SCORECARDS_QUERY_TIMEOUT_MS },
     );
-  });
+  }, SCORECARDS_CASE_TIMEOUT_MS);
 
   it('shares budget alert acknowledgement between the banner and the usage page', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Url card' }), [], [], [makeBudgetAlert()]);

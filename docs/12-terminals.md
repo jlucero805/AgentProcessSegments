@@ -125,6 +125,16 @@ Socket frames:
   would exceed it, the server stops sending, detaches that attachment, and closes with
   `1013` (`terminal output backlog exceeded`). After five seconds it terminates the
   socket if the close has not completed. Other attachments and the PTY are unaffected.
+- Inbound WebSocket messages are capped at 1 MiB of encoded bytes by the `ws` server
+  (`maxPayload`). A larger message is rejected with `1009` before the route parses it, and
+  the cap is plugin-wide, so it covers every WebSocket route the brain serves.
+- A decoded `input.data` string is capped at 256 KiB (262,144 UTF-16 code units). A longer
+  string closes the socket with `1009` (`terminal input too large`), detaches that
+  attachment, and is never written to the PTY; later frames cannot write either. A
+  non-string `data` is ignored, as is malformed JSON, so a single bad frame does not have
+  to tear down the shell. The frame cap counts encoded bytes while this cap counts UTF-16
+  units, so a JSON-escaped or multi-byte payload can hit the 1 MiB frame cap first; both
+  paths close with `1009`. 256 KiB is far above a normal clipboard paste.
 - Every 30 s the server pings; a socket that misses a pong is terminated and detached, so
   a half-open connection cannot keep collecting output.
 - The SPA reconnects automatically after a transient close (`1001`, `1006`, `1011`,

@@ -3791,11 +3791,16 @@ the store drops leading chunks until the retained text starts in ANSI ground sta
 single control sequence larger than the cap is not replayed until it terminates. Each
 socket has an 8 MiB outbound backlog cap. When the next frame would exceed it, the server
 stops sending, detaches that attachment, closes with `1013`, and terminates after a
-five-second grace. A 30 s ping/pong heartbeat terminates sockets that miss a pong. The SPA
-retries abnormal closes with 500 ms → 8 s backoff, five attempts, and resets the attempt
-count only on a `ready` frame (not `onopen`, so an accept-then-drop server still backs off).
-A `1000`/`1008` close, an `exit`/`closed` frame, unmount, or a session switch does not
-retry.
+five-second grace. A 30 s ping/pong heartbeat terminates sockets that miss a pong. The
+inbound path is bounded too: the `ws` server's `maxPayload` rejects any message over 1 MiB
+with `1009` before a route parses it, and a decoded `input.data` string over 256 KiB
+closes with `1009` (`terminal input too large`) and is never written to the PTY. The
+frame cap is plugin-wide because `@fastify/websocket` builds one `ws` server; that also
+caps `/ws`, which is acceptable for a diagnostic route. Non-string `data` stays ignored.
+The SPA retries abnormal closes with 500 ms → 8 s backoff, five attempts, and resets the
+attempt count only on a `ready` frame (not `onopen`, so an accept-then-drop server still
+backs off). A `1000`/`1008` close, an `exit`/`closed` frame, unmount, or a session switch
+does not retry.
 
 **Cost.** Two pure modules (`terminal/scrollback.ts`, `http/websocket.ts`), one store
 change, one route wiring change, one client effect change, no new dependency, no frame/API

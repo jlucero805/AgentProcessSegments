@@ -7,6 +7,15 @@
 /** Enough for one JSON-escaped 200 KB replay; a hard per-socket memory bound. */
 export const MAX_SOCKET_BACKLOG_BYTES = 8 * 1024 * 1024;
 
+/** Largest inbound WebSocket message, in encoded bytes; `ws` rejects the rest with 1009. */
+export const MAX_TERMINAL_FRAME_BYTES = 1024 * 1024;
+
+/**
+ * Largest decoded `input.data` string, in UTF-16 code units. Well above a normal
+ * clipboard paste while keeping one frame's PTY write bounded.
+ */
+export const MAX_TERMINAL_INPUT_CHARS = 256 * 1024;
+
 const OPEN = 1;
 const CLOSED = 3;
 const TERMINATE_GRACE_MS = 5_000;

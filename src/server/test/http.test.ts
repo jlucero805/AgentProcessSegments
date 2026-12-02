@@ -13,6 +13,7 @@ import {
 } from '../src/clarify/models.js';
 import { MASTER_SESSION_ID } from '../src/clarify/engine.js';
 import { buildServer } from '../src/http/server.js';
+import { MAX_TERMINAL_FRAME_BYTES, MAX_TERMINAL_INPUT_CHARS } from '../src/http/websocket.js';
 import { MasterEventRepository } from '../src/master/events.js';
 import { MasterScheduler } from '../src/master/scheduler.js';
 import { MasterService } from '../src/master/service.js';
@@ -44,6 +45,11 @@ import {
 import { budgetPeriod, type SpendPause } from '../src/domain/budget.js';
 import { masterSessionId, summarySessionId } from '../src/domain/sessions.js';
 import type { ErrorSink } from '../src/logging/errors.js';
+import type {
+  TerminalAttachment,
+  TerminalBackend,
+  TerminalSessionInfo,
+} from '../src/terminal/types.js';
 
 interface Open {
   h: Harness;
@@ -63,6 +69,7 @@ async function makeApp(
   sendEmail?: EmailSendLike,
   errors?: ErrorSink,
   settingsText?: string,
+  terminal?: TerminalBackend,
 ): Promise<Open> {
   let admission: ((cellId: string | null) => SpendPause | null) | null = null;
   let enforcement: SpendCapEnforcer | null = null;
@@ -154,6 +161,7 @@ async function makeApp(
     process,
     skills,
     config: h.config,
+    ...(terminal ? { terminal } : {}),
     ...(errors ? { errorLog: errors } : {}),
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -168,6 +176,80 @@ async function makeApp(
     admission: (cellId) => budgets.admission(cellId),
   };
   return open;
+}
+
+interface FakeTerminal {
+  backend: TerminalBackend;
+  write: ReturnType<typeof vi.fn>;
+  detach: ReturnType<typeof vi.fn>;
+}
+
+/** A backend whose attach hands back spies, so negative cases need no real PTY. */
+function fakeTerminal(id = 'fake'): FakeTerminal {
+  const write = vi.fn();
+  const detach = vi.fn();
+  const session: TerminalSessionInfo = {
+    id,
+    pid: 1,
+    shell: '/bin/sh',
+    cwd: '/tmp',
+    createdAt: 0,
+    lastActivityAt: 0,
+    attached: 1,
+    alive: true,
+    exitCode: null,
+  };
+  const attachment: TerminalAttachment = {
+    write,
+    resize: () => undefined,
+    detach,
+  };
+  const backend: TerminalBackend = {
+    status: async () => ({
+      available: true,
+      cwd: '/tmp',
+      sessions: 1,
+      alive: 1,
+      exited: 0,
+      persistent: false,
+    }),
+    list: async () => [session],
+    create: async () => session,
+    ensure: async () => ({ session, created: false, sessions: [session] }),
+    attach: async (_id, listener) => {
+      listener({ t: 'ready', session });
+      return attachment;
+    },
+    close: async () => true,
+    closeIfUnattached: async () => 'closed',
+    dispose: async () => undefined,
+  };
+  return { backend, write, detach };
+}
+
+async function makeTerminalApp(terminal: TerminalBackend): Promise<Open> {
+  return makeApp({}, undefined, undefined, undefined, undefined, undefined, terminal);
+}
+
+type InjectedSocket = Awaited<ReturnType<FastifyInstance['injectWS']>>;
+
+async function openFakeTerminal(
+  app: FastifyInstance,
+): Promise<{ client: InjectedSocket; frames: Array<Record<string, unknown>> }> {
+  const frames: Array<Record<string, unknown>> = [];
+  const client = await app.injectWS(
+    '/ws/terminal?sessionId=fake&cols=80&rows=24',
+    {},
+    {
+      onInit: (socket) => {
+        socket.on('message', (raw: Buffer) => {
+          frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+        });
+      },
+    },
+  );
+  await vi.waitFor(() => expect(frames.some((frame) => frame['t'] === 'ready')).toBe(true));
+  return { client, frames };
 }
 
 // Test responses are arbitrary JSON fixtures; each assertion narrows inline.
@@ -597,6 +679,74 @@ describe('http api', () => {
     });
 
     expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
+  });
+
+  it('rejects an inbound frame larger than the transport cap without writing to the PTY', async () => {
+    const fake = fakeTerminal();
+    const current = await makeTerminalApp(fake.backend);
+    const { client } = await openFakeTerminal(current.app);
+
+    const state = { ended: false };
+    client.on('close', () => {
+      state.ended = true;
+    });
+    client.on('error', () => {
+      state.ended = true;
+    });
+
+    client.send(Buffer.alloc(MAX_TERMINAL_FRAME_BYTES + 1, 0x61));
+
+    await vi.waitFor(() => expect(state.ended).toBe(true), { timeout: 5000 });
+    expect(fake.write).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(fake.detach).toHaveBeenCalled());
+    client.terminate();
+  });
+
+  it('closes the terminal socket when decoded input exceeds the character cap', async () => {
+    const fake = fakeTerminal();
+    const current = await makeTerminalApp(fake.backend);
+    const { client } = await openFakeTerminal(current.app);
+
+    const state: { close: { code: number; reason: string } | null } = { close: null };
+    client.on('close', (code: number, reason: Buffer) => {
+      state.close = { code, reason: reason.toString() };
+    });
+    client.send(
+      JSON.stringify({ type: 'input', data: 'x'.repeat(MAX_TERMINAL_INPUT_CHARS + 1) }),
+    );
+
+    await vi.waitFor(() => expect(state.close?.code).toBe(1009), { timeout: 3000 });
+    expect(state.close?.reason).toBe('terminal input too large');
+    expect(fake.write).not.toHaveBeenCalled();
+    expect(fake.detach).toHaveBeenCalled();
+    client.terminate();
+  });
+
+  it('ignores non-string terminal input and keeps the socket usable', async () => {
+    const fake = fakeTerminal();
+    const current = await makeTerminalApp(fake.backend);
+    const { client } = await openFakeTerminal(current.app);
+
+    client.send(JSON.stringify({ type: 'input', data: 42 }));
+    client.send(JSON.stringify({ type: 'input', data: 'ok' }));
+
+    await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith('ok'));
+    expect(fake.write).toHaveBeenCalledTimes(1);
+    expect(client.readyState).toBe(1);
+    client.terminate();
+  });
+
+  it('delivers a 128 KiB terminal paste unchanged', async () => {
+    const fake = fakeTerminal();
+    const current = await makeTerminalApp(fake.backend);
+    const { client } = await openFakeTerminal(current.app);
+    const paste = 'p'.repeat(128 * 1024);
+
+    client.send(JSON.stringify({ type: 'input', data: paste }));
+
+    await vi.waitFor(() => expect(fake.write).toHaveBeenCalledTimes(1));
+    expect(fake.write).toHaveBeenCalledWith(paste);
+    client.terminate();
   });
 
   it('creates, reads, and lists requests', async () => {

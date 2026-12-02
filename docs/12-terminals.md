@@ -33,8 +33,9 @@ including after the brain restarts.
 - **Natural `exit`:** the session remains in the list as `alive: false` until explicitly
   closed, so a dead shell is visible rather than silently orphaned.
 - **Brain restart / deploy / crash:** the daemon is a separate systemd user unit, so the
-  shell and scrollback survive. A new brain process lists the same ids, pids, and
-  timestamps and reattaches normally.
+  shell and scrollback survive. The panel keeps its terminal on screen, shows
+  `reconnecting…`, and reattaches automatically when the new brain process lists the same
+  ids, pids, and timestamps; no click is needed.
 - **Daemon restart / host reboot:** the shell process dies with the daemon; the list
   starts empty. Use `systemctl --user restart agent-process-segments-terminal` only when
   you accept losing the shells.
@@ -67,7 +68,8 @@ The terminal panel has:
 
 - a session strip with `#1 cwd`, `#2 cwd`, status dot, and a per-session close button
 - `+` for a new session
-- **Reconnect** for the active session
+- automatic reconnect after a dropped socket, with a `reconnecting…` status while it waits
+- **Reconnect** to force an immediate retry and reset the backoff
 - **Maximize/Restore**
 - **Hide** (does not kill the shell)
 
@@ -127,13 +129,20 @@ Socket frames:
   socket if the close has not completed. Other attachments and the PTY are unaffected.
 - Every 30 s the server pings; a socket that misses a pong is terminated and detached, so
   a half-open connection cannot keep collecting output.
-- The SPA reconnects automatically after a transient close (`1001`, `1006`, `1011`,
-  `1012`, `1013`, and other abnormal codes) with 500 ms, 1 s, 2 s, 4 s, and 8 s delays,
-  up to five attempts. Each attempt builds a fresh xterm and replays the bounded
-  scrollback, so output is not duplicated.
+- The SPA reconnects automatically after a transient close (`1001`, `1006`, `1012`,
+  `1013`, and other abnormal codes) with 1 s, 2 s, 4 s, 8 s, 16 s, then 30 s delays,
+  repeating at 30 s while the panel stays open. It keeps the xterm instance and the
+  visible scrollback during the wait, and shows `reconnecting…`.
+- Before each attempt it probes `GET /api/terminals`. The probe is expected to fail while
+  the brain restarts, so a failure only schedules the next delay. A session missing from
+  the list, or listed as `alive: false`, ends the loop and falls back to the normal
+  selection/empty behavior.
+- After a successful `ready` frame the panel refreshes the list so `alive`/`attached`
+  settle and resets the backoff to 1 s. The first `buffer` of a reattach resets the
+  terminal before writing the daemon's full replay, so output is not duplicated.
 - It does **not** reconnect after a shell `exit`/normal close (`1000`), a `closed` frame,
-  a missing session (`1008`), when the panel unmounts, or when the session tab changes.
-  The manual **Reconnect** button resets the attempt count.
+  a missing session (`1008`), a terminal error (`1011`), when the panel unmounts, or when
+  the session tab changes. Manual **Reconnect** resets the backoff and connects at once.
 
 A closing WebSocket only detaches; it never calls `kill`. The browser-facing frames are
 unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix socket.

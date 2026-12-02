@@ -3788,14 +3788,17 @@ single control sequence larger than the cap is not replayed until it terminates.
 socket has an 8 MiB outbound backlog cap. When the next frame would exceed it, the server
 stops sending, detaches that attachment, closes with `1013`, and terminates after a
 five-second grace. A 30 s ping/pong heartbeat terminates sockets that miss a pong. The SPA
-retries abnormal closes with 500 ms → 8 s backoff, five attempts, and resets the attempt
-count only on a `ready` frame (not `onopen`, so an accept-then-drop server still backs off).
-A `1000`/`1008` close, an `exit`/`closed` frame, unmount, or a session switch does not
-retry.
+retries abnormal closes with 1 s → 30 s backoff, repeating while the panel is open and
+the session is alive, and resets the attempt count only on a `ready` frame (not `onopen`,
+so an accept-then-drop server still backs off). It keeps one xterm and its scrollback
+across retries, probes `GET /api/terminals` before each attempt (a failed probe during a
+brain restart only schedules the next delay), and resets the terminal before writing the
+daemon's full replay buffer. A `1000`/`1008`/`1011` close, an `exit`/`closed` frame, a
+deleted or exited session, unmount, or a session switch does not retry.
 
 **Cost.** Two pure modules (`terminal/scrollback.ts`, `http/websocket.ts`), one store
-change, one route wiring change, one client effect change, no new dependency, no frame/API
-change, and no new error-log site. Backpressure is expected flow control, not an internal
+change, one route wiring change, one client lifecycle change, no new dependency, no
+frame/API change, and no new error-log site. Backpressure is expected flow control, not an internal
 failure.
 
 ## D147. Auto-opening the terminal ensures one session atomically

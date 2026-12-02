@@ -2,8 +2,9 @@
 # Upgrade an already cut-over, self-hosted Agent Process Segments brain in place.
 #
 # Fast-forwards the clone, installs dependencies only when the lockfile moved,
-# rebuilds, restarts the unit, verifies the new build, and rolls back in place
-# when a step fails. Running from inside the brain unit requires --detach,
+# rebuilds, reconciles the terminal daemon unit without restarting an active
+# daemon, restarts the brain unit, verifies the new build, and rolls back in
+# place when a step fails. Running from inside the brain unit requires --detach,
 # because the restart kills the service cgroup, including this script.
 #
 # This is a sibling of deploy/cutover-vps.sh, not a mode of it: cutover moves a
@@ -26,6 +27,8 @@ SCRIPT_DIR="$(cd "$(dirname "$ORIGINAL_SCRIPT")" && pwd)"
 HOME_ARG="${HOME:-$(getent passwd "$(id -u)" | cut -d: -f6)}"
 CLONE_ARG=""
 UNIT="agent-process-segments"
+TERMINAL_UNIT="agent-process-segments-terminal"
+TERMINAL_UNIT_REL="deploy/${TERMINAL_UNIT}.service"
 BRANCH="main"
 TO=""
 REQUEST_ID=""
@@ -54,6 +57,18 @@ NPM_CI_REASON=""
 BEHIND=0
 REQUEST_DIRS=0
 HARNESS_BEFORE=""
+TERMINAL_UNIT_PATH=""
+TERMINAL_UNIT_ACTION=""
+TERMINAL_UNIT_REASON=""
+TERMINAL_UNIT_ACTIVE=0
+TERMINAL_UNIT_INSTALLED=0
+TERMINAL_UNIT_STARTED=0
+TERMINAL_UNIT_EXISTED=0
+TERMINAL_UNIT_BACKUP=""
+TERMINAL_ENABLED=1
+TERMINAL_DAEMON=1
+TERMINAL_SOCKET=""
+TERMINAL_CWD=""
 
 usage() {
   cat <<'EOF'
@@ -267,6 +282,242 @@ unit_prop() {
   systemctl --user show "$UNIT" -p "$1" --value 2>/dev/null || true
 }
 
+terminal_unit_hint() {
+  log "WARNING: install the terminal unit manually: mkdir -p \"$HOME/.config/systemd/user\" && cp \"$CLONE/$TERMINAL_UNIT_REL\" \"$HOME/.config/systemd/user/\" && systemctl --user daemon-reload && systemctl --user enable --now $TERMINAL_UNIT"
+}
+
+target_terminal_unit_exists() {
+  git -C "$CLONE" cat-file -e "$TARGET:$TERMINAL_UNIT_REL" >/dev/null 2>&1
+}
+
+# The tracked unit hardcodes the default single-user layout. Installing it on a
+# host with another clone, data directory, socket, or terminal mode would point
+# the daemon at the wrong tree, so those hosts keep the manual drop-in path.
+terminal_unit_guard() {
+  local expected_clone expected_data expected_socket expected_cwd actual_socket actual_cwd
+  TERMINAL_UNIT_REASON=""
+  if [[ "$TERMINAL_ENABLED" -eq 0 ]]; then
+    TERMINAL_UNIT_REASON="the brain sets APS_TERMINAL=0"
+    return 1
+  fi
+  if [[ "$TERMINAL_DAEMON" -eq 0 ]]; then
+    TERMINAL_UNIT_REASON="the brain sets APS_TERMINAL_DAEMON=0"
+    return 1
+  fi
+
+  expected_clone="$(normalize_path "$HOME/agent-process-segments")"
+  expected_data="$(normalize_path "$HOME/.agent-process-segments")"
+  expected_socket="$expected_data/terminal.sock"
+  expected_cwd="$expected_clone"
+  actual_socket="$(normalize_path "${TERMINAL_SOCKET:-$expected_socket}")"
+  actual_cwd="$(normalize_path "${TERMINAL_CWD:-$expected_cwd}")"
+
+  if [[ "$CLONE" != "$expected_clone" ]]; then
+    TERMINAL_UNIT_REASON="the live clone is $CLONE; the tracked unit uses $expected_clone"
+    return 1
+  fi
+  if [[ "$DATA_DIR" != "$expected_data" ]]; then
+    TERMINAL_UNIT_REASON="the brain data directory is $DATA_DIR; the tracked unit uses $expected_data"
+    return 1
+  fi
+  if [[ "$actual_socket" != "$expected_socket" ]]; then
+    TERMINAL_UNIT_REASON="the terminal socket is $actual_socket; the tracked unit uses $expected_socket"
+    return 1
+  fi
+  if [[ "$actual_cwd" != "$expected_cwd" ]]; then
+    TERMINAL_UNIT_REASON="the terminal cwd is $actual_cwd; the tracked unit uses $expected_cwd"
+    return 1
+  fi
+  return 0
+}
+
+classify_terminal_unit() {
+  TERMINAL_UNIT_PATH="$HOME/.config/systemd/user/$TERMINAL_UNIT.service"
+  TERMINAL_UNIT_ACTION=""
+  TERMINAL_UNIT_REASON=""
+  TERMINAL_UNIT_ACTIVE=0
+  TERMINAL_UNIT_EXISTED=0
+  if unit_active "$TERMINAL_UNIT"; then
+    TERMINAL_UNIT_ACTIVE=1
+  fi
+  if [[ -f "$TERMINAL_UNIT_PATH" ]]; then
+    TERMINAL_UNIT_EXISTED=1
+  fi
+
+  if ! target_terminal_unit_exists; then
+    TERMINAL_UNIT_ACTION="absent"
+    TERMINAL_UNIT_REASON="the target does not include $TERMINAL_UNIT_REL"
+    return 0
+  fi
+  if ! terminal_unit_guard; then
+    TERMINAL_UNIT_ACTION="skipped"
+    return 0
+  fi
+  if [[ "$TERMINAL_UNIT_EXISTED" -eq 0 ]]; then
+    TERMINAL_UNIT_ACTION="missing"
+    return 0
+  fi
+  if cmp -s <(git -C "$CLONE" show "$TARGET:$TERMINAL_UNIT_REL" 2>/dev/null) "$TERMINAL_UNIT_PATH"; then
+    TERMINAL_UNIT_ACTION="current"
+  else
+    TERMINAL_UNIT_ACTION="changed"
+  fi
+}
+
+plan_terminal_unit() {
+  case "$TERMINAL_UNIT_ACTION" in
+    missing)
+      log "plan: terminal unit $TERMINAL_UNIT.service: install and enable (missing)"
+      ;;
+    changed)
+      if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+        log "plan: terminal unit $TERMINAL_UNIT.service: reinstall and leave the active daemon running"
+      else
+        log "plan: terminal unit $TERMINAL_UNIT.service: reinstall and start (daemon inactive)"
+      fi
+      ;;
+    current)
+      if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+        log "plan: terminal unit $TERMINAL_UNIT.service: already current; leave the active daemon running"
+      else
+        log "plan: terminal unit $TERMINAL_UNIT.service: already current; daemon inactive, terminals stay unavailable"
+      fi
+      ;;
+    skipped)
+      log "plan: terminal unit $TERMINAL_UNIT.service: skipped ($TERMINAL_UNIT_REASON)"
+      ;;
+    absent)
+      log "plan: terminal unit $TERMINAL_UNIT.service: not in target; no action"
+      ;;
+  esac
+}
+
+# Install or refresh the daemon unit. This is deliberately best-effort: a
+# terminal-only problem must not fail the brain upgrade. A daemon that was
+# already active is never restarted, because that would kill its live shells.
+install_terminal_unit() {
+  local dest="$TERMINAL_UNIT_PATH"
+  local tmp
+  TERMINAL_UNIT_BACKUP=""
+
+  case "$TERMINAL_UNIT_ACTION" in
+    current)
+      if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+        log "terminal unit $TERMINAL_UNIT.service already current; leaving the active daemon running"
+      else
+        log "WARNING: terminal unit $TERMINAL_UNIT.service is current but inactive; terminals stay unavailable until it is started"
+      fi
+      return 0
+      ;;
+    skipped|absent|"")
+      log "terminal unit $TERMINAL_UNIT.service skipped ($TERMINAL_UNIT_REASON)"
+      return 0
+      ;;
+    missing|changed) ;;
+    *) return 0 ;;
+  esac
+
+  if ! mkdir -p "$(dirname "$dest")"; then
+    log "WARNING: could not create $(dirname "$dest")"
+    terminal_unit_hint
+    return 0
+  fi
+  if ! tmp="$(mktemp "$dest.XXXXXX")"; then
+    log "WARNING: could not create a temporary unit file next to $dest"
+    terminal_unit_hint
+    return 0
+  fi
+  if ! git -C "$CLONE" show "$TARGET:$TERMINAL_UNIT_REL" >"$tmp" 2>/dev/null; then
+    rm -f "$tmp"
+    log "WARNING: could not read $TERMINAL_UNIT_REL from $(short_sha "$TARGET")"
+    terminal_unit_hint
+    return 0
+  fi
+  if ! chmod 0644 "$tmp"; then
+    rm -f "$tmp"
+    log "WARNING: could not set mode 0644 on the temporary terminal unit"
+    terminal_unit_hint
+    return 0
+  fi
+
+  if [[ "$TERMINAL_UNIT_EXISTED" -eq 1 && -n "$RUN_DIR" && -d "$RUN_DIR" ]]; then
+    if ! cp -p "$dest" "$RUN_DIR/terminal-unit.bak"; then
+      rm -f "$tmp"
+      log "WARNING: could not back up $dest before replacing it"
+      terminal_unit_hint
+      return 0
+    fi
+    TERMINAL_UNIT_BACKUP="$RUN_DIR/terminal-unit.bak"
+  fi
+
+  if ! mv -f "$tmp" "$dest"; then
+    rm -f "$tmp"
+    log "WARNING: could not install $dest"
+    terminal_unit_hint
+    return 0
+  fi
+  TERMINAL_UNIT_INSTALLED=1
+  log "terminal unit installed: $dest"
+
+  if systemctl --user daemon-reload; then
+    log "terminal unit reloaded"
+  else
+    log "WARNING: systemctl --user daemon-reload failed after installing $TERMINAL_UNIT.service"
+  fi
+
+  if systemctl --user enable --now "$TERMINAL_UNIT"; then
+    if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+      log "terminal unit $TERMINAL_UNIT.service is enabled; the active daemon was left running and uses the previous unit until its next start"
+    else
+      TERMINAL_UNIT_STARTED=1
+      log "terminal unit $TERMINAL_UNIT.service enabled and started"
+    fi
+  else
+    log "WARNING: systemctl --user enable --now $TERMINAL_UNIT failed"
+    terminal_unit_hint
+  fi
+}
+
+# Rollback is best-effort and must not hide the failure that triggered it. Only
+# stop a daemon this run started; a pre-upgrade daemon may own live shells.
+restore_terminal_unit() {
+  [[ "$TERMINAL_UNIT_INSTALLED" -eq 1 ]] || return 0
+  local dest="$TERMINAL_UNIT_PATH"
+
+  if [[ "$TERMINAL_UNIT_STARTED" -eq 1 ]]; then
+    if systemctl --user stop "$TERMINAL_UNIT"; then
+      log "stopped $TERMINAL_UNIT.service (started by this upgrade)"
+    else
+      log "WARNING: could not stop $TERMINAL_UNIT.service after a failed upgrade"
+    fi
+    TERMINAL_UNIT_STARTED=0
+  fi
+
+  if [[ -n "$TERMINAL_UNIT_BACKUP" && -f "$TERMINAL_UNIT_BACKUP" ]]; then
+    if cp -p "$TERMINAL_UNIT_BACKUP" "$dest"; then
+      log "restored the previous $TERMINAL_UNIT.service"
+    else
+      log "WARNING: could not restore $dest from $TERMINAL_UNIT_BACKUP"
+    fi
+    rm -f "$TERMINAL_UNIT_BACKUP"
+  elif [[ "$TERMINAL_UNIT_EXISTED" -eq 0 ]]; then
+    if rm -f "$dest"; then
+      log "removed $TERMINAL_UNIT.service because this upgrade installed it"
+    else
+      log "WARNING: could not remove $dest"
+    fi
+  else
+    log "WARNING: no backup of $TERMINAL_UNIT.service; leaving the installed copy in place"
+  fi
+
+  if systemctl --user daemon-reload; then
+    log "terminal unit reloaded after rollback"
+  else
+    log "WARNING: systemctl --user daemon-reload failed after restoring $TERMINAL_UNIT.service"
+  fi
+  TERMINAL_UNIT_INSTALLED=0
+}
+
 main_process_cwd() {
   local pid
   pid="$(unit_prop MainPID)"
@@ -463,6 +714,27 @@ detect_service_settings() {
   raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_WEB_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
   raw="${raw//%h/$HOME}"
   WEB_DIR="$(normalize_path "${raw:-$CLONE/src/web/dist}")"
+
+  TERMINAL_ENABLED=1
+  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_TERMINAL=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  [[ "$raw" == "0" ]] && TERMINAL_ENABLED=0
+  TERMINAL_DAEMON=1
+  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_TERMINAL_DAEMON=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  [[ "$raw" == "0" ]] && TERMINAL_DAEMON=0
+  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_TERMINAL_SOCKET=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  raw="${raw//%h/$HOME}"
+  if [[ -n "$raw" ]]; then
+    TERMINAL_SOCKET="$(normalize_path "$raw")"
+  else
+    TERMINAL_SOCKET="$DATA_DIR/terminal.sock"
+  fi
+  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_TERMINAL_CWD=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  raw="${raw//%h/$HOME}"
+  if [[ -n "$raw" ]]; then
+    TERMINAL_CWD="$(normalize_path "$raw")"
+  else
+    TERMINAL_CWD="$CLONE"
+  fi
 }
 
 check_preflight() {
@@ -548,6 +820,7 @@ check_preflight() {
   fi
 
   detect_service_settings
+  classify_terminal_unit
   [[ -f "$DB" ]] || refuse "database not found at $DB"
 
   local health
@@ -560,6 +833,14 @@ check_preflight() {
 
 plan() {
   local master
+  if [[ "$OLD_SHA" == "$TARGET" ]]; then
+    log "plan: clone      $CLONE"
+    log "plan: no brain upgrade needed; already at $(short_sha "$TARGET") ($BRANCH)"
+    plan_terminal_unit
+    log "dry run complete; nothing was changed"
+    return 0
+  fi
+
   master="$(api_get /api/config | node -e '
     let body = "";
     process.stdin.setEncoding("utf8");
@@ -591,6 +872,7 @@ plan() {
   log "plan: would capture the database snapshot, dist trees, and node_modules"
   log "plan: would fast-forward the clone to $(short_sha "$TARGET")"
   log "plan: would run npm run build"
+  plan_terminal_unit
   log "plan: would restart $UNIT and verify health, build, database, and harness"
   log "plan: would restore master.enabled"
   if [[ "$NO_PRUNE" -eq 1 ]]; then
@@ -985,6 +1267,7 @@ rollback() {
   local phase="failed"
   set +e
   log "rolling back"
+  restore_terminal_unit
 
   if [[ "$RESTARTED" -eq 1 ]]; then
     git -C "$CLONE" reset --hard "$OLD_SHA" >>"$RUN_DIR/upgrade.log" 2>&1
@@ -1061,6 +1344,7 @@ run_upgrade() {
   check_preflight
   if [[ "$OLD_SHA" == "$TARGET" ]]; then
     log "already up to date: $CLONE is at $(short_sha "$TARGET") ($BRANCH)"
+    install_terminal_unit
     write_state success
     # Create the root before publishing latest; an external --run-dir can
     # otherwise leave the link's parent missing and trip the rollback trap.
@@ -1074,6 +1358,7 @@ run_upgrade() {
   pause_and_drain
   capture_before
   upgrade_clone
+  install_terminal_unit
 
   log "restarting $UNIT"
   RESTART_MARKER="$(date -u +%FT%TZ)"
@@ -1156,13 +1441,14 @@ fi
 
 check_preflight
 
-if [[ "$OLD_SHA" == "$TARGET" ]]; then
-  log "already up to date: $CLONE is at $(short_sha "$TARGET") ($BRANCH)"
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  plan
   exit 0
 fi
 
-if [[ "$DRY_RUN" -eq 1 ]]; then
-  plan
+if [[ "$OLD_SHA" == "$TARGET" ]]; then
+  log "already up to date: $CLONE is at $(short_sha "$TARGET") ($BRANCH)"
+  install_terminal_unit
   exit 0
 fi
 

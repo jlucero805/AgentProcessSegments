@@ -269,8 +269,10 @@ systemd-run --user --unit=aps-sandbox-probe --wait --collect \
 
 If the unit refuses to start after an update, remove the sandboxing block from the
 installed copy, run `systemctl --user daemon-reload`, and restart. Inspect the applied
-values with `systemd-analyze security --user agent-process-segments`. A changed unit is
-still installed by hand: `deploy/upgrade-vps.sh` refuses a target commit that edits it.
+values with `systemd-analyze security --user agent-process-segments`. A changed brain
+unit is still installed by hand: `deploy/upgrade-vps.sh` refuses a target commit that
+edits `agent-process-segments.service`. The terminal daemon unit is different; the
+upgrade script reconciles that one automatically.
 
 ## Tailscale
 
@@ -390,18 +392,38 @@ dependencies only when the lockfile or a workspace `package.json` changed, rebui
 restarts the unit, and verifies the new build before restoring the master setting.
 
 The upgrade script restarts only the brain unit, so a running terminal daemon and its
-shells stay up. It does not install or restart `agent-process-segments-terminal.service`;
-install that unit deliberately on an existing host as shown above. That also means a
-daemon source or protocol change needs a manual
+shells stay up. It also reconciles `agent-process-segments-terminal.service`: when the
+target tree adds or changes the unit, it installs the file into `~/.config/systemd/user/`,
+runs `daemon-reload`, and enables it. It never restarts or stops a daemon that was already
+running, so a changed unit applies on the next deliberate
 `systemctl --user restart agent-process-segments-terminal`, which closes every live
-shell. The daemon's version handshake makes a protocol mismatch an explicit
-`available:false` instead of a broken attach.
-Running it from inside the service requires `--detach`: the script copies itself into a
-run directory and launches it in a transient user unit, so the restart cannot kill it.
+shell. When the daemon was inactive, the upgrade starts it. A daemon source or protocol
+change still needs that manual restart; the version handshake makes a protocol mismatch an
+explicit `available:false` instead of a broken attach.
+
+An upgrade run also reconciles the unit when the clone is already at the target commit, so
+a host that pulled the daemon code before this step existed is repaired by the next
+`npm run upgrade:vps`. The tracked unit assumes the default `~/agent-process-segments`
+clone, `~/.agent-process-segments` data directory, and default socket. Other layouts are
+skipped with a warning and need the drop-in described above. If the unit cannot be
+installed, the brain upgrade continues and the terminal reports unavailable until the
+manual commands are run:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/agent-process-segments-terminal.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now agent-process-segments-terminal
+```
+
+Running the upgrade from inside the service requires `--detach`: the script copies itself
+into a run directory and launches it in a transient user unit, so the restart cannot kill
+it.
 
 A failure before the restart restores the old commit, dependencies, and `dist` in place
 and never restarts. A failure after the restart puts them back, restarts the old build,
-and marks the run `rolled_back`.
+and marks the run `rolled_back`. In both cases a terminal unit installed or replaced by
+this run is restored or removed; a daemon that was already running is left alone.
 
 ```bash
 cd ~/agent-process-segments

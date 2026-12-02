@@ -80,8 +80,9 @@ digests.
   (`deploy/cutover-vps.sh`, `npm run cutover:vps`) that detaches, drains, moves, verifies,
   prunes older `~/.aps-cutover/runs/` evidence, and rolls back, a self-hosted upgrade
   script (`deploy/upgrade-vps.sh`,
-  `npm run upgrade:vps`) that detaches, drains, fast-forwards, rebuilds, restarts,
-  verifies, rolls back in place, and prunes older `~/.aps-cutover/upgrades/` evidence
+  `npm run upgrade:vps`) that detaches, drains, fast-forwards, rebuilds, reconciles the
+  terminal daemon unit without restarting an active daemon, restarts, verifies, rolls
+  back in place, and prunes older `~/.aps-cutover/upgrades/` evidence
   with `--keep-runs`/`--keep-days`/`--no-prune` or on demand with
   `npm run prune:upgrades`, with owner-only `0700` run directories
   for both scripts and a `0600` upgrade snapshot, a harness seam with `claude` and
@@ -168,6 +169,7 @@ npm run prune:upgrades -- --dry-run # prune old upgrade runs by hand; keeps
 npm run cutover:vps -- --help   # live self-hosted migration; run --dry-run first
                                 # prunes older runs by default; --no-prune opts out
 npm run upgrade:vps -- --dry-run  # pull + rebuild + restart; --detach inside the brain
+                                  # also installs the terminal daemon unit;
                                   # prunes older upgrade runs; --no-prune opts out
 # on a VPS, the brain runs as a systemd user unit:
 systemctl --user restart agent-process-segments

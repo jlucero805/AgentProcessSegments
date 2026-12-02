@@ -503,6 +503,29 @@ describe('http api', () => {
     expect(first.json().id).not.toBe(second.json().id);
   });
 
+  it('refuses creation with an actionable error when all four sessions are live', async () => {
+    await makeApp();
+    const ids: string[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      const created = await call('POST', '/api/terminals', {});
+      expect(created.status).toBe(201);
+      ids.push(created.json().id as string);
+    }
+
+    const refused = await call('POST', '/api/terminals', {});
+    expect(refused.status).toBe(400);
+    expect(refused.json()).toEqual({
+      error: 'terminal',
+      message: 'all 4 terminal sessions are running; close a terminal tab before opening another',
+    });
+
+    const list = await call('GET', '/api/terminals');
+    expect(list.json().map((session: { id: string }) => session.id).sort()).toEqual(
+      [...ids].sort(),
+    );
+    expect(list.json().every((session: { alive: boolean }) => session.alive)).toBe(true);
+  });
+
   it('closes terminal sessions when the app shuts down', async () => {
     const current = await makeApp();
     const created = await call('POST', '/api/terminals', {});

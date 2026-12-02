@@ -398,8 +398,9 @@ try {
 
   if (!mobile) {
     await page.click('button[data-testid="nav-terminal"]');
+    await page.waitForSelector('section[aria-label="Terminal"]', { timeout: 5_000 });
     await page.waitForSelector('button[aria-label="Hide terminal panel"]', { timeout: 5_000 });
-    await page.waitForSelector('button[aria-label="New terminal"]', { timeout: 5_000 });
+    await page.waitForSelector('button[data-testid="terminal-new"]', { timeout: 5_000 });
     await page.waitForSelector('button[aria-label="Close terminal 1"]', { timeout: 5_000 });
     await page.click('button[aria-label="Maximize terminal"]');
     await page.waitForSelector('button[aria-label="Restore terminal"]', { timeout: 5_000 });

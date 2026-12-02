@@ -384,7 +384,11 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
 
     await waitFor(() =>
       expect(
@@ -407,7 +411,11 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
 
     await waitFor(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(true),
@@ -431,7 +439,11 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
 
     expect(await screen.findByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2);
@@ -451,7 +463,11 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
 
     await waitFor(() =>
       expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2),
@@ -470,7 +486,11 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
 
     await waitFor(() =>
       expect(
@@ -495,10 +515,76 @@ describe('TerminalPanel', () => {
     renderPanel({ onSessionsChanged });
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
     await flush();
     expect(onSessionsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('labels the new-terminal button with the cap and exited-tab eviction rule', async () => {
+    stubFetch({
+      ensure: () =>
+        ensureResponse([session('live', 1), session('dead', 2, { alive: false })]),
+    });
+
+    renderPanel();
+    const button = await screen.findByRole('button', {
+      name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+    });
+    expect(button).toHaveAttribute(
+      'title',
+      'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+    );
+  });
+
+  it('labels the new-terminal button as full when all four sessions are live', async () => {
+    stubFetch({
+      ensure: () =>
+        ensureResponse([
+          session('live-1', 1),
+          session('live-2', 2),
+          session('live-3', 3),
+          session('live-4', 4),
+        ]),
+    });
+
+    renderPanel();
+    const button = await screen.findByRole('button', {
+      name: 'New terminal: all 4 terminal sessions are running; close one first',
+    });
+    expect(button).toHaveAttribute(
+      'title',
+      'New terminal: all 4 terminal sessions are running; close one first',
+    );
+  });
+
+  it('reports the actionable cap error from a refused create', async () => {
+    const message =
+      'all 4 terminal sessions are running; close a terminal tab before opening another';
+    const onError = vi.fn();
+    stubFetch({
+      ensure: () =>
+        ensureResponse([
+          session('live-1', 1),
+          session('live-2', 2),
+          session('live-3', 3),
+          session('live-4', 4),
+        ]),
+      create: () => jsonResponse({ error: 'terminal', message }, 400),
+    });
+
+    renderPanel({ onError });
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: all 4 terminal sessions are running; close one first',
+      }),
+    );
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(message));
   });
 });
 

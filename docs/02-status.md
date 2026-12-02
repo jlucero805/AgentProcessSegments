@@ -75,8 +75,8 @@ built and vended by the brain; real-CLI verification is still pending.
   token accounting is involved.
 - Desktop terminal: a sidebar **Terminal** action attaches to a server-owned PTY
   (`node-pty`) in `APS_TERMINAL_CWD`, independent of every agent session. Hiding the
-  panel only detaches; sessions stay listed with a status dot, the sidebar shows a session
-  count, and reopening replays scrollback. The panel open flag and selected session are
+  panel only detaches; sessions stay listed with a status dot, the sidebar shows live and
+  exited session counts, and reopening replays scrollback. The panel open flag and selected session are
   stored in `aps-terminal-layout:v1`, so a reload restores the panel and tab (maximize
   stays session-only). An explicit tab close kills the shell; at the four-session cap the
   oldest exited sessions are evicted before creation is refused. Normal shutdown calls
@@ -536,7 +536,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1706 vitest cases (one environmental root-skip): 1184 server across 60 files and 522 web across 39 files,
+- 1713 vitest cases (one environmental root-skip): 1184 server across 60 files and 529 web across 40 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

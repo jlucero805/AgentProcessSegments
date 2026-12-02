@@ -2,9 +2,9 @@ import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { spawn, type IPty } from 'node-pty';
-import type { TerminalEvent, TerminalSessionInfo } from './types.js';
+import type { TerminalEvent, TerminalSessionInfo, TerminalStatus } from './types.js';
 
-export type { TerminalEvent, TerminalSessionInfo } from './types.js';
+export type { TerminalEvent, TerminalSessionInfo, TerminalStatus } from './types.js';
 
 export interface TerminalOpenOptions {
   cols?: number;
@@ -70,11 +70,17 @@ export class TerminalService {
     private readonly cwd: string,
   ) {}
 
-  status(): { available: boolean; cwd: string; sessions: number } {
+  status(): TerminalStatus {
+    let alive = 0;
+    for (const session of this.sessions.values()) {
+      if (session.info.alive) alive += 1;
+    }
     return {
       available: this.enabled,
       cwd: directoryOrHome(this.cwd),
       sessions: this.sessions.size,
+      alive,
+      exited: this.sessions.size - alive,
     };
   }
 

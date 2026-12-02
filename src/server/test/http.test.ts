@@ -361,16 +361,32 @@ describe('http api', () => {
     const { h } = await makeApp();
     const status = await call('GET', '/api/terminal');
     expect(status.status).toBe(200);
-    expect(status.json()).toMatchObject({ available: true, cwd: h.config.terminalCwd });
+    expect(status.json()).toMatchObject({
+      available: true,
+      cwd: h.config.terminalCwd,
+      sessions: 0,
+      alive: 0,
+      exited: 0,
+    });
 
     const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
     expect(created.status).toBe(201);
     expect(created.json().alive).toBe(true);
+    expect((await call('GET', '/api/terminal')).json()).toMatchObject({
+      sessions: 1,
+      alive: 1,
+      exited: 0,
+    });
     const list = await call('GET', '/api/terminals');
     expect(list.json()).toHaveLength(1);
 
     const closed = await call('DELETE', `/api/terminals/${created.json().id}`);
     expect(closed.status).toBe(204);
+    expect((await call('GET', '/api/terminal')).json()).toMatchObject({
+      sessions: 0,
+      alive: 0,
+      exited: 0,
+    });
     expect((await call('GET', '/api/terminals')).json()).toEqual([]);
     expect((await call('DELETE', '/api/terminals/ghost')).status).toBe(404);
   });

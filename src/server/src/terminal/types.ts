@@ -10,6 +10,15 @@ export interface TerminalSessionInfo {
   exitCode: number | null;
 }
 
+/** Aggregate counts for the sidebar badge; `sessions` is live plus exited. */
+export interface TerminalStatus {
+  available: boolean;
+  cwd: string;
+  sessions: number;
+  alive: number;
+  exited: number;
+}
+
 export type TerminalEvent =
   | { t: 'data'; data: string }
   | { t: 'exit'; code: number | null }

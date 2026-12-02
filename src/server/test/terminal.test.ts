@@ -11,7 +11,12 @@ const WAIT_TIMEOUT_MS = 2000;
 describe('TerminalService', () => {
   it('reports availability, lists sessions, and refuses to create when disabled', () => {
     const service = new TerminalService(false, tmpDir('terminal'));
-    expect(service.status().available).toBe(false);
+    expect(service.status()).toMatchObject({
+      available: false,
+      sessions: 0,
+      alive: 0,
+      exited: 0,
+    });
     expect(service.list()).toEqual([]);
     expect(() => service.create()).toThrowError(TerminalError);
   });
@@ -22,6 +27,7 @@ describe('TerminalService', () => {
     const created = service.create({ cols: 80, rows: 24 });
     expect(service.list()).toHaveLength(1);
     expect(created.cwd).toBe(cwd);
+    expect(service.status()).toMatchObject({ sessions: 1, alive: 1, exited: 0 });
 
     const firstEvents: TerminalEvent[] = [];
     const first = service.attach(created.id, (event) => firstEvents.push(event));
@@ -51,8 +57,16 @@ describe('TerminalService', () => {
     });
     expect(service.list()[0]?.alive).toBe(false);
     expect(service.list()[0]?.exitCode).not.toBeNull();
+    expect(service.status()).toMatchObject({ sessions: 1, alive: 0, exited: 1 });
+
+    const replacement = service.create({ cols: 80, rows: 24 });
+    expect(service.status()).toMatchObject({ sessions: 2, alive: 1, exited: 1 });
+
     expect(service.close(created.id)).toBe(true);
+    expect(service.status()).toMatchObject({ sessions: 1, alive: 1, exited: 0 });
+    expect(service.close(replacement.id)).toBe(true);
     expect(service.list()).toEqual([]);
+    expect(service.status()).toMatchObject({ sessions: 0, alive: 0, exited: 0 });
   });
 
   it('caps the number of visible sessions when every shell is alive', () => {
@@ -75,6 +89,7 @@ describe('TerminalService', () => {
     expect(service.list()).toHaveLength(4);
     expect(service.list().some((session) => session.id === created.id)).toBe(true);
     expect(service.list().filter((session) => !session.alive)).toHaveLength(3);
+    expect(service.status()).toMatchObject({ sessions: 4, alive: 1, exited: 3 });
     service.closeAll();
   });
 

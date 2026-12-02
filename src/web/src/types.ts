@@ -345,7 +345,10 @@ export interface CellDraft {
 export interface TerminalStatus {
   available: boolean;
   cwd: string;
+  /** Total sessions, including exited ones. Optional for older servers. */
   sessions?: number;
+  alive?: number;
+  exited?: number;
 }
 
 export interface ClarifyState {

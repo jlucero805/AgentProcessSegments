@@ -13,11 +13,12 @@ import {
   readTerminalLayout,
   updateTerminalLayout,
 } from './terminalLayout';
-import type { TerminalSessionInfo } from './types';
+import type { TerminalSessionInfo, TerminalStatus } from './types';
 import { Button, IconButton, cn } from './ui';
 
 interface TerminalPanelProps {
   maximized: boolean;
+  status: TerminalStatus | null;
   onToggleMaximize: () => void;
   onClose: () => void;
   onError: (message: string) => void;
@@ -42,11 +43,40 @@ function shortCwd(cwd: string): string {
 }
 
 /**
+ * Shown when a restored panel cannot reach a working terminal backend. It stays
+ * visible instead of silently disappearing, and never opens a session API call.
+ */
+export function TerminalUnavailable({ onClose }: { onClose: () => void }) {
+  return (
+    <section
+      data-testid="terminal-unavailable"
+      className="fixed inset-x-0 bottom-0 z-50 hidden flex-col border-t border-zinc-800 bg-zinc-950 shadow-2xl md:left-56 md:flex"
+      aria-label="Terminal unavailable"
+    >
+      <header className="flex items-center gap-2 border-b border-zinc-800 px-3 py-1.5">
+        <span className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
+          Terminal unavailable
+        </span>
+        <span className="min-w-0 flex-1" />
+        <IconButton label="Dismiss terminal unavailable" onClick={onClose}>
+          ×
+        </IconButton>
+      </header>
+      <p className="px-3 py-4 text-xs text-amber-300">
+        Terminal unavailable — the server has terminals disabled or cannot reach the terminal
+        daemon.
+      </p>
+    </section>
+  );
+}
+
+/**
  * A server-owned PTY session. Hiding the panel only detaches; the shell stays in
  * the session strip and can be reattached with its scrollback. Explicit close kills it.
  */
 export function TerminalPanel({
   maximized,
+  status,
   onToggleMaximize,
   onClose,
   onError,
@@ -126,6 +156,7 @@ export function TerminalPanel({
   }, [onError, onSessionsChanged, restoreId]);
 
   const active = sessions.find((session) => session.id === activeId) ?? null;
+  const persistent = status?.persistent === true;
 
   useEffect(() => {
     if (!activeId) return;
@@ -373,6 +404,18 @@ export function TerminalPanel({
           ×
         </IconButton>
       </header>
+
+      <div
+        data-testid="terminal-persistence"
+        className={cn(
+          'border-b border-zinc-800 px-3 py-1 text-[10px]',
+          persistent ? 'text-emerald-400' : 'text-amber-400',
+        )}
+      >
+        {persistent
+          ? 'Persistent — shells survive a brain restart'
+          : 'In-process: shells stop when the brain restarts'}
+      </div>
 
       {loading ? (
         <div className="flex min-h-0 flex-1 items-center justify-center text-xs text-zinc-500">

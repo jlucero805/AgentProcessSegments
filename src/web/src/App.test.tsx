@@ -8,23 +8,32 @@ import {
   makeUsageResponse,
   makeUsageTotals,
 } from './test/fixtures';
-import { readTerminalLayout } from './terminalLayout';
+import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import type { BudgetAlert, CellDetail, Request } from './types';
 
 vi.mock('./TerminalPanel', () => ({
   TerminalPanel: ({
     onClose,
     onSessionsChanged,
+    status,
   }: {
     onClose: () => void;
     onSessionsChanged?: () => void;
+    status?: { persistent?: boolean } | null;
   }) => (
-    <div data-testid="terminal-panel">
+    <div data-testid="terminal-panel" data-persistent={String(status?.persistent)}>
       <button type="button" onClick={onClose}>
         Hide terminal
       </button>
       <button type="button" onClick={() => onSessionsChanged?.()}>
         Session changed
+      </button>
+    </div>
+  ),
+  TerminalUnavailable: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="terminal-unavailable">
+      <button type="button" onClick={onClose}>
+        Dismiss terminal unavailable
       </button>
     </div>
   ),
@@ -290,7 +299,12 @@ function installFetch(
     const url = String(input);
     if (url === '/api/cells') return jsonResponse(cells);
     if (url === '/api/terminal') {
-      return jsonResponse({ available: true, cwd: '/tmp/terminal', sessions: 0 });
+      return jsonResponse({
+        available: true,
+        cwd: '/tmp/terminal',
+        sessions: 0,
+        persistent: true,
+      });
     }
     if (url === '/api/terminals') return jsonResponse([]);
     if (url.startsWith('/api/cells/')) {
@@ -509,12 +523,70 @@ describe('App', () => {
     expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument();
   });
 
+  it('shows an unavailable state for a restored panel when the terminal is unavailable', async () => {
+    updateTerminalLayout({ open: true });
+    const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/terminal') {
+        return jsonResponse({
+          available: false,
+          cwd: '/tmp/terminal',
+          sessions: 0,
+          persistent: false,
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByTestId('terminal-unavailable')).toBeInTheDocument();
+    expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nav-terminal')).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/terminals')),
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss terminal unavailable' }));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('terminal-unavailable')).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(readTerminalLayout().open).toBe(false));
+  });
+
+  it('keeps an unavailable terminal hidden when no layout was restored', async () => {
+    const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/terminal') {
+        return jsonResponse({
+          available: false,
+          cwd: '/tmp/terminal',
+          sessions: 0,
+          persistent: false,
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByText('Terminal card')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/terminal')).toBe(true),
+    );
+    expect(screen.queryByTestId('terminal-unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nav-terminal')).not.toBeInTheDocument();
+  });
+
   it('keeps the terminal mounted through a failed status poll', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
-    expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
+    expect(await screen.findByTestId('terminal-panel')).toHaveAttribute('data-persistent', 'true');
 
     vi.stubGlobal(
       'fetch',
@@ -525,6 +597,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Session changed' }));
 
     await waitFor(() => expect(screen.getByTestId('terminal-panel')).toBeInTheDocument());
+    expect(screen.getByTestId('terminal-panel')).toHaveAttribute('data-persistent', 'true');
     expect(screen.getByRole('button', { name: 'Terminal: no sessions' })).toBeInTheDocument();
   });
 

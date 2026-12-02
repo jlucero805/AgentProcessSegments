@@ -552,7 +552,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1804 vitest cases (one environmental root-skip): 1247 server across 65 files and 557 web across 41 files,
+- 1815 vitest cases (one environmental root-skip): 1258 server across 65 files and 557 web across 41 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -597,8 +597,9 @@ built and vended by the brain; real-CLI verification is still pending.
   and `--keep-runs`/`--keep-days`/`--no-prune`, and `deploy/upgrade-vps.sh` (`npm run
   upgrade:vps`) for upgrading an already migrated host. The upgrade detaches, drains
   turns, snapshots the database and build, installs
-  dependencies only when the lockfile moved, rebuilds, restarts, verifies the new build,
-  and rolls back in place; each run leaves evidence under `~/.aps-cutover/upgrades/` in a
+  dependencies only when the lockfile moved, rebuilds, reconciles the separate terminal
+  daemon unit without restarting an active daemon, restarts, verifies the new build, and
+  rolls back in place; each run leaves evidence under `~/.aps-cutover/upgrades/` in a
   `0700` directory, the `db-backup.sqlite` snapshot is `0600`, and bounded retention
   (`--keep-runs`/`--keep-days`/`--no-prune`) prunes older runs after every terminal state.
   The same retention can be run by hand with `npm run prune:upgrades`.

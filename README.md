@@ -497,8 +497,9 @@ still permissive. You can still prune by hand with
 Once the host is on the Agent Process Segments names, upgrade it with
 `npm run upgrade:vps -- --dry-run` and then `--detach` instead of the manual pull/build.
 The script drains active turns, snapshots the database and `dist`, installs dependencies
-when the lockfile moved, rebuilds, restarts, verifies the new build, and restores the
-previous commit and build in place when anything fails. See
+when the lockfile moved, rebuilds, reconciles the terminal daemon unit without restarting
+an active daemon, restarts, verifies the new build, and restores the previous commit and
+build in place when anything fails. See
 [`deploy/vps.md`](deploy/vps.md#upgrade-a-live-self-hosted-brain).
 
 Each upgrade leaves evidence under `~/.aps-cutover/upgrades/` and prunes older runs
@@ -769,7 +770,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1804 vitest cases: 1247 server cases across 65 files (state machine,
+`npm test` runs 1815 vitest cases: 1258 server cases across 65 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

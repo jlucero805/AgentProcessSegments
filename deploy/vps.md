@@ -390,12 +390,20 @@ dependencies only when the lockfile or a workspace `package.json` changed, rebui
 restarts the unit, and verifies the new build before restoring the master setting.
 
 The upgrade script restarts only the brain unit, so a running terminal daemon and its
-shells stay up. It does not install or restart `agent-process-segments-terminal.service`;
-install that unit deliberately on an existing host as shown above. That also means a
-daemon source or protocol change needs a manual
-`systemctl --user restart agent-process-segments-terminal`, which closes every live
-shell. The daemon's version handshake makes a protocol mismatch an explicit
-`available:false` instead of a broken attach.
+shells stay up. It also reconciles `agent-process-segments-terminal.service`: when the
+target unit is missing or differs from the installed copy and the brain uses the default
+clone, data directory, and socket, it writes the unit atomically, runs
+`systemctl --user daemon-reload`, and runs `systemctl --user enable --now`. It never
+restarts or stops an active daemon. A changed unit takes effect on the next daemon start;
+apply it immediately with `systemctl --user restart agent-process-segments-terminal`,
+which closes every live shell. If the unit is already current it logs "already current"
+and leaves the daemon alone; an inactive daemon is not started, so terminals stay
+unavailable until you start it. Custom paths or `APS_TERMINAL_DAEMON=0`/`APS_TERMINAL=0`
+skip the automatic install with a warning; use a drop-in and install the unit manually.
+A host already at the target commit is reconciled too, so a host that pulled the daemon
+code before the unit existed can be repaired by an upgrade run. The daemon's version
+handshake makes a protocol mismatch an explicit `available:false` instead of a broken
+attach.
 Running it from inside the service requires `--detach`: the script copies itself into a
 run directory and launches it in a transient user unit, so the restart cannot kill it.
 

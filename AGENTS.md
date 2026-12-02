@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1804 vitest cases: 1247 server across 65 files (one environmental root-skip) and 557 web across 41 files, all green.
+- 1815 vitest cases: 1258 server across 65 files (one environmental root-skip) and 557 web across 41 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -80,8 +80,9 @@ digests.
   (`deploy/cutover-vps.sh`, `npm run cutover:vps`) that detaches, drains, moves, verifies,
   prunes older `~/.aps-cutover/runs/` evidence, and rolls back, a self-hosted upgrade
   script (`deploy/upgrade-vps.sh`,
-  `npm run upgrade:vps`) that detaches, drains, fast-forwards, rebuilds, restarts,
-  verifies, rolls back in place, and prunes older `~/.aps-cutover/upgrades/` evidence
+  `npm run upgrade:vps`) that detaches, drains, fast-forwards, rebuilds, reconciles the
+  terminal daemon unit without restarting an active daemon, restarts, verifies, rolls
+  back in place, and prunes older `~/.aps-cutover/upgrades/` evidence
   with `--keep-runs`/`--keep-days`/`--no-prune` or on demand with
   `npm run prune:upgrades`, with owner-only `0700` run directories
   for both scripts and a `0600` upgrade snapshot, a harness seam with `claude` and
@@ -122,7 +123,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1247 server + 557 web, the umask re-run, and the e2e env guard
+npm test                       # 1258 server + 557 web, the umask re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -167,8 +168,8 @@ npm run prune:upgrades -- --dry-run # prune old upgrade runs by hand; keeps
                                     # latest, newest success, newest 10, 30 days
 npm run cutover:vps -- --help   # live self-hosted migration; run --dry-run first
                                 # prunes older runs by default; --no-prune opts out
-npm run upgrade:vps -- --dry-run  # pull + rebuild + restart; --detach inside the brain
-                                  # prunes older upgrade runs; --no-prune opts out
+npm run upgrade:vps -- --dry-run  # pull + rebuild + reconcile terminal unit + restart;
+                                  # --detach inside the brain; --no-prune opts out
 # on a VPS, the brain runs as a systemd user unit:
 systemctl --user restart agent-process-segments
 journalctl --user -u agent-process-segments -n 50 --no-pager

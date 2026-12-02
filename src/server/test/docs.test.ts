@@ -16,6 +16,7 @@ const EXPECTED = [
   'deploy-vps',
   '10-error-log',
   '12-terminals',
+  '15-security-model',
   '01-system-spec',
   '02-status',
   '03-decisions',

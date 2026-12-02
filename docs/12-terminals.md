@@ -148,6 +148,7 @@ unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix soc
   and `HOME`; otherwise the brain cannot find the daemon or shells start with the wrong
   environment.
 - The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade are
-  same-origin-checked like the rest of the API, but there is no in-process user auth:
-  keep the brain loopback-only or behind an authenticated tunnel.
+  same-origin-checked like the rest of the API. There is no in-process user auth yet; the
+  app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151), not
+  built. Until it lands, keep the brain loopback-only or behind an authenticated tunnel.
 - The terminal is independent of every harness/agent session and transcript.

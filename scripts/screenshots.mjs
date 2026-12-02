@@ -912,7 +912,7 @@ async function stageTerminal(base, port) {
   // once in the echo and once in the fixed output. Waiting for both proves the
   // command finished instead of only reaching the shell.
   const command =
-    "export PS1='$ '; stty -echo; clear; printf '\\033[32m$\\033[0m git status\\nOn branch main\\nnothing to commit, working tree clean\\n\\n\\033[32m$\\033[0m npm run check:docs\\nchecked 13 Help pages, 96 links\\n\\n\\033[32m$\\033[0m node scripts/screenshots.mjs\\nwrote docs/screenshots/board.png\\nwrote docs/screenshots/master.png\\nwrote docs/screenshots/terminal.png\\n'; stty echo\r";
+    "export PS1='$ '; stty -echo; clear; printf '\\033[32m$\\033[0m git status\\nOn branch main\\nnothing to commit, working tree clean\\n\\n\\033[32m$\\033[0m npm run check:docs\\nchecked 14 Help pages, 96 links\\n\\n\\033[32m$\\033[0m node scripts/screenshots.mjs\\nwrote docs/screenshots/board.png\\nwrote docs/screenshots/master.png\\nwrote docs/screenshots/terminal.png\\n'; stty echo\r";
 
   await new Promise((resolve, reject) => {
     let seen = 0;

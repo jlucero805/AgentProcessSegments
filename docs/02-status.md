@@ -585,8 +585,8 @@ built and vended by the brain; real-CLI verification is still pending.
   `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `OPENCODE_CONFIG_DIR` under its temp dir, so
   its skill catalog cannot read host config. `npm run test:e2e-env` guards the
   builders, their call sites, the screenshot script's missing-Puppeteer policy, its
-  hook/slug contract, its interrupt cleanup, the GitHub credential-scope preflight, and
-  the offline external-link classifier. CI
+  hook/slug contract, its interrupt cleanup, the GitHub credential-scope
+  preflight/grant/proof, and the offline external-link classifier. CI
   runs the E2E and MCP stdio smoke steps with the same hostile `SBOX_*`/`APS_*`
   overrides (including `APS_REQUEST_ID`/`SBOX_REQUEST_ID`) exported, so a regression
   that leaks the host env into either proof fails the build;
@@ -607,6 +607,11 @@ built and vended by the brain; real-CLI verification is still pending.
   means it could not be classified) and follow invariant 47 instead of using a deploy key.
   If the scope is missing, run `npm run grant:github-scope` from an interactive terminal;
   it wraps the refresh and, outside a TTY, prints the command instead of blocking.
+  After the grant, `npm run prove:github-scope` pushes and deletes a throwaway
+  `workflow_dispatch` file in a temporary worktree, verifies the remote ref, and cleans up
+  on every path; `--dry-run`, `--keep`, and `--cleanup` cover the no-write, debug, and
+  interrupted-run cases. It writes to the real remote, so it is manual only; its offline
+  guard is part of `npm run test:e2e-env`.
 
 ## Deviations from the spec
 

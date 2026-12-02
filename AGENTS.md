@@ -129,11 +129,13 @@ npm run check:docs:external    # manual/periodic: fetch external Markdown links;
 npm run test:e2e-env           # node:test guards for the proof scripts' spawn env, the
                                # webhook receiver example, missing-Puppeteer policy,
                                # interrupt cleanup, the native-module preflight, the
-                               # GitHub scope preflight/grant, and the external-link
+                               # GitHub scope preflight/grant/proof, and the external-link
                                # classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive: add the workflow scope to the host gh credential
+npm run prove:github-scope     # real throwaway workflow push/delete in a temp worktree;
+                               # verifies the ref and always cleans up
 npm run e2e                    # build + isolated API workflow (mock agent, dedicated E2E cell)
 npm run test:web-stress        # manual: web suite 3x under 4 CPU hogs; fails on a failed
                                # iteration, a dead hog, or a missing result report
@@ -814,6 +816,18 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     report instead. The check lives in `scripts/check-github-scope.mjs` (tests in
     `scripts/check-github-scope.test.mjs`); the grant helper lives in
     `scripts/grant-github-scope.mjs` (tests in `scripts/grant-github-scope.test.mjs`).
+    After the grant, prove the write path with `npm run prove:github-scope`: it creates a
+    temporary detached worktree from `origin/main`, pushes a minimal `workflow_dispatch`
+    file to a unique `scope-proof/<UTC>` branch with an explicit refspec, verifies the ref
+    with `git ls-remote`, and deletes the branch and worktree on success, failure,
+    timeout, and SIGINT/SIGTERM/SIGHUP. `--dry-run` mutates nothing; `--keep` is the only
+    way to retain the branch and it prints the `--cleanup <branch>` recovery command. The
+    script requires an HTTPS remote for the requested host and refuses an SSH origin or
+    `pushurl`, because that would not exercise the gh token. Do not hand-run the proof or
+    delete the branch by hand. It writes to the real remote, so it is manual only; its
+    offline guard uses a local bare remote and a fake gh in
+    `scripts/prove-github-scope.test.mjs` (`npm run test:e2e-env`). The helper lives in
+    `scripts/prove-github-scope.mjs`.
 48. **The suite stress run is fail-closed and leaves no suite or hog process behind.**
     `npm run test:web-stress` and `npm run test:server-stress` (`scripts/web-stress.mjs`,
     `--suite web|server`) run the full web or server suite `--runs` times (default 3)

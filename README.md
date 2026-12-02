@@ -773,8 +773,8 @@ reviewed `eslint-disable-next-line no-restricted-syntax -- <reason>` exemptions,
 
 `npm test` also runs `npm run test:e2e-env`, a `node:test` guard for the proof scripts: the
 environments they hand to their children, the missing-Puppeteer policy, the interrupt
-cleanup coordinator, the GitHub credential-scope preflight, and the offline external-link
-classifier; it is not counted in the vitest totals.
+cleanup coordinator, the GitHub credential-scope preflight/grant/proof, and the offline
+external-link classifier; it is not counted in the vitest totals.
 
 `npm run test:web-stress` and `npm run test:server-stress` are the manual parallel-load
 proofs for the web and server suites. They share one runner
@@ -935,3 +935,14 @@ remediation instead of working around the rejection with a deploy key. If the sc
 missing, run `npm run grant:github-scope` from an interactive terminal; it wraps
 `gh auth refresh` and re-verifies, and outside a TTY it prints the operator command and
 exits 1 instead of blocking on the device-flow approval.
+
+After the grant, `npm run prove:github-scope` proves the real write path. It creates a
+temporary detached worktree from `origin/main`, pushes a minimal `workflow_dispatch` file
+to a unique `scope-proof/<UTC>` branch, verifies the remote ref, then deletes the branch
+and worktree on success, failure, timeout, and interrupt. `--dry-run` changes nothing;
+`--keep` is the only way to retain the branch and prints the cleanup command; `--cleanup
+<branch>` removes a leftover from a killed run. An SSH origin or `pushurl` is refused
+because the proof must use the `gh` credential. Exit 0 is a proven push, exit 1 is a
+missing scope, rejected push, ref mismatch, or cleanup failure, and exit 2 means the proof
+could not run. It writes to the real remote, so it is manual and not part of `npm test`;
+its offline guard runs under `npm run test:e2e-env`.

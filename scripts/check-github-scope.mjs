@@ -193,6 +193,7 @@ export function formatHuman(result, host) {
 
   if (result.verdict === 'ok') {
     lines.push('OK: this credential can push .github/workflows/** changes.');
+    lines.push('Prove the real write path: npm run prove:github-scope');
     return lines.join('\n');
   }
 

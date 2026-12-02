@@ -3549,3 +3549,32 @@ downgraded to a warning. `retention_after` and its `--no-prune` behavior are unc
 **Cost.** Two call sites share one helper; a missing root plus an external run dir now
 finishes as `success` with `latest` pointed at the run directory. `repair:upgrades` still
 owns tightening an old root.
+
+## D138. The workflow-scope proof is automated and always cleans up
+
+**Context.** Invariant 47 asks for a real throwaway workflow push after the credential
+grant, but the manual sequence (create a branch, add the workflow, push, verify, delete,
+remove the worktree) is easy to skip and leaves remote branches behind when it is
+interrupted. A green `check:github-scope` only reports the token's advertised scopes; it
+does not prove the credential git actually uses.
+
+**Decision.** `npm run prove:github-scope` (`scripts/prove-github-scope.mjs`) classifies
+the credential with `check-github-scope`'s `classify`, then creates a temporary detached
+worktree from the fetched base, commits the minimal `workflow_dispatch` proof file with a
+fixed identity and no hooks or signing, pushes it with the explicit
+`HEAD:refs/heads/scope-proof/<UTC>` refspec, and confirms the ref SHA with `git ls-remote`.
+A `finally` block plus SIGINT/SIGTERM/SIGHUP handlers delete the remote branch only when it
+still points at this run's commit, remove the worktree, and confirm the absence; a cleanup
+failure is loud and non-zero. `--dry-run` changes nothing, `--keep` is the only retention
+path and prints the `--cleanup <branch>` recovery command, and `--cleanup` deletes a
+specific `scope-proof/` branch left by a SIGKILL. The script requires a configured HTTPS
+remote on the requested host (an SSH origin or pushurl would not exercise the gh token) and
+never force-pushes, creates a PR, or touches `main`. The push-failure classifier keeps the
+OAuth/PAT `workflow`-scope rejection separate from auth and other errors.
+
+**Cost.** The command momentarily creates a real remote branch, so it is manual and not in
+CI; its offline guard uses a local bare remote, a fake `gh`, and an injected runner in
+`npm run test:e2e-env`, which adds `node:test` cases but no Vitest count. Global
+`url.*.insteadOf`/`pushInsteadOf` transport rewrites are not inspected; the configured
+remote is the contract. A SIGKILL can still leave a branch, which `--cleanup` exists to
+remove.

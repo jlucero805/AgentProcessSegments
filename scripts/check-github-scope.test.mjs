@@ -105,6 +105,7 @@ test('a classic token with workflow and repo passes', posixOnly, () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /credential: classic/);
   assert.match(result.stdout, /OK: this credential can push .*\.github\/workflows/);
+  assert.match(result.stdout, /Prove the real write path: npm run prove:github-scope/);
   assert.equal(result.stderr, '');
 
   const json = parseJsonOutput(

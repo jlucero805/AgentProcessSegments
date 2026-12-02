@@ -122,7 +122,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1247 server + 557 web, the umask re-run, and the e2e env guard
+npm test                       # 1247 server + 557 web, the umask re-runs, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -196,11 +196,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
   fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules.
-  `npm test` re-runs the fixture and four permission-repair suites under `umask 0077`
-  through `scripts/test-repair-umask.mjs` (`npm run test:umask`, guarded by
-  `scripts/test-repair-umask.test.mjs`), so a fixture that regresses still fails CI under
-  the runner's default 0022 umask. From `src/server`, run the suites under both umasks
-  when touching fixture creation.
+  `npm test` runs the whole server suite at the inherited umask and again under `077`
+  (root `test:server-umask`, guarded by `scripts/test-umask-gate.test.mjs`), and also
+  re-runs the fixture and four permission-repair suites under `077` through
+  `scripts/test-repair-umask.mjs` (`npm run test:umask`, guarded by
+  `scripts/test-repair-umask.test.mjs`). From `src/server`, run the suites under both
+  umasks when touching fixture creation.
 - **Every JavaScript proof script's child env is hermetic.** `scripts/e2e/env.mjs` is the shared
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always

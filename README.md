@@ -809,6 +809,11 @@ than the suite runs. The totals are quoted identically in this file, `AGENTS.md`
 `docs/02-status.md`, and `src/server/test/doc-counts.test.ts` fails when they drift
 apart.
 
+The root `npm test` script also re-runs the full server suite under `umask 077`
+(`test:server-umask`), so a fixture that inherits permissive creation defaults fails on
+every host instead of only on a hardened one. `scripts/test-umask-gate.test.mjs` guards
+that wiring.
+
 Server tests are also guarded against wall-clock sleeps: the `no-restricted-syntax`
 override in `eslint.config.mjs` rejects `setTimeout`, `setInterval`, and
 `node:timers/promises` in `src/server/test`. The three bounded fail-fast guards carry

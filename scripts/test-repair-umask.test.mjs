@@ -24,10 +24,14 @@ test('npm test runs the repair suites under umask 0077', () => {
   const command = packageJson.scripts['test'];
   assert.equal(
     command,
-    'npm test --workspace src/server && npm run test:umask && npm test --workspace src/web ' +
-      '&& npm run test:e2e-env',
+    'npm test --workspace src/server && npm run test:umask && npm run test:server-umask ' +
+      '&& npm test --workspace src/web && npm run test:e2e-env',
   );
   assert.equal(packageJson.scripts['test:umask'], 'node scripts/test-repair-umask.mjs');
+  assert.equal(
+    packageJson.scripts['test:server-umask'],
+    "sh -c 'umask 077 && npm test --workspace src/server'",
+  );
 
   const server = command.indexOf('npm test --workspace src/server');
   const umask = command.indexOf('npm run test:umask');

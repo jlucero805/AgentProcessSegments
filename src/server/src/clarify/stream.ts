@@ -1,6 +1,6 @@
 import type { ClarifyEvent, TranscriptMsg } from '../domain/request.js';
 import { asRecord } from '../util/json.js';
-import type { TurnUsage } from './harness.js';
+import { isReportedTokenCount, type TurnUsage } from './harness.js';
 
 const TOOL_RESULT_CAP = 8_000;
 
@@ -8,11 +8,6 @@ function tokenCount(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(0, Math.trunc(value))
     : 0;
-}
-
-/** A provider-supplied finite non-negative field, including an explicit zero. */
-function isReportedTokenCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
 function hasOwnField(record: Record<string, unknown>, key: string): boolean {

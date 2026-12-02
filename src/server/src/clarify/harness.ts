@@ -88,6 +88,11 @@ export interface TurnUsage {
   costUsd: number | null;
 }
 
+/** A provider-supplied finite non-negative field, including an explicit zero. */
+export function isReportedTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
 /**
  * The agent substrate seam. A harness knows how to prepare a session config,
  * spawn its CLI, parse its event stream, and discover models. Adding another

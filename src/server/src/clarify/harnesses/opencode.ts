@@ -11,6 +11,7 @@ import { parseJsonc } from '../../util/jsonc.js';
 import { warnOnce } from '../../util/warn-once.js';
 import {
   HARNESS_MCP_SERVER,
+  isReportedTokenCount,
   type AgentHarness,
   type HarnessCommand,
   type HarnessSession,
@@ -587,11 +588,6 @@ function tokenCount(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(0, Math.trunc(value))
     : 0;
-}
-
-/** A provider-supplied finite non-negative field, including an explicit zero. */
-function isReportedTokenCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
 function reportedCost(value: unknown): number | null {

@@ -4,7 +4,7 @@ import { tmpDir, tmpRoot } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EFFORT_LEVELS } from '../src/domain/request.js';
 import type { HarnessSession } from '../src/clarify/harness.js';
-import { isStaleSessionLocationFailure } from '../src/clarify/harness.js';
+import { isReportedTokenCount, isStaleSessionLocationFailure } from '../src/clarify/harness.js';
 import { ClaudeHarness, claudeUserMcpServers } from '../src/clarify/harnesses/claude.js';
 import {
   findIgnoredProjectOpencodeConfig,
@@ -1908,5 +1908,17 @@ describe('isStaleSessionLocationFailure', () => {
       ),
     ).toBe(false);
     expect(isStaleSessionLocationFailure('opencode', 'provider secret error')).toBe(false);
+  });
+});
+
+describe('isReportedTokenCount', () => {
+  it('accepts only finite non-negative numbers, including zero', () => {
+    expect(isReportedTokenCount(0)).toBe(true);
+    expect(isReportedTokenCount(40)).toBe(true);
+    expect(isReportedTokenCount(0.5)).toBe(true);
+
+    for (const value of [undefined, null, '5', Number.NaN, Infinity, -Infinity, -1, {}]) {
+      expect(isReportedTokenCount(value)).toBe(false);
+    }
   });
 });

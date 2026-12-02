@@ -9,6 +9,7 @@ import {
   readTerminalLayout,
   updateTerminalLayout,
 } from './terminalLayout';
+import { sameTerminalSessions, TERMINAL_SYNC_INTERVAL_MS } from './terminalSync';
 import type { TerminalSessionInfo, TerminalStatus } from './types';
 import { Button, IconButton, cn } from './ui';
 
@@ -92,6 +93,22 @@ export function TerminalPanel({
   const termRef = useRef<Terminal | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const hasOutput = useRef(false);
+  const sessionsRef = useRef<TerminalSessionInfo[]>([]);
+  const activeIdRef = useRef<string | null>(null);
+  // Every refresh start and every local list mutation bumps this. A response that
+  // started before a newer request or a local change is discarded, so a slow poll
+  // cannot undo a create/close or overwrite the initial ensure.
+  const listRevision = useRef(0);
+  const backgroundRefresh = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      listRevision.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     reconnectAttempts.current = 0;
@@ -101,27 +118,51 @@ export function TerminalPanel({
     if (activeId) updateTerminalLayout({ activeId });
   }, [activeId]);
 
-  const refreshSessions = useCallback(async () => {
-    try {
-      const list = await api.getTerminals();
-      setSessions(list);
-      setActiveId((current) => pickTerminalSession(list, current));
-      onSessionsChanged?.();
-    } catch (error) {
-      onError(describeError(error));
-    }
-  }, [onError, onSessionsChanged]);
+  const applySessions = useCallback((next: TerminalSessionInfo[]) => {
+    sessionsRef.current = next;
+    setSessions(next);
+  }, []);
+
+  const selectSession = useCallback((id: string | null) => {
+    activeIdRef.current = id;
+    setActiveId(id);
+  }, []);
+
+  const refreshSessions = useCallback(
+    async (options: { quiet?: boolean } = {}) => {
+      const quiet = options.quiet === true;
+      if (quiet && backgroundRefresh.current) return;
+      if (quiet) backgroundRefresh.current = true;
+      const revision = ++listRevision.current;
+      try {
+        const list = await api.getTerminals();
+        if (!mountedRef.current || revision !== listRevision.current) return;
+        if (sameTerminalSessions(sessionsRef.current, list)) return;
+        const nextActive = pickTerminalSession(list, activeIdRef.current);
+        applySessions(list);
+        selectSession(nextActive);
+        if (nextActive === null) updateTerminalLayout({ activeId: null });
+        onSessionsChanged?.();
+      } catch (error) {
+        if (!quiet) onError(describeError(error));
+      } finally {
+        if (quiet) backgroundRefresh.current = false;
+      }
+    },
+    [applySessions, onError, onSessionsChanged, selectSession],
+  );
 
   const newTerminal = useCallback(async () => {
     try {
       const created = await api.createTerminal();
-      setSessions((current) => [...current, created]);
-      setActiveId(created.id);
+      listRevision.current += 1;
+      applySessions([...sessionsRef.current, created]);
+      selectSession(created.id);
       onSessionsChanged?.();
     } catch (error) {
       onError(describeError(error));
     }
-  }, [onError, onSessionsChanged]);
+  }, [applySessions, onError, onSessionsChanged, selectSession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -140,8 +181,9 @@ export function TerminalPanel({
           }
           return;
         }
-        setSessions(result.sessions);
-        setActiveId(pickTerminalSession(result.sessions, restoreId));
+        listRevision.current += 1;
+        applySessions(result.sessions);
+        selectSession(pickTerminalSession(result.sessions, restoreId));
         onSessionsChanged?.();
       } catch (error) {
         if (!cancelled) onError(describeError(error));
@@ -152,7 +194,28 @@ export function TerminalPanel({
     return () => {
       cancelled = true;
     };
-  }, [onError, onSessionsChanged, restoreId]);
+  }, [applySessions, onError, onSessionsChanged, restoreId, selectSession]);
+
+  // Keep already-open panels caught up with creates, closes, exits, and evictions
+  // from another tab. This is read-only: it never creates or kills a shell.
+  useEffect(() => {
+    if (loading) return;
+    const reconcile = (): void => {
+      if (document.visibilityState === 'hidden') return;
+      void refreshSessions({ quiet: true });
+    };
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState !== 'hidden') reconcile();
+    };
+    const timer = window.setInterval(reconcile, TERMINAL_SYNC_INTERVAL_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', reconcile);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', reconcile);
+    };
+  }, [loading, refreshSessions]);
 
   const active = sessions.find((session) => session.id === activeId) ?? null;
   const persistent = status?.persistent === true;
@@ -306,12 +369,13 @@ export function TerminalPanel({
         } else if (message.t === 'ready' && message.session) {
           reconnectAttempts.current = 0;
           setConnection('connected');
-          setSessions((current) => {
-            const next = current.some((item) => item.id === message.session?.id)
-              ? current.map((item) => (item.id === message.session?.id ? message.session! : item))
-              : [...current, message.session!];
-            return next;
-          });
+          const readySession = message.session;
+          const current = sessionsRef.current;
+          const next = current.some((item) => item.id === readySession.id)
+            ? current.map((item) => (item.id === readySession.id ? readySession : item))
+            : [...current, readySession];
+          listRevision.current += 1;
+          applySessions(next);
           // Settle alive/attached from the server after a successful attach.
           void refreshSessions();
         } else if (message.t === 'error') {
@@ -342,16 +406,17 @@ export function TerminalPanel({
       if (socketRef.current === socket) socketRef.current = null;
       socket.close();
     };
-  }, [activeId, reconnectKey, refreshSessions]);
+  }, [activeId, applySessions, reconnectKey, refreshSessions]);
 
   async function closeSession(id: string) {
     try {
       await api.closeTerminal(id);
-      const next = sessions.filter((session) => session.id !== id);
-      setSessions(next);
-      if (id === activeId) {
+      listRevision.current += 1;
+      const next = sessionsRef.current.filter((session) => session.id !== id);
+      applySessions(next);
+      if (id === activeIdRef.current) {
         const nextActive = pickTerminalSession(next, null);
-        setActiveId(nextActive);
+        selectSession(nextActive);
         if (!nextActive) updateTerminalLayout({ activeId: null });
         setConnection('closed');
       }
@@ -384,7 +449,7 @@ export function TerminalPanel({
             <button
               type="button"
               className="flex items-center gap-1 px-1 py-0.5"
-              onClick={() => setActiveId(session.id)}
+              onClick={() => selectSession(session.id)}
               title={`${session.shell} · ${session.cwd} · pid ${session.pid}`}
             >
               <span

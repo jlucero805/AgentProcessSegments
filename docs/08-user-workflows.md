@@ -191,6 +191,9 @@ beyond five.
   `agent-process-segments-terminal.service`, so a brain restart or deploy leaves the
   shells running and the panel reattaches automatically with `reconnecting…`; a daemon
   restart or host reboot still closes them.
+- Open panels keep the strip in sync: another tab's create, close, exit, or eviction shows
+  up within about five seconds, and switching back to the tab refreshes it immediately.
+  A background refresh failure leaves the last list in place instead of showing an error.
 - Maximize/restore from the panel header. **Reconnect** forces an immediate retry of the
   active session and resets the backoff.
 - `APS_TERMINAL=0` disables creation. The action is hidden below `md`, but the endpoint

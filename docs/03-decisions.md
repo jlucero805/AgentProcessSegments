@@ -3837,9 +3837,10 @@ when it is gone. The panel only calls it for a `created: true` response that arr
 it unmounted, and swallows 409/404.
 
 **Cost.** One route, one protocol op, one result type, and a second delete mode implemented
-by both the in-process backend and the daemon client. An adopting tab still does not learn
-about sessions created or closed later in another open tab, and two tabs attached to one
-PTY still race on resize; those are separate work. A very narrow window remains where the
+by both the in-process backend and the daemon client. An adopting tab learns about sessions
+created or closed later in another open tab through the panel's read-only five-second
+reconciliation (D151); two tabs attached to one PTY still race on resize, which is separate
+work. A very narrow window remains where the
 creator's conditional delete wins before another tab's first attach, so that tab sees
 `terminal session not found`; an attach-retry path is a separate follow-up.
 
@@ -3911,3 +3912,32 @@ and 60 seconds for the mode matrix in `src/server/test/dev-preflight.test.ts`. A
 60 seconds to fail. npm may keep a separate Vitest copy per workspace instead of hoisting
 one; that is accepted rather than hand-editing the lockfile. Converting the tests to
 async child processes would let Vitest cancel them, but that is separate work.
+
+## D151. Open terminal panels reconcile their strip every five seconds
+
+**Context.** D147 made the auto-open path atomic, so two tabs opening together share one
+shell. The strip itself still only refreshed on mount, a local create/close, or a socket
+close, so a tab whose socket stayed connected never learned about a session another tab
+created, closed, exited, or evicted. The sidebar badge polled counts, but `GET /api/terminal`
+does not carry the ids, cwd, or live state the strip needs.
+
+**Decision.** While `TerminalPanel` is mounted and the document is visible, it re-reads
+`GET /api/terminals` every five seconds and immediately on `visibilitychange` to visible or
+`window.focus`. The list is authoritative: the panel keeps its active id when it is still
+present, otherwise falls back through `pickTerminalSession`, and shows the existing empty
+state when nothing remains. It notifies `onSessionsChanged` only when a material field
+changes, so an idle tick does not refetch the sidebar status. Background failures are
+quiet and keep the last strip; only user actions surface an error. The poll is read-only
+and never calls create or ensure.
+
+A monotonic list revision is bumped at every refresh start and every local ensure/create/
+close. A response whose revision is stale is discarded, which prevents a slow poll from
+undoing an optimistic create or close or overwriting the initial ensure. A background
+in-flight guard prevents overlapping poll ticks, while the existing socket-driven refresh
+paths still run.
+
+**Cost.** One read-only GET every five seconds while the panel is open, one small pure
+comparison module, and two refs for the revision and in-flight guard. No server, daemon,
+API, WebSocket frame, dependency, or lockfile change. Server-push list events would cut
+the latency but would expand the daemon protocol and still miss a tab with no attached
+socket; that remains separate work. The two-tab resize race is also unchanged.

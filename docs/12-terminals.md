@@ -24,6 +24,13 @@ including after the brain restarts.
 - **Reopen Terminal:** the panel restores the stored session when it is still present,
   and otherwise attaches to the newest live session (or the newest exited one when none
   are live) from the `ensure` response.
+- **Cross-tab reconciliation:** while the panel is mounted and visible, it re-reads
+  `GET /api/terminals` every 5 s and immediately when the tab becomes visible or the
+  window is focused. A session created, closed, exited, or evicted in another tab appears
+  without a reload. The active session stays selected while it still exists; otherwise
+  the panel falls back through the normal live-first selection. A failed background read
+  keeps the last known strip and does not surface a page error. Reconciliation is
+  read-only: it never creates or kills a shell.
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
   removes it from the list. This is the only UI action that ends a shell.
 - **Closed while opening:** if the panel unmounts before the `ensure` response is applied,
@@ -67,6 +74,8 @@ including after the brain restarts.
 The terminal panel has:
 
 - a session strip with `#1 cwd`, `#2 cwd`, status dot, and a per-session close button
+- live reconciliation of that strip with other open tabs every 5 s, and immediately when
+  the tab becomes visible or the window is focused
 - `+` for a new session
 - automatic reconnect after a dropped socket, with a `reconnecting…` status while it waits
 - **Reconnect** to force an immediate retry and reset the backoff
@@ -149,6 +158,10 @@ Socket frames:
   the brain restarts, so a failure only schedules the next delay. A session missing from
   the list, or listed as `alive: false`, ends the loop and falls back to the normal
   selection/empty behavior.
+- The 5 s strip reconciliation is separate from the attach socket and the reconnect
+  probe. It pauses while the document is hidden, runs immediately on visible/focus, keeps
+  at most one background request in flight, and discards a response that a newer local
+  create/close or refresh has superseded.
 - After a successful `ready` frame the panel refreshes the list so `alive`/`attached`
   settle and resets the backoff to 1 s. The first `buffer` of a reattach resets the
   terminal before writing the daemon's full replay, so output is not duplicated.

@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1810 vitest cases: 1247 server across 65 files (one environmental root-skip) and 563 web across 41 files, all green.
+- 1852 vitest cases: 1258 server across 65 files (one environmental root-skip) and 594 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -123,7 +123,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1247 server + 563 web, the umask re-runs, and the e2e env guard
+npm test                       # 1258 server + 594 web, the umask re-runs, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -464,9 +464,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     `GET /api/terminals` lists every session. Auto-open uses the atomic
     `POST /api/terminals/ensure` (a daemon/store `ensure` op), so two tabs share one
     shell instead of each creating one; the creator's unmount cleanup is conditional and
-    never kills an attached session. `GET /api/terminal` reports the total, live, and
-    exited counts, and the sidebar badge names exited sessions rather than hiding them.
-    Keep scrollback bounded and the UI
+    never kills an attached session. An open panel reconciles the strip with
+    `GET /api/terminals` every 5 s and on visible/focus; the read-only refresh keeps the
+    active session when it still exists, is quiet on failure, and never creates or kills a
+    shell. `GET /api/terminal` reports the total, live, and exited counts, and the sidebar
+    badge names exited sessions rather than hiding them. Keep scrollback bounded and the UI
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
     the local in-process escape hatch. The terminal API and socket are same-origin-checked
     with the rest of `/api` and `/ws`, and a non-loopback bind requires

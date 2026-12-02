@@ -774,7 +774,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1902 vitest cases: 1272 server cases across 65 files (state machine,
+`npm test` runs 1903 vitest cases: 1273 server cases across 65 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

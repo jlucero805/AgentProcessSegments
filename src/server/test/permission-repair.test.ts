@@ -1,19 +1,11 @@
-import { chmodSync, mkdirSync, statSync, symlinkSync } from 'node:fs';
+import { symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { dir, modeOf } from './repair-fixtures.js';
 import { tmpDir } from './tmp.js';
 import { PermissionRepair } from '../src/maintenance/permission-repair.js';
 
 const posixIt = it.skipIf(process.platform === 'win32');
-
-function modeOf(target: string): number {
-  return statSync(target).mode & 0o777;
-}
-
-function dir(target: string, mode = 0o755): void {
-  mkdirSync(target, { recursive: true });
-  chmodSync(target, mode);
-}
 
 describe('PermissionRepair root policy', () => {
   it('reports a missing root for every symlink policy', () => {
@@ -114,5 +106,21 @@ describe('PermissionRepair child policy', () => {
         detail: 'vanished',
       },
     ]);
+  });
+});
+
+describe('PermissionRepair fixtures', () => {
+  posixIt('creates nested parents with explicit modes under a restrictive umask', () => {
+    const base = tmpDir('permission-repair-nested');
+    const previous = process.umask(0o077);
+    try {
+      const target = path.join(base, 'run', 'private');
+      dir(target, 0o700);
+
+      expect(modeOf(path.join(base, 'run'))).toBe(0o755);
+      expect(modeOf(target)).toBe(0o700);
+    } finally {
+      process.umask(previous);
+    }
   });
 });

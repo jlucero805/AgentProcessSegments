@@ -769,7 +769,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1810 vitest cases: 1247 server cases across 65 files (state machine,
+`npm test` runs 1811 vitest cases: 1248 server cases across 65 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -812,7 +812,8 @@ apart.
 The root `npm test` script also re-runs the full server suite under `umask 077`
 (`test:server-umask`), so a fixture that inherits permissive creation defaults fails on
 every host instead of only on a hardened one. `scripts/test-umask-gate.test.mjs` guards
-that wiring.
+that wiring, and `src/server/test/ci-workflow.test.ts` guards that CI still invokes
+`npm test`.
 
 Server tests are also guarded against wall-clock sleeps: the `no-restricted-syntax`
 override in `eslint.config.mjs` rejects `setTimeout`, `setInterval`, and

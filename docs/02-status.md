@@ -555,7 +555,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1810 vitest cases (one environmental root-skip): 1247 server across 65 files and 563 web across 41 files,
+- 1811 vitest cases (one environmental root-skip): 1248 server across 65 files and 563 web across 41 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -651,7 +651,8 @@ built and vended by the brain; real-CLI verification is still pending.
   the inherited-production React resolution. The `npm test` chain additionally re-runs the
   fixture and four permission-repair suites under `umask 0077` so fixture modes cannot
   regress on a hardened host. Edit the template, copy it over the published file, and let
-  `src/server/test/ci-workflow.test.ts` fail if the two diverge.
+  `src/server/test/ci-workflow.test.ts` fail if the two diverge; it also fails if the
+  workflow drops the `npm test` step that carries the umask pass.
   A push that adds or edits a file under `.github/workflows/` also needs a
   `workflow`-scoped credential: run `npm run check:github-scope` first (exit 0 is the only
   green light, 1 means a classic token is missing `workflow` or `repo`/`public_repo`, 2

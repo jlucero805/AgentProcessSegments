@@ -380,13 +380,79 @@ describe('TerminalPanel', () => {
     const { calls } = stubFetch({ create: () => jsonResponse(session('manual', 20)) });
 
     renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'New terminal' }));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+      }),
+    );
 
     await waitFor(() =>
       expect(
         calls.some((call) => call.url === '/api/terminals' && call.method === 'POST'),
       ).toBe(true),
     );
+  });
+
+  it('labels the new-terminal button with the cap and exited-tab eviction rule', async () => {
+    stubFetch({
+      ensure: () =>
+        ensureResponse([session('live', 1), session('dead', 2, { alive: false })]),
+    });
+
+    renderPanel();
+    const button = await screen.findByRole('button', {
+      name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+    });
+    expect(button).toHaveAttribute(
+      'title',
+      'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
+    );
+  });
+
+  it('labels the new-terminal button as full when all four sessions are live', async () => {
+    stubFetch({
+      ensure: () =>
+        ensureResponse([
+          session('live-1', 1),
+          session('live-2', 2),
+          session('live-3', 3),
+          session('live-4', 4),
+        ]),
+    });
+
+    renderPanel();
+    const button = await screen.findByRole('button', {
+      name: 'New terminal: all 4 terminal sessions are running; close one first',
+    });
+    expect(button).toHaveAttribute(
+      'title',
+      'New terminal: all 4 terminal sessions are running; close one first',
+    );
+  });
+
+  it('reports the actionable cap error from a refused create', async () => {
+    const message =
+      'all 4 terminal sessions are running; close a terminal tab before opening another';
+    const onError = vi.fn();
+    stubFetch({
+      ensure: () =>
+        ensureResponse([
+          session('live-1', 1),
+          session('live-2', 2),
+          session('live-3', 3),
+          session('live-4', 4),
+        ]),
+      create: () => jsonResponse({ error: 'terminal', message }, 400),
+    });
+
+    renderPanel({ onError });
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'New terminal: all 4 terminal sessions are running; close one first',
+      }),
+    );
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(message));
   });
 });
 

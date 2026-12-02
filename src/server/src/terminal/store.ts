@@ -224,7 +224,9 @@ export class SessionStore {
       this.close(session.info.id);
       if (this.sessions.size < MAX_SESSIONS) return;
     }
-    throw new TerminalError(`too many terminals (max ${MAX_SESSIONS})`);
+    throw new TerminalError(
+      `all ${MAX_SESSIONS} terminal sessions are running; close a terminal tab before opening another`,
+    );
   }
 
   /** Newest live session, else the newest session overall; matches the panel's pick. */

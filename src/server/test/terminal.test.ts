@@ -138,8 +138,12 @@ describe('SessionStore', () => {
 
   it('caps live sessions and evicts the oldest exited session at the limit', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
-    for (let index = 0; index < 4; index += 1) store.create();
-    expect(() => store.create()).toThrowError(/too many terminals/);
+    const liveIds = Array.from({ length: 4 }, () => store.create().id);
+    expect(() => store.create()).toThrowError(
+      'all 4 terminal sessions are running; close a terminal tab before opening another',
+    );
+    expect(store.list().map((session) => session.id).sort()).toEqual([...liveIds].sort());
+    expect(store.list().every((session) => session.alive)).toBe(true);
 
     const exitedId = store.list()[0]!.id;
     store.write(exitedId, 'exit\n');

@@ -31,7 +31,8 @@ including after the brain restarts.
   That guard returns 409 instead of killing a session another tab has already attached
   to; the cleanup swallows 409 and 404.
 - **Natural `exit`:** the session remains in the list as `alive: false` until explicitly
-  closed, so a dead shell is visible rather than silently orphaned.
+  closed or a new create needs its slot, so a dead shell is visible rather than silently
+  orphaned.
 - **Brain restart / deploy / crash:** the daemon is a separate systemd user unit, so the
   shell and scrollback survive. The panel keeps its terminal on screen, shows
   `reconnecting…`, and reattaches automatically when the new brain process lists the same
@@ -42,7 +43,8 @@ including after the brain restarts.
 - **Brain shutdown:** in daemon mode the brain only disposes client sockets, so the
   shells keep running; the explicit in-process fallback still calls `closeAll()`.
 - **Limit:** up to four sessions total. At the cap, exited sessions are evicted
-  oldest-first; creation is refused only when all four are alive.
+  oldest-first; creation is refused only when all four are alive, with
+  `all 4 terminal sessions are running; close a terminal tab before opening another`.
 
 ## Daemon and socket
 
@@ -67,7 +69,8 @@ including after the brain restarts.
 The terminal panel has:
 
 - a session strip with `#1 cwd`, `#2 cwd`, status dot, and a per-session close button
-- `+` for a new session
+- `+` for a new session, labelled with the four-session limit and automatic exited-tab
+  eviction; when all four are running it says to close one first
 - automatic reconnect after a dropped socket, with a `reconnecting…` status while it waits
 - **Reconnect** to force an immediate retry and reset the backoff
 - **Maximize/Restore**
@@ -116,6 +119,7 @@ the turn ends. Unlike the server terminal panel, nothing in Agent log is persist
 GET    /api/terminal          status: available, cwd, sessions (total), alive, exited, persistent
 GET    /api/terminals         visible sessions (id, shell, cwd, pid, attached, alive)
 POST   /api/terminals         {cols?, rows?} -> create (always a new shell)
+                              400 {error:'terminal', message} when all four are live
 POST   /api/terminals/ensure  {cols?, rows?} -> {session, created, sessions}
 DELETE /api/terminals/:id     close/kill a session
 DELETE /api/terminals/:id?onlyIfUnattached=1

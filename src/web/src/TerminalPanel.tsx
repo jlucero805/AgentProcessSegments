@@ -38,6 +38,9 @@ function shortCwd(cwd: string): string {
   return parts[parts.length - 1] ?? cwd;
 }
 
+// The terminal API does not expose the server's MAX_SESSIONS, so mirror it for copy.
+const TERMINAL_SESSION_LIMIT = 4;
+
 /**
  * Shown when a restored panel cannot reach a working terminal backend. It stays
  * visible instead of silently disappearing, and never opens a session API call.
@@ -156,6 +159,12 @@ export function TerminalPanel({
 
   const active = sessions.find((session) => session.id === activeId) ?? null;
   const persistent = status?.persistent === true;
+  const allLive =
+    sessions.length >= TERMINAL_SESSION_LIMIT &&
+    sessions.every((session) => session.alive);
+  const newTerminalLabel = allLive
+    ? `New terminal: all ${TERMINAL_SESSION_LIMIT} terminal sessions are running; close one first`
+    : `New terminal: up to ${TERMINAL_SESSION_LIMIT} sessions; exited tabs are closed automatically when a slot is needed`;
 
   // The terminal outlives socket reconnects. Recreating it on every retry would
   // discard the visible scrollback before the daemon can replay its bounded buffer.
@@ -407,7 +416,9 @@ export function TerminalPanel({
         ))}
         <button
           type="button"
-          aria-label="New terminal"
+          data-testid="terminal-new"
+          aria-label={newTerminalLabel}
+          title={newTerminalLabel}
           className="shrink-0 rounded px-2 py-0.5 text-sm text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
           onClick={() => void newTerminal()}
         >

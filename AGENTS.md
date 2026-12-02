@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1722 vitest cases: 1200 server across 62 files (one environmental root-skip) and 522 web across 39 files, all green.
+- 1741 vitest cases: 1219 server across 63 files (one environmental root-skip) and 522 web across 39 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -122,7 +122,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1200 server + 522 web, plus the e2e env guard
+npm test                       # 1219 server + 522 web, plus the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -457,7 +457,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     kill the PTY on close. Hide detaches, an explicit close kills, and
     `GET /api/terminals` lists every session. Keep scrollback bounded and the UI
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
-    the local in-process escape hatch.
+    the local in-process escape hatch. The terminal API and socket are same-origin-checked
+    with the rest of `/api` and `/ws`, and a non-loopback bind requires
+    `APS_ALLOW_REMOTE_BIND=1` because there is no in-process auth.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and

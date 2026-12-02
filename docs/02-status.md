@@ -86,7 +86,8 @@ built and vended by the brain; real-CLI verification is still pending.
   `GET /api/terminal` reports `persistent`; `APS_TERMINAL=0` disables it, and
   `APS_TERMINAL_DAEMON=0` is the explicit in-process escape hatch. A missing daemon
   returns `available:false` and `503` for session work. The UI hides the action below
-  `md`, but the session API is live, so the brain must stay behind a trusted boundary.
+  `md`, but the session API is live and same-origin-checked, so the brain must stay
+  behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`.
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -541,7 +542,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1722 vitest cases (one environmental root-skip): 1200 server across 62 files and 522 web across 39 files,
+- 1741 vitest cases (one environmental root-skip): 1219 server across 63 files and 522 web across 39 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -787,6 +788,10 @@ DELETE /api/terminals/:id
 GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
 GET    /ws
 ```
+
+Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with
+`403`; a missing `Origin` (non-browser client) is allowed. `/health` and the SPA are
+exempt.
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

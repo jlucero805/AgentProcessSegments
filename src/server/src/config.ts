@@ -28,9 +28,75 @@ function parseEnabledFlag(raw: string | undefined): boolean {
   return value === '1' || value === 'true';
 }
 
+/**
+ * Exact browser origins that may call the API and WebSocket routes. Entries are
+ * canonicalized through `URL` so matching is a simple string compare; a path,
+ * query, hash, credential, or non-http(s) scheme is a configuration mistake.
+ */
+export function parseAllowedOrigins(raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  const origins: string[] = [];
+  for (const entry of raw.split(',')) {
+    const value = entry.trim();
+    if (value === '') continue;
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error(
+        `invalid APS_ALLOWED_ORIGINS entry "${value}": expected an origin like https://host[:port]`,
+      );
+    }
+    if (
+      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      url.hostname === '' ||
+      url.username !== '' ||
+      url.password !== '' ||
+      url.pathname !== '/' ||
+      url.search !== '' ||
+      url.hash !== ''
+    ) {
+      throw new Error(
+        `invalid APS_ALLOWED_ORIGINS entry "${value}": expected an origin like https://host[:port]`,
+      );
+    }
+    if (!origins.includes(url.origin)) origins.push(url.origin);
+  }
+  return origins;
+}
+
+const LOOPBACK_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  '0:0:0:0:0:0:0:1',
+]);
+
+/** True for the host names and literals that keep the brain on this machine. */
+export function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host.trim().toLowerCase().replace(/^\[|\]$/g, ''));
+}
+
+/**
+ * The brain has no in-process authentication, so a non-loopback bind is only
+ * allowed when the operator opts in and puts an authenticated tunnel in front.
+ */
+export function assertLoopbackBind(host: string, allowRemoteBind: boolean): void {
+  if (allowRemoteBind || isLoopbackHost(host)) return;
+  throw new Error(
+    `refusing to bind ${host}: the brain has no in-process authentication. ` +
+      'Keep APS_HOST=127.0.0.1, or set APS_ALLOW_REMOTE_BIND=1 only when an ' +
+      'authenticated tunnel or SSO fronts the port.',
+  );
+}
+
 export interface Config {
   host: string;
   port: number;
+  /** Extra browser origins allowed to call the API and WebSocket routes. */
+  allowedOrigins: string[];
+  /** Opt-in escape hatch for a non-loopback bind; there is no in-process auth. */
+  allowRemoteBind: boolean;
   dbPath: string;
   webDir: string;
   docsDir: string;
@@ -217,6 +283,8 @@ export function loadConfig(
   return {
     host: readEnv(env, 'HOST') ?? '127.0.0.1',
     port,
+    allowedOrigins: parseAllowedOrigins(readEnv(env, 'ALLOWED_ORIGINS')),
+    allowRemoteBind: parseEnabledFlag(readEnv(env, 'ALLOW_REMOTE_BIND')),
     dbPath: db.path,
     webDir: readNonEmptyEnv(env, 'WEB_DIR') ?? path.join(cwd, 'src', 'web', 'dist'),
     // The in-app Help surface reads the repo's Markdown and screenshots.

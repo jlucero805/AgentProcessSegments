@@ -192,7 +192,8 @@ beyond five.
   shells running; a daemon restart or host reboot still closes them.
 - Maximize/restore from the panel header. **Reconnect** reattaches the active session.
 - `APS_TERMINAL=0` disables creation. The action is hidden below `md`, but the endpoint
-  is still a direct shell—protect the brain with loopback or an authenticated tunnel.
+  is still a direct shell—protect the brain with loopback or an authenticated tunnel. A
+  non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`.
 
 ## 4c. Set and watch spend budgets
 
@@ -521,8 +522,10 @@ and asserts the knowledge base stays empty. No live data is touched.
 | Worktrees | `$APS_DATA_DIR/worktrees/<id>` (terminal leftovers expire under the same window; branches stay) |
 | Master chat | reserved `__master__` transcript |
 
-All of this is single-operator: there is no auth, and the brain binds loopback. Put a
-tunnel or SSO proxy in front for remote access (see `deploy/vps.md`).
+All of this is single-operator: there is no in-process user auth, and the brain binds
+loopback. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; API and WebSocket
+requests with a foreign browser `Origin` are rejected. Put a tunnel or SSO proxy in front
+for remote access (see `deploy/vps.md`).
 
 A single invalid block in `config.json` does not reset the rest: that block (or, under
 `notifications`, that channel) falls back to its defaults and is reported in the error

@@ -178,11 +178,14 @@ async function call(
   method: string,
   url: string,
   body?: unknown,
+  headers?: Record<string, string>,
 ): Promise<{ status: number; json: () => JsonBody; text: string }> {
   if (!open) throw new Error('no server');
+  const requestHeaders: Record<string, string> = { ...(headers ?? {}) };
+  if (body !== undefined) requestHeaders['content-type'] = 'application/json';
   const response = await fetch(`${open.base}${url}`, {
     method,
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    headers: Object.keys(requestHeaders).length === 0 ? undefined : requestHeaders,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -408,6 +411,105 @@ describe('http api', () => {
     expect(created.status).toBe(503);
     expect(created.json()).toMatchObject({ error: 'terminal_unavailable' });
     expect((await call('GET', '/api/terminals')).status).toBe(503);
+  });
+
+  it('rejects a foreign Origin before the API handler runs', async () => {
+    await makeApp();
+    const foreign = { origin: 'https://evil.example' };
+
+    const listed = await call('GET', '/api/requests', undefined, foreign);
+    expect(listed.status).toBe(403);
+    expect(listed.json()).toEqual({
+      error: 'forbidden_origin',
+      message: 'cross-origin request rejected',
+    });
+
+    expect((await call('POST', '/api/terminals', {}, foreign)).status).toBe(403);
+    expect((await call('GET', '/api/terminals')).json()).toEqual([]);
+
+    const created = await call('POST', '/api/terminals', {});
+    const id = created.json().id as string;
+    expect((await call('DELETE', `/api/terminals/${id}`, undefined, foreign)).status).toBe(403);
+    expect((await call('GET', '/api/terminals')).json()).toHaveLength(1);
+    await call('DELETE', `/api/terminals/${id}`);
+  });
+
+  it('accepts the real origin, the dev proxy origin, and no Origin', async () => {
+    await makeApp();
+    const base = new URL(open!.base);
+
+    expect((await call('GET', '/api/requests', undefined, { origin: base.origin })).status).toBe(200);
+    expect(
+      (await call('GET', '/api/requests', undefined, { origin: 'http://127.0.0.1:5173' })).status,
+    ).toBe(200);
+    expect((await call('GET', '/api/requests')).status).toBe(200);
+    expect((await call('GET', '/api/requests', undefined, { origin: 'null' })).status).toBe(403);
+    // Health is not part of the browser-exposed surface.
+    expect(
+      (await call('GET', '/health', undefined, { origin: 'https://evil.example' })).status,
+    ).toBe(200);
+  });
+
+  it('accepts an allowlisted origin even when the Host does not match', async () => {
+    await makeApp({ allowedOrigins: ['https://allowed.example'] });
+
+    expect(
+      (await call('GET', '/api/requests', undefined, { origin: 'https://allowed.example' })).status,
+    ).toBe(200);
+    expect(
+      (await call('GET', '/api/requests', undefined, { origin: 'https://other.example' })).status,
+    ).toBe(403);
+  });
+
+  it('rejects a foreign-origin WebSocket upgrade before it attaches', async () => {
+    const current = await makeApp();
+    const host = new URL(current.base).host;
+    const foreign = { origin: 'https://evil.example', host };
+
+    await expect(current.app.injectWS('/ws', { headers: foreign })).rejects.toThrow(/403/);
+
+    const created = await call('POST', '/api/terminals', {});
+    const id = created.json().id as string;
+    await expect(
+      current.app.injectWS(`/ws/terminal?sessionId=${id}`, { headers: foreign }),
+    ).rejects.toThrow(/403/);
+    expect((await call('GET', '/api/terminals')).json()[0].attached).toBe(0);
+    await call('DELETE', `/api/terminals/${id}`);
+  });
+
+  it('accepts same-origin WebSocket upgrades', async () => {
+    const current = await makeApp();
+    const host = new URL(current.base).host;
+    const origin = `http://${host}`;
+
+    const hello: string[] = [];
+    const echo = await current.app.injectWS(
+      '/ws',
+      { headers: { origin, host } },
+      {
+        onInit: (socket) =>
+          socket.on('message', (data: { toString(): string }) => hello.push(data.toString())),
+      },
+    );
+    await vi.waitFor(() => expect(hello).toContain(JSON.stringify({ t: 'hello' })));
+    echo.terminate();
+
+    const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
+    const id = created.json().id as string;
+    const frames: Array<Record<string, unknown>> = [];
+    const terminal = await current.app.injectWS(
+      `/ws/terminal?sessionId=${id}&cols=80&rows=24`,
+      { headers: { origin, host } },
+      {
+        onInit: (socket) =>
+          socket.on('message', (data: { toString(): string }) =>
+            frames.push(JSON.parse(data.toString()) as Record<string, unknown>),
+          ),
+      },
+    );
+    await vi.waitFor(() => expect(frames.some((frame) => frame['t'] === 'ready')).toBe(true));
+    terminal.terminate();
+    await call('DELETE', `/api/terminals/${id}`);
   });
 
   it('creates, reads, and lists requests', async () => {

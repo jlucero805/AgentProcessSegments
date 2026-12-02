@@ -52,10 +52,22 @@ A new client is just another consumer of this one loopback origin.
 
 ### Security defaults
 
-Bind defaults to `127.0.0.1` even though `APS_HOST` can override it. Never widen the
-bind. The audience gate is the tunnel, not the process. Before sharing a tunnel, verify
-that anonymous requests to `/` and `/api` hit the SSO redirect. The agent child is
-non-interactive and auto-approves exactly the tools in its `--allowedTools` allowlist,
+Bind defaults to `127.0.0.1`. `APS_HOST` can override it, but a non-loopback bind is
+refused at startup unless `APS_ALLOW_REMOTE_BIND=1` is set; there is no in-process user
+auth, so opt in only behind an authenticated tunnel or SSO. The audience gate is the
+tunnel, not the process. Before sharing a tunnel, verify that anonymous requests to `/`
+and `/api` hit the SSO redirect.
+
+The SPA, API, and sockets are one origin. Every `/api/*` request and `/ws*` upgrade that
+carries a foreign browser `Origin` is rejected with `403` before the route runs. A missing
+`Origin` is a non-browser client and is allowed; loopback-to-loopback origins are allowed
+for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a reverse proxy
+that rewrites `Host` (Tailscale Serve preserves it). This is an origin check, not
+authentication: DNS rebinding that makes `Origin` and `Host` agree is left to the
+app-wide auth follow-up.
+
+The agent child is non-interactive and auto-approves exactly the tools in its
+`--allowedTools` allowlist,
 plus the user's MCP servers. That allowlist is the agent's permission boundary. The
 OpenCode child env also strips `OPENCODE_CONFIG` and `OPENCODE_CONFIG_CONTENT` and sets
 `OPENCODE_CONFIG_PROJECT_DISABLE=1`, so process-level overrides and project/ancestor
@@ -92,9 +104,12 @@ contains merged global user settings) applies.
 
 - **Entry:** `src/server/app.ts` opens the database, constructs `RequestRepository`,
   `KbRepository`, `CellRepository`, `PluginManager`, and the engine, builds the server,
-  and listens. Loopback only; no in-process auth, because the tunnel is the gate.
+  and listens. Loopback only by default; no in-process auth, because the tunnel is the
+  gate. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
+  - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)
+  - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off; adds no auth)
   - `dbPath` = `APS_DB` ?? `agent-process-segments.sqlite`
   - `webDir` = `APS_WEB_DIR` ?? `<cwd>/src/web/dist`
   - `dataDir` = `APS_DATA_DIR` ?? `~/.agent-process-segments` (per-request workdirs)
@@ -841,7 +856,8 @@ object per line.
   `PATCH /api/cells/:id {…}`, `DELETE /api/cells/:id`. Cell writes also accept
   `autocompactPercent`, an integer 1–99.
 - `GET /ws` is a websocket skeleton (echo plus hello), reserved for an event bridge and
-  unused.
+  unused. Like every `/ws*` upgrade, it rejects a foreign browser `Origin` before the
+  handshake.
 - When `webDir` exists, `@fastify/static` serves the SPA at `/`, and non-`/api`,
   non-`/ws`, non-`/assets/` GETs fall back to `index.html` while it exists. Any other
   unknown route returns 404 `{ "error": "not_found" }`, with or without a build.

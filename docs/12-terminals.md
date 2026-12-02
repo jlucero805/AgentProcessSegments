@@ -103,6 +103,7 @@ unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix soc
 - Both units must use the same `APS_DATA_DIR` (or the same explicit socket path), `PATH`,
   and `HOME`; otherwise the brain cannot find the daemon or shells start with the wrong
   environment.
-- The route is a direct shell with no auth of its own; keep the brain loopback-only or
-  behind an authenticated tunnel.
+- The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade are
+  same-origin-checked like the rest of the API, but there is no in-process user auth:
+  keep the brain loopback-only or behind an authenticated tunnel.
 - The terminal is independent of every harness/agent session and transcript.

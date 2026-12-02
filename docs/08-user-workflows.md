@@ -79,7 +79,11 @@ The full field reference is in `docs/07-process-segments.md`.
    clarify**.
 4. Clarify, dispatch, review, and finalize share one chat thread. Interject at any time;
    messages sent while a turn runs are queued, and **Stop** cuts the turn short so you can
-   redirect it.
+   redirect it. The thread and the cell-master chat have a **Chat/Terminal** switch in
+   their toolbar. Terminal mode shows the same transcript with shell prompts, monospace
+   output, and dim tool lines. Use the fullscreen control (Escape exits) or drag the top
+   edge of the chat to resize it on desktop; the view and height are remembered in this
+   browser. The Terminal view is a renderer, not the server terminal panel.
 5. Type `/` at the start of a message to open the slash menu. Skills show a `skill` badge
    and are sent as instructions such as “Use the poteto-mode skill now…”. Plugin commands
    are sent as ordinary slash commands. See `docs/11-skills.md`.

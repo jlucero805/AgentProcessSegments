@@ -3,6 +3,11 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { api, describeError } from './api';
+import {
+  pickTerminalSession,
+  readTerminalLayout,
+  updateTerminalLayout,
+} from './terminalLayout';
 import type { TerminalSessionInfo } from './types';
 import { Button, IconButton, cn } from './ui';
 
@@ -11,6 +16,7 @@ interface TerminalPanelProps {
   onToggleMaximize: () => void;
   onClose: () => void;
   onError: (message: string) => void;
+  onSessionsChanged?: () => void;
 }
 
 type Connection = 'connecting' | 'connected' | 'closed' | 'error';
@@ -39,36 +45,43 @@ export function TerminalPanel({
   onToggleMaximize,
   onClose,
   onError,
+  onSessionsChanged,
 }: TerminalPanelProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Read the stored id once, but do not make it live until GET /api/terminals has
+  // confirmed it still exists; otherwise the socket would open against a stale id.
+  const [restoreId] = useState<string | null>(() => readTerminalLayout().activeId);
   const [sessions, setSessions] = useState<TerminalSessionInfo[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [connection, setConnection] = useState<Connection>('connecting');
   const [reconnectKey, setReconnectKey] = useState(0);
   const [loading, setLoading] = useState(true);
 
+  useEffect(() => {
+    if (activeId) updateTerminalLayout({ activeId });
+  }, [activeId]);
+
   const refreshSessions = useCallback(async () => {
     try {
       const list = await api.getTerminals();
       setSessions(list);
-      setActiveId((current) => {
-        if (current && list.some((session) => session.id === current)) return current;
-        return list[list.length - 1]?.id ?? null;
-      });
+      setActiveId((current) => pickTerminalSession(list, current));
+      onSessionsChanged?.();
     } catch (error) {
       onError(describeError(error));
     }
-  }, [onError]);
+  }, [onError, onSessionsChanged]);
 
   const newTerminal = useCallback(async () => {
     try {
       const created = await api.createTerminal();
       setSessions((current) => [...current, created]);
       setActiveId(created.id);
+      onSessionsChanged?.();
     } catch (error) {
       onError(describeError(error));
     }
-  }, [onError]);
+  }, [onError, onSessionsChanged]);
 
   useEffect(() => {
     let cancelled = false;
@@ -78,13 +91,19 @@ export function TerminalPanel({
         if (cancelled) return;
         if (list.length > 0) {
           setSessions(list);
-          setActiveId(list[list.length - 1]?.id ?? null);
+          setActiveId(pickTerminalSession(list, restoreId));
         } else {
           const created = await api.createTerminal();
-          if (cancelled) return;
+          if (cancelled) {
+            // The panel closed while the create was in flight; do not leave a shell
+            // running with no tab to reach it.
+            void api.closeTerminal(created.id).catch(() => {});
+            return;
+          }
           setSessions([created]);
           setActiveId(created.id);
         }
+        onSessionsChanged?.();
       } catch (error) {
         if (!cancelled) onError(describeError(error));
       } finally {
@@ -94,7 +113,7 @@ export function TerminalPanel({
     return () => {
       cancelled = true;
     };
-  }, [onError]);
+  }, [onError, onSessionsChanged, restoreId]);
 
   const active = sessions.find((session) => session.id === activeId) ?? null;
 
@@ -201,12 +220,15 @@ export function TerminalPanel({
   async function closeSession(id: string) {
     try {
       await api.closeTerminal(id);
-      setSessions((current) => {
-        const next = current.filter((session) => session.id !== id);
-        if (id === activeId) setActiveId(next[next.length - 1]?.id ?? null);
-        return next;
-      });
-      if (id === activeId) setConnection('closed');
+      const next = sessions.filter((session) => session.id !== id);
+      setSessions(next);
+      if (id === activeId) {
+        const nextActive = pickTerminalSession(next, null);
+        setActiveId(nextActive);
+        if (!nextActive) updateTerminalLayout({ activeId: null });
+        setConnection('closed');
+      }
+      onSessionsChanged?.();
     } catch (error) {
       onError(describeError(error));
     }

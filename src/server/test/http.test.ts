@@ -375,6 +375,20 @@ describe('http api', () => {
     expect((await call('DELETE', '/api/terminals/ghost')).status).toBe(404);
   });
 
+  it('closes terminal sessions when the app shuts down', async () => {
+    const current = await makeApp();
+    const created = await call('POST', '/api/terminals', {});
+    const pid = created.json().pid as number;
+
+    await current.app.close();
+    current.h.db.close();
+    open = null;
+
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), {
+      timeout: 2000,
+    });
+  });
+
   it('creates, reads, and lists requests', async () => {
     await makeApp();
 

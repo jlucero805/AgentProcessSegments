@@ -2,7 +2,27 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { jsonResponse, makeProcessResponse, makeRequest, makeUsageResponse } from './test/fixtures';
+import { readTerminalLayout } from './terminalLayout';
 import type { BudgetAlert, CellDetail, Request } from './types';
+
+vi.mock('./TerminalPanel', () => ({
+  TerminalPanel: ({
+    onClose,
+    onSessionsChanged,
+  }: {
+    onClose: () => void;
+    onSessionsChanged?: () => void;
+  }) => (
+    <div data-testid="terminal-panel">
+      <button type="button" onClick={onClose}>
+        Hide terminal
+      </button>
+      <button type="button" onClick={() => onSessionsChanged?.()}>
+        Session changed
+      </button>
+    </div>
+  ),
+}));
 
 // These flows chain several reloads (banners, cells, budgets). Give their queries and
 // whole-case budgets room under full-suite load while keeping them bounded.
@@ -227,6 +247,10 @@ function installFetch(
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/cells') return jsonResponse(cells);
+    if (url === '/api/terminal') {
+      return jsonResponse({ available: true, cwd: '/tmp/terminal', sessions: 0 });
+    }
+    if (url === '/api/terminals') return jsonResponse([]);
     if (url.startsWith('/api/cells/')) {
       const id = decodeURIComponent(url.slice('/api/cells/'.length).split('?')[0] ?? '');
       const cell = cells.find((item) => item.id === id);
@@ -411,6 +435,74 @@ describe('App', () => {
     fireEvent.click(screen.getByText('Skills'));
 
     await waitFor(() => expect(window.location.search).toContain('page=skills'));
+  });
+
+  it('restores an open terminal panel after a reload', async () => {
+    installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+
+    const first = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
+    await waitFor(() => expect(readTerminalLayout().open).toBe(true));
+
+    first.unmount();
+    render(<App />);
+
+    expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
+  });
+
+  it('keeps a hidden terminal panel hidden after a reload', async () => {
+    installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+
+    const first = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide terminal' }));
+    await waitFor(() => expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument());
+    await waitFor(() => expect(readTerminalLayout().open).toBe(false));
+
+    first.unmount();
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: 'Terminal' })).toBeInTheDocument();
+    expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument();
+  });
+
+  it('keeps the terminal mounted through a failed status poll', async () => {
+    installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('offline');
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Session changed' }));
+
+    await waitFor(() => expect(screen.getByTestId('terminal-panel')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Terminal' })).toBeInTheDocument();
+  });
+
+  it('hides the terminal action when the status reports unavailable', async () => {
+    installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ available: false, cwd: '/tmp/terminal', sessions: 0 })),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Session changed' }));
+
+    await waitFor(() => expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Terminal' })).not.toBeInTheDocument(),
+    );
   });
 
   it('shows the request cell harness in the drawer', async () => {

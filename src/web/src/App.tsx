@@ -25,6 +25,7 @@ import { UsagePage } from './UsagePage';
 import { api } from './api';
 import { GETTING_STARTED_HELP, REPO_URL } from './links';
 import { mergeSlashCommands } from './slash';
+import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import type { CellDetail, CommandInfo, UsageSegment } from './types';
 import { USAGE_SEGMENTS } from './types';
 import { Button, cn } from './ui';
@@ -155,7 +156,7 @@ export function App() {
   const [editingCell, setEditingCell] = useState<CellDetail | null>(null);
   const [terminalAvailable, setTerminalAvailable] = useState(false);
   const [terminalCount, setTerminalCount] = useState(0);
-  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(() => readTerminalLayout().open);
   const [terminalMaximized, setTerminalMaximized] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
@@ -198,6 +199,21 @@ export function App() {
       .catch(() => {});
   }, []);
 
+  const applyTerminalStatus = useCallback((available: boolean, count: number) => {
+    setTerminalAvailable(available);
+    setTerminalCount(count);
+  }, []);
+
+  const refreshTerminalStatus = useCallback(async () => {
+    try {
+      const status = await api.getTerminalStatus();
+      applyTerminalStatus(status.available, status.sessions ?? 0);
+    } catch {
+      // Keep the last known availability: a transient brain hiccup must not
+      // unmount an open panel or hide a working Terminal action.
+    }
+  }, [applyTerminalStatus]);
+
   useEffect(() => {
     let mounted = true;
     const load = () =>
@@ -205,11 +221,10 @@ export function App() {
         .getTerminalStatus()
         .then((status) => {
           if (!mounted) return;
-          setTerminalAvailable(status.available);
-          setTerminalCount(status.sessions ?? 0);
+          applyTerminalStatus(status.available, status.sessions ?? 0);
         })
         .catch(() => {
-          if (mounted) setTerminalAvailable(false);
+          // Leave availability unchanged on a failed poll.
         });
     void load();
     const timer = window.setInterval(() => void load(), 15_000);
@@ -217,7 +232,11 @@ export function App() {
       mounted = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [applyTerminalStatus]);
+
+  useEffect(() => {
+    updateTerminalLayout({ open: terminalOpen });
+  }, [terminalOpen]);
 
   const refreshBoard = useCallback(() => setBoardKey((key) => key + 1), []);
 
@@ -723,6 +742,7 @@ export function App() {
               setTerminalMaximized(false);
             }}
             onError={setError}
+            onSessionsChanged={refreshTerminalStatus}
           />
         </Suspense>
       ) : null}

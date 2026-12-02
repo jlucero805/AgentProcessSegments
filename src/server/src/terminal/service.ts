@@ -86,6 +86,14 @@ export class TerminalService {
 
   create(options: TerminalOpenOptions = {}): TerminalSessionInfo {
     if (!this.enabled) throw new TerminalError('terminal is disabled');
+    // Exited shells stay visible until capacity is needed, so window output and an
+    // accidental close are still inspectable. Evict only the oldest dead sessions.
+    if (this.sessions.size >= MAX_SESSIONS) {
+      for (const [id, session] of [...this.sessions]) {
+        if (this.sessions.size < MAX_SESSIONS) break;
+        if (!session.info.alive) this.close(id);
+      }
+    }
     if (this.sessions.size >= MAX_SESSIONS) {
       throw new TerminalError(`too many terminals (max ${MAX_SESSIONS})`);
     }

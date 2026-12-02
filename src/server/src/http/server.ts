@@ -541,6 +541,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   } = deps;
   const app = Fastify({ logger: deps.logger ?? false });
   const terminal = new TerminalService(config.terminalEnabled, config.terminalCwd);
+  // Shutdown owns the PTYs: do not rely on the OS closing the pty master to reap them.
+  app.addHook('onClose', async () => terminal.closeAll());
   const docs = deps.docs ?? new DocsService(config.docsDir);
 
   const harnessForRequest = (request: Request) =>

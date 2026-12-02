@@ -9,15 +9,22 @@ and its scrollback is replayed on the next attach.
 - **New terminal:** `POST /api/terminals` creates one PTY in `APS_TERMINAL_CWD`.
 - **Hide panel (`×`):** unmounts the panel and closes its WebSocket. The shell keeps
   running; it stays visible in `GET /api/terminals`.
-- **Reopen Terminal:** the SPA lists existing sessions and attaches to the most recent
-  one, replaying up to the last 200 KB of output.
+- **Reload:** the panel open flag and the selected session id are stored in
+  `localStorage` under `aps-terminal-layout:v1`. A reload reopens the panel when it was
+  open and reattaches to the same session when it still exists, replaying up to the last
+  200 KB of output. Maximize is session-only and returns to the normal height.
+- **Reopen Terminal:** the SPA lists existing sessions, restores the stored session when
+  it is still present, and otherwise attaches to the newest live session (or the newest
+  exited one when none are live).
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
   removes it from the list. This is the only UI action that ends a shell.
 - **Natural `exit`:** the session remains in the list as `alive: false` until explicitly
   closed, so a dead shell is visible rather than silently orphaned.
-- **Brain restart:** PTYs do not survive a process restart; the list starts empty.
-- **Limit:** up to four sessions total. If all four are open, creating another returns an
-  error instead of leaking an invisible shell.
+- **Brain restart:** PTYs do not survive a process restart; the list starts empty. A
+  normal brain shutdown calls `closeAll()` so the child shells are reaped explicitly.
+- **Limit:** up to four sessions total. When all four slots are full, creating another
+  evicts the oldest exited sessions first; it returns an error only when all four
+  sessions are still alive, instead of leaking an invisible shell.
 
 ## UI
 
@@ -33,7 +40,8 @@ The sidebar **Terminal** button shows a `(n)` count whenever sessions exist, eve
 the panel is hidden, so detached shells are never invisible.
 
 Hiding is intentionally not the same as closing a tab. The session remains on the VPS and
-is visible when you reopen the panel or reload the SPA.
+is visible when you reopen the panel or reload the SPA; reload restores the panel and the
+tab you were on rather than starting from a blank strip.
 
 The request and cell-master chats also offer a **Terminal** view, but that is a rendering
 mode over the agent transcript. It does not create, attach to, or send input to a PTY

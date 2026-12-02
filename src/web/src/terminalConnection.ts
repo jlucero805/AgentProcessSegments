@@ -11,8 +11,10 @@ export function reconnectDelay(attempt: number): number {
 
 /**
  * 1000 is a normal close (shell exited or the tab was closed); 1008 means the
- * session is gone; 1011 is a terminal error. Everything else — including 1001
- * during a server restart and 1006/1013 transport failures — is worth retrying.
+ * session is gone; 1011 is a terminal error. The panel re-ensures once for a
+ * 1008 that arrives before its first attach; this policy still covers every
+ * later close. Everything else — including 1001 during a server restart and
+ * 1006/1013 transport failures — is worth retrying.
  */
 export function shouldAutoReconnect(code: number): boolean {
   return code !== 1000 && code !== 1008 && code !== 1011;

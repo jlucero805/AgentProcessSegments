@@ -38,6 +38,11 @@ function shortCwd(cwd: string): string {
   return parts[parts.length - 1] ?? cwd;
 }
 
+/** Best-effort cleanup for a shell this tab created but never got to show. */
+async function discardUnattached(id: string): Promise<void> {
+  await api.closeTerminal(id, { onlyIfUnattached: true }).catch(() => {});
+}
+
 /**
  * Shown when a restored panel cannot reach a working terminal backend. It stays
  * visible instead of silently disappearing, and never opens a session API call.
@@ -79,8 +84,8 @@ export function TerminalPanel({
   onSessionsChanged,
 }: TerminalPanelProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  // Read the stored id once, but do not make it live until the session list has
-  // confirmed it still exists; otherwise the socket would open against a stale id.
+  // Read the stored id once, but do not make it live until the ensure response
+  // has confirmed it still exists; otherwise the socket would open against a stale id.
   const [restoreId] = useState<string | null>(() => readTerminalLayout().activeId);
   const [sessions, setSessions] = useState<TerminalSessionInfo[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -92,6 +97,8 @@ export function TerminalPanel({
   const termRef = useRef<Terminal | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const hasOutput = useRef(false);
+  const hasAttached = useRef(false);
+  const recoveryAttempted = useRef(false);
 
   useEffect(() => {
     reconnectAttempts.current = 0;
@@ -133,11 +140,7 @@ export function TerminalPanel({
         if (cancelled) {
           // The panel closed while the ensure was in flight. Only the tab that
           // created the shell may clean it up, and only if nobody attached first.
-          if (result.created) {
-            void api
-              .closeTerminal(result.session.id, { onlyIfUnattached: true })
-              .catch(() => {});
-          }
+          if (result.created) void discardUnattached(result.session.id);
           return;
         }
         setSessions(result.sessions);
@@ -262,9 +265,41 @@ export function TerminalPanel({
       }, reconnectDelay(attempt));
     }
 
+    async function recoverMissingSession(): Promise<void> {
+      setConnection('connecting');
+      try {
+        // The creator's conditional delete can win the handshake race. Re-ensure
+        // adopts a sibling tab's shell or creates exactly one replacement.
+        const result = await api.ensureTerminal();
+        if (disposed) {
+          if (result.created) await discardUnattached(result.session.id);
+          return;
+        }
+        setSessions(result.sessions);
+        setActiveId(pickTerminalSession(result.sessions, result.session.id));
+        setReconnectKey((key) => key + 1);
+        onSessionsChanged?.();
+      } catch (error) {
+        if (disposed) return;
+        onError(describeError(error));
+        void refreshSessions();
+        setConnection('closed');
+      }
+    }
+
     const markClosed = (event: CloseEvent): void => {
       if (disposed) return;
       if (socketRef.current === socket) socketRef.current = null;
+      if (
+        event.code === 1008 &&
+        !intentional &&
+        !hasAttached.current &&
+        !recoveryAttempted.current
+      ) {
+        recoveryAttempted.current = true;
+        void recoverMissingSession();
+        return;
+      }
       if (intentional || !shouldAutoReconnect(event.code)) {
         if (lastError !== null) {
           term.write(`\r\n\x1b[31m${lastError}\x1b[0m\r\n`);
@@ -304,6 +339,7 @@ export function TerminalPanel({
           term.write(message.data);
           hasOutput.current = true;
         } else if (message.t === 'ready' && message.session) {
+          hasAttached.current = true;
           reconnectAttempts.current = 0;
           setConnection('connected');
           setSessions((current) => {
@@ -342,7 +378,7 @@ export function TerminalPanel({
       if (socketRef.current === socket) socketRef.current = null;
       socket.close();
     };
-  }, [activeId, reconnectKey, refreshSessions]);
+  }, [activeId, reconnectKey, refreshSessions, onError, onSessionsChanged]);
 
   async function closeSession(id: string) {
     try {

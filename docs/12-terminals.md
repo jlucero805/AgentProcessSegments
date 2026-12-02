@@ -30,6 +30,13 @@ including after the brain restarts.
   it deletes the shell it created with `DELETE /api/terminals/:id?onlyIfUnattached=1`.
   That guard returns 409 instead of killing a session another tab has already attached
   to; the cleanup swallows 409 and 404.
+- **Missing before the first attach:** the creator's conditional delete can still win
+  while a sibling tab is mid-handshake. If `/ws/terminal` closes with `1008` before that
+  panel has ever attached, the panel calls `ensure` once and attaches to the returned
+  session, adopting another live shell or creating exactly one replacement. Recovery is
+  bounded to one attempt per panel mount; after a successful attach, a `1008` still
+  stops. If another tab explicitly closed the shell inside that tiny window, the same
+  one-shot recovery creates a replacement rather than leaving a dead strip.
 - **Natural `exit`:** the session remains in the list as `alive: false` until explicitly
   closed, so a dead shell is visible rather than silently orphaned.
 - **Brain restart / deploy / crash:** the daemon is a separate systemd user unit, so the
@@ -152,9 +159,13 @@ Socket frames:
 - After a successful `ready` frame the panel refreshes the list so `alive`/`attached`
   settle and resets the backoff to 1 s. The first `buffer` of a reattach resets the
   terminal before writing the daemon's full replay, so output is not duplicated.
+- One `1008` before the panel's first `ready` is the exception: the panel calls `ensure`
+  once, adopts or creates exactly one session, and reattaches. A `1008` after a successful
+  attach, and any second `1008` in one panel mount, does not re-ensure.
 - It does **not** reconnect after a shell `exit`/normal close (`1000`), a `closed` frame,
-  a missing session (`1008`), a terminal error (`1011`), when the panel unmounts, or when
-  the session tab changes. Manual **Reconnect** resets the backoff and connects at once.
+  a terminal error (`1011`), an already-attached or already-retried `1008`, when the panel
+  unmounts, or when the session tab changes. Manual **Reconnect** resets the backoff and
+  connects at once.
 
 A closing WebSocket only detaches; it never calls `kill`. The browser-facing frames are
 unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix socket.

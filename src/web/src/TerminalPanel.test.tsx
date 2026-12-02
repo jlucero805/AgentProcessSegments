@@ -119,13 +119,22 @@ interface FakeFetch {
   calls: Array<{ url: string; method: string }>;
 }
 
+type EnsureHandler = () => Response | Promise<Response>;
+
 function stubFetch(handlers: {
-  ensure?: () => Response | Promise<Response>;
+  ensure?: EnsureHandler | EnsureHandler[];
   create?: () => Response | Promise<Response>;
   remove?: () => Response | Promise<Response>;
   list?: () => Response | Promise<Response>;
 }): FakeFetch {
   const calls: FakeFetch['calls'] = [];
+  const ensureHandlers =
+    handlers.ensure === undefined
+      ? null
+      : Array.isArray(handlers.ensure)
+        ? handlers.ensure
+        : [handlers.ensure];
+  let ensureCalls = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -133,9 +142,10 @@ function stubFetch(handlers: {
       const method = init?.method ?? 'GET';
       calls.push({ url, method });
       if (url === '/api/terminals/ensure' && method === 'POST') {
-        return handlers.ensure
-          ? handlers.ensure()
-          : ensureResponse([session('created', 10)], true);
+        if (!ensureHandlers) return ensureResponse([session('created', 10)], true);
+        const handler = ensureHandlers[Math.min(ensureCalls, ensureHandlers.length - 1)];
+        ensureCalls += 1;
+        return handler!();
       }
       if (url === '/api/terminals' && method === 'GET') {
         return handlers.list ? handlers.list() : jsonResponse([session()]);
@@ -495,18 +505,249 @@ describe('TerminalPanel reconnect', () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
-  it.each([1008, 1011])('does not reconnect after close code %i', async (code) => {
+  it('does not reconnect after a terminal error close', async () => {
     renderPanel();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    if (code === 1011) current().message({ t: 'error', message: 'pty failed' });
-    current().drop(code);
+    current().message({ t: 'error', message: 'pty failed' });
+    current().drop(1011);
     await flush();
     await advance(60_000);
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(screen.getByText('error')).toBeInTheDocument();
+  });
+
+  it('re-ensures once when the first attach finds the session gone', async () => {
+    const onError = vi.fn();
+    const { calls } = stubFetch({
+      ensure: [
+        () => ensureResponse([session('shared', 1)]),
+        () => ensureResponse([session('recovered', 2)], true),
+      ],
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+
+    current().drop(1008);
+
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=recovered'))).toBe(true),
+    );
+    const ensureCalls = calls.filter(
+      (call) => call.url === '/api/terminals/ensure' && call.method === 'POST',
+    );
+    expect(ensureCalls).toHaveLength(2);
+    expect(calls.some((call) => call.url === '/api/terminals' && call.method === 'GET')).toBe(
+      false,
+    );
+    expect(calls.some((call) => call.url === '/api/terminals' && call.method === 'POST')).toBe(
+      false,
+    );
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByTitle('/bin/bash · /tmp · pid 2')).toBeInTheDocument();
+  });
+
+  it('does not recover a missing session after a successful attach', async () => {
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([session('kept', 1)]),
+      list: () => jsonResponse([session('kept', 1)]),
+    });
+
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=kept'))).toBe(true),
+    );
+
+    current().message({ t: 'ready', session: session('kept', 1) });
+    await flush();
+    await flush();
+    current().drop(1008);
+
+    await waitFor(() => expect(screen.getByText('error')).toBeInTheDocument());
+    expect(
+      calls.filter((call) => call.url === '/api/terminals/ensure' && call.method === 'POST'),
+    ).toHaveLength(1);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('does not start a second recovery when the replacement also disappears', async () => {
+    const { calls } = stubFetch({
+      ensure: [
+        () => ensureResponse([session('first', 1)]),
+        () => ensureResponse([session('second', 2)], true),
+      ],
+      list: () => jsonResponse([]),
+    });
+
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=first'))).toBe(true),
+    );
+
+    current().drop(1008);
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=second'))).toBe(true),
+    );
+
+    current().drop(1008);
+
+    await waitFor(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    expect(
+      calls.filter((call) => call.url === '/api/terminals/ensure' && call.method === 'POST'),
+    ).toHaveLength(2);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('deletes a recovery-created session when the panel unmounts first', async () => {
+    let resolveRecovery!: (response: Response) => void;
+    const pendingRecovery = new Promise<Response>((resolve) => {
+      resolveRecovery = resolve;
+    });
+    const onError = vi.fn();
+    const { calls } = stubFetch({
+      ensure: [() => ensureResponse([session('shared', 1)]), () => pendingRecovery],
+      remove: () => new Response(JSON.stringify({ error: 'attached' }), { status: 409 }),
+    });
+
+    const view = renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+
+    current().drop(1008);
+    await waitFor(
+      () =>
+        expect(
+          calls.filter((call) => call.url === '/api/terminals/ensure').length,
+        ).toBe(2),
+    );
+    view.unmount();
+
+    resolveRecovery(ensureResponse([session('orphan', 5)], true));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'DELETE' &&
+            call.url.includes('orphan') &&
+            call.url.includes('onlyIfUnattached=1'),
+        ),
+      ).toBe(true),
+    );
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('does not delete an adopted session when the panel unmounts first', async () => {
+    let resolveRecovery!: (response: Response) => void;
+    const pendingRecovery = new Promise<Response>((resolve) => {
+      resolveRecovery = resolve;
+    });
+    const { calls } = stubFetch({
+      ensure: [() => ensureResponse([session('shared', 1)]), () => pendingRecovery],
+    });
+
+    const view = renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+
+    current().drop(1008);
+    await waitFor(
+      () =>
+        expect(
+          calls.filter((call) => call.url === '/api/terminals/ensure').length,
+        ).toBe(2),
+    );
+    view.unmount();
+
+    resolveRecovery(ensureResponse([session('adopted', 6)], false));
+    await flush();
+    await flush();
+
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+  });
+
+  it('keeps a tab selected while recovery is pending', async () => {
+    let resolveRecovery!: (response: Response) => void;
+    const pendingRecovery = new Promise<Response>((resolve) => {
+      resolveRecovery = resolve;
+    });
+    const onError = vi.fn();
+    const { calls } = stubFetch({
+      ensure: [
+        () =>
+          ensureResponse([
+            session('first', 2),
+            session('other', 1, { cwd: '/tmp/other' }),
+          ]),
+        () => pendingRecovery,
+      ],
+      remove: () => new Response(JSON.stringify({ error: 'attached' }), { status: 409 }),
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=first'))).toBe(true),
+    );
+
+    current().drop(1008);
+    await waitFor(
+      () =>
+        expect(
+          calls.filter((call) => call.url === '/api/terminals/ensure').length,
+        ).toBe(2),
+    );
+    fireEvent.click(screen.getByTitle('/bin/bash · /tmp/other · pid 1'));
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=other'))).toBe(true),
+    );
+
+    resolveRecovery(ensureResponse([session('orphan', 5)], true));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'DELETE' &&
+            call.url.includes('orphan') &&
+            call.url.includes('onlyIfUnattached=1'),
+        ),
+      ).toBe(true),
+    );
+    expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=orphan'))).toBe(false);
+    expect(readTerminalLayout().activeId).toBe('other');
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed recovery without opening another socket', async () => {
+    const onError = vi.fn();
+    const { calls } = stubFetch({
+      ensure: [
+        () => ensureResponse([session('shared', 1)]),
+        () => new Response(JSON.stringify({ error: 'terminal_unavailable' }), { status: 503 }),
+      ],
+      list: () => jsonResponse([]),
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+
+    current().drop(1008);
+
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    expect(
+      calls.filter((call) => call.url === '/api/terminals/ensure' && call.method === 'POST'),
+    ).toHaveLength(2);
+    expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
   it('cancels a pending reconnect when the panel unmounts', async () => {

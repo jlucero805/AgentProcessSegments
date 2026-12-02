@@ -3803,7 +3803,8 @@ so an accept-then-drop server still backs off). It keeps one xterm and its scrol
 across retries, probes `GET /api/terminals` before each attempt (a failed probe during a
 brain restart only schedules the next delay), and resets the terminal before writing the
 daemon's full replay buffer. A `1000`/`1008`/`1011` close, an `exit`/`closed` frame, a
-deleted or exited session, unmount, or a session switch does not retry.
+deleted or exited session, unmount, or a session switch does not retry. D151 adds one
+bounded exception: a `1008` before the panel's first `ready` re-ensures once.
 
 **Cost.** Two pure modules (`terminal/scrollback.ts`, `http/websocket.ts`), one store
 change, one route wiring change, one client lifecycle change, no new dependency, no
@@ -3841,7 +3842,7 @@ by both the in-process backend and the daemon client. An adopting tab still does
 about sessions created or closed later in another open tab, and two tabs attached to one
 PTY still race on resize; those are separate work. A very narrow window remains where the
 creator's conditional delete wins before another tab's first attach, so that tab sees
-`terminal session not found`; an attach-retry path is a separate follow-up.
+`terminal session not found`; D151 closes that gap with a one-shot first-attach re-ensure.
 
 ## D148. Usage breakdown rows apply the cell and segment scope
 
@@ -3911,3 +3912,33 @@ and 60 seconds for the mode matrix in `src/server/test/dev-preflight.test.ts`. A
 60 seconds to fail. npm may keep a separate Vitest copy per workspace instead of hoisting
 one; that is accepted rather than hand-editing the lockfile. Converting the tests to
 async child processes would let Vitest cancel them, but that is separate work.
+
+## D151. The terminal panel re-ensures once when its first attach misses
+
+**Context.** D147 made auto-open atomic, so two tabs share one shell, and gave the creator
+a conditional unmount delete. That delete checks the daemon's listener count, which cannot
+see a sibling tab that is still in the WebSocket handshake. When the creator closes during
+that window, the shell is deleted and the surviving tab's attach returns nothing; the
+server closes it with `1008`. D146 deliberately treats `1008` as terminal, so the panel
+showed a dead strip or the empty state instead of recovering.
+
+**Decision.** A `1008` that arrives before the panel has ever received a `ready` frame now
+triggers one `POST /api/terminals/ensure`. The panel applies the returned list, selects the
+ensured session (or the same fallback picker), and opens a fresh socket. Recovery is
+bounded to one attempt per panel mount: after a successful attach, and on any second
+`1008`, the old no-retry behavior applies. A recovery result that arrives after unmount or
+a tab switch is not applied; if it created the shell, it is deleted with the existing
+`onlyIfUnattached=1` guard and `409`/`404` are swallowed. A `created: false` result is
+never deleted. The panel does not use `POST /api/terminals`, so recovery still adopts a
+live sibling shell rather than adding one unnecessarily.
+
+**Rejected.** A daemon-side pending-attach reservation would need browser-tab identity,
+leases, and expiry. A grace period on the conditional delete would keep shells alive after
+the user hid the panel and would be timing-based. Unbounded retry on `1008` cannot discover
+a replacement session. Re-running recovery after every `1008` would recreate shells after
+an explicit close. Removing the conditional delete would regress D147.
+
+**Cost.** One web effect and two refs, one shared cleanup helper, new panel tests, and docs;
+no server, protocol, API, WebSocket frame, close code, or dependency change. A very small
+window remains where an explicit close by another tab just before this attach is answered
+with one replacement shell instead of a dead panel; that is accepted and bounded.

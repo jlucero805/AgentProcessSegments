@@ -122,10 +122,13 @@ function makeScopedUsageResponse() {
   });
 }
 
-function installScopedUsage(cells: CellDetail[]) {
+function installScopedUsage(
+  cells: CellDetail[],
+  request = makeRequest({ id: 'a', title: 'Row scope' }),
+) {
   const usageUrls: string[] = [];
   const usage = makeScopedUsageResponse();
-  const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Row scope' }), [], cells);
+  const baseFetch = installFetch(request, [], cells);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -919,6 +922,85 @@ describe('App', () => {
         ).toBe(true),
       { timeout: ASYNC_TIMEOUT_MS },
     );
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('opens the request drawer from a Top requests row without changing the Usage scope', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    // The drawer fetches the request by the row's key, so serve request req-1.
+    const usageUrls = installScopedUsage(cells, makeRequest());
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
+
+    render(<App />);
+
+    await waitFor(
+      () =>
+        expect(
+          usageUrls.some((url) => url.includes('cellId=c1') && url.includes('segment=review')),
+        ).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    // The drawer's compact usage card fetches its own request-scoped usage row;
+    // only the page-scoped query must stay put.
+    const pageUsageRequests = () => usageUrls.filter((url) => !url.includes('requestId='));
+    const usageRequests = pageUsageRequests().length;
+
+    fireEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Open request A request' },
+        { timeout: ASYNC_TIMEOUT_MS },
+      ),
+    );
+
+    expect(
+      await screen.findByTestId('request-detail', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    await waitFor(
+      () => {
+        const params = new URLSearchParams(window.location.search);
+        expect(params.get('page')).toBe('usage');
+        expect(params.get('cell')).toBe('c1');
+        expect(params.get('segment')).toBe('review');
+        expect(params.get('request')).toBe('req-1');
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
+    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
+    expect(pageUsageRequests()).toHaveLength(usageRequests);
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('restores a Usage-scoped request deep link and closes without losing the scope', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    installScopedUsage(cells, makeRequest());
+    window.history.replaceState(
+      null,
+      '',
+      '/?page=usage&cell=c1&segment=review&request=req-1',
+    );
+
+    render(<App />);
+
+    expect(
+      await screen.findByText('Cost over time', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('request-detail', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
+    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
+
+    await waitFor(() => expect(window.location.search).not.toContain('request='), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('page')).toBe('usage');
+    expect(params.get('cell')).toBe('c1');
+    expect(params.get('segment')).toBe('review');
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
+    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
   }, APP_TEST_TIMEOUT_MS);
 
   it('drops an invalid Usage segment from the URL', async () => {

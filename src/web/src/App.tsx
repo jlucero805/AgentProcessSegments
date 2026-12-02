@@ -243,6 +243,14 @@ export function App() {
 
   const refreshBoard = useCallback(() => setBoardKey((key) => key + 1), []);
 
+  // Opening a request is navigation, not a scope change: one drawer at a time
+  // and no page-owned filter is touched.
+  const openRequest = useCallback((id: string) => {
+    setMasterOpen(false);
+    setDetailId(id);
+    setNavOpen(false);
+  }, []);
+
   // Keep the current page, floor, request, docs page, and open overlay in the URL
   // so a reload (or a phone switching apps) comes back to the same place.
   useEffect(() => {
@@ -625,11 +633,7 @@ export function App() {
             <Board
               key={boardKey}
               cellId={cellId}
-              onOpen={(id) => {
-                setMasterOpen(false);
-                setDetailId(id);
-                setNavOpen(false);
-              }}
+              onOpen={openRequest}
               onError={setError}
             />
           ) : null}
@@ -644,6 +648,7 @@ export function App() {
               onSelectCell={selectCell}
               segment={usageSegment}
               onSelectSegment={setUsageSegment}
+              onSelectRequest={openRequest}
             />
           ) : null}
           {page === 'scorecards' ? (

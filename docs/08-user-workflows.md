@@ -451,7 +451,10 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   segment** to focus both; the next fetch uses both filters. *Unassigned* rows and rows
   for a deleted cell are not clickable. Everything else on the page still follows the
   **Filter usage by cell** and **Filter usage by process segment** selects, and *All
-  cells* / *All segments* widen the view again.
+  cells* / *All segments* widen the view again. Click a request in **Top requests** to
+  open its request drawer; the range, cell, and segment stay as they are, the URL gains
+  `request=…` beside the existing scope, and closing the drawer returns to the same
+  scoped view. **By model** rows stay read-only.
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)

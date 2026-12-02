@@ -3863,6 +3863,9 @@ keyboard and screen-reader users. **By model** and **Top requests** stay read-on
 model filter or opening a request from Usage would be a different contract and is not
 part of this change.
 
+**Superseded (request drawer).** D151 makes the **Top requests** rows open the request
+drawer; **By model** stays read-only.
+
 **Cost.** No API, SQL, schema, rollup, response, or dependency change. The page still
 writes the same `?cell=` / `?segment=` URL and refetches through the existing filters, so
 the accepted scope, the tables, and the charts keep the D143 behavior; the only addition
@@ -3911,3 +3914,26 @@ and 60 seconds for the mode matrix in `src/server/test/dev-preflight.test.ts`. A
 60 seconds to fail. npm may keep a separate Vitest copy per workspace instead of hoisting
 one; that is accepted rather than hand-editing the lockfile. Converting the tests to
 async child processes would let Vitest cancel them, but that is separate work.
+
+## D151. Usage Top requests rows open the request drawer
+
+**Context.** D148 made the **By cell** and **By cell and process segment** rows scope
+controls, but left **Top requests** read-only. Request-level spend therefore dead-ended:
+to inspect a request an operator had to leave Usage, find the card on the Board, and open
+it there, losing the range and scope they were reading.
+
+**Decision.** A **Top requests** row is navigation, not a scope change. The label is a
+real button named `Open request <request title>` and the whole row is clickable; both set
+the shell's request drawer the same way the Board does, clearing the master drawer and the
+mobile nav and writing `?request=`. The Usage page keeps its range, `?cell=`, and
+`?segment=`, so the URL carries all four values and the page does not refetch because its
+loader depends only on range, cell, and segment. Closing the drawer removes only
+`request`, leaving the scoped view in place. A row with an empty request id is inert, so
+an unknown row cannot open a broken drawer; a non-empty id still opens when the request
+has no cell, because the drawer is request-scoped. **By model** stays read-only; a model
+filter is a separate contract. This supersedes D148's **Top requests** sentence only.
+
+**Cost.** No API, SQL, schema, rollup, pricing, response, or dependency change. A
+request-scoped Usage view is deliberately not added even though `GET /api/usage` already
+accepts `requestId`; filtering the page would be a different interaction from opening the
+drawer.

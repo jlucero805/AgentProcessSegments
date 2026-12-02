@@ -359,8 +359,9 @@ function BudgetSummary({ feed }: { feed: BudgetFeed }) {
   );
 }
 
-interface RowScope {
-  canScope: (row: UsageGroup) => boolean;
+interface RowControl {
+  canAct: (row: UsageGroup) => boolean;
+  /** Full accessible name for the row button, for example `Open request Fix login`. */
   label: (row: UsageGroup) => string;
   onSelect: (row: UsageGroup) => void;
 }
@@ -370,13 +371,13 @@ function BreakdownTable({
   rows,
   empty,
   showCell = false,
-  rowScope,
+  rowControl,
 }: {
   title: string;
   rows: UsageGroup[];
   empty: string;
   showCell?: boolean;
-  rowScope?: RowScope;
+  rowControl?: RowControl;
 }) {
   return (
     <Card className="space-y-3 p-4">
@@ -409,29 +410,29 @@ function BreakdownTable({
             </thead>
             <tbody className="divide-y divide-zinc-900">
               {rows.map((row) => {
-                const scope = rowScope?.canScope(row) ? rowScope : null;
-                const scopeLabel = scope ? `Scope usage to ${scope.label(row)}` : null;
+                const control = rowControl?.canAct(row) ? rowControl : null;
+                const controlLabel = control ? control.label(row) : null;
                 return (
                   <tr
                     key={row.key || row.label}
-                    {...(scope && scopeLabel
+                    {...(control && controlLabel
                       ? {
-                          onClick: () => scope.onSelect(row),
-                          title: scopeLabel,
+                          onClick: () => control.onSelect(row),
+                          title: controlLabel,
                           className: 'cursor-pointer hover:bg-zinc-900/40',
                         }
                       : {})}
                   >
                     <td className="max-w-[18rem] truncate py-2 pr-3 text-zinc-300" title={row.label}>
-                      {scope && scopeLabel ? (
+                      {control && controlLabel ? (
                         <button
                           type="button"
-                          aria-label={scopeLabel}
-                          title={scopeLabel}
+                          aria-label={controlLabel}
+                          title={controlLabel}
                           className="block max-w-full truncate text-left hover:underline"
                           onClick={(event) => {
                             event.stopPropagation();
-                            scope.onSelect(row);
+                            control.onSelect(row);
                           }}
                         >
                           {row.label}
@@ -871,6 +872,7 @@ export function UsagePage({
   onSelectCell,
   segment,
   onSelectSegment,
+  onSelectRequest,
 }: {
   onError: (message: string) => void;
   budgetFeed: BudgetFeed;
@@ -879,6 +881,7 @@ export function UsagePage({
   onSelectCell: (cellId: string | null) => void;
   segment: UsageSegment | null;
   onSelectSegment: (segment: UsageSegment | null) => void;
+  onSelectRequest: (requestId: string) => void;
 }) {
   const [range, setRange] = useState<RangeKey>('30d');
   const [data, setData] = useState<UsageResponse | null>(null);
@@ -1062,9 +1065,9 @@ export function UsagePage({
                   title="By cell"
                   rows={data.byCell}
                   empty="No cells reported usage."
-                  rowScope={{
-                    canScope: (row) => canScopeCell(row.key),
-                    label: (row) => row.label,
+                  rowControl={{
+                    canAct: (row) => canScopeCell(row.key),
+                    label: (row) => `Scope usage to ${row.label}`,
                     onSelect: (row) => scopeToCell(row.key),
                   }}
                 />
@@ -1074,6 +1077,13 @@ export function UsagePage({
                 rows={data.byRequest}
                 empty="No request turns in this range."
                 showCell
+                rowControl={{
+                  // A request with no id has no drawer to open; an unassigned
+                  // request still opens because the drawer is request-scoped.
+                  canAct: (row) => row.key !== '',
+                  label: (row) => `Open request ${row.label}`,
+                  onSelect: (row) => onSelectRequest(row.key),
+                }}
               />
               <CellSegmentTable
                 rows={data.byCellSegment}

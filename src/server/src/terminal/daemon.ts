@@ -9,7 +9,7 @@ import {
   type TerminalErrorBody,
   type TerminalResponse,
 } from './protocol.js';
-import { SessionStore, TerminalError } from './store.js';
+import { SessionStore, TerminalError, type SessionAttachment } from './store.js';
 import type { TerminalStreamEvent } from './types.js';
 
 const MAX_SOCKET_PATH_BYTES = 107;
@@ -78,11 +78,7 @@ function attachStream(
   sessionId: string,
   cols: number | undefined,
   rows: number | undefined,
-): boolean {
-  if (cols !== undefined || rows !== undefined) {
-    store.resize(sessionId, cols ?? 100, rows ?? 30);
-  }
-
+): SessionAttachment | null {
   const attachment = store.attach(sessionId, (event) => {
     send(socket, event satisfies TerminalStreamEvent);
     if (event.t === 'closed') socket.end();
@@ -90,7 +86,11 @@ function attachStream(
   if (!attachment) {
     send(socket, { t: 'error', message: 'terminal session not found' });
     socket.end();
-    return false;
+    return null;
+  }
+
+  if (cols !== undefined || rows !== undefined) {
+    attachment.resize(cols ?? 100, rows ?? 30);
   }
 
   send(socket, { t: 'ready', session: attachment.session });
@@ -100,7 +100,7 @@ function attachStream(
   }
 
   socket.once('close', () => attachment.detach());
-  return true;
+  return attachment;
 }
 
 function handleConnection(
@@ -109,7 +109,7 @@ function handleConnection(
   log: (line: string) => void,
 ): void {
   let hello = false;
-  let attachedSession: string | null = null;
+  let attached: SessionAttachment | null = null;
 
   const decoder = createFrameDecoder(
     (message) => {
@@ -119,11 +119,18 @@ function handleConnection(
       }
       const frame = message as Record<string, unknown>;
 
-      if (attachedSession !== null) {
+      if (attached !== null) {
         if (frame.type === 'input' && typeof frame.data === 'string') {
-          store.write(attachedSession, frame.data);
+          attached.write(frame.data);
         } else if (frame.type === 'resize') {
-          store.resize(attachedSession, Number(frame.cols), Number(frame.rows));
+          const cols = Number(frame.cols);
+          const rows = Number(frame.rows);
+          if (Number.isFinite(cols) && Number.isFinite(rows)) attached.resize(cols, rows);
+        } else if (frame.type === 'focus') {
+          const cols = Number(frame.cols);
+          const rows = Number(frame.rows);
+          if (Number.isFinite(cols) && Number.isFinite(rows)) attached.focus(cols, rows);
+          else attached.focus();
         }
         return;
       }
@@ -215,17 +222,14 @@ function handleConnection(
       }
       if (frame.op === 'attach') {
         const sessionId = typeof frame.sessionId === 'string' ? frame.sessionId : '';
-        if (
-          attachStream(
-            store,
-            socket,
-            sessionId,
-            typeof frame.cols === 'number' ? frame.cols : undefined,
-            typeof frame.rows === 'number' ? frame.rows : undefined,
-          )
-        ) {
-          attachedSession = sessionId;
-        }
+        const attachment = attachStream(
+          store,
+          socket,
+          sessionId,
+          typeof frame.cols === 'number' ? frame.cols : undefined,
+          typeof frame.rows === 'number' ? frame.rows : undefined,
+        );
+        if (attachment) attached = attachment;
         return;
       }
 

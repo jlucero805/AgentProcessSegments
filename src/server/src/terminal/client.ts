@@ -10,6 +10,7 @@ import {
   type TerminalErrorBody,
   type TerminalRequest,
   type TerminalResponse,
+  type TerminalAttachmentFrame,
 } from './protocol.js';
 import type {
   TerminalAttachment,
@@ -267,12 +268,17 @@ export class DaemonTerminal implements TerminalBackend {
                 resolve({
                   write: (data) => {
                     if (!ended && !socket.destroyed) {
-                      socket.write(encodeFrame({ type: 'input', data }));
+                      socket.write(encodeFrame({ type: 'input', data } satisfies TerminalAttachmentFrame));
                     }
                   },
                   resize: (cols, rows) => {
                     if (!ended && !socket.destroyed) {
-                      socket.write(encodeFrame({ type: 'resize', cols, rows }));
+                      socket.write(encodeFrame({ type: 'resize', cols, rows } satisfies TerminalAttachmentFrame));
+                    }
+                  },
+                  focus: (cols, rows) => {
+                    if (!ended && !socket.destroyed) {
+                      socket.write(encodeFrame({ type: 'focus', cols, rows } satisfies TerminalAttachmentFrame));
                     }
                   },
                   detach,

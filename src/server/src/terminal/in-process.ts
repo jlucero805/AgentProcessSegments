@@ -45,8 +45,7 @@ export class InProcessTerminal implements TerminalBackend {
     if (!attachment) return null;
 
     if (options.cols !== undefined || options.rows !== undefined) {
-      this.store.resize(
-        id,
+      attachment.resize(
         options.cols ?? 100,
         options.rows ?? 30,
       );
@@ -68,7 +67,8 @@ export class InProcessTerminal implements TerminalBackend {
 
     return {
       write: (data) => this.store.write(id, data),
-      resize: (cols, rows) => this.store.resize(id, cols, rows),
+      focus: attachment.focus,
+      resize: attachment.resize,
       detach: attachment.detach,
     };
   }

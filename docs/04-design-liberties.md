@@ -305,6 +305,26 @@ Cost: a user MCP server named `aps` is replaced by the bundled server, and the b
 one warning naming the winning config file and scope. The stored transcript still contains the old
 prefix, so raw exports show the historical name.
 
+## 21. A shared PTY resizes for the focused tab only
+
+**Chosen.** The session store keeps one resize owner per PTY. A `focus` frame claims it,
+and while an owner exists only that attachment's `resize` reaches `node-pty`. The browser
+sends `focus` once the attach is confirmed (`ready`) while visible, on window focus, and
+when the tab becomes visible; it sends `resize` only while visible and omits the
+attach-time size while hidden.
+A no-owner fallback preserves the old last-write-wins behavior for single-tab use and
+clients that never send `focus`.
+
+**Alternative.** Gate resizing only in the browser on `visibilityState`, or let the last
+`resize` win. A client-only gate cannot stop an old client or a hidden tab that already
+holds a socket, and last-write-wins is the race this fixes.
+
+**Why.** Two tabs can share one auto-created shell, and only one width can be correct.
+Ownership makes that choice explicit and testable while keeping the existing
+`input`/`resize` contract. The `focus` frame is additive and does not bump the daemon
+protocol; an older daemon ignores it and falls back to legacy resizing. Cost: one extra
+frame per focus/visibility change and a small state machine in `SessionStore`.
+
 ## Open items for review
 
 - Decide whether OpenCode should use a per-request persistent server.

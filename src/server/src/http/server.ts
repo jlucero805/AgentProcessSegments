@@ -1468,6 +1468,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     }
 
     try {
+      const cols = Number(query.cols);
+      const rows = Number(query.rows);
       attachment = await terminal.attach(
         sessionId,
         (event) => {
@@ -1485,8 +1487,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
           }
         },
         {
-          cols: Number(query.cols ?? 100),
-          rows: Number(query.rows ?? 30),
+          cols: query.cols !== undefined && Number.isFinite(cols) ? cols : undefined,
+          rows: query.rows !== undefined && Number.isFinite(rows) ? rows : undefined,
         },
       );
     } catch (error) {
@@ -1542,7 +1544,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
           }
           attachment.write(message.data);
         } else if (message.type === 'resize') {
-          attachment.resize(Number(message.cols), Number(message.rows));
+          const cols = Number(message.cols);
+          const rows = Number(message.rows);
+          if (Number.isFinite(cols) && Number.isFinite(rows)) {
+            attachment.resize(cols, rows);
+          }
+        } else if (message.type === 'focus') {
+          const cols = Number(message.cols);
+          const rows = Number(message.rows);
+          if (Number.isFinite(cols) && Number.isFinite(rows)) {
+            attachment.focus(cols, rows);
+          } else {
+            attachment.focus();
+          }
         }
       } catch {
         // Malformed frame; ignore it rather than tearing down the shell.

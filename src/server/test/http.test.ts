@@ -211,7 +211,7 @@ function fakeTerminal(): FakeTerminal {
     ensure: async () => ({ session, created: false, sessions: [session] }),
     attach: async (_id, listener) => {
       listener({ t: 'ready', session });
-      return { write, resize: () => {}, detach };
+      return { write, focus: () => {}, resize: () => {}, detach };
     },
     close: async () => true,
     closeIfUnattached: async () => 'closed',
@@ -762,6 +762,86 @@ describe('http api', () => {
     await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith(data));
     expect(fake.write).toHaveBeenCalledTimes(1);
     ws.terminate();
+  });
+
+  it('gives resize ownership to the focused terminal websocket', async () => {
+    await makeApp();
+    if (!open) throw new Error('no server');
+    const server = open;
+    const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
+    const sessionId = created.json().id as string;
+
+    const framesA: Array<Record<string, unknown>> = [];
+    const framesB: Array<Record<string, unknown>> = [];
+    let marker = 0;
+
+    const openTerminal = async (url: string, frames: Array<Record<string, unknown>>) =>
+      server.app.injectWS(url, {}, {
+        onInit: (client) => {
+          client.on('message', (raw: Buffer) => {
+            frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+          });
+        },
+      });
+
+    const waitForReady = async (frames: Array<Record<string, unknown>>): Promise<void> => {
+      await vi.waitFor(
+        () => expect(frames.some((frame) => frame.t === 'ready')).toBe(true),
+        { timeout: 3000 },
+      );
+    };
+
+    const expectSize = async (
+      ws: { send: (data: string) => void },
+      frames: Array<Record<string, unknown>>,
+      cols: number,
+      rows: number,
+    ): Promise<void> => {
+      marker += 1;
+      const tag = `HTTP_SIZE_${marker}`;
+      ws.send(
+        JSON.stringify({
+          type: 'input',
+          data: `printf "${tag}:%s\\n" "$(stty size)"\n`,
+        }),
+      );
+      await vi.waitFor(
+        () => {
+          const output = frames
+            .filter((frame) => frame.t === 'data')
+            .map((frame) => String(frame.data))
+            .join('');
+          expect(output).toContain(`${tag}:${rows} ${cols}`);
+        },
+        { timeout: 3000 },
+      );
+    };
+
+    const first = await openTerminal(
+      `/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
+      framesA,
+    );
+    await waitForReady(framesA);
+    first.send(JSON.stringify({ type: 'focus', cols: 80, rows: 24 }));
+    await expectSize(first, framesA, 80, 24);
+
+    const second = await openTerminal(
+      `/ws/terminal?sessionId=${sessionId}&cols=120&rows=40`,
+      framesB,
+    );
+    await waitForReady(framesB);
+    second.send(JSON.stringify({ type: 'resize', cols: 120, rows: 40 }));
+    await expectSize(second, framesB, 80, 24);
+
+    second.send(JSON.stringify({ type: 'focus', cols: 120, rows: 40 }));
+    await expectSize(second, framesB, 120, 40);
+
+    first.send(JSON.stringify({ type: 'resize', cols: 100, rows: 30 }));
+    await expectSize(first, framesA, 120, 40);
+
+    first.terminate();
+    second.terminate();
+    expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
   });
 
   it('creates, reads, and lists requests', async () => {

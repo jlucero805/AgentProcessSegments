@@ -15,6 +15,24 @@ const DAEMON_START_TIMEOUT_MS = 15_000;
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const openDaemons: TerminalDaemon[] = [];
 const openChildren: ChildProcess[] = [];
+let sizeMarker = 0;
+
+async function expectDaemonSize(
+  write: (data: string) => void,
+  events: TerminalStreamEvent[],
+  cols: number,
+  rows: number,
+): Promise<void> {
+  const marker = `APS_DAEMON_SIZE_${(sizeMarker += 1)}`;
+  write(`printf "${marker}:%s\\n" "$(stty size)"\n`);
+  await vi.waitFor(
+    () =>
+      expect(
+        events.some((event) => event.t === 'data' && event.data.includes(`${marker}:${rows} ${cols}`)),
+      ).toBe(true),
+    { timeout: WAIT_TIMEOUT_MS },
+  );
+}
 
 afterEach(async () => {
   for (const daemon of openDaemons.splice(0)) await daemon.close();
@@ -110,6 +128,44 @@ describe('terminal daemon', () => {
     );
     expect(await terminal.list()).toEqual([]);
     expect(await terminal.closeIfUnattached('ghost')).toBe('missing');
+  });
+
+  it('forwards focus and keeps the focused attachment as the resize owner', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const terminal = client(socketPath, cwd);
+
+    const eventsA: TerminalStreamEvent[] = [];
+    const eventsB: TerminalStreamEvent[] = [];
+    const created = await terminal.create({ cols: 80, rows: 24 });
+    const first = await terminal.attach(created.id, (event) => eventsA.push(event), {
+      cols: 80,
+      rows: 24,
+    });
+    expect(first).not.toBeNull();
+    first?.focus(80, 24);
+    await expectDaemonSize((data) => first?.write(data), eventsA, 80, 24);
+
+    const second = await terminal.attach(created.id, (event) => eventsB.push(event), {
+      cols: 120,
+      rows: 40,
+    });
+    expect(second).not.toBeNull();
+    await expectDaemonSize((data) => second?.write(data), eventsB, 80, 24);
+
+    second?.resize(120, 40);
+    await expectDaemonSize((data) => second?.write(data), eventsB, 80, 24);
+
+    second?.focus(120, 40);
+    await expectDaemonSize((data) => second?.write(data), eventsB, 120, 40);
+
+    first?.resize(100, 30);
+    await expectDaemonSize((data) => first?.write(data), eventsA, 120, 40);
+
+    first?.detach();
+    second?.detach();
+    await terminal.dispose();
   });
 
   it('keeps an exited session visible across a client restart', async () => {

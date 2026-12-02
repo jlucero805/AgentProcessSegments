@@ -17,6 +17,12 @@ export type TerminalRequest =
   | { id: string; op: 'closeIfUnattached'; sessionId: string }
   | { id: string; op: 'attach'; sessionId: string; cols?: number; rows?: number };
 
+/** Post-attach frames sent by the brain over the daemon socket. */
+export type TerminalAttachmentFrame =
+  | { type: 'input'; data: string }
+  | { type: 'resize'; cols: number; rows: number }
+  | { type: 'focus'; cols?: number; rows?: number };
+
 export type TerminalErrorCode = 'terminal' | 'unavailable' | 'protocol' | 'bad_request';
 
 export interface TerminalErrorBody {

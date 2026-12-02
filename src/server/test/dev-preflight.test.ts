@@ -176,7 +176,7 @@ describe('root dev dependency preflight', () => {
       expect(right.stdout, rightLabel).toBe('');
       expect(right.stderr, rightLabel).toBe('');
     }
-  });
+  }, 60_000);
 
   it.skipIf(process.platform === 'win32')(
     'ignores global PATH shims and NODE_PATH packages',

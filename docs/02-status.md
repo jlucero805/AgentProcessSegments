@@ -662,8 +662,8 @@ built and vended by the brain; real-CLI verification is still pending.
 - The SPA uses `@assistant-ui/react` 0.15.38 (the `useExternalStoreRuntime` era) with
   React 18, as the spec names. The 0.15 line still supports the external-store API and
   clears the transitive `nanoid` advisories. Tailwind stays v3, with PostCSS and
-  autoprefixer wired through `postcss.config.js`. Vite 8 and Vitest 5 run in the web
-  workspace; the server keeps Vitest 2.
+  autoprefixer wired through `postcss.config.js`. Vite 8 runs in the web workspace;
+  both workspaces run Vitest 5.
 - Help diagrams use mermaid v12.3.0; its transitive KaTeX 0.18.10 clears the last low
   advisory (`GHSA-238p-pmpm-9mq7`). Mermaid 12 targets ES2024/Safari 17.4+, and
   `MermaidDiagram` falls back to the source code block when the lazy chunk or a render

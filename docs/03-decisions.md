@@ -3910,8 +3910,8 @@ and 60 seconds for the mode matrix in `src/server/test/dev-preflight.test.ts`. A
 
 **Cost.** Those six tests now carry explicit timeouts, and a real hang there takes 30 to
 60 seconds to fail. npm may keep a separate Vitest copy per workspace instead of hoisting
-one; that is accepted rather than hand-editing the lockfile. Converting the tests to
-async child processes would let Vitest cancel them, but that is separate work.
+one; that is accepted rather than hand-editing the lockfile. D152 converts the long
+integration tests to async child processes so Vitest can cancel them.
 
 ## D151. The brain authenticates one operator and enforces an exact Host allowlist
 
@@ -3936,3 +3936,25 @@ table and migration; login/logout UI and client credential plumbing; test churn;
 new required Host entry for a Tailscale-only deployment. A leaked token or an XSS on the
 brain origin is full operator control. `APS_AUTH=off` remains a loopback-only escape
 hatch.
+
+## D152. Long integration tests spawn asynchronously and die with their test
+
+**Context.** D150 kept the five-second default and gave the blocking integration tests
+explicit 30–60 second budgets. Those tests still drove bash and node through `spawnSync`,
+so a hung script blocked the Vitest worker: the timeout could not fire, and the children
+outlived the run. The tests assert only `status`, `stdout`, and `stderr`.
+
+**Decision.** Add `src/server/test/run-process.ts`, which wraps async `spawn`, collects
+UTF-8 output, and accepts the per-test `AbortSignal` from Vitest 5. The child gets its own
+process group on POSIX (`detached`), so aborting the test sends `SIGKILL` across the group
+instead of just the direct child. The helper resolves with `status: null, aborted: true`
+after an abort because a timed-out test is no longer awaited; rejecting there would risk an
+unhandled rejection. It uses no wall-clock timer, so the Vitest budget is the single
+timeout. `upgrade.test.ts`, `cutover.test.ts`, and `dev-preflight.test.ts` use the helper;
+their explicit budgets remain. Short synchronous `git` fixture calls are unchanged.
+
+**Cost.** Test callbacks are async and await every script run, and the abort path must keep
+the process-group kill and listener cleanup correct. The remaining short script tests
+(`prune-cutover-runs`, `migrate-paths`, `tmp`) still use `spawnSync` under the five-second
+default and are left for a follow-up. Converting them would remove the last sync script
+calls in server tests but is not needed for the observed timeouts.

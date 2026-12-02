@@ -152,6 +152,8 @@ describe('ClaudeHarness', () => {
     );
     expect(command.cwd).toBe(cwd);
     expect(command.env).toMatchObject({ CLAUDE_CODE_FORCE_SESSION_PERSISTENCE: '1' });
+    // Claude Code owns cache breakpoints; the harness must not invent a flag.
+    expect(command.args.join(' ')).not.toContain('cache');
   });
 
   it('keeps the bundled aps server when the user also defines one', async () => {
@@ -1094,6 +1096,10 @@ describe('OpencodeHarness', () => {
     expect(config.mcp.disabled.enabled).toBe(false);
     // Request sessions keep the user's permission posture, minus interactive questions.
     expect(config.permission).toEqual({ bash: 'ask', question: 'deny' });
+    // OpenCode places cache breakpoints itself; the harness adds no cache knob.
+    expect(config.provider).toBeUndefined();
+    expect(config.providers).toBeUndefined();
+    expect(command.args.join(' ')).not.toContain('cache');
   });
 
   it('disables project config for every harness scope', async () => {

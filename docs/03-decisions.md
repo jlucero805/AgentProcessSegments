@@ -3573,3 +3573,44 @@ still reserved for a credential that already passes.
 closed with exit 2 and the redacted log tail. A pending flow dies if the brain service
 stops (its cgroup is killed), so the caller reruns the helper. Exit 3 is new and must be
 documented anywhere the 0/1/2 contract was quoted.
+
+## D139. First-turn prompts split at a provider cache boundary
+
+**Context.** Each request session starts with a role brief assembled in
+`clarify/prompts.ts`; later turns send only the new user text. Provider prompt caching
+keys on an identical prefix, but the dispatch brief put the per-request branch on line 2,
+so the text shared with every other dispatch session ended almost immediately. When the
+briefs are assembled independently, no two sessions have an explicit stable region to
+reuse.
+
+**Decision.** `buildFirstPrompt(kind, input)` returns `{stable, volatile}` and
+`joinPrompt` always emits the stable side first. Stable holds the role and process
+instructions for that scope; volatile holds the ticket title/body/context/acceptance
+criteria/target repo, the dispatch branch, master or summary cell context, and intake
+instructions. The stable side never contains a request id, title, body, branch, target
+repo, cell id, timestamp, or other incidental value. Resume turns stay unchanged, so
+they still send only the new user message. Every first-turn call site in `Engine` uses
+the builder.
+
+The harnesses keep provider control. Claude Code performs its own prompt caching and the
+`claude -p` CLI exposes no app-level `cache_control` surface, so the Claude adapter adds
+no flag. OpenCode places prompt-cache breakpoints itself (including Anthropic
+`cache_control` and provider-native prefix caching), so `OpencodeHarness.prepare` adds no
+cache key to the generated config. The stable region still only hits when it clears the
+provider's minimum cacheable size and the next request arrives within the cache TTL; a
+per-request worktree can also change the harness-owned system prompt before app content.
+
+**Measurement.** On the implementation host no `claude` binary was installed, and
+OpenCode v2.3.2 returned a `provider.auth` 403 (“Model access is disabled”) for its
+default model, so this host could not produce a real second-session cache read. A
+credentialed host can repeat the check by running two request sessions in the same cell
+and harness within five minutes, then reading `usage_events.cache_read_tokens` for the
+second turn (for example
+`SELECT cache_read_tokens FROM usage_events WHERE session_id = '<second request id>' ORDER BY created_at DESC LIMIT 1;`).
+Anthropic's default cache is ephemeral with a five-minute TTL and a minimum prefix of
+roughly 1,024 tokens for most current models (2,048 for some small models).
+
+**Cost.** One builder and focused unit tests instead of duplicated string assembly. The
+stable prefix is still a prefix, not a whole-request guarantee, and providers that cache
+automatically may report zero cache tokens even when the prefix is reusable. The app
+still writes no guessed cache values: usage reflects only what the harness reports.

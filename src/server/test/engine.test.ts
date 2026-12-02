@@ -15,6 +15,7 @@ import {
   type Harness,
 } from './helpers.js';
 import { KB_SESSION_ID, MASTER_SESSION_ID } from '../src/clarify/engine.js';
+import { buildFirstPrompt } from '../src/clarify/prompts.js';
 import { OpencodeTurnParser } from '../src/clarify/harnesses/opencode.js';
 import type { ErrorSink } from '../src/logging/errors.js';
 import { requestDir } from '../src/config.js';
@@ -125,6 +126,49 @@ describe('turn engine', () => {
     expect(session?.requestId).toBe(request.id);
     expect(session?.scope).toBe('request');
     expect(h.harness.process?.messages[0]).toContain('Groom me');
+  });
+
+  it('starts different request sessions with the same stable prompt prefix', async () => {
+    const h = fresh(() => [initLine('sess-stable'), textLine('ok'), resultLine()]);
+    const cell = h.cells.create('Alpha');
+    const alpha = h.repo.create({
+      title: 'Alpha ticket',
+      body: 'Alpha body',
+      cellId: cell.id,
+    });
+    const beta = h.repo.create({
+      title: 'Beta ticket',
+      body: 'Beta body',
+      cellId: cell.id,
+    });
+
+    const first = await h.engine.start(alpha.id);
+    await first.promise;
+    await settle();
+    const alphaMessage = h.harness.process?.messages[0] ?? '';
+
+    const resumed = await h.engine.start(alpha.id);
+    await resumed.promise;
+    await settle();
+    expect(h.harness.process?.messages[1]).toBe(
+      'Continue grooming this ticket. Ask the next question you need answered.',
+    );
+
+    const second = await h.engine.start(beta.id);
+    await second.promise;
+    await settle();
+    const betaMessage = h.harness.process?.messages[0] ?? '';
+
+    const stable = buildFirstPrompt({
+      kind: 'groom',
+      request: h.repo.require(alpha.id),
+    }).stable;
+    expect(alphaMessage.startsWith(stable)).toBe(true);
+    expect(betaMessage.startsWith(stable)).toBe(true);
+    expect(alphaMessage.slice(stable.length)).toContain('Alpha ticket');
+    expect(betaMessage.slice(stable.length)).toContain('Beta ticket');
+    expect(alphaMessage.slice(stable.length)).not.toContain('Beta ticket');
+    expect(betaMessage.slice(stable.length)).not.toContain('Alpha ticket');
   });
 
   it('records one usage row with the resolved request model and cell', async () => {

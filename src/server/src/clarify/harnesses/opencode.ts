@@ -334,6 +334,9 @@ export class OpencodeHarness implements AgentHarness {
       }
     }
 
+    // OpenCode places provider cache breakpoints itself (Anthropic
+    // cache_control and provider-native prefix caching). The generated config
+    // deliberately carries no cache option the CLI does not document.
     const configDir = path.join(session.dir, 'opencode');
     mkdirSync(configDir, { recursive: true });
     writeFileSync(path.join(configDir, 'opencode.json'), `${JSON.stringify(config, null, 2)}\n`);

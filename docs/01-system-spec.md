@@ -929,11 +929,24 @@ defaults.
   the engine broadcasts one `{t:'error'}`, persists one `⚠` transcript line, logs one
   `engine.result` entry, and then finishes with `done`. The failure text is the CLI
   result text, capped; an empty result uses a generic message. There is no in-turn retry.
-- **Prompts:** fresh sessions fold a role brief into the first message. `seedPrompt`
-  grooms and tells the agent to maintain the ticket through `update_request`.
-  `dispatchPrompt` says stop clarifying and build on an isolated branch, do not push,
-  do not open a change request. `finalizePrompt` asks for a KB digest. `kbSeedPrompt`
-  answers from the KB through `search_kb` and `list_kb`.
+- **Prompts:** fresh sessions fold a role brief into the first message. One
+  `buildFirstPrompt(kind, input)` builder in `clarify/prompts.ts` returns a `stable`
+  role/process prefix and a `volatile` suffix; `joinPrompt` always emits the stable
+  side first. The groom, dispatch, finalize, KB, master, summary, and setup briefs all
+  use it. The stable side has no request id, title, body, branch, target repo, cell id,
+  or timestamp; the ticket, dispatch branch, cell context, and intake instructions are
+  volatile. A resumed session still sends only the new user text. The groom brief tells
+  the agent to maintain the ticket through `update_request`; the dispatch brief says
+  stop clarifying, work on an isolated branch, do not push, and do not open a change
+  request; the finalize brief asks for a KB digest; the KB brief answers from the KB
+  through `search_kb` and `list_kb`.
+- **Prompt caching:** Claude Code and OpenCode own provider cache breakpoints. The
+  Claude CLI exposes no `cache_control` switch, so the harness adds no flag; OpenCode
+  places Anthropic `cache_control` and provider-native prefix caching itself, so the
+  generated config adds no cache option. The stable prefix only helps when it clears
+  the provider's minimum cacheable size and the next turn arrives inside its TTL; the
+  per-request worktree and harness system prompt can still differ before app content.
+  Usage rows record whatever cache read/write tokens the provider reports.
 - **Auto-compaction:** request sessions compact at the cell's `autocompactPercent`
   (default 80). OpenCode gets `compaction.auto: true` and
   `compaction.buffer: "<100 - percent>%"`; Claude gets

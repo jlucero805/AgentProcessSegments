@@ -267,6 +267,9 @@ export class ClaudeHarness implements AgentHarness {
     const configPath = path.join(session.dir, 'mcp-config.json');
     writeFileSync(configPath, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
 
+    // Claude Code owns provider prompt caching. The CLI exposes no
+    // cache_control switch, so the harness only keeps the shared prompt prefix
+    // stable across sessions.
     const args = [
       '-p',
       '--input-format',

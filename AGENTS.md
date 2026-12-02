@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1603 vitest cases: 1155 server across 59 files (one environmental root-skip) and 448 web across 31 files, all green.
+- 1608 vitest cases: 1160 server across 59 files (one environmental root-skip) and 448 web across 31 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -122,7 +122,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1155 server + 448 web, plus the e2e env guard
+npm test                       # 1160 server + 448 web, plus the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -475,7 +475,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     unpriced spend as a lower bound. Strict caps can also refuse work while any turn is
     unpriced. Do not add guessed prices or partial usage writes.
     External delivery, a hard-cap snooze/replay, and pricing maintenance at
-    scale follow `docs/09-backlog.md`.
+    scale follow `docs/09-backlog.md`. First-turn prompt builders keep the shared,
+    cacheable role prefix ahead of all per-request ticket data; never put request ids,
+    titles, branches, cell context, or other volatile text in the stable region.
 21. **Merge is serialized.** The optional `merge` state defaults to `maxConcurrent: 1`;
     the master must check segment caps in addition to the cell cap. Its prompt rebases,
     tests, and pushes one request at a time before advancing to Finalize.

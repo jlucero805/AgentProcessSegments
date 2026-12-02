@@ -37,15 +37,7 @@ import type {
   TurnParserLike,
   TurnUsage,
 } from './harness.js';
-import {
-  dispatchPrompt,
-  finalizePrompt,
-  kbSeedPrompt,
-  masterSeedPrompt,
-  seedPrompt,
-  setupSeedPrompt,
-  summarySeedPrompt,
-} from './prompts.js';
+import { buildFirstPrompt, joinPrompt } from './prompts.js';
 import type { AgentProcess } from './transport.js';
 import { ensureWorktree, removeWorktree } from './worktree.js';
 
@@ -332,15 +324,17 @@ export class Engine {
     this.assertSpend(this.repo.require(id).cellId);
     const request = this.repo.setClarifyStarted(id, true);
     const savedSession = this.readSession(id, this.resolveHarness(id, request));
-    const base = savedSession
-      ? 'Continue grooming this ticket. Ask the next question you need answered.'
-      : seedPrompt(request);
     const extra = extraPrompt.trim();
     // An enabled intake segment contributes its prompt to the first turn. This
-    // is how a cell can add repo identity and standing context before planning.
-    const message = !savedSession && extra !== ''
-      ? `${base}\n\nAdditional process instructions:\n${extra}`
-      : base;
+    // is how a cell can add repo identity and standing context after the shared
+    // prefix and the ticket.
+    const message = savedSession
+      ? 'Continue grooming this ticket. Ask the next question you need answered.'
+      : joinPrompt(buildFirstPrompt({
+          kind: 'groom',
+          request,
+          ...(extra !== '' ? { extra } : {}),
+        }));
     return this.beginTurn(id, message, request, segment);
   }
 
@@ -359,7 +353,12 @@ export class Engine {
     const current = this.repo.require(id);
     this.assertSpend(current.cellId);
     const request = current.state === 'dispatch' ? current : this.repo.transition(id, 'dispatch');
-    return this.beginTurn(id, dispatchPrompt(request), request, 'implement');
+    return this.beginTurn(
+      id,
+      joinPrompt(buildFirstPrompt({ kind: 'dispatch', request })),
+      request,
+      'implement',
+    );
   }
 
   async kickoffFinalize(id: string): Promise<LiveTurn> {
@@ -368,7 +367,12 @@ export class Engine {
     const current = this.repo.require(id);
     this.assertSpend(current.cellId);
     const request = current.state === 'finalize' ? current : this.repo.transition(id, 'finalize');
-    return this.beginTurn(id, finalizePrompt(request), request, 'finalize');
+    return this.beginTurn(
+      id,
+      joinPrompt(buildFirstPrompt({ kind: 'finalize', request })),
+      request,
+      'finalize',
+    );
   }
 
   async startKb(text: string): Promise<LiveTurn> {
@@ -376,7 +380,7 @@ export class Engine {
     if (existing) return existing;
     this.assertSpend(null);
     const saved = this.readSession(KB_SESSION_ID, this.deps.harnesses.defaultId);
-    const message = saved ? text : `${kbSeedPrompt()}\n\n---\n\n${text}`;
+    const message = saved ? text : joinPrompt(buildFirstPrompt({ kind: 'kb', text }));
     return this.beginTurn(KB_SESSION_ID, message, null);
   }
 
@@ -395,7 +399,7 @@ export class Engine {
       ? text.trim() === ''
         ? 'Report the current board state and what this cell master has been doing.'
         : text
-      : `${masterSeedPrompt(context)}\n\n---\n\n${text}`;
+      : joinPrompt(buildFirstPrompt({ kind: 'master', text, context }));
     return this.beginTurn(sessionId, message, null);
   }
 
@@ -412,7 +416,7 @@ export class Engine {
     const saved = this.readSession(sessionId, this.resolveHarness(sessionId, null));
     const message = saved
       ? text
-      : `${summarySeedPrompt(context)}\n\n---\n\n${text}`;
+      : joinPrompt(buildFirstPrompt({ kind: 'summary', text, context }));
     return this.beginTurn(sessionId, message, null);
   }
 
@@ -426,7 +430,7 @@ export class Engine {
       ? text.trim() === ''
         ? 'Suggest sane defaults for the cell I am creating.'
         : text
-      : `${setupSeedPrompt()}\n\n---\n\n${text}`;
+      : joinPrompt(buildFirstPrompt({ kind: 'setup', text }));
     return this.beginTurn(sessionId, message, null);
   }
 

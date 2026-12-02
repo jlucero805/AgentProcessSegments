@@ -426,6 +426,10 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
 - Open **Usage** from the sidebar. Pick 24h, 7d, 30d, or all time and optionally one
   cell. The summary separates reported cost, estimated cost, and turns that remain
   unpriced; the chart stacks reported and estimated spend.
+- The summary also shows provider-reported cache read and cache write tokens. The cache
+  hit rate is `cache read / (input + cache read + cache write)`; the tables show the
+  read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)
+  means the rate cannot be derived from cache activity in the selected range, never `0%`.
 - A turn uses the harness-reported cost whenever there is one. Only unreported turns can
   use a price. An exact model with no effective price stays unknown, and a mixed total is
   shown as a lower bound (`≥`) rather than a precise number.

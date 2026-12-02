@@ -857,9 +857,13 @@ object per line.
   when both bounds are supplied; hourly series read raw rows only. A bounded request over
   10,000 buckets is rejected with 400. Totals separate reported `costUsd`, `estimatedCostUsd`,
   and `totalCostUsd`, with `reportedCostTurns`, `estimatedCostTurns`, `unpricedTurns`, and
-  the legacy `unknownCostTurns` counts. An unreported turn with no effective model price
-  is unpriced, not zero. Request groups include the request's current cell as
-  `cellId`/`cellLabel`.
+  the legacy `unknownCostTurns` counts. Every totals object also carries the six token
+  sums: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`,
+  `reasoningTokens`, and `totalTokens`. The SPA derives a display-only cache hit rate as
+  `cacheReadTokens / (inputTokens + cacheReadTokens + cacheWriteTokens)` and renders `—`
+  when the denominator is zero or no cache activity was recorded; it does not change cost
+  or pricing. An unreported turn with no effective model price is unpriced, not zero.
+  Request groups include the request's current cell as `cellId`/`cellLabel`.
 
 ### Pricing
 

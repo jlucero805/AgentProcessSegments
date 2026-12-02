@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UsagePage } from './UsagePage';
 import { jsonResponse, makeCellsFeed, makeUsageResponse } from './test/fixtures';
-import type { BudgetAlert, BudgetsResponse, CellDetail } from './types';
+import type { BudgetAlert, BudgetsResponse, CellDetail, UsageResponse } from './types';
 import type { BudgetFeed } from './useBudgets';
 
 // The page loads usage and budgets before rendering. Give its slow async cases room
@@ -116,6 +116,21 @@ function installFetch(response = makeUsageResponse()) {
   return fetchMock;
 }
 
+/** Zero cache activity everywhere, while cost and turn data stay unchanged. */
+function zeroCacheResponse(): UsageResponse {
+  const base = makeUsageResponse();
+  const zero = { cacheReadTokens: 0, cacheWriteTokens: 0 };
+  return {
+    ...base,
+    totals: { ...base.totals, ...zero },
+    series: base.series.map((row) => ({ ...row, ...zero })),
+    byModel: base.byModel.map((row) => ({ ...row, ...zero })),
+    byCell: base.byCell.map((row) => ({ ...row, ...zero })),
+    byRequest: base.byRequest.map((row) => ({ ...row, ...zero })),
+    byCellSegment: base.byCellSegment.map((row) => ({ ...row, ...zero })),
+  };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -141,6 +156,34 @@ describe('UsagePage', () => {
     expect(screen.getByText('1h 0m')).toBeInTheDocument();
     expect(screen.getByText('10m')).toBeInTheDocument();
     expect(screen.getAllByTitle(/estimated/).length).toBeGreaterThan(0);
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('shows cache tokens and hit rate in the summary and every breakdown table', async () => {
+    installFetch();
+    renderUsage();
+
+    expect(await screen.findByText('Cache read')).toBeInTheDocument();
+    expect(screen.getByText('Cache write')).toBeInTheDocument();
+    expect(screen.getByText('Cache hit rate')).toBeInTheDocument();
+    expect(screen.getByTitle('10')).toBeInTheDocument();
+    expect(screen.getByTitle('5')).toBeInTheDocument();
+    expect(screen.getByTitle('10 ÷ (120 + 10 + 5) = 7.4%')).toBeInTheDocument();
+    expect(screen.getAllByText('Cache R/W')).toHaveLength(4);
+    expect(screen.getAllByText('Hit rate')).toHaveLength(4);
+    expect(screen.getAllByText('10 / 5')).toHaveLength(5);
+    expect(screen.getAllByText('7.4%')).toHaveLength(6);
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('keeps zero cache tokens visible and renders no rate when cache is absent', async () => {
+    installFetch(zeroCacheResponse());
+    renderUsage();
+
+    expect(await screen.findByText('Cache hit rate')).toBeInTheDocument();
+    expect(screen.getAllByText('0 / 0')).toHaveLength(5);
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(6);
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+    expect(screen.queryByText('7.4%')).not.toBeInTheDocument();
+    expect(screen.getAllByText('≈ $0.0160').length).toBeGreaterThan(0);
   }, USAGE_TEST_TIMEOUT_MS);
 
   it('shows unknown instead of zero when no turn is priced', async () => {

@@ -143,11 +143,13 @@ mean to skip: it prints each image's timestamp so a stale capture stays visible.
 ![Help Getting started page with the deployment flowchart, sequence diagram, and process-segment flowchart rendered by Mermaid](docs/screenshots/help-getting-started.png)
 
 The **Usage** page shows reported cost and, for turns a harness left unpriced, estimates
-from the operator-maintained **Model pricing** table on the Config page. It also breaks
-cost and cycle time down by cell and process segment: wall-clock time includes waiting in
-the segment, active time counts only agent turns, and every revisit is summed. Reported
-cost is never overwritten; a turn with neither a reported cost nor an effective price
-renders as unknown or as an explicit lower bound, never as zero.
+from the operator-maintained **Model pricing** table on the Config page. It also shows
+provider-reported cache read and cache write tokens with a cache hit rate
+(`cache read / (input + cache read + cache write)`; a dash means no cache activity), and
+breaks cost and cycle time down by cell and process segment: wall-clock time includes
+waiting in the segment, active time counts only agent turns, and every revisit is summed.
+Reported cost is never overwritten; a turn with neither a reported cost nor an effective
+price renders as unknown or as an explicit lower bound, never as zero.
 
 ## Requirements
 

@@ -12,7 +12,12 @@ const WAIT_TIMEOUT_MS = 2000;
 describe('SessionStore', () => {
   it('reports availability, lists sessions, and refuses to create when disabled', () => {
     const store = new SessionStore(false, tmpDir('terminal'));
-    expect(store.status().available).toBe(false);
+    expect(store.status()).toMatchObject({
+      available: false,
+      sessions: 0,
+      alive: 0,
+      exited: 0,
+    });
     expect(store.list()).toEqual([]);
     expect(() => store.create()).toThrowError(TerminalError);
   });
@@ -23,6 +28,7 @@ describe('SessionStore', () => {
     expect(first.created).toBe(true);
     expect(first.sessions).toHaveLength(1);
     expect(first.sessions[0]?.id).toBe(first.session.id);
+    expect(store.status()).toMatchObject({ sessions: 1, alive: 1, exited: 0 });
 
     const second = store.ensure();
     expect(second.created).toBe(false);
@@ -40,6 +46,7 @@ describe('SessionStore', () => {
       () => expect(store.list().find((session) => session.id === newer.id)?.alive).toBe(false),
       { timeout: WAIT_TIMEOUT_MS },
     );
+    expect(store.status()).toMatchObject({ sessions: 2, alive: 1, exited: 1 });
 
     const live = store.ensure();
     expect(live.created).toBe(false);
@@ -94,6 +101,7 @@ describe('SessionStore', () => {
     const created = store.create({ cols: 80, rows: 24 });
     expect(store.list()).toHaveLength(1);
     expect(created.cwd).toBe(cwd);
+    expect(store.status()).toMatchObject({ sessions: 1, alive: 1, exited: 0 });
 
     const firstEvents: TerminalStreamEvent[] = [];
     const first = store.attach(created.id, (event) => firstEvents.push(event));
@@ -122,8 +130,10 @@ describe('SessionStore', () => {
     });
     expect(store.list()[0]?.alive).toBe(false);
     expect(store.list()[0]?.exitCode).not.toBeNull();
+    expect(store.status()).toMatchObject({ sessions: 1, alive: 0, exited: 1 });
     expect(store.close(created.id)).toBe(true);
     expect(store.list()).toEqual([]);
+    expect(store.status()).toMatchObject({ sessions: 0, alive: 0, exited: 0 });
   });
 
   it('caps live sessions and evicts the oldest exited session at the limit', async () => {
@@ -140,6 +150,7 @@ describe('SessionStore', () => {
     expect(store.list()).toHaveLength(4);
     expect(store.list().some((session) => session.id === created.id)).toBe(true);
     expect(store.list().some((session) => session.id === exitedId)).toBe(false);
+    expect(store.status()).toMatchObject({ sessions: 4, alive: 4, exited: 0 });
     store.closeAll();
   });
 
@@ -156,6 +167,7 @@ describe('SessionStore', () => {
     expect(store.list()).toHaveLength(4);
     expect(store.list().some((session) => session.id === created.id)).toBe(true);
     expect(store.list().filter((session) => !session.alive)).toHaveLength(3);
+    expect(store.status()).toMatchObject({ sessions: 4, alive: 1, exited: 3 });
     store.closeAll();
   });
 
@@ -230,6 +242,9 @@ describe('InProcessTerminal', () => {
     const terminal = new InProcessTerminal(true, tmpDir('terminal'));
     expect(await terminal.status()).toMatchObject({
       available: true,
+      sessions: 0,
+      alive: 0,
+      exited: 0,
       persistent: false,
     });
   });

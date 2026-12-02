@@ -441,7 +441,7 @@ describe('App', () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
     const first = render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
     expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
     await waitFor(() => expect(readTerminalLayout().open).toBe(true));
 
@@ -455,7 +455,7 @@ describe('App', () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
     const first = render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Hide terminal' }));
     await waitFor(() => expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument());
     await waitFor(() => expect(readTerminalLayout().open).toBe(false));
@@ -463,7 +463,7 @@ describe('App', () => {
     first.unmount();
     render(<App />);
 
-    expect(await screen.findByRole('button', { name: 'Terminal' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Terminal: no sessions' })).toBeInTheDocument();
     expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument();
   });
 
@@ -471,7 +471,7 @@ describe('App', () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
     expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
 
     vi.stubGlobal(
@@ -483,14 +483,39 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Session changed' }));
 
     await waitFor(() => expect(screen.getByTestId('terminal-panel')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Terminal' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminal: no sessions' })).toBeInTheDocument();
+  });
+
+  it('names live and exited sessions in the terminal badge and refreshes on change', async () => {
+    const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+    let status = { available: true, cwd: '/tmp/terminal', sessions: 3, alive: 2, exited: 1 };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === '/api/terminal') return jsonResponse(status);
+        return baseFetch(input, init);
+      }),
+    );
+
+    render(<App />);
+    const button = await screen.findByTestId('nav-terminal');
+    await waitFor(() => expect(button).toHaveTextContent('Terminal (2 live, 1 exited)'));
+    expect(button).toHaveAttribute('aria-label', 'Terminal: 2 live, 1 exited');
+    expect(button).toHaveAttribute('title', 'Terminal: 2 live, 1 exited');
+
+    fireEvent.click(button);
+    status = { available: true, cwd: '/tmp/terminal', sessions: 2, alive: 2, exited: 0 };
+    fireEvent.click(await screen.findByRole('button', { name: 'Session changed' }));
+
+    await waitFor(() => expect(button).toHaveTextContent('Terminal (2)'));
+    expect(button).toHaveAttribute('aria-label', 'Terminal: 2 live');
   });
 
   it('hides the terminal action when the status reports unavailable', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
     expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
 
     vi.stubGlobal(
@@ -501,7 +526,7 @@ describe('App', () => {
 
     await waitFor(() => expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument());
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Terminal' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('button', { name: 'Terminal: no sessions' })).not.toBeInTheDocument(),
     );
   });
 

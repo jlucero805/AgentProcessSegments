@@ -70,10 +70,16 @@ export class SessionStore {
   ) {}
 
   status(): Omit<TerminalStatus, 'persistent'> {
+    let alive = 0;
+    for (const session of this.sessions.values()) {
+      if (session.info.alive) alive += 1;
+    }
     return {
       available: this.enabled,
       cwd: directoryOrHome(this.cwd),
       sessions: this.sessions.size,
+      alive,
+      exited: this.sessions.size - alive,
     };
   }
 

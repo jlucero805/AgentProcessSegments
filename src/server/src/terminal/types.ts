@@ -29,10 +29,13 @@ export type TerminalStreamEvent =
   | { t: 'error'; message: string }
   | TerminalEvent;
 
+/** Aggregate counts for the sidebar badge; `sessions` is live plus exited. */
 export interface TerminalStatus {
   available: boolean;
   cwd: string;
   sessions: number;
+  alive: number;
+  exited: number;
   /** True when a reachable daemon owns the sessions. */
   persistent: boolean;
 }

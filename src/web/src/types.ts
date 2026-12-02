@@ -348,7 +348,10 @@ export interface CellDraft {
 export interface TerminalStatus {
   available: boolean;
   cwd: string;
+  /** Total sessions, including exited ones. Optional for older servers. */
   sessions?: number;
+  alive?: number;
+  exited?: number;
   /** True when a detached daemon owns the sessions. */
   persistent?: boolean;
 }

@@ -75,20 +75,38 @@ export class DaemonTerminal implements TerminalBackend {
 
   async status(): Promise<TerminalStatus> {
     if (!this.enabled) {
-      return { available: false, cwd: this.cwd, sessions: 0, persistent: false };
+      return {
+        available: false,
+        cwd: this.cwd,
+        sessions: 0,
+        alive: 0,
+        exited: 0,
+        persistent: false,
+      };
     }
     try {
       const result = await this.request<TerminalDaemonStatus>('status');
       this.markAvailable();
+      // An older daemon predates the split counts; present its total as live so the
+      // SPA keeps rendering the legacy badge instead of inventing dead sessions.
       return {
         available: result.available,
         cwd: this.cwd,
         sessions: result.sessions,
+        alive: result.alive ?? result.sessions,
+        exited: result.exited ?? 0,
         persistent: true,
       };
     } catch (error) {
       this.noteFailure(error);
-      return { available: false, cwd: this.cwd, sessions: 0, persistent: false };
+      return {
+        available: false,
+        cwd: this.cwd,
+        sessions: 0,
+        alive: 0,
+        exited: 0,
+        persistent: false,
+      };
     }
   }
 

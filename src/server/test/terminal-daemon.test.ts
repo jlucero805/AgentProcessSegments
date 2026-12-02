@@ -49,10 +49,13 @@ describe('terminal daemon', () => {
       available: true,
       persistent: true,
       sessions: 0,
+      alive: 0,
+      exited: 0,
     });
 
     const created = await terminal.create({ cols: 80, rows: 24 });
     expect(created.cwd).toBe(cwd);
+    expect(await terminal.status()).toMatchObject({ sessions: 1, alive: 1, exited: 0 });
     expect(await terminal.list()).toHaveLength(1);
 
     const events: TerminalStreamEvent[] = [];
@@ -129,6 +132,7 @@ describe('terminal daemon', () => {
     const listed = await restarted.list();
     expect(listed[0]).toMatchObject({ id: created.id, alive: false });
     expect(listed[0]?.exitCode).not.toBeNull();
+    expect(await restarted.status()).toMatchObject({ sessions: 1, alive: 0, exited: 1 });
     expect(await restarted.close(created.id)).toBe(true);
     await restarted.dispose();
   });
@@ -335,6 +339,8 @@ describe('terminal daemon', () => {
       available: false,
       cwd,
       sessions: 0,
+      alive: 0,
+      exited: 0,
       persistent: false,
     });
     await expect(terminal.create()).rejects.toBeInstanceOf(TerminalUnavailableError);

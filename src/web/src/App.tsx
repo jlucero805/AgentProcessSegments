@@ -26,7 +26,8 @@ import { api } from './api';
 import { GETTING_STARTED_HELP, REPO_URL } from './links';
 import { mergeSlashCommands } from './slash';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
-import type { CellDetail, CommandInfo, UsageSegment } from './types';
+import { terminalBadge } from './terminalSessions';
+import type { CellDetail, CommandInfo, TerminalStatus, UsageSegment } from './types';
 import { USAGE_SEGMENTS } from './types';
 import { Button, cn } from './ui';
 import { useBudgets } from './useBudgets';
@@ -154,8 +155,7 @@ export function App() {
   const skipScorecardPush = useRef(false);
   const [cellModalOpen, setCellModalOpen] = useState(false);
   const [editingCell, setEditingCell] = useState<CellDetail | null>(null);
-  const [terminalAvailable, setTerminalAvailable] = useState(false);
-  const [terminalCount, setTerminalCount] = useState(0);
+  const [terminalStatus, setTerminalStatus] = useState<TerminalStatus | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(() => readTerminalLayout().open);
   const [terminalMaximized, setTerminalMaximized] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -167,6 +167,8 @@ export function App() {
   const helpWasOpen = useRef(false);
   const budgetFeed = useBudgets(setError);
   const cellsFeed = useCells(setError);
+  const terminalAvailable = terminalStatus?.available ?? false;
+  const terminalBadgeState = terminalBadge(terminalStatus ?? {});
 
   const selectCell = useCallback((id: string | null) => {
     cellIdRef.current = id;
@@ -199,40 +201,32 @@ export function App() {
       .catch(() => {});
   }, []);
 
-  const applyTerminalStatus = useCallback((available: boolean, count: number) => {
-    setTerminalAvailable(available);
-    setTerminalCount(count);
-  }, []);
-
   const refreshTerminalStatus = useCallback(async () => {
     try {
-      const status = await api.getTerminalStatus();
-      applyTerminalStatus(status.available, status.sessions ?? 0);
+      setTerminalStatus(await api.getTerminalStatus());
     } catch {
       // Keep the last known availability: a transient brain hiccup must not
       // unmount an open panel or hide a working Terminal action.
     }
-  }, [applyTerminalStatus]);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
-    const load = () =>
-      api
-        .getTerminalStatus()
-        .then((status) => {
-          if (!mounted) return;
-          applyTerminalStatus(status.available, status.sessions ?? 0);
-        })
-        .catch(() => {
-          // Leave availability unchanged on a failed poll.
-        });
+    const load = async () => {
+      try {
+        const status = await api.getTerminalStatus();
+        if (mounted) setTerminalStatus(status);
+      } catch {
+        // Leave availability unchanged on a failed poll.
+      }
+    };
     void load();
     const timer = window.setInterval(() => void load(), 15_000);
     return () => {
       mounted = false;
       window.clearInterval(timer);
     };
-  }, [applyTerminalStatus]);
+  }, []);
 
   useEffect(() => {
     updateTerminalLayout({ open: terminalOpen });
@@ -482,14 +476,15 @@ export function App() {
               variant="secondary"
               className="hidden w-full md:inline-flex"
               data-testid="nav-terminal"
-              aria-label="Terminal"
+              aria-label={terminalBadgeState.description}
+              title={terminalBadgeState.description}
               onClick={() => {
                 setTerminalOpen(true);
                 setTerminalMaximized(false);
                 setNavOpen(false);
               }}
             >
-              Terminal{terminalCount > 0 ? ` (${terminalCount})` : ''}
+              {terminalBadgeState.label}
             </Button>
           ) : null}
           {cellId ? (

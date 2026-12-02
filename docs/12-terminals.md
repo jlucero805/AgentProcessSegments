@@ -55,7 +55,9 @@ including after the brain restarts.
 - `APS_TERMINAL_DAEMON=0` is an explicit opt-out that keeps the old in-process PTYs for
   local work. Do not use it on a VPS: sessions then stop with the brain and
   `GET /api/terminal` reports `persistent: false`.
-- `GET /api/terminal` reports `{available, cwd, sessions, persistent}`. A missing,
+- `GET /api/terminal` reports `{available, cwd, sessions, alive, exited, persistent}`.
+  `sessions` is the total, `alive + exited` equals it, and an older daemon that predates
+  the split reports its total as live so the SPA keeps the legacy badge. A missing,
   stale, or version-mismatched daemon reports `available: false`; create/close/attach
   return `503 terminal_unavailable` rather than waiting or silently degrading.
 
@@ -69,8 +71,17 @@ The terminal panel has:
 - **Maximize/Restore**
 - **Hide** (does not kill the shell)
 
-The sidebar **Terminal** button shows a `(n)` count whenever sessions exist, even when
-the panel is hidden, so detached shells are never invisible.
+The sidebar **Terminal** button shows the session counts whenever sessions exist, even
+when the panel is hidden, so detached shells are never invisible. The badge names exited
+tabs instead of folding them into a live-looking number:
+
+- no sessions: `Terminal`
+- live only: `Terminal (2)`
+- mixed: `Terminal (2 live, 1 exited)`
+- exited only: `Terminal (1 exited)`
+
+The visible text, `aria-label`, and `title` all carry the same counts. Against an older
+server that returns only the total, the badge falls back to `Terminal (n)`.
 
 Hiding is intentionally not the same as closing a tab. The session remains on the VPS and
 is visible when you reopen the panel or reload the SPA; reload restores the panel and the
@@ -88,7 +99,7 @@ the turn ends. Unlike the server terminal panel, nothing in Agent log is persist
 ## API and socket
 
 ```text
-GET    /api/terminal          status: available, cwd, sessions, persistent
+GET    /api/terminal          status: available, cwd, sessions (total), alive, exited, persistent
 GET    /api/terminals         visible sessions (id, shell, cwd, pid, attached, alive)
 POST   /api/terminals         {cols?, rows?} -> create (always a new shell)
 POST   /api/terminals/ensure  {cols?, rows?} -> {session, created, sessions}

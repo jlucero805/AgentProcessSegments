@@ -34,7 +34,7 @@ digests.
    caps, and estimated pricing are built.
 10. `docs/10-error-log.md` is the error-only log contract: path, format, rotation, sites.
 11. `docs/11-skills.md` is slash-command/skill discovery and invocation in chats.
-12. `docs/12-terminals.md` is the server-owned PTY lifecycle, session list, and API.
+12. `docs/12-terminals.md` is the daemon-owned PTY lifecycle, session list, and API.
 13. `docs/13-cell-wizard.md` is the cell creation chat and policy setup workflow.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1685 vitest cases: 1179 server across 59 files (one environmental root-skip) and 506 web across 37 files, all green.
+- 1701 vitest cases: 1195 server across 61 files (one environmental root-skip) and 506 web across 37 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -122,7 +122,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1179 server + 506 web, plus the e2e env guard
+npm test                       # 1195 server + 506 web, plus the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -303,10 +303,13 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (`APS_ERROR_LOG`, `APS_ERROR_LOG_MAX_BYTES`) is NDJSON, size-rotated to `.1`, and
   written only by explicit error paths. Never add routine logging to it.
 - **The browser terminal is a real PTY.** `APS_TERMINAL=0` disables creation;
-  `APS_TERMINAL_CWD` sets its starting directory. Sessions are server-owned and listed
-  in the UI; hiding the panel only detaches, closing a session tab kills it. It is
-  desktop-only in the UI, but the session API is live. Never expose the brain beyond
-  loopback without auth/proxy controls, because the terminal is a direct shell.
+  `APS_TERMINAL_CWD` sets its starting directory. Sessions are owned by the detached
+  `agent-process-segments-terminal.service` and listed in the UI; hiding the panel only
+  detaches, closing a session tab kills it, and a brain restart leaves the shell alive.
+  `APS_TERMINAL_DAEMON=0` is the explicit in-process escape hatch; a missing daemon is
+  `available:false`, never a silent fallback. It is desktop-only in the UI, but the
+  session API is live. Never expose the brain beyond loopback without auth/proxy
+  controls, because the terminal is a direct shell.
 - **Puppeteer is not a project dependency.** `scripts/ui-smoke.mjs` and
   `scripts/screenshots.mjs` both fail without it unless `--allow-missing-puppeteer`
   is passed.
@@ -442,10 +445,13 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     request/title; the `followup` event is the dedupe key. `master_events` retention and
     cell deletion never delete `followup` rows, so pruning activity or deleting a cell
     cannot resurrect a duplicate.
-17. **Terminal sessions are server-owned and visible.** A WebSocket attaches/detaches; it
-    must never kill the PTY on close. Hide detaches, an explicit close kills, and
+17. **Terminal sessions are daemon-owned and visible.** The detached
+    `agent-process-segments-terminal.service` owns the PTYs; the brain never spawns it
+    and never sends close-all on shutdown. A WebSocket attaches/detaches; it must never
+    kill the PTY on close. Hide detaches, an explicit close kills, and
     `GET /api/terminals` lists every session. Keep scrollback bounded and the UI
-    desktop-only; `APS_TERMINAL=0` disables creation.
+    desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
+    the local in-process escape hatch.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and

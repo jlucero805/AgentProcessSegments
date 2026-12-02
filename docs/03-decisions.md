@@ -3716,3 +3716,26 @@ follow-up.
 parameter, and a hand-built chart using existing series fields. No schema, migration,
 rollup, estimate, pricing, or response-shape change. The unfiltered aggregate view and
 all existing tables and cache rules are unchanged.
+
+## D144. Terminal PTYs live in a detached daemon
+
+**Context.** The browser terminal's `node-pty` sessions lived in the brain process, so a
+deploy, crash, or `systemctl --user restart` killed every shell and cleared the list.
+The deploy already runs herdr-core outside the brain cgroup for the same reason.
+
+**Decision.** Move PTY ownership into `agent-process-segments-terminal.service`, a
+separate systemd user unit that listens on a versioned NDJSON Unix socket
+(`$APS_DATA_DIR/terminal.sock`, `0700` directory / `0600` socket). The brain dials the
+daemon per operation and proxies the existing WebSocket frames; the daemon owns the four
+sessions, the 200 KB buffer, dead-session eviction, and attach counts. The brain never
+spawns the daemon because `KillMode=mixed` would kill a child with the brain cgroup.
+`GET /api/terminal` gains `persistent`; a missing or version-mismatched daemon reports
+`available:false` and terminal requests return `503`, rather than silently falling back.
+`APS_TERMINAL_DAEMON=0` is an explicit in-process escape hatch for local work and tests.
+tmux was rejected because it adds a runtime dependency and its line-oriented scrollback
+would lose the current raw byte buffer and lifecycle metadata.
+
+**Cost.** A second unit to install and keep in sync with the brain's `PATH`, `HOME`, and
+`APS_DATA_DIR`; a source or protocol change requires restarting the daemon, which closes
+live shells; and daemon crashes or host reboots still lose the shells. Sessions survive
+brain restarts only, which is the scope of D29's direct-terminal design.

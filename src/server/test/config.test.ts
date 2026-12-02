@@ -32,6 +32,7 @@ const BLANK_PATH_ENV = {
   APS_DOCS_DIR: '',
   APS_PLUGINS_DIR: '',
   APS_TERMINAL_CWD: '',
+  APS_TERMINAL_SOCKET: '',
   APS_HARNESS_BIN: '',
   APS_CLAUDE_BIN: '',
   APS_OPENCODE_BIN: '',
@@ -256,6 +257,32 @@ describe('loadConfig paths', () => {
   });
 });
 
+describe('terminal config', () => {
+  it('defaults to the detached daemon socket under the data dir', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({ APS_DATA_DIR: '/data' }, base, home);
+
+    expect(config.terminalEnabled).toBe(true);
+    expect(config.terminalDaemon).toBe(true);
+    expect(config.terminalSocket).toBe(path.join('/data', 'terminal.sock'));
+  });
+
+  it('honours the in-process opt-out and an explicit socket path', () => {
+    const { base, home } = workspace();
+    const config = loadConfig(
+      {
+        APS_TERMINAL_DAEMON: '0',
+        APS_TERMINAL_SOCKET: '/run/user/1000/aps-terminal.sock',
+      },
+      base,
+      home,
+    );
+
+    expect(config.terminalDaemon).toBe(false);
+    expect(config.terminalSocket).toBe('/run/user/1000/aps-terminal.sock');
+  });
+});
+
 describe('blank path env overrides', () => {
   const blankPathEnv = (value = '') =>
     Object.fromEntries(Object.keys(BLANK_PATH_ENV).map((key) => [key, value]));
@@ -275,6 +302,8 @@ describe('blank path env overrides', () => {
     expect(config.processPath).toBe(expected.processPath);
     expect(config.errorLogPath).toBe(expected.errorLogPath);
     expect(config.terminalCwd).toBe(expected.terminalCwd);
+    expect(config.terminalSocket).toBe(expected.terminalSocket);
+    expect(config.terminalDaemon).toBe(expected.terminalDaemon);
     expect(config.harnessBins).toEqual(expected.harnessBins);
     expect(config.legacyPaths).toEqual([]);
     expect(config.dataDir).not.toBe('');
@@ -294,6 +323,7 @@ describe('blank path env overrides', () => {
       'APS_PLUGINS_DIR',
       'APS_PROCESS',
       'APS_TERMINAL_CWD',
+      'APS_TERMINAL_SOCKET',
       'APS_WEB_DIR',
     ]);
   });
@@ -575,6 +605,8 @@ describe('loadConfig environment precedence', () => {
         SBOX_DEFAULT_MODEL: '',
         SBOX_TERMINAL: '0',
         SBOX_TERMINAL_CWD: '/legacy/terminal',
+        SBOX_TERMINAL_DAEMON: '0',
+        SBOX_TERMINAL_SOCKET: '/legacy/terminal.sock',
       },
       base,
       home,
@@ -601,6 +633,8 @@ describe('loadConfig environment precedence', () => {
     expect(config.defaultModels[config.harness]).toBeNull();
     expect(config.terminalEnabled).toBe(false);
     expect(config.terminalCwd).toBe('/legacy/terminal');
+    expect(config.terminalDaemon).toBe(false);
+    expect(config.terminalSocket).toBe('/legacy/terminal.sock');
   });
 
   it('prefers APS_* when both prefixes are present, including an empty model', () => {

@@ -40,6 +40,9 @@ export function testConfig(): Config {
     errorLogPath: path.join(base, 'errors.log'),
     errorLogMaxBytes: 4096,
     terminalCwd: base,
+    // Most HTTP tests do not run a daemon; use the in-process backend by default.
+    terminalDaemon: false,
+    terminalSocket: path.join(base, 'data', 'terminal.sock'),
   };
 }
 

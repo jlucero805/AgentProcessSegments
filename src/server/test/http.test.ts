@@ -361,7 +361,11 @@ describe('http api', () => {
     const { h } = await makeApp();
     const status = await call('GET', '/api/terminal');
     expect(status.status).toBe(200);
-    expect(status.json()).toMatchObject({ available: true, cwd: h.config.terminalCwd });
+    expect(status.json()).toMatchObject({
+      available: true,
+      cwd: h.config.terminalCwd,
+      persistent: false,
+    });
 
     const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
     expect(created.status).toBe(201);
@@ -373,6 +377,23 @@ describe('http api', () => {
     expect(closed.status).toBe(204);
     expect((await call('GET', '/api/terminals')).json()).toEqual([]);
     expect((await call('DELETE', '/api/terminals/ghost')).status).toBe(404);
+  });
+
+  it('reports an unavailable daemon without hanging and refuses terminal work', async () => {
+    const socket = path.join(tmpDir('terminal-daemon'), 'missing.sock');
+    await makeApp({ terminalDaemon: true, terminalSocket: socket });
+
+    const status = await call('GET', '/api/terminal');
+    expect(status.status).toBe(200);
+    expect(status.json()).toMatchObject({
+      available: false,
+      persistent: false,
+    });
+
+    const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
+    expect(created.status).toBe(503);
+    expect(created.json()).toMatchObject({ error: 'terminal_unavailable' });
+    expect((await call('GET', '/api/terminals')).status).toBe(503);
   });
 
   it('creates, reads, and lists requests', async () => {

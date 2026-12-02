@@ -275,7 +275,7 @@ describe('root dev dependency preflight', () => {
       'npm run --silent lint:js && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
     );
     expect(packageJson.scripts?.['lint:unit']).toBe(
-      'node scripts/verify-systemd-unit.mjs',
+      'node scripts/verify-systemd-unit.mjs && node scripts/verify-systemd-unit.mjs --unit deploy/agent-process-segments-terminal.service',
     );
   });
 

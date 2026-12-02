@@ -354,9 +354,10 @@ To move an existing install to the new names:
    `npm run migrate:paths`. The script moves the data, config, and state directories and
    the SQLite file together, including `-wal`/`-shm`; it never overwrites an existing
    destination and is safe to re-run.
-4. Install the new unit: copy `deploy/agent-process-segments.service` into
-   `~/.config/systemd/user/`, then `systemctl --user daemon-reload` and
-   `systemctl --user enable --now agent-process-segments`.
+4. Install the new units: copy `deploy/agent-process-segments.service` and
+   `deploy/agent-process-segments-terminal.service` into `~/.config/systemd/user/`, then
+   `systemctl --user daemon-reload` and
+   `systemctl --user enable --now agent-process-segments-terminal agent-process-segments`.
 
 Worktree branches created before the rebrand are named `sbox/<id>`. They stay valid
 until the request finishes. The brain retires them automatically when a request reaches
@@ -637,7 +638,7 @@ internal-only notes below stay out of Help.
   ack, hard-cap refinements, pricing maintenance)
 - `docs/10-error-log.md` error-only NDJSON log: path, format, rotation, sites
 - `docs/11-skills.md` chat slash-command and skill discovery
-- `docs/12-terminals.md` server-owned PTY sessions, reattach, and close
+- `docs/12-terminals.md` daemon-owned PTY sessions, reattach, restart survival, and close
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
 - `deploy/vps.md` VPS, systemd, and Tailscale runbook
@@ -694,7 +695,10 @@ src/server/src
   pricing/types.ts    pure effective-dated price contract and estimate helper
   pricing/repository.ts model_pricing list/create/remove plus effective lookup
   logging/errors.ts   structured error-only NDJSON log with size rotation
-  terminal/service.ts server-owned PTY sessions with scrollback + attach/detach
+  terminal/service.ts terminal backend selection (daemon or in-process)
+  terminal/store.ts   PTY sessions, bounded scrollback, attach/detach, dead eviction
+  terminal/daemon.ts  detached Unix-socket daemon that owns the PTYs
+  terminal/client.ts  brain-side daemon client and 503/unavailable state
   plugins/manager.ts  install, strip hooks/mcp, list, remove, slash-command discovery
 src/web
   vite.config.ts      dev server, proxying /api and /ws to the brain
@@ -723,6 +727,7 @@ src/web
   workflows/ci.yml         published CI workflow (runs on main pushes and PRs)
 deploy
   agent-process-segments.service  systemd user unit for the brain
+  agent-process-segments-terminal.service  detached PTY daemon unit
   vps.md                   install, tunnel, update, and restart runbook
   ci-workflow.yml          CI workflow source template (copied to .github/workflows/ci.yml)
 ```
@@ -734,7 +739,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1685 vitest cases: 1179 server cases across 59 files (state machine,
+`npm test` runs 1701 vitest cases: 1195 server cases across 61 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

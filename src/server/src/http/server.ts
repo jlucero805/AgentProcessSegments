@@ -49,7 +49,13 @@ import type { SummaryScheduler } from '../summary/scheduler.js';
 import type { NotificationService } from '../notifications/service.js';
 import type { BudgetService } from '../usage/budgets.js';
 import { SpendCapError, SpendCapOverrideError } from '../usage/spend-cap.js';
-import { TerminalService, TerminalError } from '../terminal/service.js';
+import {
+  createTerminalBackend,
+  TerminalError,
+  TerminalUnavailableError,
+  type TerminalAttachment,
+  type TerminalBackend,
+} from '../terminal/service.js';
 import type { UsageRepository } from '../usage/repository.js';
 import { USAGE_BUCKETS, USAGE_BUCKET_MS, USAGE_SEGMENTS } from '../usage/types.js';
 import { errorMessage } from '../util/errors.js';
@@ -76,6 +82,8 @@ export interface ServerDeps {
   docs?: DocsService;
   errorLog?: ErrorSink;
   config: Config;
+  /** Test seam; production builds the backend from config. */
+  terminal?: TerminalBackend;
   logger?: boolean;
 }
 
@@ -540,7 +548,10 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     config,
   } = deps;
   const app = Fastify({ logger: deps.logger ?? false });
-  const terminal = new TerminalService(config.terminalEnabled, config.terminalCwd);
+  const terminal = deps.terminal ?? createTerminalBackend(config, errorLog);
+  app.addHook('onClose', async () => {
+    await terminal.dispose();
+  });
   const docs = deps.docs ?? new DocsService(config.docsDir);
 
   const harnessForRequest = (request: Request) =>
@@ -590,6 +601,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     }
     if (error instanceof PriceConflictError) {
       return reply.code(409).send({ error: 'price_exists', message: error.message });
+    }
+    if (error instanceof TerminalUnavailableError) {
+      return reply
+        .code(503)
+        .send({ error: 'terminal_unavailable', message: error.message });
     }
     if (error instanceof TerminalError) {
       return reply.code(400).send({ error: 'terminal', message: error.message });
@@ -654,7 +670,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.post('/api/terminals', async (request, reply) => {
     const input = terminalCreateSchema.parse(request.body ?? {});
     try {
-      return reply.code(201).send(terminal.create(input));
+      return reply.code(201).send(await terminal.create(input));
     } catch (error) {
       errorLog?.error('terminal.create', error);
       throw error;
@@ -662,7 +678,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
   app.delete('/api/terminals/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    if (!terminal.close(id)) return reply.code(404).send({ error: 'not_found' });
+    if (!(await terminal.close(id))) return reply.code(404).send({ error: 'not_found' });
     return reply.code(204).send();
   });
 
@@ -1360,24 +1376,50 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     socket.on('message', (raw: Buffer) => socket.send(raw.toString()));
   });
 
-  app.get('/ws/terminal', { websocket: true }, (socket, request) => {
+  app.get('/ws/terminal', { websocket: true }, async (socket, request) => {
     const query = request.query as { sessionId?: string; cols?: string; rows?: string };
     const sessionId = typeof query.sessionId === 'string' ? query.sessionId : '';
     const send = (value: unknown): void => {
       if (socket.readyState === 1) socket.send(JSON.stringify(value));
     };
 
-    const attachment = sessionId ? terminal.attach(sessionId, (event) => {
-      if (event.t === 'closed') {
-        send({ t: 'closed' });
-        if (socket.readyState === 1) socket.close(1000, 'terminal closed');
-        return;
-      }
-      send(event);
-      if (event.t === 'exit' && socket.readyState === 1) {
-        socket.close(1000, 'shell exited');
-      }
-    }) : null;
+    if (sessionId === '') {
+      send({ t: 'error', message: 'terminal session not found' });
+      socket.close(1008, 'terminal not found');
+      return;
+    }
+
+    let attachment: TerminalAttachment | null;
+    try {
+      attachment = await terminal.attach(
+        sessionId,
+        (event) => {
+          send(event);
+          if (event.t === 'closed' && socket.readyState === 1) {
+            socket.close(1000, 'terminal closed');
+          } else if (event.t === 'exit' && socket.readyState === 1) {
+            socket.close(1000, 'shell exited');
+          } else if (event.t === 'error' && socket.readyState === 1) {
+            socket.close(1011, 'terminal error');
+          }
+        },
+        {
+          cols: Number(query.cols ?? 100),
+          rows: Number(query.rows ?? 30),
+        },
+      );
+    } catch (error) {
+      errorLog?.error('terminal.attach', error, { sessionId });
+      send({
+        t: 'error',
+        message:
+          error instanceof TerminalUnavailableError
+            ? 'terminal unavailable'
+            : 'terminal attach failed',
+      });
+      socket.close(1013, 'terminal unavailable');
+      return;
+    }
 
     if (!attachment) {
       errorLog?.error('terminal.attach', new Error('terminal not found'), { sessionId });
@@ -1386,16 +1428,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       return;
     }
 
-    terminal.resize(
-      sessionId,
-      Number(query.cols ?? 100),
-      Number(query.rows ?? 30),
-    );
-    send({ t: 'ready', session: attachment.session });
-    if (attachment.buffer !== '') send({ t: 'buffer', data: attachment.buffer });
-    if (!attachment.session.alive) {
-      send({ t: 'exit', code: attachment.session.exitCode });
-      if (socket.readyState === 1) socket.close(1000, 'shell exited');
+    if (socket.readyState !== 1) {
+      attachment.detach();
       return;
     }
 
@@ -1408,9 +1442,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
           rows?: number;
         };
         if (message.type === 'input' && typeof message.data === 'string') {
-          terminal.write(sessionId, message.data);
+          attachment.write(message.data);
         } else if (message.type === 'resize') {
-          terminal.resize(sessionId, Number(message.cols), Number(message.rows));
+          attachment.resize(Number(message.cols), Number(message.rows));
         }
       } catch {
         // Malformed frame; ignore it rather than tearing down the shell.

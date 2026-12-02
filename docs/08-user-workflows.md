@@ -187,7 +187,9 @@ beyond five.
   session.
 - The session strip lists every shell with a status dot and a close button. **Hide** only
   detaches, so reopening or reloading reattaches to the same shell and scrollback.
-  **Close** on a session tab kills that shell.
+  **Close** on a session tab kills that shell. The PTYs live in the separate
+  `agent-process-segments-terminal.service`, so a brain restart or deploy leaves the
+  shells running; a daemon restart or host reboot still closes them.
 - Maximize/restore from the panel header. **Reconnect** reattaches the active session.
 - `APS_TERMINAL=0` disables creation. The action is hidden below `md`, but the endpoint
   is still a direct shell—protect the brain with loopback or an authenticated tunnel.

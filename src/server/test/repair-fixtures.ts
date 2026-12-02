@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { vi } from 'vitest';
 
@@ -13,9 +13,28 @@ export function dir(target: string, mode = 0o755): void {
   chmodSync(target, mode);
 }
 
-/** Write `body` to `target` through a created parent and force its mode. */
+/** Create any missing ancestors of `target`, forcing each to `mode`. */
+function ensureParents(target: string, mode = 0o755): void {
+  const missing: string[] = [];
+  let current = path.dirname(target);
+  while (!existsSync(current)) {
+    missing.push(current);
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  for (const directory of missing.reverse()) {
+    mkdirSync(directory);
+    chmodSync(directory, mode);
+  }
+}
+
+/**
+ * Write `body` to `target`, forcing the file mode.
+ * Missing parents are created `0755`; existing parents keep their modes.
+ */
 export function file(target: string, mode = 0o644, body = '{}'): void {
-  mkdirSync(path.dirname(target), { recursive: true });
+  ensureParents(target);
   writeFileSync(target, body);
   chmodSync(target, mode);
 }

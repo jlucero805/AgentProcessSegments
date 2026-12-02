@@ -126,8 +126,9 @@ built and vended by the brain; real-CLI verification is still pending.
   all-time totals survive pruning. The **Usage** page shows the overall and per-cell
   timeline with reported-versus-estimated chart segments, per-cell/per-segment cost and
   cycle time, the raw/rollup boundary, the retention window, and provider-reported cache
-  read/write totals with a derived hit rate; the request drawer shows a compact
-  per-request card. Unknown cost stays null and renders as unknown, never zero.
+  read/write totals with a derived hit rate; the request drawer's compact per-request card
+  shows the same cache pair and hit rate. Unknown cost stays null and renders as unknown,
+  never zero.
 - Model pricing: an operator-maintained `model_pricing` table stores effective-dated USD
   rates for input, output, cache read, cache write, and reasoning tokens. The Config page
   lists, adds, and removes rows with a source citation; `GET/POST /api/pricing` and

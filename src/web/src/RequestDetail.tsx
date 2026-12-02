@@ -4,7 +4,12 @@ import { ClarifyChat } from './ClarifyChat';
 import { TranscriptList } from './TranscriptList';
 import { formFromRequest, patchFromForm, type RequestFormState } from './requestForm';
 import { mergeSlashCommands } from './slash';
-import { formatCost, formatTokens } from './usageFormat';
+import {
+  formatCacheHitRate,
+  formatCachePair,
+  formatCost,
+  formatTokens,
+} from './usageFormat';
 import {
   EFFORT_LEVELS,
   HARNESS_IDS,
@@ -588,7 +593,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
             </Card>
 
             {usage ? (
-              <Card className="space-y-2 p-3">
+              <Card className="space-y-2 p-3" testId="request-usage-card">
                 <div className="flex items-center justify-between gap-3">
                   <SectionTitle>Usage</SectionTitle>
                   <span className="text-xs text-zinc-400">{formatCost(usage.totals)}</span>
@@ -609,6 +614,26 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                       {usage.totals.unpricedTurns}
                     </p>
                     <p className="text-[10px] uppercase tracking-wide text-zinc-600">Unpriced</p>
+                  </div>
+                </div>
+                <div className="space-y-1 border-t border-zinc-900 pt-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-500">Cache R/W</span>
+                    <span
+                      className="text-zinc-300"
+                      title="cache read / cache write"
+                    >
+                      {formatCachePair(usage.totals)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-500">Hit rate</span>
+                    <span
+                      className="text-zinc-300"
+                      title="cache read ÷ (input + cache read + cache write); — when no cache activity"
+                    >
+                      {formatCacheHitRate(usage.totals)}
+                    </span>
                   </div>
                 </div>
                 {usage.byModel.length > 0 ? (

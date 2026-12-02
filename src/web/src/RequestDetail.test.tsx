@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { RequestDetail } from './RequestDetail';
-import { jsonResponse, makeCellsFeed, makeRequest } from './test/fixtures';
-import type { CellDetail } from './types';
+import { jsonResponse, makeCellsFeed, makeRequest, makeUsageResponse } from './test/fixtures';
+import type { CellDetail, UsageResponse, UsageTotals } from './types';
 
 // The harness override reloads models and the request. Give its queries and
 // whole-case budget room under full-suite load while keeping them bounded.
@@ -59,7 +59,7 @@ function installFetch(
   }),
   activeCell = cell,
   requestGate?: Promise<void>,
-  options: { models?: 'ok' | 'fail' | 'empty' } = {},
+  options: { models?: 'ok' | 'fail' | 'empty'; usage?: UsageResponse } = {},
 ) {
   const patched: Record<string, unknown>[] = [];
   const urls: string[] = [];
@@ -82,6 +82,7 @@ function installFetch(
       }
       if (url === '/api/requests/req-1/seen') return jsonResponse(request);
       if (url.startsWith('/api/usage')) {
+        if (options.usage) return jsonResponse(options.usage);
         return jsonResponse({ error: 'not_found', message: 'no usage' }, 404);
       }
       if (url === '/api/commands') return jsonResponse([]);
@@ -321,4 +322,107 @@ describe('RequestDetail harness override', () => {
     expect(screen.queryByText('Opus 5.5')).not.toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
+});
+
+describe('RequestDetail usage cache card', () => {
+  function renderDetail() {
+    return render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+  }
+
+  function usageWithTotals(overrides: Partial<UsageTotals>): UsageResponse {
+    const usage = makeUsageResponse();
+    return { ...usage, totals: { ...usage.totals, ...overrides } };
+  }
+
+  it('shows cache read/write and hit rate alongside the existing usage fields', async () => {
+    installFetch(undefined, undefined, undefined, { usage: makeUsageResponse() });
+    renderDetail();
+
+    const card = await screen.findByTestId('request-usage-card', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(within(card).getByText('Cache R/W')).toBeInTheDocument();
+    expect(within(card).getByText('10 / 5')).toBeInTheDocument();
+    expect(within(card).getByText('Hit rate')).toBeInTheDocument();
+    expect(within(card).getByText('7.4%')).toBeInTheDocument();
+    expect(within(card).getByText('≈ $0.0160')).toBeInTheDocument();
+    expect(within(card).getByText('2')).toBeInTheDocument();
+    expect(within(card).getByText('177')).toBeInTheDocument();
+    expect(within(card).getByText('0')).toBeInTheDocument();
+    expect(within(card).getByText('Unpriced')).toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('renders reported zero cache tokens without inventing a hit rate', async () => {
+    installFetch(undefined, undefined, undefined, {
+      usage: usageWithTotals({
+        inputTokens: 120,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      }),
+    });
+    renderDetail();
+
+    const card = await screen.findByTestId('request-usage-card', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(within(card).getByText('0 / 0')).toBeInTheDocument();
+    expect(within(card).getByText('—')).toBeInTheDocument();
+    expect(within(card).queryByText('0%')).not.toBeInTheDocument();
+    expect(within(card).getByText('≈ $0.0160')).toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('renders a dash when cache token data is absent', async () => {
+    installFetch(undefined, undefined, undefined, {
+      usage: usageWithTotals({
+        cacheReadTokens: undefined,
+        cacheWriteTokens: undefined,
+      }),
+    });
+    renderDetail();
+
+    const card = await screen.findByTestId('request-usage-card', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(within(card).getByText('— / —')).toBeInTheDocument();
+    expect(within(card).getByText('—')).toBeInTheDocument();
+    expect(within(card).getByText('≈ $0.0160')).toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('reports write-only cache activity as a real zero hit rate', async () => {
+    installFetch(undefined, undefined, undefined, {
+      usage: usageWithTotals({
+        inputTokens: 120,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 5,
+      }),
+    });
+    renderDetail();
+
+    const card = await screen.findByTestId('request-usage-card', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(within(card).getByText('0 / 5')).toBeInTheDocument();
+    expect(within(card).getByText('0%')).toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps the card hidden when the usage request fails', async () => {
+    const { urls } = installFetch();
+    renderDetail();
+
+    await screen.findByRole('combobox', { name: /harness/i }, { timeout: ASYNC_TIMEOUT_MS });
+    await waitFor(
+      () => expect(urls.some((url) => url.startsWith('/api/usage'))).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    await act(async () => {});
+
+    expect(screen.queryByTestId('request-usage-card')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });

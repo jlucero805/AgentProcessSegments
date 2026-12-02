@@ -192,6 +192,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   guards both the pool and the `NODE_ENV=test` pin. Do not switch to `isolate: false`:
   it shares one environment across files and breaks the HelpPanel Mermaid and ClarifyChat
   queue suites.
+- **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
+  force every directory and file mode with an explicit `chmod` so the suite passes under
+  both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
+  fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules; from
+  `src/server`, run the repair-fixture and run-permission suites under both umasks when
+  touching fixture creation.
 - **Every JavaScript proof script's child env is hermetic.** `scripts/e2e/env.mjs` is the shared
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always

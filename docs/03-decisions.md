@@ -3988,3 +3988,29 @@ frame, dependency, or lockfile change. Same-origin tabs still get the immediate 
 cross-browser and external-client changes arrive on the next poll. Server-push events
 would cut that latency but would expand the daemon/frame contract, so they remain
 separate work.
+
+## D154. Top requests rows open the request drawer without changing Usage scope
+
+**Context.** D148 made the cell and cell/segment breakdown rows scope controls and left
+**Top requests** read-only. The usage response already identifies each request row by
+request id, and the SPA already owns the request drawer as `?request=`. A dead-end spend
+row therefore forced operators to leave Usage and find the request on the board.
+
+**Decision.** **Top requests** rows are an open-request control, not a scope control. The
+row is clickable and its label is a real button with the accessible name
+`Open request <label>`. The page calls a new `onSelectRequest(requestId)` prop; it never
+routes through `onSelectCell`/`onSelectSegment`. Opening sets the shell's `detailId`, so
+the URL gains `?request=` beside the existing `?page=usage&cell=…&segment=…`. The cell and
+segment scope are deliberately preserved: opening a request is navigation to that
+request, not a request to refocus the page on its cell. The shell also clears `?master=`
+so two drawers cannot stack. Closing the drawer removes only `?request=` and leaves the
+Usage scope intact. A row with an empty request id is inert. The response has no
+request-existence flag, so a deleted request keeps its historical id and opens the normal
+drawer error path instead of being guessed inert in the client. **By model** stays
+read-only; a model filter needs a server query contract. This supersedes the
+**Top requests** half of D148.
+
+**Cost.** One page prop, one generalized row control, and shell wiring; no API, SQL,
+schema, rollup, pricing, or dependency change. The Usage page does not refetch when the
+drawer opens because `detailId` is not one of its loader inputs; the drawer's own
+request-scoped usage card still fetches by `requestId`.

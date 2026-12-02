@@ -457,6 +457,11 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   for a deleted cell are not clickable. Everything else on the page still follows the
   **Filter usage by cell** and **Filter usage by process segment** selects, and *All
   cells* / *All segments* widen the view again.
+- The **Top requests** rows open the request drawer instead of changing the Usage scope.
+  Click the request name or the row; `?request=…` is added next to the current
+  `?page=usage&cell=…&segment=…`, so the scoped summary, charts, tables, and filters stay
+  in place when the drawer opens and after it closes. A row with no recorded request id
+  is inert, while an unassigned request still opens. **By model** stays read-only.
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)

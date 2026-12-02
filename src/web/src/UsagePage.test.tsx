@@ -115,11 +115,13 @@ function renderUsage(
     segment?: UsageSegment | null;
     onSelectCell?: (cellId: string | null) => void;
     onSelectSegment?: (segment: UsageSegment | null) => void;
+    onSelectRequest?: (requestId: string) => void;
   } = {},
 ) {
   const budgetFeed = makeFeed(overrides);
   const onSelectCell = scope.onSelectCell ?? vi.fn();
   const onSelectSegment = scope.onSelectSegment ?? vi.fn();
+  const onSelectRequest = scope.onSelectRequest ?? vi.fn();
   const view = render(
     <UsagePage
       onError={onError}
@@ -129,9 +131,18 @@ function renderUsage(
       onSelectCell={onSelectCell}
       segment={scope.segment ?? null}
       onSelectSegment={onSelectSegment}
+      onSelectRequest={onSelectRequest}
     />,
   );
-  return { ...view, budgetFeed, cellsFeed, onError, onSelectCell, onSelectSegment };
+  return {
+    ...view,
+    budgetFeed,
+    cellsFeed,
+    onError,
+    onSelectCell,
+    onSelectSegment,
+    onSelectRequest,
+  };
 }
 
 function installFetch(
@@ -998,6 +1009,70 @@ describe('UsagePage', () => {
     fireEvent.click(screen.getAllByText('Ghost')[0]!);
     expect(onSelectCell).not.toHaveBeenCalled();
     expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('opens a request from a Top requests row without applying the cell scope', async () => {
+    installFetch();
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    const onSelectRequest = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      onSelectCell,
+      onSelectSegment,
+      onSelectRequest,
+    });
+    await screen.findByText('Effective cost');
+
+    const button = screen.getByRole('button', { name: 'Open request A request' });
+    expect(screen.queryByRole('button', { name: 'Open request Model A' })).not.toBeInTheDocument();
+    fireEvent.click(button);
+
+    expect(onSelectRequest).toHaveBeenCalledWith('req-1');
+    expect(onSelectCell).not.toHaveBeenCalled();
+    expect(onSelectSegment).not.toHaveBeenCalled();
+
+    onSelectRequest.mockClear();
+    fireEvent.click(button.closest('tr')!);
+    expect(onSelectRequest).toHaveBeenCalledWith('req-1');
+    expect(onSelectCell).not.toHaveBeenCalled();
+    expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('leaves a Top requests row with no request id inert', async () => {
+    const base = makeUsageResponse();
+    installFetch(
+      makeUsageResponse({
+        byRequest: [{ ...base.byRequest[0]!, key: '', label: 'Orphan request' }],
+      }),
+    );
+    const onSelectRequest = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), { onSelectRequest });
+    await screen.findByText('Effective cost');
+
+    expect(screen.queryByRole('button', { name: /Open request/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Orphan request'));
+    expect(onSelectRequest).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('opens an unassigned request from a Top requests row', async () => {
+    const base = makeUsageResponse();
+    installFetch(
+      makeUsageResponse({
+        byRequest: [
+          {
+            ...base.byRequest[0]!,
+            cellId: '',
+            cellLabel: 'Unassigned',
+          },
+        ],
+      }),
+    );
+    const onSelectRequest = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [] }), { onSelectRequest });
+    await screen.findByText('Effective cost');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open request A request' }));
+    expect(onSelectRequest).toHaveBeenCalledWith('req-1');
   }, USAGE_TEST_TIMEOUT_MS);
 
   it('renders a stacked token timeline with per-kind tooltips', async () => {

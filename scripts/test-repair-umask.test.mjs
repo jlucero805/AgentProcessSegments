@@ -1,0 +1,61 @@
+// Offline guard for scripts/test-repair-umask.mjs. The runner itself spawns
+// Vitest, so these tests check the wiring and the files it names instead of
+// executing the suite a second time.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const scriptPath = path.join(repoRoot, 'scripts', 'test-repair-umask.mjs');
+const script = readFileSync(scriptPath, 'utf8');
+const packageJson = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+
+const FILES = [
+  'test/repair-fixtures.test.ts',
+  'test/repair-run-permissions.test.ts',
+  'test/repair-permissions.test.ts',
+  'test/repair-upgrade-permissions.test.ts',
+];
+
+test('npm test runs the repair suites under umask 0077', () => {
+  const command = packageJson.scripts['test'];
+  assert.equal(
+    command,
+    'npm test --workspace src/server && npm run test:umask && npm test --workspace src/web ' +
+      '&& npm run test:e2e-env',
+  );
+  assert.equal(packageJson.scripts['test:umask'], 'node scripts/test-repair-umask.mjs');
+
+  const server = command.indexOf('npm test --workspace src/server');
+  const umask = command.indexOf('npm run test:umask');
+  const web = command.indexOf('npm test --workspace src/web');
+  assert.ok(server > -1 && umask > -1 && web > -1);
+  assert.ok(server < umask && umask < web, 'umask run must sit between the server and web suites');
+});
+
+test('the runner hardens the umask before spawning vitest', () => {
+  const umask = script.indexOf('process.umask(UMASK)');
+  const spawn = script.indexOf('spawnSync(');
+  assert.ok(umask > -1, 'runner must set the umask');
+  assert.ok(spawn > -1, 'runner must spawn vitest');
+  assert.ok(umask < spawn, 'the umask must be set before the child starts');
+  assert.match(script, /const UMASK = 0o077;/);
+  assert.ok(
+    script.includes('process.exit(child.status ?? 1)'),
+    'runner must propagate the Vitest exit status',
+  );
+});
+
+test('the runner covers every repair permission suite', () => {
+  for (const file of FILES) {
+    assert.ok(script.includes(file), `runner must run ${file}`);
+    assert.ok(existsSync(path.join(repoRoot, 'src/server', file)), `${file} must exist`);
+  }
+});
+
+test('the runner degrades safely where process.umask is unavailable', () => {
+  assert.ok(script.includes("process.platform === 'win32'"), 'runner must skip Windows');
+  assert.match(script, /skipped on Windows/);
+});

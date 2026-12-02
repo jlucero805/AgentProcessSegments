@@ -61,4 +61,28 @@ describe('TerminalService', () => {
     expect(() => service.create()).toThrowError(/too many terminals/);
     service.closeAll();
   });
+
+  it('keeps replay bounded after a burst larger than the scrollback cap', async () => {
+    const service = new TerminalService(true, tmpDir('terminal'));
+    const created = service.create({ cols: 80, rows: 24 });
+
+    let sawEnd = false;
+    const live = service.attach(created.id, (event) => {
+      if (event.t === 'data' && event.data.includes('END_MARK')) sawEnd = true;
+    });
+    expect(live).not.toBeNull();
+
+    service.write(
+      created.id,
+      "head -c 250000 /dev/zero | tr '\\0' 'a'; printf '\\nEND_MARK\\n'\n",
+    );
+    await vi.waitFor(() => expect(sawEnd).toBe(true), { timeout: 5000 });
+
+    const replayed = service.attach(created.id, () => {});
+    expect(replayed?.buffer).toContain('END_MARK');
+    expect(replayed?.buffer.length).toBeLessThanOrEqual(200_000);
+    replayed?.detach();
+    live?.detach();
+    service.closeAll();
+  });
 });

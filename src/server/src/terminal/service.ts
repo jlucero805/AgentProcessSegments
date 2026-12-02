@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { spawn, type IPty } from 'node-pty';
+import { Scrollback } from './scrollback.js';
 import type { TerminalEvent, TerminalSessionInfo } from './types.js';
 
 export type { TerminalEvent, TerminalSessionInfo } from './types.js';
@@ -26,12 +27,11 @@ export class TerminalError extends Error {
 }
 
 const MAX_SESSIONS = 4;
-const MAX_BUFFER = 200_000;
 
 interface Session {
   info: Omit<TerminalSessionInfo, 'attached'>;
   pty: IPty;
-  buffer: string;
+  scrollback: Scrollback;
   listeners: Set<(event: TerminalEvent) => void>;
 }
 
@@ -118,14 +118,14 @@ export class TerminalService {
         exitCode: null,
       },
       pty,
-      buffer: '',
+      scrollback: new Scrollback(),
       listeners: new Set(),
     };
     this.sessions.set(id, session);
 
     pty.onData((data) => {
       session.info.lastActivityAt = Date.now();
-      session.buffer = `${session.buffer}${data}`.slice(-MAX_BUFFER);
+      session.scrollback.append(data);
       this.emit(session, { t: 'data', data });
     });
     pty.onExit(({ exitCode }) => {
@@ -144,7 +144,7 @@ export class TerminalService {
     session.info.lastActivityAt = Date.now();
     return {
       session: this.info(session),
-      buffer: session.buffer,
+      buffer: session.scrollback.snapshot(),
       detach: () => {
         session.listeners.delete(listener);
       },

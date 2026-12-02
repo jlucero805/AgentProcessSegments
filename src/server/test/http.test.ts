@@ -375,6 +375,54 @@ describe('http api', () => {
     expect((await call('DELETE', '/api/terminals/ghost')).status).toBe(404);
   });
 
+  it('attaches a websocket, replays, accepts input, and detaches without killing the shell', async () => {
+    await makeApp();
+    const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
+    expect(created.status).toBe(201);
+    const sessionId = created.json().id as string;
+    if (!open) throw new Error('no server');
+
+    const frames: Array<Record<string, unknown>> = [];
+    const ws = await open.app.injectWS(
+      `/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
+      {},
+      {
+        onInit: (client) => {
+          client.on('message', (raw: Buffer) => {
+            frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+          });
+        },
+      },
+    );
+
+    const waitUntil = async (check: () => boolean | Promise<boolean>): Promise<void> => {
+      await vi.waitFor(async () => {
+        expect(await check()).toBe(true);
+      }, { timeout: 3000 });
+    };
+
+    await waitUntil(() => frames.length > 0);
+    expect(frames[0]).toMatchObject({ t: 'ready', session: { id: sessionId } });
+    const bufferIndex = frames.findIndex((frame) => frame.t === 'buffer');
+    if (bufferIndex !== -1) expect(bufferIndex).toBeGreaterThan(0);
+
+    ws.send(JSON.stringify({ type: 'input', data: 'printf "WS_OK\\n"\n' }));
+    await waitUntil(() =>
+      frames.some((frame) => frame.t === 'data' && String(frame.data).includes('WS_OK')),
+    );
+
+    ws.terminate();
+    await waitUntil(async () => {
+      const list = (await call('GET', '/api/terminals')).json() as Array<{
+        attached: number;
+        alive: boolean;
+      }>;
+      return list[0]?.attached === 0 && list[0]?.alive === true;
+    });
+
+    expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
+  });
+
   it('creates, reads, and lists requests', async () => {
     await makeApp();
 

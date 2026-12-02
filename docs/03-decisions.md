@@ -3716,3 +3716,27 @@ follow-up.
 parameter, and a hand-built chart using existing series fields. No schema, migration,
 rollup, estimate, pricing, or response-shape change. The unfiltered aggregate view and
 all existing tables and cache rules are unchanged.
+
+## D144. Terminal transport bounds memory and replays only from ANSI ground state
+
+**Context.** A PTY can emit output faster than a browser tab can render or the network can
+drain. `TerminalService` used to rebuild one 200 KB string per chunk and trim it with
+`slice(-200_000)`, which retained the discarded rope history and could start a replay
+inside a CSI/OSC/DCS sequence or between a surrogate pair. `/ws/terminal` sent one frame
+per chunk without checking `socket.bufferedAmount`, and a half-open socket had no liveness
+check or client recovery path.
+
+**Decision.** Scrollback lives in a chunk list and is joined only on attach. On overflow
+the store drops leading chunks until the retained text starts in ANSI ground state; a
+single control sequence larger than the cap is not replayed until it terminates. Each
+socket has an 8 MiB outbound backlog cap. When the next frame would exceed it, the server
+stops sending, detaches that attachment, closes with `1013`, and terminates after a
+five-second grace. A 30 s ping/pong heartbeat terminates sockets that miss a pong. The SPA
+retries abnormal closes with 500 ms → 8 s backoff, five attempts, and resets the attempt
+count only on a `ready` frame (not `onopen`, so an accept-then-drop server still backs off).
+A `1000`/`1008` close, an `exit`/`closed` frame, unmount, or a session switch does not
+retry.
+
+**Cost.** Two pure modules (`terminal/scrollback.ts`, `http/websocket.ts`), one route
+wiring change, one client effect change, no new dependency, no frame/API change, and no
+new error-log site. Backpressure is expected flow control, not an internal failure.

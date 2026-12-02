@@ -60,6 +60,26 @@ Socket frames:
   `{t:'exit', code}`, `{t:'closed'}`, `{t:'error', message}`
 - client → server: `{type:'input', data}` and `{type:'resize', cols, rows}`
 
+## Transport and recovery
+
+- Scrollback is stored as chunks and joined only when a client attaches. It is capped at
+  200,000 UTF-16 units. Trimming drops whole chunks until the retained text starts in
+  ANSI ground state, so a replay never begins inside a CSI/OSC/DCS sequence or between a
+  surrogate pair.
+- Each socket has an 8 MiB outbound backlog cap. If `bufferedAmount` plus the next frame
+  would exceed it, the server stops sending, detaches that attachment, and closes with
+  `1013` (`terminal output backlog exceeded`). After five seconds it terminates the
+  socket if the close has not completed. Other attachments and the PTY are unaffected.
+- Every 30 s the server pings; a socket that misses a pong is terminated and detached, so
+  a half-open connection cannot keep collecting output.
+- The SPA reconnects automatically after a transient close (`1001`, `1006`, `1011`,
+  `1012`, `1013`, and other abnormal codes) with 500 ms, 1 s, 2 s, 4 s, and 8 s delays,
+  up to five attempts. Each attempt builds a fresh xterm and replays the bounded
+  scrollback, so output is not duplicated.
+- It does **not** reconnect after a shell `exit`/normal close (`1000`), a `closed` frame,
+  a missing session (`1008`), when the panel unmounts, or when the session tab changes.
+  The manual **Reconnect** button resets the attempt count.
+
 A closing WebSocket only detaches; it never calls `kill`.
 
 ## Safety

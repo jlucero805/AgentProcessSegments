@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1782 vitest cases: 1245 server across 65 files (one environmental root-skip) and 537 web across 40 files, all green.
+- 1783 vitest cases: 1246 server across 65 files (one environmental root-skip) and 537 web across 40 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -122,15 +122,15 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1245 server + 537 web, plus the e2e env guard
+npm test                       # 1246 server + 537 web, the umask re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
                                # missing-Puppeteer policy, interrupt cleanup, native-module
-                               # preflight, GitHub scope preflight/grant, external-link
-                               # classifier
+                               # preflight, repair umask runner, GitHub scope preflight/grant,
+                               # external-link classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
@@ -195,9 +195,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
-  fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules; from
-  `src/server`, run the repair-fixture and run-permission suites under both umasks when
-  touching fixture creation.
+  fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules.
+  `npm test` re-runs those suites under `umask 0077` through `scripts/test-repair-umask.mjs`
+  (`npm run test:umask`, guarded by `scripts/test-repair-umask.test.mjs`), so a fixture
+  that regresses still fails CI under the runner's default 0022 umask. From `src/server`,
+  run the suites under both umasks when touching fixture creation.
 - **Every JavaScript proof script's child env is hermetic.** `scripts/e2e/env.mjs` is the shared
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always

@@ -427,9 +427,15 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
 
 ## 4d. Read spend and maintain model prices
 
-- Open **Usage** from the sidebar. Pick 24h, 7d, 30d, or all time and optionally one
-  cell. The summary separates reported cost, estimated cost, and turns that remain
-  unpriced; the chart stacks reported and estimated spend.
+- Open **Usage** from the sidebar. Pick 24h, 7d, 30d, or all time. The page follows the
+  sidebar's focused cell; the on-page cell picker changes that same focus. With a cell
+  focused, pick *All segments* or one process segment (including *Unattributed* for
+  master/setup spend outside the request pipeline) to rescope the summary, both timelines,
+  and every table. The summary separates reported cost, estimated cost, and turns that
+  remain unpriced; one chart stacks reported and estimated spend, and a second stacks
+  input, output, cache read, cache write, and reasoning tokens for the same buckets.
+  `?page=usage&cell=…&segment=…` restores the scoped view on reload or from a shared link;
+  changing the cell clears the segment scope.
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)

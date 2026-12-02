@@ -388,6 +388,13 @@ export class UsageRepository {
       clauses.push('x.request_id = @requestId');
       params['requestId'] = filter.requestId;
     }
+    if (filter.segment !== undefined) {
+      if (filter.segment === 'unattributed') clauses.push("x.segment = ''");
+      else {
+        clauses.push('x.segment = @segment');
+        params['segment'] = filter.segment;
+      }
+    }
     if (filter.from !== undefined) {
       clauses.push('x.period_end > @from');
       params['from'] = filter.from;

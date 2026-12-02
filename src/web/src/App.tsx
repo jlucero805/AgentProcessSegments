@@ -25,7 +25,8 @@ import { UsagePage } from './UsagePage';
 import { api } from './api';
 import { GETTING_STARTED_HELP, REPO_URL } from './links';
 import { mergeSlashCommands } from './slash';
-import type { CellDetail, CommandInfo } from './types';
+import type { CellDetail, CommandInfo, UsageSegment } from './types';
+import { USAGE_SEGMENTS } from './types';
 import { Button, cn } from './ui';
 import { useBudgets } from './useBudgets';
 import { useCells } from './useCells';
@@ -45,6 +46,7 @@ function readRoute(): {
   helpAnchor: string | null;
   scorecardPeriod: ScorecardPeriodSelection;
   scorecardView: ScorecardsView;
+  usageSegment: UsageSegment | null;
 } {
   if (typeof window === 'undefined') {
     return {
@@ -56,6 +58,7 @@ function readRoute(): {
       helpAnchor: null,
       scorecardPeriod: { range: DEFAULT_RANGE },
       scorecardView: DEFAULT_SCORECARDS_VIEW,
+      usageSegment: null,
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -69,6 +72,15 @@ function readRoute(): {
       ? raw
       : 'board';
   const cellId = params.get('cell');
+  // A segment only means something inside one cell's usage view.
+  const rawSegment = params.get('segment');
+  const usageSegment: UsageSegment | null =
+    page === 'usage' &&
+    cellId !== null &&
+    rawSegment !== null &&
+    (USAGE_SEGMENTS as readonly string[]).includes(rawSegment)
+      ? (rawSegment as UsageSegment)
+      : null;
   // Only a real cell owns a master; the "all cells" filter cannot open one.
   const masterOpen = params.get('master') === '1' && cellId !== null;
   const helpSlug = params.get('help') || null;
@@ -84,6 +96,7 @@ function readRoute(): {
       page === 'scorecards' ? parseScorecardPeriod(params) : { range: DEFAULT_RANGE },
     scorecardView:
       page === 'scorecards' ? parseScorecardView(params) : DEFAULT_SCORECARDS_VIEW,
+    usageSegment,
   };
 }
 
@@ -126,6 +139,9 @@ export function App() {
   const [helpAnchor, setHelpAnchor] = useState<string | null>(initialRoute.helpAnchor);
   const [scorecardPeriod, setScorecardPeriod] = useState(initialRoute.scorecardPeriod);
   const [scorecardView, setScorecardView] = useState(initialRoute.scorecardView);
+  const [usageSegment, setUsageSegment] = useState<UsageSegment | null>(
+    initialRoute.usageSegment,
+  );
   // Remount the page with the route's values after a history move; user changes
   // update its local state directly and must not remount.
   const [scorecardRouteRevision, setScorecardRouteRevision] = useState(0);
@@ -154,6 +170,8 @@ export function App() {
   const selectCell = useCallback((id: string | null) => {
     cellIdRef.current = id;
     setCellId(id);
+    // The segment scope is per cell; changing the cell always clears it.
+    setUsageSegment(null);
     if (!id) setMasterOpen(false);
     setNavOpen(false);
   }, []);
@@ -219,6 +237,10 @@ export function App() {
     setOrDelete('request', detailId);
     setOrDelete('master', masterOpen ? '1' : null);
     setOrDelete('help', helpSlug);
+    setOrDelete(
+      'segment',
+      page === 'usage' && cellId !== null && usageSegment !== null ? usageSegment : null,
+    );
     if (page === 'scorecards') {
       writeScorecardPeriod(params, scorecardPeriod);
       writeScorecardView(params, scorecardView);
@@ -250,7 +272,7 @@ export function App() {
     } else {
       window.history.replaceState(null, '', url);
     }
-  }, [page, cellId, detailId, masterOpen, helpSlug, helpAnchor, scorecardPeriod, scorecardView]);
+  }, [page, cellId, detailId, masterOpen, helpSlug, helpAnchor, scorecardPeriod, scorecardView, usageSegment]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -265,6 +287,7 @@ export function App() {
       setHelpAnchor(route.helpAnchor);
       setScorecardPeriod(route.scorecardPeriod);
       setScorecardView(route.scorecardView);
+      setUsageSegment(route.usageSegment);
       setScorecardRouteRevision((revision) => revision + 1);
       setNavOpen(false);
     };
@@ -316,6 +339,7 @@ export function App() {
     setMasterOpen(false);
     setHelpSlug(null);
     setHelpAnchor(null);
+    setUsageSegment(null);
     setNavOpen(false);
   };
 
@@ -592,6 +616,10 @@ export function App() {
               onError={setError}
               budgetFeed={budgetFeed}
               cellsFeed={cellsFeed}
+              cellId={cellId}
+              onSelectCell={selectCell}
+              segment={usageSegment}
+              onSelectSegment={setUsageSegment}
             />
           ) : null}
           {page === 'scorecards' ? (

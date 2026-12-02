@@ -848,8 +848,13 @@ object per line.
 
 ### Usage
 
-- `GET /api/usage?cellId=…&requestId=…&from=…&to=…&bucket=hour|day&limit=…`
-  returns `{range, totals, series[], byModel[], byCell[], byRequest[], coverage}`.
+- `GET /api/usage?cellId=…&requestId=…&segment=…&from=…&to=…&bucket=hour|day&limit=…`
+  returns `{range, totals, series[], byModel[], byCell[], byRequest[], byCellSegment[],
+  coverage}`. `segment` is one of the six process segment ids or `unattributed` for
+  spend outside the request pipeline; it filters every aggregate and the segment
+  wall/active-time ledger together. Any other value is rejected with 400. The SPA
+  scopes the Usage page to the focused cell and one optional segment, and renders the
+  cost timeline plus a stacked token timeline from the same series.
   `coverage.rolledThrough` is the exclusive raw/daily boundary, or null before the first
   rollup. `coverage.retentionDays` is the current raw retention window (`0` keeps raw
   turns forever) and is read per request, so the dashboard's coverage note never depends

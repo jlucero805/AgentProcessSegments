@@ -2893,6 +2893,7 @@ describe('http api', () => {
       cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 0.01,
+      segment: 'implement',
       createdAt: base,
     });
     h.usage.record({
@@ -2911,6 +2912,7 @@ describe('http api', () => {
       cacheWriteReported: false,
       reasoningTokens: 2,
       costUsd: null,
+      segment: 'review',
       createdAt: base + 2 * 60 * 60 * 1000,
     });
 
@@ -2939,6 +2941,22 @@ describe('http api', () => {
     expect(filtered.json().byModel[0].cacheWriteReportedTurns).toBe(1);
     expect(filtered.json().byModel[1].cacheReadReportedTurns).toBe(0);
     expect(filtered.json().byModel[1].cacheWriteReportedTurns).toBe(0);
+
+    const review = await call(
+      'GET',
+      `/api/usage?cellId=${cell.id}&segment=review&from=${base}&to=${base + 24 * 60 * 60 * 1000}`,
+    );
+    expect(review.status).toBe(200);
+    expect(review.json().totals).toMatchObject({ turns: 1, totalTokens: 62, costUsd: null });
+    expect(review.json().byModel.map((row: { key: string }) => row.key)).toEqual(['model-b']);
+
+    const unattributed = await call(
+      'GET',
+      `/api/usage?cellId=${cell.id}&segment=unattributed`,
+    );
+    expect(unattributed.status).toBe(200);
+    expect(unattributed.json().totals.turns).toBe(0);
+    expect((await call('GET', '/api/usage?segment=bogus')).status).toBe(400);
 
     const unknown = await call('GET', '/api/usage?cellId=missing&requestId=missing');
     expect(unknown.status).toBe(200);

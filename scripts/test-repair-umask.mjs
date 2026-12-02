@@ -30,10 +30,12 @@ if (process.platform === 'win32') {
   process.exit(0);
 }
 
+const serverRequire = createRequire(path.join(serverDir, 'package.json'));
+
 let vitestBin;
 try {
   vitestBin = path.join(
-    path.dirname(createRequire(import.meta.url).resolve('vitest/package.json')),
+    path.dirname(serverRequire.resolve('vitest/package.json')),
     'vitest.mjs',
   );
 } catch {

@@ -444,11 +444,12 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   sidebar's focused cell; the on-page cell picker changes that same focus. With a cell
   focused, pick *All segments* or one process segment (including *Unattributed* for
   master/setup spend outside the request pipeline) to rescope the summary, both timelines,
-  and every table. Segment names come from the focused cell's own policy, or from the
-  global process template when the cell inherits it. The summary separates reported cost,
-  estimated cost, and turns that remain unpriced; one chart stacks reported and estimated
-  spend, and a second stacks
-  input, output, cache read, cache write, and reasoning tokens for the same buckets.
+  and every table. Segment names in the selector and scope line come from the focused
+  cell's own policy, or from the global process template when the cell inherits it; the
+  **By cell and process segment** table resolves each row from its own cell. The summary
+  separates reported cost, estimated cost, and turns that remain unpriced; one chart
+  stacks reported and estimated spend, and a second stacks input, output, cache read,
+  cache write, and reasoning tokens for the same buckets.
   `?page=usage&cell=…&segment=…` restores the scoped view on reload or from a shared link;
   changing the cell clears the segment scope.
 - The breakdown tables are also scope controls. Click a cell in **By cell** to focus that

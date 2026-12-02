@@ -109,7 +109,10 @@ export interface UsagePruneSummary {
  */
 export interface UsageCellSegmentGroup extends UsageTotals {
   key: string;
-  /** Canonical segment label, or "Unattributed" for non-pipeline spend. */
+  /**
+   * Canonical segment label, or "Unattributed" for non-pipeline spend. The SPA
+   * substitutes the row cell's effective process label for display.
+   */
   label: string;
   cellId: string;
   cellLabel: string;

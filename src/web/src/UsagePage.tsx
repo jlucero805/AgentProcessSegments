@@ -94,9 +94,8 @@ function segmentScopeLabel(
 
 /**
  * The server keeps canonical labels so the query contract never depends on a
- * cell's editable process. Substitute the effective label for display only.
- * Missing cells keep the server label: a deleted cell must not borrow the
- * global template or another cell's names.
+ * cell's editable process. Resolve the displayed label from the row's own cell:
+ * its policy, then the global template, then the canonical fallback.
  */
 function cellSegmentLabel(
   row: UsageCellSegmentGroup,
@@ -105,7 +104,6 @@ function cellSegmentLabel(
 ): string {
   if (row.segment === null) return row.label;
   const cell = cells.find((item) => item.id === row.cellId) ?? null;
-  if (cell === null) return row.label;
   return segmentLabel(cell, globalProcess, row.segment);
 }
 
@@ -914,15 +912,12 @@ export function UsagePage({
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
   const inheritsProcess = selectedCell !== null && selectedCell.process === null;
   // The all-cells table can show inherited cells too, so load the global
-  // template as soon as a displayed row needs it, not only when one is focused.
-  const tableNeedsGlobalProcess =
-    data?.byCellSegment.some(
-      (row) => cellsFeed.cells.find((cell) => cell.id === row.cellId)?.process === null,
-    ) ?? false;
-  const needsGlobalProcess = inheritsProcess || tableNeedsGlobalProcess;
+  // template as soon as any known cell needs it, not only when one is focused.
+  const needsGlobalProcess =
+    inheritsProcess || cellsFeed.cells.some((cell) => cell.process === null);
 
   useEffect(() => {
-    if (!needsGlobalProcess) return;
+    if (!needsGlobalProcess || globalProcess !== null) return;
     let cancelled = false;
     api
       .getProcess()
@@ -937,7 +932,7 @@ export function UsagePage({
     return () => {
       cancelled = true;
     };
-  }, [needsGlobalProcess]);
+  }, [globalProcess, needsGlobalProcess]);
 
   const canScopeCell = (id: string) =>
     id !== '' && cellsFeed.cells.some((cell) => cell.id === id);

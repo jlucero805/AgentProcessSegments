@@ -631,7 +631,8 @@ built and vended by the brain; real-CLI verification is still pending.
   `shellcheck` and the pinned actionlint binary, then runs `npm ci`, an
   `npm audit --omit=dev --audit-level=high` runtime dependency gate, lint (ESLint, the
   bash/ShellCheck shell gate, actionlint over the template and the published workflow,
-  the systemd unit check, and Markdown), typecheck, the full test suite, the build, the
+  the systemd unit check, and Markdown), typecheck, the full test suite (which re-runs the
+  server suite under `umask 077` via the root `test:server-umask` script), the build, the
   E2E workflow, `scripts/smoke.sh`, and `scripts/mcp-smoke.mjs` on pushes to `main` and
   on pull requests. It also re-runs the web suite with `NODE_ENV=production` to exercise
   the inherited-production React resolution. Edit the template, copy it over the

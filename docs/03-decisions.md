@@ -204,9 +204,9 @@ pinned the 0.10 line while 0.15 was new. The 0.10 line also pulled a vulnerable
 **Decision.** Use `@assistant-ui/react` 0.15.38 with React 18. The external-store
 runtime and primitives used by `runtime.ts` and `Thread.tsx` still compile and the web
 suite passes, and 0.15 ships zod 4. Keep Tailwind v3 with PostCSS and autoprefixer;
-Vite 8 and Vitest 5 run in the web workspace while the server keeps Vitest 2.
+Vite 8 runs in the web workspace and both workspaces run Vitest 5.
 
-**Cost.** Two Vitest majors live in the repo. React 19 remains deferred.
+**Cost.** React 19 remains deferred.
 
 ## D15. A systemd user unit on the VPS
 
@@ -3880,3 +3880,26 @@ cell's policy.
 
 **Cost.** One page-local metadata fetch and a three-level label resolver; no server, API,
 schema, migration, rollup, pricing, chart, or dependency change.
+
+## D150. Both workspaces run Vitest 5
+
+**Context.** The web workspace moved to Vite 8 and Vitest 5 while the server stayed on
+Vitest 2, leaving two Vitest majors and a Vite 5 tree in the install. Running the server
+suite under Vitest 5 exposed a harness change: six tests that drive bash, git, npm, and
+systemctl through synchronous `spawnSync`/`execFileSync` block the event loop for 5 to
+16 seconds. Vitest 2's timeout timer could not fire while the loop was blocked; Vitest 5
+enforces the default 5-second `testTimeout` on wall-clock time, so those tests fail with
+`TestTimeoutError`.
+
+**Decision.** Pin the server to `vitest ^5.1.1` like the web workspace and regenerate
+the lockfile, removing the Vitest 2 and Vite 5 trees. Keep the 5-second default hang
+detector for the rest of the suite and give only the blocking integration tests explicit
+timeouts: 30 seconds for the five retention cases in `src/server/test/upgrade.test.ts`
+and 60 seconds for the mode matrix in `src/server/test/dev-preflight.test.ts`. A global
+`testTimeout` override was rejected because it would hide genuine hangs in the other
+1200-plus cases.
+
+**Cost.** Those six tests now carry explicit timeouts, and a real hang there takes 30 to
+60 seconds to fail. npm may keep a separate Vitest copy per workspace instead of hoisting
+one; that is accepted rather than hand-editing the lockfile. Converting the tests to
+async child processes would let Vitest cancel them, but that is separate work.

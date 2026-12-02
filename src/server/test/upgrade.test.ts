@@ -453,7 +453,7 @@ describe('deploy/upgrade-vps.sh', () => {
     const current = path.basename(latestRun(fixture));
     expect(upgradeRuns(fixture)).toEqual([...seeded.slice(5), current].sort());
     expect(output).toContain('pruned');
-  });
+  }, 30_000);
 
   it('keeps runs modified inside the keep-days window', () => {
     const fixture = createFixture();
@@ -479,7 +479,7 @@ describe('deploy/upgrade-vps.sh', () => {
     const current = path.basename(latestRun(fixture));
     expect(upgradeRuns(fixture)).toEqual([...recent, current].sort());
     for (const name of old) expect(existsSync(path.join(fixture.home, '.aps-cutover', 'upgrades', name))).toBe(false);
-  });
+  }, 30_000);
 
   it('prunes old runs after a failed upgrade', () => {
     const fixture = createFixture();
@@ -503,7 +503,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(upgradeRuns(fixture)).toEqual([newest, current].sort());
     const log = readFileSync(path.join(latestRun(fixture), 'upgrade.log'), 'utf8');
     expect(log.match(/prune failed \(/g)).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('prunes old runs after a rollback', () => {
     const fixture = createFixture();
@@ -525,7 +525,7 @@ describe('deploy/upgrade-vps.sh', () => {
     if (newest === undefined) throw new Error('expected seeded runs');
     const current = path.basename(latestRun(fixture));
     expect(upgradeRuns(fixture)).toEqual([newest, current].sort());
-  });
+  }, 30_000);
 
   it('skips pruning with --no-prune', () => {
     const fixture = createFixture();
@@ -550,7 +550,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(readFileSync(path.join(latestRun(fixture), 'upgrade.log'), 'utf8')).toContain(
       'pruning skipped (--no-prune)',
     );
-  });
+  }, 30_000);
 
   it('prunes old runs when a detached preflight refuses', () => {
     const fixture = createFixture();

@@ -118,9 +118,8 @@ keeps one editable source (the template) while GitHub runs the published copy.
 
 ## 8. SPA dependency pins
 
-**Chosen.** React 18 with `@assistant-ui/react` 0.15.38 and Tailwind 3; Vite 8 and
-Vitest 5 for the web workspace, Vitest 2 on the server; mermaid 12.3.0 for Help
-diagrams.
+**Chosen.** React 18 with `@assistant-ui/react` 0.15.38 and Tailwind 3; Vite 8 for
+the web workspace, Vitest 5 for both workspaces; mermaid 12.3.0 for Help diagrams.
 
 **Alternative.** React 19; keeping mermaid 12 pinned to the pre-v12 `dagre` layout and
 `classic` look.

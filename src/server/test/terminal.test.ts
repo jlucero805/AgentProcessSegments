@@ -16,6 +16,77 @@ describe('TerminalService', () => {
     expect(() => service.create()).toThrowError(TerminalError);
   });
 
+  it('ensures one session and reuses it across opens', () => {
+    const service = new TerminalService(true, tmpDir('terminal'));
+    const first = service.ensure({ cols: 80, rows: 24 });
+    expect(first.created).toBe(true);
+    expect(first.sessions).toHaveLength(1);
+    expect(first.sessions[0]?.id).toBe(first.session.id);
+
+    const second = service.ensure();
+    expect(second.created).toBe(false);
+    expect(second.session.id).toBe(first.session.id);
+    expect(second.sessions).toHaveLength(1);
+    service.closeAll();
+  });
+
+  it('reuses the newest live session, then the newest exited one', async () => {
+    const service = new TerminalService(true, tmpDir('terminal'));
+    const older = service.create();
+    const newer = service.create();
+    service.write(newer.id, 'exit\n');
+    await vi.waitFor(
+      () => expect(service.list().find((session) => session.id === newer.id)?.alive).toBe(false),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+
+    const live = service.ensure();
+    expect(live.created).toBe(false);
+    expect(live.session.id).toBe(older.id);
+
+    service.write(older.id, 'exit\n');
+    await vi.waitFor(() => expect(service.list().every((session) => !session.alive)).toBe(true), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+
+    const dead = service.ensure();
+    expect(dead.created).toBe(false);
+    expect(dead.session.id).toBe(newer.id);
+    expect(dead.sessions).toHaveLength(2);
+    service.closeAll();
+  });
+
+  it('reuses a session instead of refusing at the cap', () => {
+    const service = new TerminalService(true, tmpDir('terminal'));
+    const ids = Array.from({ length: 4 }, () => service.create().id);
+    const ensured = service.ensure();
+    expect(ensured.created).toBe(false);
+    expect(ids).toContain(ensured.session.id);
+    expect(service.list()).toHaveLength(4);
+    service.closeAll();
+  });
+
+  it('closes only a session with no attached listener', () => {
+    const service = new TerminalService(true, tmpDir('terminal'));
+    const created = service.create();
+    const attachment = service.attach(created.id, () => {});
+    expect(attachment).not.toBeNull();
+
+    expect(service.closeIfUnattached(created.id)).toBe('attached');
+    expect(service.list()).toHaveLength(1);
+
+    attachment?.detach();
+    expect(service.closeIfUnattached(created.id)).toBe('closed');
+    expect(service.list()).toEqual([]);
+    expect(service.closeIfUnattached('ghost')).toBe('missing');
+  });
+
+  it('refuses to ensure when the terminal is disabled', () => {
+    const service = new TerminalService(false, tmpDir('terminal'));
+    expect(() => service.ensure()).toThrowError(TerminalError);
+    expect(service.list()).toEqual([]);
+  });
+
   it('keeps a shell alive across detach/attach and replays scrollback', async () => {
     const cwd = tmpDir('terminal');
     const service = new TerminalService(true, cwd);

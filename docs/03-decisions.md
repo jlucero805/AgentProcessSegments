@@ -3745,3 +3745,32 @@ independent restore targets; the simultaneous empty-list create race between two
 remains. PTYs still do not survive a brain restart, and scrollback transport
 (mid-escape replay, per-chunk string copy, backpressure, heartbeat) is unchanged. Those
 are separate work.
+
+## D145. Auto-opening the terminal ensures one session atomically
+
+**Context.** D144 restored the panel and kept the auto-create-on-empty behavior, but the
+panel still read `GET /api/terminals` and then posted a create when the list was empty. Two
+SPA tabs opening together both saw an empty list and both spawned a PTY, so one action left
+two shells and each tab attached to a different one. A browser-side create lock would have
+to expire a stale owner and would only cover same-origin tabs, while the brain already owns
+the session map.
+
+**Decision.** Add `TerminalService.ensure()`, exposed as
+`POST /api/terminals/ensure`: it returns the newest live session (or the newest exited one
+when none are live) and creates only when the map is empty. The selection and `create()`
+stay in one synchronous method, so the check-then-create is atomic on the brain's single
+event loop. The response is `{session, created, sessions}`, where `created` distinguishes
+the tab that owns cleanup from a tab that merely adopted the shell, and `sessions` is the
+same list `GET /api/terminals` returns. This operation is idempotent and reserved for
+auto-open; `POST /api/terminals` stays the explicit `+` action and always spawns a shell.
+
+Because a created shell can now be shared, the unmount cleanup is conditional:
+`DELETE /api/terminals/:id?onlyIfUnattached=1` closes an unattached session, returns 409
+when a listener is attached, and 404 when it is gone. The panel only calls it for a
+`created: true` response that arrives after it unmounted, and swallows 409/404.
+
+**Cost.** One new route, one result type, and a second delete mode. An adopting tab still
+does not learn about sessions created or closed later in another open tab, and two tabs
+attached to one PTY still race on resize; those are separate work. A very narrow window
+remains where the creator's conditional delete wins before another tab's first attach, so
+that tab sees `terminal session not found`; an attach-retry path is a separate follow-up.

@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1706 vitest cases: 1184 server across 60 files (one environmental root-skip) and 522 web across 39 files, all green.
+- 1717 vitest cases: 1191 server across 60 files (one environmental root-skip) and 526 web across 39 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -122,7 +122,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1184 server + 522 web, plus the e2e env guard
+npm test                       # 1191 server + 526 web, plus the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -444,8 +444,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     cannot resurrect a duplicate.
 17. **Terminal sessions are server-owned and visible.** A WebSocket attaches/detaches; it
     must never kill the PTY on close. Hide detaches, an explicit close kills, and
-    `GET /api/terminals` lists every session. Keep scrollback bounded and the UI
-    desktop-only; `APS_TERMINAL=0` disables creation.
+    `GET /api/terminals` lists every session. Auto-open uses the atomic
+    `POST /api/terminals/ensure`, so two tabs share one shell instead of each creating
+    one; the creator's unmount cleanup is conditional and never kills an attached
+    session. Keep scrollback bounded and the UI desktop-only; `APS_TERMINAL=0` disables
+    creation.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and

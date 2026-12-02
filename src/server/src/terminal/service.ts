@@ -2,9 +2,9 @@ import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { spawn, type IPty } from 'node-pty';
-import type { TerminalEvent, TerminalSessionInfo } from './types.js';
+import type { TerminalEnsureResult, TerminalEvent, TerminalSessionInfo } from './types.js';
 
-export type { TerminalEvent, TerminalSessionInfo } from './types.js';
+export type { TerminalEnsureResult, TerminalEvent, TerminalSessionInfo } from './types.js';
 
 export interface TerminalOpenOptions {
   cols?: number;
@@ -82,6 +82,21 @@ export class TerminalService {
     return [...this.sessions.values()]
       .map((session) => this.info(session))
       .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /**
+   * The panel's auto-open path. Return the session it should attach to, creating one
+   * only when none exist. The list check and create stay synchronous, so two tabs
+   * opening together cannot each spawn a shell on the single-threaded brain.
+   */
+  ensure(options: TerminalOpenOptions = {}): TerminalEnsureResult {
+    if (!this.enabled) throw new TerminalError('terminal is disabled');
+    const existing = this.newestSession();
+    if (existing) {
+      return { session: this.info(existing), created: false, sessions: this.list() };
+    }
+    const session = this.create(options);
+    return { session, created: true, sessions: this.list() };
   }
 
   create(options: TerminalOpenOptions = {}): TerminalSessionInfo {
@@ -189,8 +204,33 @@ export class TerminalService {
     return true;
   }
 
+  /** Close only when nobody is attached, so orphan cleanup cannot kill a shared shell. */
+  closeIfUnattached(id: string): 'closed' | 'attached' | 'missing' {
+    const session = this.sessions.get(id);
+    if (!session) return 'missing';
+    if (session.listeners.size > 0) return 'attached';
+    this.close(id);
+    return 'closed';
+  }
+
   closeAll(): void {
     for (const id of [...this.sessions.keys()]) this.close(id);
+  }
+
+  /** Newest live session, else the newest session overall; matches the panel's pick. */
+  private newestSession(): Session | undefined {
+    let newestLive: Session | undefined;
+    let newest: Session | undefined;
+    for (const session of this.sessions.values()) {
+      if (!newest || session.info.createdAt >= newest.info.createdAt) newest = session;
+      if (
+        session.info.alive &&
+        (!newestLive || session.info.createdAt >= newestLive.info.createdAt)
+      ) {
+        newestLive = session;
+      }
+    }
+    return newestLive ?? newest;
   }
 
   private info(session: Session): TerminalSessionInfo {

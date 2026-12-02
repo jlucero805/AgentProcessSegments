@@ -98,22 +98,21 @@ export function TerminalPanel({
     let cancelled = false;
     (async () => {
       try {
-        const list = await api.getTerminals();
-        if (cancelled) return;
-        if (list.length > 0) {
-          setSessions(list);
-          setActiveId(pickTerminalSession(list, restoreId));
-        } else {
-          const created = await api.createTerminal();
-          if (cancelled) {
-            // The panel closed while the create was in flight; do not leave a shell
-            // running with no tab to reach it.
-            void api.closeTerminal(created.id).catch(() => {});
-            return;
+        // Atomic on the server: a concurrent tab gets the same session instead of
+        // spawning a second shell. The response carries the whole list to render.
+        const result = await api.ensureTerminal();
+        if (cancelled) {
+          // The panel closed while the ensure was in flight. Only the tab that
+          // created the shell may clean it up, and only if nobody attached first.
+          if (result.created) {
+            void api
+              .closeTerminal(result.session.id, { onlyIfUnattached: true })
+              .catch(() => {});
           }
-          setSessions([created]);
-          setActiveId(created.id);
+          return;
         }
+        setSessions(result.sessions);
+        setActiveId(pickTerminalSession(result.sessions, restoreId));
         onSessionsChanged?.();
       } catch (error) {
         if (!cancelled) onError(describeError(error));

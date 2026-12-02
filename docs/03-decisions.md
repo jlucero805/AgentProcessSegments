@@ -3797,3 +3797,36 @@ retry.
 change, one route wiring change, one client effect change, no new dependency, no frame/API
 change, and no new error-log site. Backpressure is expected flow control, not an internal
 failure.
+
+## D147. Auto-opening the terminal ensures one session atomically
+
+**Context.** D144 restored the panel and kept auto-create-on-empty, but the panel still
+read `GET /api/terminals` and then posted a create when the list was empty. Two SPA tabs
+opening together both saw an empty list and both spawned a PTY, so one action left two
+shells and each tab attached to a different one. A browser-side create lock would have to
+expire a stale owner and would only cover same-origin tabs, while the session store is the
+one owner of the list. D145 moved that store behind the daemon protocol, so the dedupe has
+to be a store operation, not a brain-side list-then-create.
+
+**Decision.** Add `SessionStore.ensure()`, exposed as `POST /api/terminals/ensure` and an
+`ensure` daemon protocol op. It returns the newest live session (or the newest exited one
+when none are live) and creates only when the store is empty. The daemon runs the check and
+`create()` in one synchronous store call, so concurrent auto-opens share one shell even
+though the brain talks to it over an async socket. The response is
+`{session, created, sessions}`, where `created` distinguishes the tab that owns cleanup
+from a tab that merely adopted the shell, and `sessions` is the same list
+`GET /api/terminals` returns. `POST /api/terminals` stays the explicit `+` action and always
+spawns a shell.
+
+Because a created shell can now be shared, the unmount cleanup is conditional:
+`DELETE /api/terminals/:id?onlyIfUnattached=1` and the matching `closeIfUnattached`
+protocol op close an unattached session, return 409 when a listener is attached, and 404
+when it is gone. The panel only calls it for a `created: true` response that arrives after
+it unmounted, and swallows 409/404.
+
+**Cost.** One route, one protocol op, one result type, and a second delete mode implemented
+by both the in-process backend and the daemon client. An adopting tab still does not learn
+about sessions created or closed later in another open tab, and two tabs attached to one
+PTY still race on resize; those are separate work. A very narrow window remains where the
+creator's conditional delete wins before another tab's first attach, so that tab sees
+`terminal session not found`; an attach-retry path is a separate follow-up.

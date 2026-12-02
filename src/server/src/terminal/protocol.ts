@@ -12,7 +12,9 @@ export type TerminalRequest =
   | { id: string; op: 'status' }
   | { id: string; op: 'list' }
   | { id: string; op: 'create'; cols?: number; rows?: number; cwd?: string }
+  | { id: string; op: 'ensure'; cols?: number; rows?: number; cwd?: string }
   | { id: string; op: 'close'; sessionId: string }
+  | { id: string; op: 'closeIfUnattached'; sessionId: string }
   | { id: string; op: 'attach'; sessionId: string; cols?: number; rows?: number };
 
 export type TerminalErrorCode = 'terminal' | 'unavailable' | 'protocol' | 'bad_request';

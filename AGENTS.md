@@ -42,7 +42,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1770 vitest cases: 1237 server across 65 files (one environmental root-skip) and 533 web across 40 files, all green.
+- 1782 vitest cases: 1245 server across 65 files (one environmental root-skip) and 537 web across 40 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -122,7 +122,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1237 server + 533 web, plus the e2e env guard
+npm test                       # 1245 server + 537 web, plus the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -455,7 +455,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     `agent-process-segments-terminal.service` owns the PTYs; the brain never spawns it
     and never sends close-all on shutdown. A WebSocket attaches/detaches; it must never
     kill the PTY on close. Hide detaches, an explicit close kills, and
-    `GET /api/terminals` lists every session. Keep scrollback bounded and the UI
+    `GET /api/terminals` lists every session. Auto-open uses the atomic
+    `POST /api/terminals/ensure` (a daemon/store `ensure` op), so two tabs share one
+    shell instead of each creating one; the creator's unmount cleanup is conditional and
+    never kills an attached session. Keep scrollback bounded and the UI
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
     the local in-process escape hatch. The terminal API and socket are same-origin-checked
     with the rest of `/api` and `/ws`, and a non-loopback bind requires

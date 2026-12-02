@@ -14,6 +14,7 @@ import {
 import type {
   TerminalAttachment,
   TerminalBackend,
+  TerminalEnsureResult,
   TerminalOpenOptions,
   TerminalSessionInfo,
   TerminalStatus,
@@ -119,10 +120,40 @@ export class DaemonTerminal implements TerminalBackend {
     }
   }
 
+  async ensure(options: TerminalOpenOptions = {}): Promise<TerminalEnsureResult> {
+    if (!this.enabled) throw new TerminalError('terminal is disabled');
+    try {
+      const result = await this.request<TerminalEnsureResult>('ensure', {
+        cols: options.cols,
+        rows: options.rows,
+        cwd: options.cwd ?? this.cwd,
+      });
+      this.markAvailable();
+      return result;
+    } catch (error) {
+      this.noteFailure(error);
+      throw error;
+    }
+  }
+
   async close(id: string): Promise<boolean> {
     if (!this.enabled) return false;
     try {
       const result = await this.request<boolean>('close', { sessionId: id });
+      this.markAvailable();
+      return result;
+    } catch (error) {
+      this.noteFailure(error);
+      throw error;
+    }
+  }
+
+  async closeIfUnattached(id: string): Promise<'closed' | 'attached' | 'missing'> {
+    if (!this.enabled) return 'missing';
+    try {
+      const result = await this.request<'closed' | 'attached' | 'missing'>('closeIfUnattached', {
+        sessionId: id,
+      });
       this.markAvailable();
       return result;
     } catch (error) {

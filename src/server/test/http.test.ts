@@ -382,6 +382,32 @@ describe('http api', () => {
     expect((await call('DELETE', '/api/terminals/ghost')).status).toBe(404);
   });
 
+  it('ensures one terminal for concurrent auto-opens and guards orphan cleanup', async () => {
+    await makeApp();
+    const [first, second] = await Promise.all([
+      call('POST', '/api/terminals/ensure', { cols: 80, rows: 24 }),
+      call('POST', '/api/terminals/ensure', { cols: 80, rows: 24 }),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.json().session.id).toBe(second.json().session.id);
+    expect([first.json().created, second.json().created].filter(Boolean)).toHaveLength(1);
+    expect((await call('GET', '/api/terminals')).json()).toHaveLength(1);
+
+    const id = first.json().session.id as string;
+    expect((await call('DELETE', `/api/terminals/${id}?onlyIfUnattached=1`)).status).toBe(204);
+    expect((await call('DELETE', '/api/terminals/ghost?onlyIfUnattached=1')).status).toBe(404);
+  });
+
+  it('keeps explicit terminal creation non-idempotent', async () => {
+    await makeApp();
+    const first = await call('POST', '/api/terminals', {});
+    const second = await call('POST', '/api/terminals', {});
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(first.json().id).not.toBe(second.json().id);
+  });
+
   it('closes terminal sessions when the app shuts down', async () => {
     const current = await makeApp();
     const created = await call('POST', '/api/terminals', {});

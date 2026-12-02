@@ -2,6 +2,7 @@ import { SessionStore } from './store.js';
 import type {
   TerminalAttachment,
   TerminalBackend,
+  TerminalEnsureResult,
   TerminalOpenOptions,
   TerminalSessionInfo,
   TerminalStatus,
@@ -29,6 +30,10 @@ export class InProcessTerminal implements TerminalBackend {
 
   async create(options: TerminalOpenOptions = {}): Promise<TerminalSessionInfo> {
     return this.store.create(options);
+  }
+
+  async ensure(options: TerminalOpenOptions = {}): Promise<TerminalEnsureResult> {
+    return this.store.ensure(options);
   }
 
   async attach(
@@ -70,6 +75,10 @@ export class InProcessTerminal implements TerminalBackend {
 
   async close(id: string): Promise<boolean> {
     return this.store.close(id);
+  }
+
+  async closeIfUnattached(id: string): Promise<'closed' | 'attached' | 'missing'> {
+    return this.store.closeIfUnattached(id);
   }
 
   async dispose(): Promise<void> {

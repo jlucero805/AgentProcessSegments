@@ -723,8 +723,25 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       throw error;
     }
   });
+  app.post('/api/terminals/ensure', async (request, reply) => {
+    const input = terminalCreateSchema.parse(request.body ?? {});
+    try {
+      return reply.code(200).send(await terminal.ensure(input));
+    } catch (error) {
+      errorLog?.error('terminal.ensure', error);
+      throw error;
+    }
+  });
   app.delete('/api/terminals/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
+    const onlyIfUnattached =
+      (request.query as { onlyIfUnattached?: string }).onlyIfUnattached === '1';
+    if (onlyIfUnattached) {
+      const result = await terminal.closeIfUnattached(id);
+      if (result === 'missing') return reply.code(404).send({ error: 'not_found' });
+      if (result === 'attached') return reply.code(409).send({ error: 'attached' });
+      return reply.code(204).send();
+    }
     if (!(await terminal.close(id))) return reply.code(404).send({ error: 'not_found' });
     return reply.code(204).send();
   });

@@ -7,19 +7,29 @@ including after the brain restarts.
 
 ## Lifecycle
 
-- **New terminal:** `POST /api/terminals` asks the daemon to create one PTY in
-  `APS_TERMINAL_CWD`.
+- **New terminal:** the panel's `+` calls `POST /api/terminals` and asks the daemon to
+  create one PTY in `APS_TERMINAL_CWD`.
+- **Open panel (auto-attach):** the panel calls `POST /api/terminals/ensure`. The daemon
+  returns the newest live session (or the newest exited one when none are live) and
+  creates a shell only when the store is empty. The daemon runs the check and the spawn in
+  one synchronous store call, so two tabs opening at the same moment share one session
+  instead of spawning two. `ensure` also returns the full session list, so the strip
+  renders without a second request.
 - **Hide panel (`×`):** unmounts the panel and closes its WebSocket. The shell keeps
   running; it stays visible in `GET /api/terminals`.
 - **Reload:** the panel open flag and the selected session id are stored in
   `localStorage` under `aps-terminal-layout:v1`. A reload reopens the panel when it was
   open and reattaches to the same session when it still exists, replaying up to the last
   200 KB of output. Maximize is session-only and returns to the normal height.
-- **Reopen Terminal:** the SPA lists existing sessions, restores the stored session when
-  it is still present, and otherwise attaches to the newest live session (or the newest
-  exited one when none are live).
+- **Reopen Terminal:** the panel restores the stored session when it is still present,
+  and otherwise attaches to the newest live session (or the newest exited one when none
+  are live) from the `ensure` response.
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
   removes it from the list. This is the only UI action that ends a shell.
+- **Closed while opening:** if the panel unmounts before the `ensure` response is applied,
+  it deletes the shell it created with `DELETE /api/terminals/:id?onlyIfUnattached=1`.
+  That guard returns 409 instead of killing a session another tab has already attached
+  to; the cleanup swallows 409 and 404.
 - **Natural `exit`:** the session remains in the list as `alive: false` until explicitly
   closed, so a dead shell is visible rather than silently orphaned.
 - **Brain restart / deploy / crash:** the daemon is a separate systemd user unit, so the
@@ -80,8 +90,11 @@ the turn ends. Unlike the server terminal panel, nothing in Agent log is persist
 ```text
 GET    /api/terminal          status: available, cwd, sessions, persistent
 GET    /api/terminals         visible sessions (id, shell, cwd, pid, attached, alive)
-POST   /api/terminals         {cols?, rows?} -> create
+POST   /api/terminals         {cols?, rows?} -> create (always a new shell)
+POST   /api/terminals/ensure  {cols?, rows?} -> {session, created, sessions}
 DELETE /api/terminals/:id     close/kill a session
+DELETE /api/terminals/:id?onlyIfUnattached=1
+                              204 closed / 409 attached / 404 missing
 GET    /ws/terminal?sessionId=…&cols=…&rows=…
 ```
 

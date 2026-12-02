@@ -43,6 +43,7 @@ import type {
   SummaryConfig,
   SummaryFeedPage,
   SummaryStatus,
+  TerminalEnsureResult,
   TerminalSessionInfo,
   TerminalStatus,
   UsageFilter,
@@ -500,8 +501,17 @@ export const api = {
   createTerminal(input: { cols?: number; rows?: number } = {}): Promise<TerminalSessionInfo> {
     return request('/api/terminals', { method: 'POST', body: JSON.stringify(input) });
   },
-  closeTerminal(id: string): Promise<void> {
-    return request(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  ensureTerminal(input: { cols?: number; rows?: number } = {}): Promise<TerminalEnsureResult> {
+    return request('/api/terminals/ensure', { method: 'POST', body: JSON.stringify(input) });
+  },
+  closeTerminal(
+    id: string,
+    options: { onlyIfUnattached?: boolean } = {},
+  ): Promise<void> {
+    const path = withQuery(`/api/terminals/${encodeURIComponent(id)}`, {
+      onlyIfUnattached: options.onlyIfUnattached ? 1 : undefined,
+    });
+    return request(path, { method: 'DELETE' });
   },
   patchProcess(segments: SegmentConfig[]): Promise<ProcessResponse> {
     return request('/api/process', { method: 'PATCH', body: JSON.stringify({ segments }) });

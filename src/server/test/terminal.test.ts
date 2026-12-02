@@ -17,6 +17,77 @@ describe('SessionStore', () => {
     expect(() => store.create()).toThrowError(TerminalError);
   });
 
+  it('ensures one session and reuses it across opens', () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const first = store.ensure({ cols: 80, rows: 24 });
+    expect(first.created).toBe(true);
+    expect(first.sessions).toHaveLength(1);
+    expect(first.sessions[0]?.id).toBe(first.session.id);
+
+    const second = store.ensure();
+    expect(second.created).toBe(false);
+    expect(second.session.id).toBe(first.session.id);
+    expect(second.sessions).toHaveLength(1);
+    store.closeAll();
+  });
+
+  it('reuses the newest live session, then the newest exited one', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const older = store.create();
+    const newer = store.create();
+    store.write(newer.id, 'exit\n');
+    await vi.waitFor(
+      () => expect(store.list().find((session) => session.id === newer.id)?.alive).toBe(false),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+
+    const live = store.ensure();
+    expect(live.created).toBe(false);
+    expect(live.session.id).toBe(older.id);
+
+    store.write(older.id, 'exit\n');
+    await vi.waitFor(() => expect(store.list().every((session) => !session.alive)).toBe(true), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+
+    const dead = store.ensure();
+    expect(dead.created).toBe(false);
+    expect(dead.session.id).toBe(newer.id);
+    expect(dead.sessions).toHaveLength(2);
+    store.closeAll();
+  });
+
+  it('reuses a session instead of refusing at the cap', () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const ids = Array.from({ length: 4 }, () => store.create().id);
+    const ensured = store.ensure();
+    expect(ensured.created).toBe(false);
+    expect(ids).toContain(ensured.session.id);
+    expect(store.list()).toHaveLength(4);
+    store.closeAll();
+  });
+
+  it('closes only a session with no attached listener', () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const created = store.create();
+    const attachment = store.attach(created.id, () => {});
+    expect(attachment).not.toBeNull();
+
+    expect(store.closeIfUnattached(created.id)).toBe('attached');
+    expect(store.list()).toHaveLength(1);
+
+    attachment?.detach();
+    expect(store.closeIfUnattached(created.id)).toBe('closed');
+    expect(store.list()).toEqual([]);
+    expect(store.closeIfUnattached('ghost')).toBe('missing');
+  });
+
+  it('refuses to ensure when the terminal is disabled', () => {
+    const store = new SessionStore(false, tmpDir('terminal'));
+    expect(() => store.ensure()).toThrowError(TerminalError);
+    expect(store.list()).toEqual([]);
+  });
+
   it('keeps a shell alive across detach/attach and replays scrollback', async () => {
     const cwd = tmpDir('terminal');
     const store = new SessionStore(true, cwd);

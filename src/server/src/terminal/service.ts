@@ -9,6 +9,7 @@ export { TerminalUnavailableError } from './client.js';
 export type {
   TerminalAttachment,
   TerminalBackend,
+  TerminalEnsureResult,
   TerminalEvent,
   TerminalOpenOptions,
   TerminalSessionInfo,

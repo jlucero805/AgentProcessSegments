@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn, type IPty } from 'node-pty';
 import { Scrollback } from './scrollback.js';
 import type {
+  TerminalEnsureResult,
   TerminalEvent,
   TerminalOpenOptions,
   TerminalSessionInfo,
@@ -80,6 +81,21 @@ export class SessionStore {
     return [...this.sessions.values()]
       .map((session) => this.info(session))
       .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /**
+   * The panel's auto-open path. Return the session it should attach to, creating one
+   * only when none exist. The daemon (or in-process) event loop runs this
+   * synchronously, so two tabs opening together cannot each spawn a shell.
+   */
+  ensure(options: TerminalOpenOptions = {}): TerminalEnsureResult {
+    if (!this.enabled) throw new TerminalError('terminal is disabled');
+    const existing = this.newestSession();
+    if (existing) {
+      return { session: this.info(existing), created: false, sessions: this.list() };
+    }
+    const session = this.create(options);
+    return { session, created: true, sessions: this.list() };
   }
 
   create(options: TerminalOpenOptions = {}): TerminalSessionInfo {
@@ -184,6 +200,15 @@ export class SessionStore {
     for (const id of [...this.sessions.keys()]) this.close(id);
   }
 
+  /** Close only when nobody is attached, so orphan cleanup cannot kill a shared shell. */
+  closeIfUnattached(id: string): 'closed' | 'attached' | 'missing' {
+    const session = this.sessions.get(id);
+    if (!session) return 'missing';
+    if (session.listeners.size > 0) return 'attached';
+    this.close(id);
+    return 'closed';
+  }
+
   private makeRoom(): void {
     if (this.sessions.size < MAX_SESSIONS) return;
     const exited = [...this.sessions.values()]
@@ -194,6 +219,22 @@ export class SessionStore {
       if (this.sessions.size < MAX_SESSIONS) return;
     }
     throw new TerminalError(`too many terminals (max ${MAX_SESSIONS})`);
+  }
+
+  /** Newest live session, else the newest session overall; matches the panel's pick. */
+  private newestSession(): Session | undefined {
+    let newestLive: Session | undefined;
+    let newest: Session | undefined;
+    for (const session of this.sessions.values()) {
+      if (!newest || session.info.createdAt >= newest.info.createdAt) newest = session;
+      if (
+        session.info.alive &&
+        (!newestLive || session.info.createdAt >= newestLive.info.createdAt)
+      ) {
+        newestLive = session;
+      }
+    }
+    return newestLive ?? newest;
   }
 
   private info(session: Session): TerminalSessionInfo {

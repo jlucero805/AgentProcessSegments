@@ -123,7 +123,10 @@ export type {
   SummaryStats,
   SummaryStatus,
 } from '../../server/src/summary/types';
-export type { TerminalSessionInfo } from '../../server/src/terminal/types';
+export type {
+  TerminalEnsureResult,
+  TerminalSessionInfo,
+} from '../../server/src/terminal/types';
 export type { ModelOption } from '../../server/src/clarify/models';
 export type { UsageSettings } from '../../server/src/usage/settings';
 export {

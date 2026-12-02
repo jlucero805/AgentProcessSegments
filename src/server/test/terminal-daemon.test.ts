@@ -79,6 +79,36 @@ describe('terminal daemon', () => {
     });
   });
 
+  it('ensures one session and closes only when unattached', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const terminal = client(socketPath, cwd);
+
+    const first = await terminal.ensure({ cols: 80, rows: 24 });
+    expect(first.created).toBe(true);
+    expect(first.sessions).toHaveLength(1);
+
+    const second = await terminal.ensure({ cols: 80, rows: 24 });
+    expect(second.created).toBe(false);
+    expect(second.session.id).toBe(first.session.id);
+    expect(await terminal.list()).toHaveLength(1);
+
+    const attachment = await terminal.attach(first.session.id, () => {});
+    expect(attachment).not.toBeNull();
+    expect(await terminal.closeIfUnattached(first.session.id)).toBe('attached');
+    expect(await terminal.list()).toHaveLength(1);
+
+    attachment?.detach();
+    await vi.waitFor(
+      async () =>
+        expect(await terminal.closeIfUnattached(first.session.id)).toBe('closed'),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+    expect(await terminal.list()).toEqual([]);
+    expect(await terminal.closeIfUnattached('ghost')).toBe('missing');
+  });
+
   it('keeps an exited session visible across a client restart', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
     const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');

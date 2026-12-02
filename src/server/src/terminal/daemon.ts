@@ -174,6 +174,28 @@ function handleConnection(
         ok(socket, id, store.close(sessionId));
         return;
       }
+      if (frame.op === 'closeIfUnattached') {
+        const sessionId = typeof frame.sessionId === 'string' ? frame.sessionId : '';
+        ok(socket, id, store.closeIfUnattached(sessionId));
+        return;
+      }
+      if (frame.op === 'ensure') {
+        try {
+          ok(socket, id, store.ensure({
+            cols: typeof frame.cols === 'number' ? frame.cols : undefined,
+            rows: typeof frame.rows === 'number' ? frame.rows : undefined,
+            cwd: typeof frame.cwd === 'string' ? frame.cwd : undefined,
+          }));
+        } catch (error) {
+          if (error instanceof TerminalError) {
+            fail(socket, id, { code: 'terminal', message: error.message });
+          } else {
+            log(`terminal ensure failed: ${String(error)}`);
+            fail(socket, id, { code: 'unavailable', message: 'terminal ensure failed' });
+          }
+        }
+        return;
+      }
       if (frame.op === 'create') {
         try {
           ok(socket, id, store.create({

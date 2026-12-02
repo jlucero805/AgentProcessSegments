@@ -10,6 +10,13 @@ export interface TerminalSessionInfo {
   exitCode: number | null;
 }
 
+/** Result of the auto-open path: the session to attach to and whether we spawned it. */
+export interface TerminalEnsureResult {
+  session: TerminalSessionInfo;
+  created: boolean;
+  sessions: TerminalSessionInfo[];
+}
+
 export type TerminalEvent =
   | { t: 'data'; data: string }
   | { t: 'exit'; code: number | null }
@@ -47,12 +54,16 @@ export interface TerminalBackend {
   status(): Promise<TerminalStatus>;
   list(): Promise<TerminalSessionInfo[]>;
   create(options: TerminalOpenOptions): Promise<TerminalSessionInfo>;
+  /** Auto-open: reuse the newest session or create one when the list is empty. */
+  ensure(options: TerminalOpenOptions): Promise<TerminalEnsureResult>;
   attach(
     id: string,
     listener: (event: TerminalStreamEvent) => void,
     options?: TerminalOpenOptions,
   ): Promise<TerminalAttachment | null>;
   close(id: string): Promise<boolean>;
+  /** Close only when no client is attached, so orphan cleanup cannot kill a shared shell. */
+  closeIfUnattached(id: string): Promise<'closed' | 'attached' | 'missing'>;
   /** Release the brain's resources. Daemon-backed sessions must stay alive. */
   dispose(): Promise<void>;
 }

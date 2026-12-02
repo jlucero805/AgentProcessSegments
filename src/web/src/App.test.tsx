@@ -470,6 +470,11 @@ describe('App', () => {
 
     expect(await screen.findByText('Unpriced', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
     expect((await screen.findAllByText('≈ $0.0160', undefined, { timeout: ASYNC_TIMEOUT_MS })).length).toBeGreaterThan(0);
+    const card = await screen.findByTestId('request-usage-card', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(within(card).getByText('10 / 5')).toBeInTheDocument();
+    expect(within(card).getByText('7.4%')).toBeInTheDocument();
   }, APP_TEST_TIMEOUT_MS);
 
   it('opens the cell master detail from the sidebar', async () => {

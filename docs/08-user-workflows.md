@@ -434,6 +434,8 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)
   means the rate cannot be derived from cache activity in the selected range, never `0%`.
+- The request drawer's compact Usage card shows that request's cache read/write pair and
+  hit rate using the same rule; a dash means the rate cannot be derived, never `0%`.
 - A turn uses the harness-reported cost whenever there is one. Only unreported turns can
   use a price. An exact model with no effective price stays unknown, and a mixed total is
   shown as a lower bound (`≥`) rather than a precise number.

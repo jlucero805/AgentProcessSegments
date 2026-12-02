@@ -81,6 +81,38 @@ describe('UsageRetention', () => {
     expect(daily(db)).toEqual([{ day_start: CUTOFF - DAY, turns: 1 }]);
   });
 
+  it('keeps cache-presence counts after raw rows are rolled up and pruned', async () => {
+    const db = makeUsageDb();
+    const usage = new UsageRepository(db);
+    usage.record({
+      turnId: 'old-presence',
+      sessionId: 'old-presence',
+      scope: 'request',
+      cellId: null,
+      requestId: null,
+      model: 'model-a',
+      effort: null,
+      inputTokens: 10,
+      outputTokens: 2,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 3,
+      cacheReadReported: true,
+      cacheWriteReported: false,
+      reasoningTokens: 0,
+      costUsd: null,
+      createdAt: NOW - 100 * DAY,
+    });
+
+    const retention = new UsageRetention({ db, settings: makeStore(90), now: () => NOW });
+    await retention.runOnce();
+
+    expect((db.prepare('SELECT COUNT(*) AS count FROM usage_events').get() as { count: number }).count).toBe(0);
+    const totals = usage.query({}).totals;
+    expect(totals.turns).toBe(1);
+    expect(totals.cacheReadReportedTurns).toBe(1);
+    expect(totals.cacheWriteReportedTurns).toBe(0);
+  });
+
   it('keeps every row when retention is disabled', async () => {
     const db = makeUsageDb();
     seed(db, [{ id: 'old', createdAt: NOW - 1000 * DAY }]);

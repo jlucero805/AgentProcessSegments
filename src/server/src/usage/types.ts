@@ -27,6 +27,10 @@ export interface UsageEventInput {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** True when the harness supplied cache-read tokens, even when they were 0. */
+  cacheReadReported: boolean;
+  /** True when the harness supplied cache-write tokens, even when they were 0. */
+  cacheWriteReported: boolean;
   reasoningTokens: number;
   /** The harness-reported cost, or null when no complete cost was reported. */
   costUsd: number | null;
@@ -50,6 +54,10 @@ export interface UsageTotals {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** Turns whose harness supplied cache-read tokens, including reported zeros. */
+  cacheReadReportedTurns: number;
+  /** Turns whose harness supplied cache-write tokens, including reported zeros. */
+  cacheWriteReportedTurns: number;
   reasoningTokens: number;
   totalTokens: number;
   /** Sum of harness-reported costs. Null when no turn reported a cost. */

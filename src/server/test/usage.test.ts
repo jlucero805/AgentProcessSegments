@@ -61,6 +61,8 @@ function event(overrides: Partial<UsageEventInput> = {}): UsageEventInput {
     outputTokens: 50,
     cacheReadTokens: 10,
     cacheWriteTokens: 5,
+    cacheReadReported: true,
+    cacheWriteReported: true,
     reasoningTokens: 2,
     costUsd: 0.25,
     createdAt: BASE,
@@ -166,6 +168,43 @@ describe('usage repository', () => {
       cellId: cell.id,
       cellLabel: 'Alpha',
     });
+  });
+
+  it('aggregates cache-field presence independently from token totals', () => {
+    const h = setup();
+    h.usage.record(
+      event({
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cacheReadReported: true,
+        cacheWriteReported: false,
+      }),
+    );
+    h.usage.record(
+      event({
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cacheReadReported: false,
+        cacheWriteReported: true,
+      }),
+    );
+    h.usage.record(
+      event({
+        cacheReadTokens: 5,
+        cacheWriteTokens: 2,
+        cacheReadReported: true,
+        cacheWriteReported: true,
+      }),
+    );
+
+    const result = h.usage.query({});
+    expect(result.totals.cacheReadReportedTurns).toBe(2);
+    expect(result.totals.cacheWriteReportedTurns).toBe(2);
+    expect(result.byModel[0]?.cacheReadReportedTurns).toBe(2);
+    expect(result.byModel[0]?.cacheWriteReportedTurns).toBe(2);
+    expect(result.series[0]?.cacheReadReportedTurns).toBe(2);
+    expect(result.totals.cacheReadTokens).toBe(5);
+    expect(result.totals.cacheWriteTokens).toBe(2);
   });
 
   it('groups cost and cycle time by cell and process segment', () => {

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { costBreakdown, formatCost, formatDuration } from './usageFormat';
+import {
+  cacheHitRate,
+  costBreakdown,
+  formatCacheHitRate,
+  formatCachePair,
+  formatCacheTokens,
+  formatCost,
+  formatDuration,
+} from './usageFormat';
 import { makeUsageTotals } from './test/fixtures';
 
 describe('usage cost formatting', () => {
@@ -81,5 +89,75 @@ describe('usage cost formatting', () => {
       unknownCostTurns: 1,
     });
     expect(formatCost(totals)).toBe('≈ $0');
+  });
+});
+
+describe('usage cache formatting', () => {
+  it('formats cache tokens and keeps an absent count distinct from zero', () => {
+    expect(formatCacheTokens(0)).toBe('0');
+    expect(formatCacheTokens(10)).toBe('10');
+    expect(formatCacheTokens(1234)).toBe('1.2k');
+    expect(formatCacheTokens(null)).toBe('—');
+    expect(formatCacheTokens(undefined)).toBe('—');
+    expect(formatCacheTokens(Number.NaN)).toBe('—');
+  });
+
+  it('formats the read/write pair and keeps each side unknown independently', () => {
+    expect(formatCachePair(makeUsageTotals())).toBe('10 / 5');
+    expect(
+      formatCachePair(makeUsageTotals({ cacheReadTokens: 0, cacheWriteTokens: 0 })),
+    ).toBe('0 / 0');
+    expect(formatCachePair({ cacheReadTokens: 10, cacheWriteTokens: null })).toBe('10 / —');
+  });
+
+  it('derives the hit rate from input plus cache tokens only', () => {
+    const totals = makeUsageTotals();
+    expect(cacheHitRate(totals)).toBeCloseTo(10 / 135, 10);
+    expect(formatCacheHitRate(totals)).toBe('7.4%');
+  });
+
+  it('renders a write-only group as zero percent', () => {
+    const totals = makeUsageTotals({ cacheReadTokens: 0, cacheWriteTokens: 5 });
+    expect(cacheHitRate(totals)).toBe(0);
+    expect(formatCacheHitRate(totals)).toBe('0%');
+  });
+
+  it('renders a reported zero as a real zero percent', () => {
+    const totals = makeUsageTotals({
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadReportedTurns: 2,
+    });
+    expect(cacheHitRate(totals)).toBe(0);
+    expect(formatCacheHitRate(totals)).toBe('0%');
+  });
+
+  it('does not invent a rate when no turn reported cache reads', () => {
+    const totals = makeUsageTotals({ cacheReadReportedTurns: 0 });
+    expect(cacheHitRate(totals)).toBeNull();
+    expect(formatCacheHitRate(totals)).toBe('—');
+  });
+
+  it('does not invent a rate for a zero denominator or missing fields', () => {
+    expect(
+      cacheHitRate(
+        makeUsageTotals({ inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }),
+      ),
+    ).toBeNull();
+    expect(
+      formatCacheHitRate({
+        inputTokens: 120,
+        cacheReadTokens: null,
+        cacheWriteTokens: 5,
+        cacheReadReportedTurns: 1,
+      }),
+    ).toBe('—');
+    expect(
+      formatCacheHitRate({
+        inputTokens: 120,
+        cacheReadTokens: 10,
+        cacheWriteTokens: 5,
+      }),
+    ).toBe('—');
   });
 });

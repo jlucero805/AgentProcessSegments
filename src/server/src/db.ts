@@ -149,6 +149,8 @@ CREATE TABLE IF NOT EXISTS usage_events (
   output_tokens      INTEGER NOT NULL DEFAULT 0,
   cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
   cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_reported  INTEGER NOT NULL DEFAULT 1,
+  cache_write_reported INTEGER NOT NULL DEFAULT 1,
   reasoning_tokens   INTEGER NOT NULL DEFAULT 0,
   cost_usd           REAL,
   segment            TEXT,
@@ -167,6 +169,8 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   output_tokens        INTEGER NOT NULL,
   cache_read_tokens    INTEGER NOT NULL,
   cache_write_tokens   INTEGER NOT NULL,
+  cache_read_reported_turns  INTEGER NOT NULL DEFAULT 0,
+  cache_write_reported_turns INTEGER NOT NULL DEFAULT 0,
   reasoning_tokens     INTEGER NOT NULL,
   reported_cost_usd    REAL,
   reported_cost_turns  INTEGER NOT NULL,
@@ -292,6 +296,8 @@ const COLUMNS: ReadonlyArray<readonly [table: string, column: string, ddl: strin
   ['spend_cap_overrides', 'extension_count', 'INTEGER NOT NULL DEFAULT 0'],
   ['spend_cap_overrides', 'expiry_handled_at', 'INTEGER'],
   ['usage_events', 'segment', 'TEXT'],
+  ['usage_events', 'cache_read_reported', 'INTEGER NOT NULL DEFAULT 1'],
+  ['usage_events', 'cache_write_reported', 'INTEGER NOT NULL DEFAULT 1'],
 ];
 
 function addColumn(db: Db, table: string, column: string, ddl: string): void {
@@ -449,6 +455,29 @@ function migrateUsageDailySegment(db: Db): void {
   })();
 }
 
+/**
+ * Add cache-presence turn counts to daily rows written before the signal
+ * existed. Legacy rows are treated as reported so an upgrade preserves the old
+ * display instead of turning all history unknown.
+ */
+function migrateUsageDailyCachePresence(db: Db): void {
+  const columns = db
+    .prepare('PRAGMA table_info(usage_daily)')
+    .all() as Array<{ name: string }>;
+  if (columns.length === 0) return;
+  const missing = ['cache_read_reported_turns', 'cache_write_reported_turns'].filter(
+    (name) => !columns.some((column) => column.name === name),
+  );
+  if (missing.length === 0) return;
+
+  db.transaction(() => {
+    for (const name of missing) {
+      db.exec(`ALTER TABLE usage_daily ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`);
+    }
+    db.exec(`UPDATE usage_daily SET ${missing.map((name) => `${name} = turns`).join(', ')}`);
+  })();
+}
+
 export function migrate(db: Db): void {
   db.exec(BASE_SCHEMA);
   // Older event tables may lack `cell_id`; add every column before the event
@@ -456,6 +485,7 @@ export function migrate(db: Db): void {
   for (const [table, column, ddl] of COLUMNS) addColumn(db, table, column, ddl);
   migrateBudgetDeliveries(db);
   migrateUsageDailySegment(db);
+  migrateUsageDailyCachePresence(db);
   migrateNotificationEventDeliveries(db);
   db.prepare(
     'INSERT OR IGNORE INTO usage_rollup_state (id, rolled_through) VALUES (1, 0)',

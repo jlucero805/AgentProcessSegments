@@ -845,6 +845,8 @@ describe('http api', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 2,
       createdAt: Date.now(),
@@ -1009,6 +1011,8 @@ describe('http api', () => {
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        cacheReadReported: true,
+        cacheWriteReported: true,
         reasoningTokens: 0,
         costUsd: 2,
         createdAt: start,
@@ -1097,6 +1101,8 @@ describe('http api', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 2,
       createdAt: Date.now(),
@@ -1141,6 +1147,8 @@ describe('http api', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 2,
       createdAt: Date.now(),
@@ -1220,6 +1228,8 @@ describe('http api', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: null,
       createdAt: Date.now(),
@@ -1272,6 +1282,8 @@ describe('http api', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 2,
       createdAt: Date.now(),
@@ -1357,6 +1369,8 @@ describe('http api', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 2,
       createdAt: Date.now(),
@@ -2355,6 +2369,8 @@ describe('http api', () => {
       outputTokens: 5,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 90,
       createdAt: Date.now(),
@@ -2869,6 +2885,8 @@ describe('http api', () => {
       outputTokens: 25,
       cacheReadTokens: 5,
       cacheWriteTokens: 5,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 0.01,
       createdAt: base,
@@ -2885,6 +2903,8 @@ describe('http api', () => {
       outputTokens: 10,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: false,
+      cacheWriteReported: false,
       reasoningTokens: 2,
       costUsd: null,
       createdAt: base + 2 * 60 * 60 * 1000,
@@ -2896,7 +2916,13 @@ describe('http api', () => {
     );
     expect(filtered.status).toBe(200);
     expect(filtered.json()).toMatchObject({
-      totals: { turns: 2, totalTokens: 197, unknownCostTurns: 1 },
+      totals: {
+        turns: 2,
+        totalTokens: 197,
+        unknownCostTurns: 1,
+        cacheReadReportedTurns: 1,
+        cacheWriteReportedTurns: 1,
+      },
       byModel: [{ key: 'model-a' }, { key: 'model-b' }],
       byCell: [{ key: cell.id, label: 'Metered cell' }],
       byRequest: [
@@ -2905,6 +2931,10 @@ describe('http api', () => {
     });
     expect(filtered.json().totals.costUsd).toBeCloseTo(0.01);
     expect(filtered.json().series).toHaveLength(24);
+    expect(filtered.json().byModel[0].cacheReadReportedTurns).toBe(1);
+    expect(filtered.json().byModel[0].cacheWriteReportedTurns).toBe(1);
+    expect(filtered.json().byModel[1].cacheReadReportedTurns).toBe(0);
+    expect(filtered.json().byModel[1].cacheWriteReportedTurns).toBe(0);
 
     const unknown = await call('GET', '/api/usage?cellId=missing&requestId=missing');
     expect(unknown.status).toBe(200);
@@ -2983,6 +3013,8 @@ describe('http api', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: 0.25,
       createdAt: base,
@@ -2999,6 +3031,8 @@ describe('http api', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheReadReported: true,
+      cacheWriteReported: true,
       reasoningTokens: 0,
       costUsd: null,
       createdAt: base + 1,

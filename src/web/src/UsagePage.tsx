@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, describeError } from './api';
 import {
   costBreakdown,
+  formatCacheHitRate,
+  formatCachePair,
+  formatCacheTokens,
   formatCost,
   formatDuration,
   formatTokens,
@@ -338,13 +341,25 @@ function BreakdownTable({
         <p className="text-xs text-zinc-600">{empty}</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[28rem] text-left text-xs">
+          <table className="w-full min-w-[36rem] text-left text-xs">
             <thead className="text-[10px] uppercase tracking-wide text-zinc-600">
               <tr>
                 <th className="pb-2 font-medium">Name</th>
                 {showCell ? <th className="pb-2 font-medium">Cell</th> : null}
                 <th className="pb-2 text-right font-medium">Cost</th>
                 <th className="pb-2 text-right font-medium">Tokens</th>
+                <th
+                  className="pb-2 text-right font-medium"
+                  title="Provider-reported cache read / cache write tokens"
+                >
+                  Cache R/W
+                </th>
+                <th
+                  className="pb-2 text-right font-medium"
+                  title="cache read ÷ (input + cache read + cache write)"
+                >
+                  Hit rate
+                </th>
                 <th className="pb-2 text-right font-medium">Turns</th>
               </tr>
             </thead>
@@ -365,6 +380,10 @@ function BreakdownTable({
                   <td className="py-2 text-right text-zinc-400">{formatCost(row)}</td>
                   <td className="py-2 text-right text-zinc-400">
                     {formatTokens(row.totalTokens)}
+                  </td>
+                  <td className="py-2 text-right text-zinc-400">{formatCachePair(row)}</td>
+                  <td className="py-2 text-right text-zinc-400">
+                    {formatCacheHitRate(row)}
                   </td>
                   <td className="py-2 text-right text-zinc-500">{row.turns}</td>
                 </tr>
@@ -392,13 +411,25 @@ function CellSegmentTable({ rows }: { rows: UsageCellSegmentGroup[] }) {
         <p className="text-xs text-zinc-600">No segment activity in this range.</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[44rem] text-left text-xs">
+          <table className="w-full min-w-[52rem] text-left text-xs">
             <thead className="text-[10px] uppercase tracking-wide text-zinc-600">
               <tr>
                 <th className="pb-2 font-medium">Cell</th>
                 <th className="pb-2 font-medium">Segment</th>
                 <th className="pb-2 text-right font-medium">Cost</th>
                 <th className="pb-2 text-right font-medium">Tokens</th>
+                <th
+                  className="pb-2 text-right font-medium"
+                  title="Provider-reported cache read / cache write tokens"
+                >
+                  Cache R/W
+                </th>
+                <th
+                  className="pb-2 text-right font-medium"
+                  title="cache read ÷ (input + cache read + cache write)"
+                >
+                  Hit rate
+                </th>
                 <th className="pb-2 text-right font-medium">Turns</th>
                 <th className="pb-2 text-right font-medium">Wall time</th>
                 <th className="pb-2 text-right font-medium">Active time</th>
@@ -417,6 +448,10 @@ function CellSegmentTable({ rows }: { rows: UsageCellSegmentGroup[] }) {
                   <td className="py-2 text-right text-zinc-400">{formatCost(row)}</td>
                   <td className="py-2 text-right text-zinc-400">
                     {formatTokens(row.totalTokens)}
+                  </td>
+                  <td className="py-2 text-right text-zinc-400">{formatCachePair(row)}</td>
+                  <td className="py-2 text-right text-zinc-400">
+                    {formatCacheHitRate(row)}
                   </td>
                   <td className="py-2 text-right text-zinc-500">{row.turns}</td>
                   <td className="py-2 text-right text-zinc-400">
@@ -553,7 +588,16 @@ function CostChart({ data }: { data: UsageResponse }) {
 
 function Summary({ totals }: { totals: UsageTotals }) {
   const breakdown = costBreakdown(totals);
-  const cards = [
+  const hitRate = formatCacheHitRate(totals);
+  const cacheTitle =
+    hitRate === '—'
+      ? 'No cache read reports or denominator in this range'
+      : `${formatCacheTokens(totals.cacheReadTokens)} ÷ (${formatCacheTokens(
+          totals.inputTokens,
+        )} + ${formatCacheTokens(totals.cacheReadTokens)} + ${formatCacheTokens(
+          totals.cacheWriteTokens,
+        )}) = ${hitRate}`;
+  const cards: Array<{ label: string; value: string; hint: string; title?: string }> = [
     {
       label: 'Effective cost',
       value: formatCost(totals),
@@ -568,13 +612,32 @@ function Summary({ totals }: { totals: UsageTotals }) {
       value: String(totals.unpricedTurns),
       hint: 'reported and estimate both missing',
     },
+    {
+      label: 'Cache read',
+      value: formatCacheTokens(totals.cacheReadTokens),
+      hint: 'provider-reported cache reads',
+    },
+    {
+      label: 'Cache write',
+      value: formatCacheTokens(totals.cacheWriteTokens),
+      hint: 'provider-reported cache writes',
+    },
+    {
+      label: 'Cache hit rate',
+      value: hitRate,
+      hint: 'cache read ÷ (input + cache read + cache write); — when no cache read reports or denominator',
+      title: cacheTitle,
+    },
   ];
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {cards.map((card) => (
         <Card key={card.label} className="space-y-1 p-3">
           <p className="text-[10px] uppercase tracking-wide text-zinc-600">{card.label}</p>
-          <p className="truncate text-lg font-semibold text-zinc-100" title={card.value}>
+          <p
+            className="truncate text-lg font-semibold text-zinc-100"
+            title={card.title ?? card.value}
+          >
             {card.value}
           </p>
           <p className="text-[10px] text-zinc-600">{card.hint}</p>

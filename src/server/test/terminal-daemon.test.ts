@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import { DaemonTerminal, TerminalUnavailableError } from '../src/terminal/client
 import { createFrameDecoder, encodeFrame } from '../src/terminal/protocol.js';
 import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
 import type { TerminalStreamEvent } from '../src/terminal/types.js';
+import { modeOf } from './repair-fixtures.js';
 import { tmpDir } from './tmp.js';
 
 const WAIT_TIMEOUT_MS = 2000;
@@ -260,8 +261,8 @@ describe('terminal daemon', () => {
     const socketPath = path.join(socketDir, 'terminal.sock');
     await start(socketPath, cwd);
 
-    expect(statSync(socketPath).mode & 0o777).toBe(0o600);
-    expect(statSync(socketDir).mode & 0o777).toBe(0o700);
+    expect(modeOf(socketPath)).toBe(0o600);
+    expect(modeOf(socketDir)).toBe(0o700);
 
     const tooLong = path.join(tmpDir('terminal-daemon-long'), `${'x'.repeat(120)}.sock`);
     await expect(

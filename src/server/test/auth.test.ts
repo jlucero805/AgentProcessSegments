@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -28,11 +28,7 @@ import {
 } from '../src/auth/token.js';
 import { openDb } from '../src/db.js';
 import { buildServer, type ServerDeps } from '../src/http/server.js';
-import { tmpDir } from './tmp.js';
-
-function modeOf(target: string): number {
-  return statSync(target).mode & 0o777;
-}
+import { modeOf, tmpDir } from './tmp.js';
 
 function tokenPath(): string {
   return path.join(tmpDir('auth-token'), 'auth-token');

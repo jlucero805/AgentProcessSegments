@@ -1,11 +1,8 @@
-import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { vi } from 'vitest';
 
-/** The permission bits of `target` (owner, group, and other). */
-export function modeOf(target: string): number {
-  return statSync(target).mode & 0o777;
-}
+export { modeOf } from './tmp.js';
 
 /**
  * Create `target` recursively. Directories created on the way are forced to

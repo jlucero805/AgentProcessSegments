@@ -4,11 +4,10 @@ import {
   copyFileSync,
   existsSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { tmpDir } from './tmp.js';
+import { modeOf, tmpDir } from './tmp.js';
 import { describe, expect, it, vi } from 'vitest';
 import { branchName, legacyBranchName } from '../src/clarify/worktree.js';
 import { openDb, openExistingDb } from '../src/db.js';
@@ -30,11 +29,6 @@ import { RequestRepository } from '../src/requests/repository.js';
 
 function tempDir(): string {
   return tmpDir('legacy');
-}
-
-/** POSIX permission bits for a path. */
-function modeOf(target: string): number {
-  return statSync(target).mode & 0o777;
 }
 
 function git(cwd: string, args: string[]): string {

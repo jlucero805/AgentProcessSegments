@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -13,6 +13,11 @@ export function tmpRoot(): string {
 /** A fresh work directory for one fixture, inside this test file's temp root. */
 export function tmpDir(prefix: string): string {
   return mkdtempSync(path.join(tmpRoot(), `${prefix}-`));
+}
+
+/** The permission bits of `target` (owner, group, and other). */
+export function modeOf(target: string): number {
+  return statSync(target).mode & 0o777;
 }
 
 /** Remove the whole root. Called by test/setup.ts in `afterAll`; safe to repeat. */

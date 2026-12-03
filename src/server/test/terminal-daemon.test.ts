@@ -12,6 +12,9 @@ import { tmpDir } from './tmp.js';
 
 const WAIT_TIMEOUT_MS = 2000;
 const DAEMON_START_TIMEOUT_MS = 15_000;
+// node-pty reaps the child asynchronously after close(); a zombie keeps
+// kill(pid, 0) succeeding until the waitpid thread finishes.
+const PROCESS_GONE_TIMEOUT_MS = 10_000;
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const openDaemons: TerminalDaemon[] = [];
 const openChildren: ChildProcess[] = [];
@@ -98,9 +101,9 @@ describe('terminal daemon', () => {
     expect(await terminal.close(created.id)).toBe(false);
     expect(await terminal.list()).toEqual([]);
     await vi.waitFor(() => expect(() => process.kill(created.pid, 0)).toThrow(), {
-      timeout: WAIT_TIMEOUT_MS,
+      timeout: PROCESS_GONE_TIMEOUT_MS,
     });
-  });
+  }, PROCESS_GONE_TIMEOUT_MS + DAEMON_START_TIMEOUT_MS + WAIT_TIMEOUT_MS);
 
   it('ensures one session and closes only when unattached', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');

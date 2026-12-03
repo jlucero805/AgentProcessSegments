@@ -751,6 +751,26 @@ requested `from`/`to` is included in full; day-aligned ranges such as all-time a
 budget months are exact. Hourly buckets read raw rows only; totals still include daily
 rows.
 
+### `request_segment_visits` and `request_segment_turns`
+
+`request_segment_visits` records one row per continuous stay in a process segment: `id`
+(uuid PK), `request_id`, `cell_id`, `segment`, `entered_at`, and nullable `exited_at`.
+`request_segment_turns` records the agent turns that ran in a segment: `turn_id` (PK, the
+engine turn id), `request_id`, `cell_id`, `segment`, `model`, and `started_at`/`ended_at`.
+`model` is the effective model the turn reported, with `''` for the unknown-model bucket;
+a migrated row is backfilled from the matching `usage_events` row when that event survived
+retention. Indexes: `idx_request_segment_visits_request (request_id, exited_at)`,
+`idx_request_segment_visits_cell (cell_id, segment, entered_at)`, and
+`idx_request_segment_turns_cell (cell_id, segment, started_at)`.
+
+Cycle-time queries clip both spans to the requested window. Active time sums turn
+overlaps and can exceed wall time when concurrent requests run in the same cell/segment.
+A model-filtered query allocates each visit's wall time across its overlapping turn models
+in proportion to their clipped active time; waiting time follows the same shares, and a
+visit with no turn belongs to `''`. These ledgers are not rolled up or pruned by
+`usage.retentionDays`, so cycle-time history is unbounded while cost and token history
+still survives through `usage_daily`.
+
 ### `model_pricing`
 
 `id` (uuid PK), `model` (exact resolved model id), `effective_from` (epoch ms),

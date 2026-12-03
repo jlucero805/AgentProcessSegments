@@ -47,6 +47,7 @@ describe('db migrations', () => {
     expect(columns(db, 'usage_events')).toContain('cache_write_reported');
     expect(columns(db, 'usage_daily')).toContain('cache_read_reported_turns');
     expect(columns(db, 'usage_daily')).toContain('cache_write_reported_turns');
+    expect(columns(db, 'request_segment_turns')).toContain('model');
     expect(columns(db, 'spend_cap_overrides')).toContain('extended_at');
     expect(columns(db, 'spend_cap_overrides')).toContain('extension_count');
     expect(columns(db, 'spend_cap_overrides')).toContain('expiry_handled_at');
@@ -81,6 +82,74 @@ describe('db migrations', () => {
     ).map((row) => row.name);
     expect(indexes).toContain('idx_model_pricing_model_effective');
     expect(indexes).toContain('idx_notification_event_deliveries_created');
+    db.close();
+  });
+
+  it('adds the segment turn model column and backfills it defensively', () => {
+    const dir = tmpDir('segment-model');
+    const file = path.join(dir, 'legacy.sqlite');
+
+    const legacy = new Database(file);
+    legacy.exec(`CREATE TABLE request_segment_turns (
+      turn_id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      cell_id TEXT,
+      segment TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER NOT NULL
+    )`);
+    legacy.exec(`CREATE TABLE usage_events (
+      turn_id TEXT NOT NULL,
+      request_id TEXT,
+      cell_id TEXT,
+      model TEXT,
+      created_at INTEGER NOT NULL
+    )`);
+    legacy
+      .prepare(
+        `INSERT INTO request_segment_turns
+           (turn_id, request_id, cell_id, segment, started_at, ended_at)
+         VALUES ('t1', 'r1', 'c1', 'implement', 1, 2)`,
+      )
+      .run();
+    legacy
+      .prepare(
+        `INSERT INTO request_segment_turns
+           (turn_id, request_id, cell_id, segment, started_at, ended_at)
+         VALUES ('t2', 'r1', 'c1', 'review', 2, 3)`,
+      )
+      .run();
+    legacy
+      .prepare(
+        `INSERT INTO usage_events (turn_id, request_id, cell_id, model, created_at)
+         VALUES ('t1', 'r1', 'c1', 'model-a', 1)`,
+      )
+      .run();
+    legacy
+      .prepare(
+        `INSERT INTO usage_events (turn_id, request_id, cell_id, model, created_at)
+         VALUES ('t2', 'r1', 'c1', NULL, 2)`,
+      )
+      .run();
+    legacy.close();
+
+    const db = openDb(file);
+    const read = () =>
+      db
+        .prepare('SELECT turn_id, model FROM request_segment_turns ORDER BY turn_id')
+        .all();
+    expect(read()).toEqual([
+      { turn_id: 't1', model: 'model-a' },
+      { turn_id: 't2', model: '' },
+    ]);
+
+    // A second pass must not rewrite the evidence that is already there.
+    db.prepare("UPDATE request_segment_turns SET model = 'model-b' WHERE turn_id = 't1'").run();
+    migrate(db);
+    expect(read()).toEqual([
+      { turn_id: 't1', model: 'model-b' },
+      { turn_id: 't2', model: '' },
+    ]);
     db.close();
   });
 
@@ -294,6 +363,7 @@ describe('db migrations', () => {
     expect(columns(db, 'usage_events')).toContain('cache_write_reported');
     expect(columns(db, 'usage_daily')).toContain('cache_read_reported_turns');
     expect(columns(db, 'usage_daily')).toContain('cache_write_reported_turns');
+    expect(columns(db, 'request_segment_turns')).toContain('model');
     const insert = db.prepare(
       `INSERT INTO notification_event_deliveries
          (id, dedupe_key, kind, channel, format, destination_hash, payload_json,

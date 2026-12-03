@@ -164,8 +164,9 @@ built and vended by the brain; real-CLI verification is still pending.
   row is clickable, an empty request id stays inert, and an unassigned request still
   opens. The **By model** rows scope the page to that model; an empty key is the
   `Unknown model` bucket, and the scope line's **Clear model filter** control preserves the
-  cell/segment scope. Cycle time stays segment-wide because segment visits carry no model,
-  while cost, tokens, and turns follow the model; budgets stay overall/per-cell. Segment
+  cell/segment scope. Cycle time follows the model too: a visit's wall time is split across
+  the models whose turns overlapped it, and a visit with no turn stays in the unknown
+  bucket. The budget card stays overall/per-cell. Segment
   names follow the effective process: the
   cell's own policy, or the global template for a cell that inherits it, in the selector,
   scope line, and each table row. It shows reported-versus-estimated cost
@@ -577,7 +578,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1914 vitest cases (one environmental root-skip): 1275 server across 65 files and 639 web across 42 files,
+- 1917 vitest cases (one environmental root-skip): 1278 server across 65 files and 639 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

@@ -11,8 +11,8 @@
 //
 // A missing Puppeteer fails the run: a skipped capture is not a refresh of the
 // committed images. --allow-missing-puppeteer is the deliberate opt-out and
-// prints the current image timestamps instead. A missing or stale build also
-// fails before anything is captured; rerun `npm run build` after changing code.
+// prints the current image timestamps instead. A missing, corrupt, or out-of-date
+// build also fails before anything is captured; rerun `npm run build` after changing code.
 //
 // Captures go to a throwaway .staging-* directory under docs/screenshots. The
 // committed PNGs are replaced only after every image is captured and its size

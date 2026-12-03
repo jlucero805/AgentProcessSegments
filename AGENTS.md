@@ -146,7 +146,8 @@ npm run e2e                    # build + isolated API workflow (mock agent, dedi
 npm run test:web-stress        # manual: web suite 3x under 4 CPU hogs; fails on a failed
                                # iteration, a dead hog, or a missing result report
 npm run test:server-stress     # same contract for the server suite (`--suite server`)
-npm run build                  # vite into src/web/dist, then tsc into src/server/dist
+npm run build                  # vite into src/web/dist, then tsc into src/server/dist;
+                               # each writes a content-hash .build.json manifest
 npm run dev                    # brain plus the Vite dev server (proxies /api and /ws)
 APS_HARNESS=opencode APS_DB=/tmp/agent-process-segments.sqlite node src/server/dist/app.js
 ./scripts/smoke.sh             # health, create, list, 400, 404 over a real socket
@@ -156,8 +157,8 @@ node scripts/ui-smoke.mjs      # optional real-browser check; fails without Pupp
                                # (--allow-missing-puppeteer skips deliberately)
 UI_MOBILE=1 node scripts/ui-smoke.mjs  # same smoke at 390x844
 node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
-                               # `npm run build` (fails on a missing/stale build)
-                               # and optional Puppeteer; fails without Puppeteer
+                               # `npm run build` (fails on a missing, corrupt, or
+                               # mismatched manifest) and optional Puppeteer
                                # (--allow-missing-puppeteer skips deliberately)
                                # starts its own brain and terminal daemon;
                                # stages every capture, validates, then replaces
@@ -382,9 +383,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   hook or slug it uses disappears, when `clickText`/body-copy matching returns, when the
   README paragraph that documents the capture tool stops naming every committed capture,
   or when a capture stops writing through the staging path. The capture also refuses a
-  missing or stale `src/web/dist` or `src/server/dist` before any image is written;
-  `scripts/e2e/build-freshness.test.mjs` proves that policy without a build, Puppeteer, or
-  Chrome.
+  missing, corrupt, or mismatched `src/web/dist/.build.json` or
+  `src/server/dist/.build.json` before any image is written;
+  `scripts/e2e/build-freshness.test.mjs` proves that policy and
+  `scripts/e2e/build-manifest.test.mjs` proves the writer without a build, Puppeteer,
+  or Chrome.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.

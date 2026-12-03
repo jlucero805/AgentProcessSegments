@@ -966,20 +966,25 @@ disappears from the SPA or the Help manifest. `UI_MOBILE=1` runs the same flow a
 `--allow-missing-puppeteer` to skip it deliberately (the skip prints `SKIPPED` and is
 not a pass).
 
-`node scripts/screenshots.mjs` uses the same optional Puppeteer install to rebuild
-`docs/screenshots/board.png`, `docs/screenshots/master.png`, and
-`docs/screenshots/help-getting-started.png` from a staged temp board. The Help capture
-is the visual baseline for the three rendered Getting started Mermaid diagrams. It
-locates the staged board through `data-testid` hooks and Help `data-slug`s rather than
-app copy; the only text it matches is seeded fixture data and the brand identity.
-`scripts/screenshots.test.mjs` enforces the hook and slug contract without Puppeteer.
-It needs `npm run build` first and exits non-zero when Puppeteer is absent; pass
-`--allow-missing-puppeteer` to skip the capture deliberately (it prints the current
-image timestamps). The spawned server and the capture browser both get a pinned
-environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*` settings,
-credentials, `LANG`, and `TZ` cannot change the staged board; `npm run test:e2e-env`
-guards the pins. Interrupting the run with `SIGINT` or `SIGTERM` closes the capture
-browser, stops the spawned brain, and removes the temp board.
+`node scripts/screenshots.mjs` uses the same optional Puppeteer install to rebuild all
+11 committed images under `docs/screenshots/`: `board.png`, `master.png`, `request.png`,
+`usage.png`, `scorecards.png`, `kb.png`, `skills.png`, `config.png`, `cell-wizard.png`,
+`terminal.png`, and `help-getting-started.png`. The Help capture is the visual baseline
+for the three rendered Getting started Mermaid diagrams. It locates the staged board
+through `data-testid` hooks and Help `data-slug`s rather than app copy; the only text it
+matches is seeded fixture data and the brand identity. `scripts/screenshots.test.mjs`
+enforces the hook and slug contract without Puppeteer. It needs `npm run build` first
+and exits non-zero when Puppeteer is absent; pass `--allow-missing-puppeteer` to skip
+the capture deliberately (it prints the current image timestamps).
+
+The spawned server and the capture browser both get a pinned environment from
+`scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*` settings, credentials, `LANG`, and
+`TZ` cannot change the staged board; `npm run test:e2e-env` guards the pins. They also
+get the same pinned clock from `scripts/e2e/screenshot-clock.mjs`, so reruns on a
+different day keep the same fixture dates, range windows, and relative labels. A
+deliberate refresh that needs new date labels moves that constant in the same reviewed
+change. Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser,
+stops the spawned brain, and removes the temp board.
 
 CI (`.github/workflows/ci.yml`, published byte-for-byte from the
 `deploy/ci-workflow.yml` template) runs an `npm audit --omit=dev --audit-level=high`

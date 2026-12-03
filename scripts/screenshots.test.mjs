@@ -12,6 +12,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  SCREENSHOT_NOW_ISO,
+  SCREENSHOT_NOW_MS,
+  installPinnedClock,
+} from './e2e/screenshot-clock.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'screenshots.mjs');
@@ -125,6 +130,55 @@ test('an unknown argument fails before Puppeteer is loaded', (t) => {
   assert.match(result.stderr, /unknown argument "--allow-missing-pupeteer"/);
   assert.match(result.stderr, /usage: node scripts\/screenshots\.mjs/);
   assert.deepEqual(snapshotImages(), before);
+});
+
+test('the pinned screenshot clock ignores the wall clock', () => {
+  assert.equal(SCREENSHOT_NOW_MS, Date.parse(SCREENSHOT_NOW_ISO));
+
+  const target = { Date };
+  installPinnedClock(SCREENSHOT_NOW_MS, target);
+
+  assert.equal(target.Date.now(), SCREENSHOT_NOW_MS);
+  assert.equal(new target.Date().getTime(), SCREENSHOT_NOW_MS);
+  assert.equal(typeof target.Date(), 'string');
+  assert.equal(new target.Date(0).getTime(), 0);
+  assert.equal(target.Date.parse('1970-01-01T00:00:00.000Z'), 0);
+  assert.equal(target.Date.UTC(1970, 0, 1), 0);
+});
+
+test('screenshots seed from the pinned clock instead of Date.now', () => {
+  const source = readFileSync(script, 'utf8');
+  const seedStart = source.indexOf('function seed()');
+  const seedEnd = source.indexOf('async function openRoute');
+  assert.ok(seedStart >= 0, 'screenshots.mjs must define seed()');
+  assert.ok(seedEnd > seedStart, 'seed() must precede openRoute()');
+
+  assert.doesNotMatch(
+    source.slice(seedStart, seedEnd),
+    /Date\.now\s*\(/,
+    'seed() must not follow the wall clock',
+  );
+  assert.match(source, /const now = SCREENSHOT_NOW_MS;/);
+});
+
+test('screenshots install the pinned clock in the browser and spawned brain', () => {
+  const source = readFileSync(script, 'utf8');
+  const preload = readFileSync(
+    path.join(repoRoot, 'scripts', 'e2e', 'pinned-server-clock.mjs'),
+    'utf8',
+  );
+
+  assert.match(
+    source,
+    /evaluateOnNewDocument\(\s*installPinnedClock,\s*SCREENSHOT_NOW_MS\s*\)/,
+    'the capture browser must get the pinned clock before the app loads',
+  );
+  assert.match(
+    source,
+    /spawn\(process\.execPath,\s*\['--import',\s*serverClockPreload,\s*appPath\]/,
+    'the spawned brain must load the pinned-clock preload',
+  );
+  assert.match(preload, /installPinnedClock\(SCREENSHOT_NOW_MS\)/);
 });
 
 function productionWebSource() {

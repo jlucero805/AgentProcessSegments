@@ -15,9 +15,11 @@
 // Everything runs against a throwaway database, data dir, and config. The
 // spawned server and the capture browser both get a pinned env from
 // scripts/e2e/env.mjs, so host app settings, credentials, and locale cannot
-// change the staged images. No agent turn starts: the master timer is longer
-// than this script's deadline, and a current scorecard keeps the summary
-// scheduler from catching up.
+// change the staged images. Both also get the same pinned clock
+// (scripts/e2e/screenshot-clock.mjs), so the capture day cannot shift fixture
+// dates, range windows, or relative labels. No agent turn starts: the master
+// timer is longer than this script's deadline, and a current scorecard keeps
+// the summary scheduler from catching up.
 //
 // Locate the staged UI through data-testid hooks and Help data-slugs, never
 // through app-owned copy. The only text this script matches is seeded fixture
@@ -31,7 +33,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import {
   cookieHeader,
@@ -45,6 +47,7 @@ import {
   SCREENSHOT_BROWSER_PINS,
 } from './e2e/env.mjs';
 import { resolvePuppeteer } from './e2e/puppeteer.mjs';
+import { SCREENSHOT_NOW_MS, installPinnedClock } from './e2e/screenshot-clock.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -56,6 +59,9 @@ const shotsDir = path.join(root, 'docs', 'screenshots');
 const demoRoot = path.join(os.tmpdir(), 'aps-screenshots-demo');
 const pluginsDir = path.join(demoRoot, 'plugins');
 const terminalCwd = path.join(demoRoot, 'repo');
+const serverClockPreload = pathToFileURL(
+  path.join(root, 'scripts', 'e2e', 'pinned-server-clock.mjs'),
+).href;
 const shots = Object.freeze({
   board: path.join(shotsDir, 'board.png'),
   master: path.join(shotsDir, 'master.png'),
@@ -152,7 +158,7 @@ const errorLog = path.join(temp, 'errors.log');
 const xdgConfig = path.join(temp, 'xdg-config');
 const xdgState = path.join(temp, 'xdg-state');
 
-const now = Date.now();
+const now = SCREENSHOT_NOW_MS;
 const day = 24 * 60 * 60_000;
 const masterConfig = {
   enabled: true,
@@ -859,7 +865,7 @@ function startServer(port, authToken) {
   pins.APS_PLUGINS_DIR = pluginsDir;
   pins.APS_TERMINAL_CWD = terminalCwd;
 
-  return spawn(process.execPath, [appPath], {
+  return spawn(process.execPath, ['--import', serverClockPreload, appPath], {
     cwd: root,
     env: buildPinnedEnv(process.env, pins),
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -1156,6 +1162,7 @@ async function capture() {
     );
   });
   const page = await browser.newPage();
+  await page.evaluateOnNewDocument(installPinnedClock, SCREENSHOT_NOW_MS);
   await setBrowserCookie(page, base, authCookie);
   await page.setViewport({ width: 1440, height: 950, deviceScaleFactor: 2 });
 

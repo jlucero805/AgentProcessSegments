@@ -358,7 +358,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshots.mjs` follows the same rule: it locates the staged board through
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
   the brand identity as text. `scripts/screenshots.test.mjs` fails when a hook or slug
-  it uses disappears, or when `clickText`/body-copy matching returns.
+  it uses disappears, or when `clickText`/body-copy matching returns. The capture also
+  pins one instant in `scripts/e2e/screenshot-clock.mjs` and installs it in the seed,
+  the browser, and the spawned brain, so the capture day cannot change fixture dates or
+  relative labels; move that constant only for a deliberate date-bearing refresh.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.

@@ -160,6 +160,7 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # and optional Puppeteer; fails without Puppeteer
                                # (--allow-missing-puppeteer skips deliberately)
                                # starts its own brain and terminal daemon;
+                               # stages every capture, validates, then replaces
                                # SIGINT/SIGTERM close the browser, brain, daemon,
                                # and temp dir
 node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to delete
@@ -375,12 +376,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   The smoke also removes its request and cell on success, failure, and interrupt.
   `scripts/screenshots.mjs` follows the same rule: it locates the staged board through
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
-  the brand identity as text. `scripts/screenshots.test.mjs` fails when a hook or slug
-  it uses disappears, when `clickText`/body-copy matching returns, or when the README
-  paragraph that documents the capture tool stops naming every committed capture. The
-  capture also refuses a missing or stale `src/web/dist` or `src/server/dist` before any
-  image is written; `scripts/e2e/build-freshness.test.mjs` proves that policy without
-  a build, Puppeteer, or Chrome.
+  the brand identity as text. It captures every page into `docs/screenshots/.staging-*`,
+  validates the staged PNG dimensions, and only then replaces the committed images with
+  a synchronous rename/rollback transaction. `scripts/screenshots.test.mjs` fails when a
+  hook or slug it uses disappears, when `clickText`/body-copy matching returns, when the
+  README paragraph that documents the capture tool stops naming every committed capture,
+  or when a capture stops writing through the staging path. The capture also refuses a
+  missing or stale `src/web/dist` or `src/server/dist` before any image is written;
+  `scripts/e2e/build-freshness.test.mjs` proves that policy without a build, Puppeteer, or
+  Chrome.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.

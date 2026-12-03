@@ -348,6 +348,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.
+- **`ws` 8.23.1 requires a string `Sec-WebSocket-Version`.** `@fastify/websocket`
+  11.3.7's `injectWS` sent that header as a number, so every test using it failed with
+  `Unexpected server response: 400` once `ws` floated to 8.23.1. Keep
+  `@fastify/websocket` at >= 11.3.8 and do not pin `ws` back to 8.23.0; real upgrade
+  requests were never affected because Node sends string headers.
 - **`NODE_ENV=production` hides devDependencies from npm.** The brain unit exports it and
   agent shells inherit it, so a bare `npm install` or `npm ci` installs production
   dependencies only: `typescript`, `vite`, `vitest`, ESLint, and the rest of the

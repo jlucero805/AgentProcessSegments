@@ -201,8 +201,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (`npm run test:web-stress`, `npm run test:server-stress`) pin `NODE_ENV=test` through
   `buildPinnedEnv` for the same reason, independent of the config pin.
 - **The web suite runs in `pool: 'vmThreads'`.** It creates one jsdom environment per
-  worker instead of one per test file (42 files), which roughly halves wall time while
-  keeping per-file isolation. `test.maxWorkers` defaults to
+  worker instead of one per test file, which roughly halves wall time while keeping
+  per-file isolation. `test.maxWorkers` defaults to
   `min(4, availableParallelism())` through `scripts/vitest-workers.mjs`;
   `APS_TEST_MAX_WORKERS=<positive integer>` sets an exact count and `0`/`off` restores
   Vitest's default. A VM context has no `ReadableStream`/`TransformStream`, so

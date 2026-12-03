@@ -1157,11 +1157,11 @@ describe('App', () => {
 
     render(<App />);
 
-    expect(
-      await screen.findByLabelText('Filter usage by cell', undefined, {
-        timeout: ASYNC_TIMEOUT_MS,
-      }),
-    ).toHaveValue('c1');
+    await waitFor(
+      () =>
+        expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
     await waitFor(
       () =>
         expect(

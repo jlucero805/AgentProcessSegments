@@ -53,6 +53,15 @@ import { budgetPeriod, type SpendPause } from '../src/domain/budget.js';
 import { masterSessionId, summarySessionId } from '../src/domain/sessions.js';
 import type { ErrorSink } from '../src/logging/errors.js';
 
+// Node exposes a global WebSocket but @types/node 22 does not declare it, and the
+// test tsconfig uses lib ES2022, so declare only the members the socket test uses.
+interface BrowserSocket {
+  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+  addEventListener(type: 'close' | 'error', listener: () => void): void;
+  close(code?: number, reason?: string): void;
+}
+declare const WebSocket: { new (url: string): BrowserSocket };
+
 interface Open {
   h: Harness;
   app: FastifyInstance;
@@ -1135,6 +1144,53 @@ describe('http api', () => {
     await vi.waitFor(() => expect(frames.some((frame) => frame['t'] === 'ready')).toBe(true));
     terminal.terminate();
     await call('DELETE', `/api/terminals/${id}`);
+  });
+
+  it('accepts a real-network terminal WebSocket upgrade', async () => {
+    await makeApp();
+    const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
+    expect(created.status).toBe(201);
+    const sessionId = created.json().id as string;
+    if (!open) throw new Error('no server');
+
+    const frames: Array<Record<string, unknown>> = [];
+    // Node's WebSocket sends no Origin header, which the origin hook allows as a
+    // non-browser client; the injectWS tests above cover browser origin checks.
+    const socket = new WebSocket(
+      `${open.base.replace(/^http:/, 'ws:')}/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
+    );
+    const closed = new Promise<void>((resolve) => {
+      socket.addEventListener('close', () => resolve());
+    });
+    socket.addEventListener('error', () => {
+      // A failed upgrade surfaces as a missing 'ready' frame below.
+    });
+    socket.addEventListener('message', (event) => {
+      frames.push(JSON.parse(String(event.data)) as Record<string, unknown>);
+    });
+
+    await vi.waitFor(
+      () => expect(frames.some((frame) => frame['t'] === 'ready')).toBe(true),
+      { timeout: 3000 },
+    );
+    expect(frames.find((frame) => frame['t'] === 'ready')).toMatchObject({
+      session: { id: sessionId },
+    });
+
+    socket.close();
+    await closed;
+    await vi.waitFor(
+      async () => {
+        const list = (await call('GET', '/api/terminals')).json() as Array<{
+          id: string;
+          attached: number;
+        }>;
+        expect(list.find((session) => session.id === sessionId)?.attached).toBe(0);
+      },
+      { timeout: 3000 },
+    );
+
+    expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
   });
 
   it('attaches a websocket, replays, accepts input, and detaches without killing the shell', async () => {

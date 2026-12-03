@@ -791,7 +791,12 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1996 vitest cases: 1338 server cases across 67 files (state machine,
+The server suite caps Vitest at 4 workers by default so a high-core, memory-constrained
+host does not oversubscribe and fail with spawn/git/exec errors. Set
+`APS_TEST_MAX_WORKERS=<positive integer>` to change the count, or
+`APS_TEST_MAX_WORKERS=0`/`off` to leave Vitest's own default in place.
+
+`npm test` runs 2002 vitest cases: 1344 server cases across 68 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

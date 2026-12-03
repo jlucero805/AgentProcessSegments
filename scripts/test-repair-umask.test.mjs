@@ -20,11 +20,11 @@ const FILES = [
   'test/permission-repair.test.ts',
 ];
 
-test('npm test runs the repair suites under umask 0077', () => {
+test('npm run test:umask runs the repair suites under umask 0077', () => {
   const command = packageJson.scripts['test'];
   assert.equal(
     command,
-    'npm test --workspace src/server && npm run test:umask && npm run test:server-umask ' +
+    'npm test --workspace src/server && npm run test:server-umask ' +
       '&& npm test --workspace src/web && npm run test:e2e-env',
   );
   assert.equal(packageJson.scripts['test:umask'], 'node scripts/test-repair-umask.mjs');
@@ -32,12 +32,20 @@ test('npm test runs the repair suites under umask 0077', () => {
     packageJson.scripts['test:server-umask'],
     "sh -c 'umask 077 && npm test --workspace src/server'",
   );
+  assert.ok(
+    !command.includes('npm run test:umask'),
+    'root npm test must not also run the narrow repair umask pass',
+  );
 
   const server = command.indexOf('npm test --workspace src/server');
-  const umask = command.indexOf('npm run test:umask');
+  const umask = command.indexOf('npm run test:server-umask');
   const web = command.indexOf('npm test --workspace src/web');
-  assert.ok(server > -1 && umask > -1 && web > -1);
-  assert.ok(server < umask && umask < web, 'umask run must sit between the server and web suites');
+  const e2e = command.indexOf('npm run test:e2e-env');
+  assert.ok(server > -1 && umask > -1 && web > -1 && e2e > -1);
+  assert.ok(
+    server < umask && umask < web && web < e2e,
+    'full-suite umask pass must sit between the server and web suites',
+  );
 });
 
 test('the runner hardens the umask before spawning vitest', () => {

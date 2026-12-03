@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Run the repair/permission suites with a hardened umask. Fixtures that rely on
 // mkdirSync defaults pass under the usual 022 and fail on a host that runs
-// umask 0077, so `npm test` re-runs them at 0077 instead of trusting the
-// caller's umask. `process.umask` is POSIX-only; the mode assertions those
-// suites make are skipped on Windows, so this runner skips there too.
+// umask 0077, so `npm run test:umask` re-runs them at 0077 instead of trusting
+// the caller's umask. The root `npm test` chain covers these suites through the
+// full-suite `test:server-umask` pass; this runner is the optional targeted
+// command. `process.umask` is POSIX-only; the mode assertions those suites make
+// are skipped on Windows, so this runner skips there too.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';

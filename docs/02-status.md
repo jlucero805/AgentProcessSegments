@@ -662,9 +662,10 @@ built and vended by the brain; real-CLI verification is still pending.
   server suite under `umask 077` via the root `test:server-umask` script), the build, the
   E2E workflow, `scripts/smoke.sh`, and `scripts/mcp-smoke.mjs` on pushes to `main` and
   on pull requests. It also re-runs the web suite with `NODE_ENV=production` to exercise
-  the inherited-production React resolution. The `npm test` chain additionally re-runs the
-  fixture and four permission-repair suites under `umask 0077` so fixture modes cannot
-  regress on a hardened host. Edit the template, copy it over the published file, and let
+  the inherited-production React resolution. The optional `npm run test:umask` command
+  re-runs the fixture and four permission-repair suites under `umask 0077` for targeted
+  checks; it is not part of the root `npm test` chain, which already covers those files in
+  the full-suite pass. Edit the template, copy it over the published file, and let
   `src/server/test/ci-workflow.test.ts` fail if the two diverge; it also fails if the
   workflow drops the `npm test` step that carries the umask pass.
   A push that adds or edits a file under `.github/workflows/` also needs a

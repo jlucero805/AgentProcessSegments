@@ -804,7 +804,11 @@ Both test suites cap Vitest at 4 workers by default so a high-core, memory-const
 host does not oversubscribe and fail with spawn/git/exec errors or jsdom out-of-memory
 kills. The shared `scripts/vitest-workers.mjs` resolver backs both configs. Set
 `APS_TEST_MAX_WORKERS=<positive integer>` to change the count, or
-`APS_TEST_MAX_WORKERS=0`/`off` to leave Vitest's own default in place.
+`APS_TEST_MAX_WORKERS=0`/`off` to leave Vitest's own default in place. The manual
+stress runners forward `APS_TEST_MAX_WORKERS` (validated before the suite starts) to
+the suite child, so `APS_TEST_MAX_WORKERS=8 npm run test:server-stress -- --runs 1`
+widens the server cap; every other inherited `APS_*` name stays scrubbed. Unset or
+empty keeps the capped default, and `0`/`off` restores Vitest's own default there too.
 
 `npm test` runs 2020 vitest cases: 1357 server cases across 68 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
@@ -881,7 +885,10 @@ alive (1 on a failed run, 2 on a usage error, 130/143 on interrupt), reaps its h
 the npm/Vitest process group on every path including `SIGKILL` (a group-leader
 supervisor kills its own group when the runner disappears), and is not part of
 `npm test` or CI. The server suite normally reports one root-only case as skipped; zero
-failures is the pass condition.
+failures is the pass condition. `APS_TEST_MAX_WORKERS` set on the stress command is
+forwarded to the suite child after validation, so it widens or removes the server
+worker cap; all other inherited `APS_*` names remain scrubbed, and unset keeps the
+config's capped default.
 
 Server test fixtures live under one `sbox-tests-*` root per test file in the OS temp
 directory and that root is removed when the file finishes, including after a failing

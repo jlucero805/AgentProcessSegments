@@ -4206,10 +4206,11 @@ uses its own default; any other value fails config load with a message naming th
 and the accepted forms. Each config spreads the key only when defined, so the opt-out is a
 true opt-out. The caps live in the configs rather than the root `test` script so the script
 guards stay untouched and direct `vitest run`, the umask re-runs, and the stress runners
-all see them. `src/server/test/vitest-workers.test.ts` and `src/web/src/viteConfig.test.ts`
-cover the resolver and each config's wiring; `AGENTS.md`/`README.md`/`docs/02-status.md`
-document the override. The manual stress runners still scrub inherited `APS_*`, so the
-override does not reach them yet.
+all see them. The manual stress runners forward `APS_TEST_MAX_WORKERS` through their pinned
+child env (validated before the suite starts), while still scrubbing every other inherited
+`APS_*` name. `src/server/test/vitest-workers.test.ts` and
+`src/web/src/viteConfig.test.ts` cover the resolver and each config's wiring;
+`AGENTS.md`/`README.md`/`docs/02-status.md` document the override.
 
 **Cost.** One shared helper, one declaration file, two guard tests, and documentation. No
 CI workflow, dependency, pool, isolation, or `package.json` script change.

@@ -895,6 +895,7 @@ test(
       );
 
       assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /maxWorkers=8/, suiteArgs.join(' ') || 'web suite');
       const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
       assert.equal(childEnv.APS_TEST_MAX_WORKERS, '8', suiteArgs.join(' ') || 'web suite');
       assert.equal(childEnv.NODE_ENV, 'test');
@@ -919,6 +920,7 @@ test(
       );
 
       assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /maxWorkers=default/, `value: ${JSON.stringify(value)}`);
       const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
       assert.equal('APS_TEST_MAX_WORKERS' in childEnv, false, `value: ${JSON.stringify(value)}`);
       assert.equal(childEnv.NODE_ENV, 'test');

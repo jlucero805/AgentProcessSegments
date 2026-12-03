@@ -30,7 +30,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 import { parseArgs, USAGE, UsageError } from './web-stress/args.mjs';
-import { buildStressEnv } from './web-stress/env.mjs';
+import { buildStressEnv, resolveStressMaxWorkers } from './web-stress/env.mjs';
 import { checkHogs, startHogs, stopHogs } from './web-stress/hogs.mjs';
 import { ResultsError, formatFailures, formatRunLine, formatSlowest, readResults } from './web-stress/results.mjs';
 import { SUITES, suiteArgs } from './web-stress/suites.mjs';
@@ -75,8 +75,10 @@ function fail(message) {
 // Validate the one inherited override the suite needs before creating the log
 // dir or starting hogs, so a typo is a usage error instead of a Vitest crash.
 let suiteEnv;
+let maxWorkers;
 try {
-  suiteEnv = buildStressEnv(process.env);
+  maxWorkers = resolveStressMaxWorkers(process.env.APS_TEST_MAX_WORKERS);
+  suiteEnv = buildStressEnv(process.env, maxWorkers);
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
@@ -96,7 +98,7 @@ const cpus =
   typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
 console.log(
   `${label}: suite=${options.suite} cpus=${cpus} hogs=${options.hogs} runs=${options.runs} ` +
-    `node=${process.version} tmp=${logDir}`,
+    `maxWorkers=${maxWorkers ?? 'default'} node=${process.version} tmp=${logDir}`,
 );
 if (options.hogs > cpus) {
   console.log(`${label}: note: ${options.hogs} hogs on ${cpus} CPUs oversubscribes heavily`);

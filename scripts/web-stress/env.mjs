@@ -27,10 +27,13 @@ export function resolveStressMaxWorkers(raw) {
 /**
  * Build the suite child env. NODE_ENV is always pinned; APS_TEST_MAX_WORKERS is
  * pinned only when the operator set a usable value, so unset and empty keep the
- * server config's capped default.
+ * server config's capped default. A caller that already resolved the override
+ * passes it in, so the runner validates once and can report the same value.
  */
-export function buildStressEnv(hostEnv) {
-  const maxWorkers = resolveStressMaxWorkers(hostEnv.APS_TEST_MAX_WORKERS);
+export function buildStressEnv(
+  hostEnv,
+  maxWorkers = resolveStressMaxWorkers(hostEnv.APS_TEST_MAX_WORKERS),
+) {
   return buildPinnedEnv(
     hostEnv,
     maxWorkers === undefined

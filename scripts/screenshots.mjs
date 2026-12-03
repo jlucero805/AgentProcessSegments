@@ -30,7 +30,7 @@
 // body-copy matching returns.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -43,10 +43,12 @@ import {
   buildScreenshotPins,
   SCREENSHOT_BROWSER_PINS,
 } from './e2e/env.mjs';
+import { installPinnedDate, PINNED_NOW } from './e2e/pinned-clock.mjs';
 import { resolvePuppeteer } from './e2e/puppeteer.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+const pinnedClockPreload = new URL('./e2e/pinned-clock-preload.mjs', import.meta.url).href;
 const appPath = path.join(root, 'src', 'server', 'dist', 'app.js');
 const daemonPath = path.join(root, 'src', 'server', 'dist', 'terminal', 'daemon-main.js');
 const shotsDir = path.join(root, 'docs', 'screenshots');
@@ -162,7 +164,9 @@ const errorLog = path.join(temp, 'errors.log');
 const xdgConfig = path.join(temp, 'xdg-config');
 const xdgState = path.join(temp, 'xdg-state');
 
-const now = Date.now();
+// One fixture instant drives the seed, the spawned server, and the capture
+// browser. Moving it is a deliberate recapture (see e2e/pinned-clock.mjs).
+const now = PINNED_NOW;
 const day = 24 * 60 * 60_000;
 const masterConfig = {
   enabled: true,
@@ -351,6 +355,14 @@ async function waitFor(check, label, timeout = 20_000, failFast = null) {
   throw new Error(`timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`);
 }
 
+// Fixture ids come from stable labels, not a fresh UUID, because a short
+// request id is rendered in the Knowledge base header. A new id on every run
+// would change that image even with the clock pinned.
+function fixtureId(label) {
+  const hex = createHash('sha256').update(`aps-screenshots:${label}`).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 function seed() {
   const db = openDb(dbPath);
   try {
@@ -359,8 +371,8 @@ function seed() {
     // turned on the full pipeline for this cell.
     cellProcess.segments = cellProcess.segments.map((segment) => ({ ...segment, enabled: true }));
 
-    const personalId = randomUUID();
-    const workId = randomUUID();
+    const personalId = fixtureId('cell:personal');
+    const workId = fixtureId('cell:work');
     const insertCell = db.prepare(
       `INSERT INTO cells
          (id, name, master_enabled, master_interval_minutes, max_concurrent, harness, model,
@@ -394,7 +406,7 @@ function seed() {
     ];
     const ids = new Map();
     for (const [title, state, started, status, unchecked, ageMs] of demo) {
-      const id = randomUUID();
+      const id = fixtureId(`request:${title}`);
       ids.set(title, id);
       const updatedAt = now - ageMs;
       insertRequest.run(
@@ -436,9 +448,9 @@ function seed() {
       ['followup', 'Add ranking load test', 5_000, 'Add ranking load test'],
       ['skip', 'Billing webhook retries', 2_000, 'Billing webhook retries still working'],
     ];
-    for (const [action, title, ageMs, detail] of events) {
+    for (const [index, [action, title, ageMs, detail]] of events.entries()) {
       insertEvent.run(
-        randomUUID(),
+        fixtureId(`event:${index}:${action}`),
         workId,
         title ? (ids.get(title) ?? null) : null,
         action,
@@ -497,7 +509,7 @@ function seed() {
       ],
     ];
     for (const [title, content, requestTitle, ageMs] of kbSeed) {
-      insertKb.run(randomUUID(), ids.get(requestTitle), title, content, now - ageMs);
+      insertKb.run(fixtureId(`kb:${title}`), ids.get(requestTitle), title, content, now - ageMs);
     }
 
     const insertPrice = db.prepare(
@@ -513,7 +525,7 @@ function seed() {
     ];
     for (const [model, input, output, cacheRead, cacheWrite, reasoning, source] of prices) {
       insertPrice.run(
-        randomUUID(),
+        fixtureId(`price:${model}`),
         model,
         now - 30 * day,
         input,
@@ -563,9 +575,9 @@ function seed() {
       const requestId = ids.get(title) ?? null;
       const cellId = title === 'Home lab notes' ? personalId : workId;
       insertUsage.run(
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
+        fixtureId(`usage:${title}:event`),
+        fixtureId(`usage:${title}:turn`),
+        fixtureId(`usage:${title}:session`),
         requestId === null ? 'master' : 'request',
         cellId,
         requestId,
@@ -603,8 +615,8 @@ function seed() {
     for (const [title, cellId, segment, ageMs, activeMs, wallMs] of segmentSeed) {
       const requestId = ids.get(title);
       const start = now - ageMs;
-      insertVisit.run(randomUUID(), requestId, cellId, segment, start, start + wallMs);
-      insertSegmentTurn.run(randomUUID(), requestId, cellId, segment, start, start + activeMs);
+      insertVisit.run(fixtureId(`visit:${title}`), requestId, cellId, segment, start, start + wallMs);
+      insertSegmentTurn.run(fixtureId(`segment-turn:${title}`), requestId, cellId, segment, start, start + activeMs);
     }
 
     // A current scorecard keeps the summary scheduler from generating one (and
@@ -664,7 +676,7 @@ function seed() {
          (id, cell_id, window_start, window_end, window_minutes, content, stats_json, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      randomUUID(),
+      fixtureId('summary:work:latest'),
       workId,
       stats.windowStart,
       stats.windowEnd,
@@ -747,7 +759,7 @@ function seed() {
       },
     };
     insertSummary.run(
-      randomUUID(),
+      fixtureId('summary:personal:latest'),
       personalId,
       now - 6 * 60 * 60_000,
       now,
@@ -767,7 +779,7 @@ function seed() {
     );
     // A second Work repo report becomes the "Earlier scorecards" disclosure.
     insertSummary.run(
-      randomUUID(),
+      fixtureId('summary:work:earlier'),
       workId,
       now - 42 * 60 * 60_000,
       now - 36 * 60 * 60_000,
@@ -899,7 +911,9 @@ function screenshotPins(port) {
 }
 
 function startServer(pins) {
-  const child = spawn(process.execPath, [appPath], {
+  // The preload freezes the server's clock at the same pin as the seed and the
+  // browser, so timestamp-derived labels cannot drift between captures.
+  const child = spawn(process.execPath, ['--import', pinnedClockPreload, appPath], {
     cwd: root,
     env: buildPinnedEnv(process.env, pins),
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -1281,6 +1295,9 @@ async function capture() {
     );
   });
   const page = await browser.newPage();
+  // Pin the page clock before the app loads so its Usage window, relative ages,
+  // and date defaults match the seeded rows on every run.
+  await page.evaluateOnNewDocument(installPinnedDate, PINNED_NOW);
   await page.setViewport({ width: 1440, height: 950, deviceScaleFactor: 2 });
 
   const pageErrors = [];

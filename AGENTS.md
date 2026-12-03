@@ -237,7 +237,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   text in the browser, so an inherited `LANG`/`TZ` would otherwise change the committed
   image. It starts its own terminal daemon from the built `daemon-main.js` with the same
   pins, so the terminal capture stays on the daemon backend and never attaches to the
-  host's socket. The Claude and MCP smokes keep deliberate
+  host's socket. It also runs the seed, the spawned server (through the
+  `scripts/e2e/pinned-clock-preload.mjs` `--import` hook), and the capture browser at
+  one fixture instant from `scripts/e2e/pinned-clock.mjs`, and derives fixture ids from
+  stable labels, so a real date change or a fresh UUID cannot alter the images. The
+  Claude and MCP smokes keep deliberate
   `SBOX_*` pins to prove the legacy aliases: scrubbing inherited `APS_*` first is what
   makes those pins authoritative. The Claude smoke pins its legacy
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical

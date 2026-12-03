@@ -4038,3 +4038,30 @@ back to canonical labels.
 
 **Cost.** One page-local resolver and a broader condition on the existing metadata fetch.
 No server, API, SQL, schema, rollup, response-shape, or dependency change.
+
+## D155. Usage By model rows apply a model scope
+
+**Context.** D148 made the cell and cell/segment breakdown rows scope controls and D154
+opened requests from **Top requests**, but both left **By model** read-only because the
+usage query had no model filter. The ledger already stores the model on every raw turn
+and in the daily rollups, so the missing piece was a query contract and a URL-restored
+page scope, not new data.
+
+**Decision.** **By model** rows are scope controls. The row is clickable and its label is a
+real button with the accessible name `Scope usage to model <label>`. The page sends
+`model=<key>` to `GET /api/usage`, which adds an exact `x.model = @model` predicate beside
+the existing cell, segment, and date filters. `''` is a real filter value for the
+`Unknown model` bucket; an absent `model` means all models. The shell keeps the scope in
+`?model=`, restoring an empty value with `has('model')` rather than truthiness, and the
+scope line names the active model with a **Clear model filter** control that preserves the
+cell and segment scope. Clicking the already-active model is a no-op. A model is global,
+so changing the cell or segment keeps it; leaving Usage clears it. Segment cycle time
+comes from `request_segment_visits`/`request_segment_turns`, which have no model column,
+so wall and active time stay segment-wide while cost, tokens, and turns follow the model;
+the table says so, and the budget card remains overall/per-cell. This supersedes only
+D154's **By model** sentence.
+
+**Cost.** One optional filter field, one SQL predicate, one query-schema field, one shell
+route key, and one row control; no database migration, rollup, pricing, or dependency
+change. Model-attributed cycle time would need new data capture and remains separate
+work.

@@ -92,6 +92,11 @@ function segmentScopeLabel(
   return segment === 'unattributed' ? 'Unattributed' : segmentLabel(cell, globalProcess, segment);
 }
 
+/** The raw query key `''` is the server's unknown-model bucket. */
+function modelScopeLabel(model: string): string {
+  return model === '' ? 'Unknown model' : model;
+}
+
 /**
  * The server keeps canonical labels so the query contract never depends on a
  * cell's editable process. Resolve the displayed label from the row's own cell:
@@ -487,12 +492,14 @@ function CellSegmentTable({
   rows,
   cells,
   globalProcess,
+  modelScoped,
   canScope,
   onScope,
 }: {
   rows: UsageCellSegmentGroup[];
   cells: CellDetail[];
   globalProcess: ProcessConfig | null;
+  modelScoped: boolean;
   canScope: (row: UsageCellSegmentGroup) => boolean;
   onScope: (row: UsageCellSegmentGroup) => void;
 }) {
@@ -505,6 +512,13 @@ function CellSegmentTable({
           active time is only while an agent turn ran. Unattributed spend sits
           outside the request pipeline.
         </p>
+        {modelScoped ? (
+          <p className="mt-1 text-[11px] text-zinc-600">
+            Cost, tokens, and turns follow the model filter. Cycle time is
+            segment-wide and has no model attribution, so wall and active time are
+            not filtered by model.
+          </p>
+        ) : null}
       </div>
       {rows.length === 0 ? (
         <p className="text-xs text-zinc-600">No segment activity in this range.</p>
@@ -893,6 +907,8 @@ export function UsagePage({
   onSelectCell,
   segment,
   onSelectSegment,
+  model,
+  onSelectModel,
   onSelectRequest,
 }: {
   onError: (message: string) => void;
@@ -902,6 +918,8 @@ export function UsagePage({
   onSelectCell: (cellId: string | null) => void;
   segment: UsageSegment | null;
   onSelectSegment: (segment: UsageSegment | null) => void;
+  model: string | null;
+  onSelectModel: (model: string | null) => void;
   onSelectRequest: (requestId: string) => void;
 }) {
   const [range, setRange] = useState<RangeKey>('30d');
@@ -950,6 +968,12 @@ export function UsagePage({
     onSelectSegment(next);
   };
 
+  const scopeToModel = (next: string | null) => {
+    if (next === model) return;
+    setLoading(true);
+    onSelectModel(next);
+  };
+
   const load = useCallback(async () => {
     try {
       const query = rangeQuery(range);
@@ -957,6 +981,7 @@ export function UsagePage({
         ...query,
         ...(cellId ? { cellId } : {}),
         ...(cellId && segment ? { segment } : {}),
+        ...(model !== null ? { model } : {}),
       });
       setData(result);
     } catch (error) {
@@ -964,7 +989,7 @@ export function UsagePage({
     } finally {
       setLoading(false);
     }
-  }, [cellId, onError, range, segment]);
+  }, [cellId, model, onError, range, segment]);
 
   useEffect(() => {
     void (async () => {
@@ -986,10 +1011,18 @@ export function UsagePage({
             price when one exists. Anything still unpriced stays unknown, never zero. Prices
             are managed in <span className="text-zinc-300">Config</span>.
           </p>
-          <p className="mt-1 text-xs text-zinc-400" data-testid="usage-scope">
-            Showing {cellId ? selectedCell?.name ?? 'focused cell' : 'all cells'}
-            {segment ? ` · ${segmentScopeLabel(selectedCell, globalProcess, segment)}` : ''}.
-          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <p className="text-xs text-zinc-400" data-testid="usage-scope">
+              Showing {cellId ? selectedCell?.name ?? 'focused cell' : 'all cells'}
+              {segment ? ` · ${segmentScopeLabel(selectedCell, globalProcess, segment)}` : ''}
+              {model !== null ? ` · model ${modelScopeLabel(model)}` : ''}.
+            </p>
+            {model !== null ? (
+              <Button size="sm" variant="secondary" onClick={() => scopeToModel(null)}>
+                Clear model filter
+              </Button>
+            ) : null}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -1064,10 +1097,10 @@ export function UsagePage({
         <>
           <Summary totals={data.totals} />
           <p className="text-[11px] text-zinc-600">{coverageNote(data.coverage)}</p>
-          {segment ? (
+          {segment || model !== null ? (
             <p className="text-[11px] text-zinc-600">
-              Monthly budgets are tracked per cell and overall; the segment filter does not
-              change budget status.
+              Monthly budgets are tracked per cell and overall; the active Usage filters do
+              not change budget status.
             </p>
           ) : null}
           <BudgetSummary feed={budgetFeed} />
@@ -1085,6 +1118,11 @@ export function UsagePage({
                   title="By model"
                   rows={data.byModel}
                   empty="No models reported usage."
+                  rowControl={{
+                    canAct: () => true,
+                    label: (row) => `Scope usage to model ${row.label}`,
+                    onSelect: (row) => scopeToModel(row.key),
+                  }}
                 />
                 <BreakdownTable
                   title="By cell"
@@ -1112,6 +1150,7 @@ export function UsagePage({
                 rows={data.byCellSegment}
                 cells={cellsFeed.cells}
                 globalProcess={globalProcess}
+                modelScoped={model !== null}
                 canScope={(row) => canScopeCell(row.cellId)}
                 onScope={(row) =>
                   scopeToCellSegment(row.cellId, row.segment ?? 'unattributed')

@@ -50,6 +50,11 @@ export interface UsageFilter {
   to?: number | undefined;
   /** One process segment, or `unattributed` for non-pipeline spend. */
   segment?: UsageSegment | undefined;
+  /**
+   * Exact model id. Omit for every model; `''` filters the unknown-model
+   * bucket recorded when a turn reported no model.
+   */
+  model?: string | undefined;
   bucket?: UsageBucket | undefined;
   limit?: number | undefined;
 }

@@ -286,6 +286,8 @@ const usageQuerySchema = z
     cellId: z.string().optional(),
     requestId: z.string().optional(),
     segment: z.enum(USAGE_SEGMENTS).optional(),
+    /** Exact model id; an empty value selects the unknown-model bucket. */
+    model: z.string().optional(),
     from: z.coerce.number().int().nonnegative().optional(),
     to: z.coerce.number().int().nonnegative().optional(),
     bucket: z.enum(USAGE_BUCKETS).optional(),

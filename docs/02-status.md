@@ -155,14 +155,18 @@ built and vended by the brain; real-CLI verification is still pending.
   wall-clock and active turn time; the breakdown sums every revisit. Older history is
   preserved as daily rollups (including the segment dimension) before raw pruning, so
   all-time totals survive pruning. The **Usage** page follows the sidebar's focused cell,
-  with an optional process-segment scope and a URL that restores both (`?cell=`,
-  `?segment=`). The **By cell** and **By cell and process segment** rows are click-through
+  with optional process-segment and model scopes and a URL that restores them (`?cell=`,
+  `?segment=`, `?model=`). The **By cell** and **By cell and process segment** rows are click-through
   scope controls: a cell row focuses that cell and clears the segment, and a cell/segment
   row focuses both (null segment becomes `unattributed`). Unassigned and deleted-cell
   rows stay inert. The **Top requests** rows open the request drawer through `?request=`
   without changing the active cell or segment scope; the request label is a button and the
   row is clickable, an empty request id stays inert, and an unassigned request still
-  opens. **By model** stays read-only. Segment names follow the effective process: the
+  opens. The **By model** rows scope the page to that model; an empty key is the
+  `Unknown model` bucket, and the scope line's **Clear model filter** control preserves the
+  cell/segment scope. Cycle time stays segment-wide because segment visits carry no model,
+  while cost, tokens, and turns follow the model; budgets stay overall/per-cell. Segment
+  names follow the effective process: the
   cell's own policy, or the global template for a cell that inherits it, in the selector,
   scope line, and each table row. It shows reported-versus-estimated cost
   and a stacked token timeline (input, output, cache, and reasoning) for the same buckets,
@@ -291,8 +295,9 @@ built and vended by the brain; real-CLI verification is still pending.
 - Mobile shell: the sidebar is off-canvas with a hamburger below `md`, board columns
   scroll horizontally with snap, and the drawer fills the screen. A 390 px Chromium run
   verified the menu, board scroll, and full-width drawer.
-- Durable route and chat: `?page=`, `?cell=`, `?request=`, and the Usage `?segment=` scope
-  restore the view on reload, as do the Scorecards period and `?view=flat` layout;
+- Durable route and chat: `?page=`, `?cell=`, `?request=`, and the Usage `?segment=` and
+  `?model=` scopes restore the view on reload, as do the Scorecards period and
+  `?view=flat` layout;
   `GET /clarify` reports `active`;
   the chat hydrates the snapshot and reattaches to a live turn, showing a working
   indicator and streaming text. Verified by reloading Chromium mid-turn and seeing the
@@ -572,7 +577,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1902 vitest cases (one environmental root-skip): 1272 server across 65 files and 630 web across 42 files,
+- 1913 vitest cases (one environmental root-skip): 1274 server across 65 files and 639 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

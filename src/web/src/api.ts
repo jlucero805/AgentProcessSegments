@@ -568,6 +568,7 @@ export const api = {
         cellId: filters.cellId,
         requestId: filters.requestId,
         segment: filters.segment,
+        model: filters.model,
         from: filters.from,
         to: filters.to,
         bucket: filters.bucket,

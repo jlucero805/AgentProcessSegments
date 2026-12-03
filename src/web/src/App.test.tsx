@@ -842,7 +842,7 @@ describe('App', () => {
         return baseFetch(input, init);
       }),
     );
-    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review&model=model-a');
 
     render(<App />);
 
@@ -871,6 +871,7 @@ describe('App', () => {
     expect(params.get('page')).toBe('usage');
     expect(params.get('cell')).toBe('c1');
     expect(params.get('segment')).toBe('review');
+    expect(params.get('model')).toBe('model-a');
     expect(params.get('request')).toBe('req-1');
     expect(
       usageUrls.filter(
@@ -886,6 +887,7 @@ describe('App', () => {
     expect(closed.get('page')).toBe('usage');
     expect(closed.get('cell')).toBe('c1');
     expect(closed.get('segment')).toBe('review');
+    expect(closed.get('model')).toBe('model-a');
     expect(screen.queryByTestId('request-detail')).not.toBeInTheDocument();
   }, APP_TEST_TIMEOUT_MS);
 
@@ -997,6 +999,137 @@ describe('App', () => {
         expect(
           usageUrls.some((url) => url.includes('cellId=c1') && !url.includes('segment=')),
         ).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('restores and clears a Usage model scope', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    const usageUrls: string[] = [];
+    const baseFetch = installFetch(makeRequest(), [], cells);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/usage')) usageUrls.push(url);
+        return baseFetch(input, init);
+      }),
+    );
+    window.history.replaceState(null, '', '/?page=usage&model=model-a');
+
+    render(<App />);
+
+    expect(
+      await screen.findByTestId('usage-scope', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toHaveTextContent('model model-a');
+    await waitFor(
+      () => expect(usageUrls.some((url) => url.includes('model=model-a'))).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(new URLSearchParams(window.location.search).get('model')).toBe('model-a');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear model filter' }));
+
+    await waitFor(
+      () => expect(new URLSearchParams(window.location.search).has('model')).toBe(false),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    await waitFor(
+      () => expect(usageUrls.at(-1) ?? '').not.toContain('model='),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('restores the unknown model scope from an empty model query', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    const usageUrls: string[] = [];
+    const baseFetch = installFetch(makeRequest(), [], cells);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/usage')) usageUrls.push(url);
+        return baseFetch(input, init);
+      }),
+    );
+    window.history.replaceState(null, '', '/?page=usage&model=');
+
+    render(<App />);
+
+    expect(
+      await screen.findByTestId('usage-scope', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toHaveTextContent('model Unknown model');
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has('model')).toBe(true);
+    expect(params.get('model')).toBe('');
+    await waitFor(
+      () => expect(usageUrls.some((url) => url.includes('model='))).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear model filter' }));
+    await waitFor(
+      () => expect(new URLSearchParams(window.location.search).has('model')).toBe(false),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('keeps the Usage model scope when the cell changes', async () => {
+    const cells = [makeCell('c1', 'Alpha'), makeCell('c2', 'Beta')];
+    const usageUrls: string[] = [];
+    const baseFetch = installFetch(makeRequest(), [], cells);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/usage')) usageUrls.push(url);
+        return baseFetch(input, init);
+      }),
+    );
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&model=model-a');
+
+    render(<App />);
+
+    expect(
+      await screen.findByLabelText('Filter usage by cell', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toHaveValue('c1');
+    await waitFor(
+      () =>
+        expect(
+          usageUrls.some((url) => url.includes('cellId=c1') && url.includes('model=model-a')),
+        ).toBe(true),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+
+    fireEvent.change(screen.getByLabelText('Filter usage by cell'), {
+      target: { value: 'c2' },
+    });
+
+    await waitFor(
+      () => {
+        const last = usageUrls.at(-1) ?? '';
+        expect(last).toContain('cellId=c2');
+        expect(last).toContain('model=model-a');
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(new URLSearchParams(window.location.search).get('model')).toBe('model-a');
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('drops the Usage model scope when navigating away', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    installFetch(makeRequest(), [], cells);
+    window.history.replaceState(null, '', '/?page=usage&model=model-a');
+
+    render(<App />);
+
+    await screen.findByTestId('usage-scope', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByTestId('nav-floor'));
+
+    await waitFor(
+      () => expect(new URLSearchParams(window.location.search).has('model')).toBe(false),
       { timeout: ASYNC_TIMEOUT_MS },
     );
   }, APP_TEST_TIMEOUT_MS);

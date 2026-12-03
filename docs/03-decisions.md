@@ -4061,3 +4061,27 @@ the process-group kill and listener cleanup correct. The remaining short script 
 (`prune-cutover-runs`, `migrate-paths`, `tmp`) still use `spawnSync` under the five-second
 default and are left for a follow-up. Converting them would remove the last sync script
 calls in server tests but is not needed for the observed timeouts.
+
+## D157. The server Vitest config caps workers at four by default
+
+**Context.** Vitest's default `maxWorkers` is `availableParallelism() - 1`. The server
+suite relies on it through the documented `npm test --workspace src/server` gate. On a
+65-core, memory-constrained container that default spawned about 65 workers and failed 38
+of 66 files with spawn/git/exec errors (838 failed tests); the same tree passed with
+`npx vitest run --maxWorkers=2`. The tests themselves are fine, but the documented gate
+reported a misleading red result on a common container shape.
+
+**Decision.** `src/server/vitest.config.mts` resolves `maxWorkers` through
+`src/server/test/vitest-workers.ts` to `Math.min(4, availableParallelism())`.
+`APS_TEST_MAX_WORKERS=<positive integer>` sets another count exactly, `0` or `off` leaves
+the key unset so Vitest uses its own default, and any other value throws while the config
+loads. The cap lives in the config rather than the root `test` script because that
+script's exact string is pinned by `scripts/test-repair-umask.test.mjs`, and the config
+also covers direct `npx vitest run` from `src/server` and both umask passes. Four matches
+GitHub's 4-core `ubuntu-latest` runner, so CI keeps its current width; a host with more
+cores that can afford more workers opts in. The manual stress runners scrub inherited
+`APS_*` variables, so they always use the capped default; forwarding the override is a
+separate follow-up.
+
+**Cost.** One pure helper, one guard test, and one config line. No runtime, API,
+dependency, pool, or CI change.

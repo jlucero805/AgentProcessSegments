@@ -774,7 +774,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1911 vitest cases: 1279 server cases across 66 files (state machine,
+`npm test` runs 1916 vitest cases: 1284 server cases across 67 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -819,6 +819,14 @@ The root `npm test` script also re-runs the full server suite under `umask 077`
 every host instead of only on a hardened one. `scripts/test-umask-gate.test.mjs` guards
 that wiring, and `src/server/test/ci-workflow.test.ts` guards that CI still invokes
 `npm test`.
+
+The server Vitest config caps concurrency at `min(4, availableParallelism())` workers,
+because Vitest otherwise spawns one worker per core and a 65-core, memory-constrained
+host failed with spawn/git/exec errors that disappear when the suite is bounded. A
+4-core CI runner is unchanged. Set `APS_TEST_MAX_WORKERS=<positive integer>` to choose
+another count; `APS_TEST_MAX_WORKERS=0` (or `off`) removes the cap and restores Vitest's
+default, and any other value fails the run before tests start. The manual stress
+runners scrub inherited `APS_*` variables, so they keep the capped default.
 
 Server tests are also guarded against wall-clock sleeps: the `no-restricted-syntax`
 override in `eslint.config.mjs` rejects `setTimeout`, `setInterval`, and

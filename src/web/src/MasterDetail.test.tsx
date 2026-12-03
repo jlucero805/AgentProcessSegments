@@ -180,6 +180,11 @@ describe('MasterDetail', () => {
     );
 
     expect(await screen.findByText('Alpha · process automation', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    // The header renders before the drawer's parallel loads resolve.
+    await waitFor(
+      () => expect(screen.queryByText(/Loading master/)).not.toBeInTheDocument(),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
     expect(screen.getByText('Cron loop')).toBeInTheDocument();
     expect(screen.getByText('Activity')).toBeInTheDocument();
     expect(screen.getByText(/Master chat/)).toBeInTheDocument();

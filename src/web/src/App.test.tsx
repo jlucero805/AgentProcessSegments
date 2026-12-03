@@ -740,6 +740,11 @@ describe('App', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Cell master' }, { timeout: ASYNC_TIMEOUT_MS }));
 
     expect(await screen.findByText('Alpha · process automation', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    // The header renders before the drawer's parallel loads resolve.
+    await waitFor(
+      () => expect(screen.queryByText(/Loading master/)).not.toBeInTheDocument(),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
     expect(screen.getByText('Cron loop')).toBeInTheDocument();
     expect(window.location.search).toContain('cell=c1');
     expect(window.location.search).toContain('master=1');

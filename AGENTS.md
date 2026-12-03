@@ -133,9 +133,10 @@ npm run check:docs             # local Markdown links, images, Help anchors, man
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
-                               # missing-Puppeteer policy, interrupt cleanup, native-module
-                               # preflight, repair umask runner, GitHub scope preflight/grant,
-                               # external-link classifier
+                               # missing-Puppeteer policy, staged screenshot commit,
+                               # interrupt cleanup, native-module preflight, repair umask
+                               # runner, GitHub scope preflight/grant, external-link
+                               # classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
@@ -365,7 +366,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshots.mjs` follows the same rule: it locates the staged board through
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
   the brand identity as text. `scripts/screenshots.test.mjs` fails when a hook or slug
-  it uses disappears, or when `clickText`/body-copy matching returns.
+  it uses disappears, or when `clickText`/body-copy matching returns. Capture writes
+  into the run's temp directory and validates every image there; one synchronous
+  commit in `scripts/e2e/screenshot-commit.mjs` then replaces the committed set, so a
+  failed or interrupted run leaves `docs/screenshots/*.png` untouched.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.

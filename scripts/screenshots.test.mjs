@@ -231,3 +231,28 @@ test('screenshots capture does not click or scan visible body copy', () => {
   assert.doesNotMatch(source, /Rendering diagram/);
   assert.doesNotMatch(source, /HELP_FENCE_MARKERS/);
 });
+
+test('screenshots capture stages every image before committing the set', () => {
+  const source = readFileSync(script, 'utf8');
+  const start = source.indexOf('async function capture()');
+  const end = source.indexOf('\nconst deadline =', start);
+  assert.ok(start >= 0, 'screenshots.mjs must define capture()');
+  assert.ok(end > start, 'screenshots.mjs must define the deadline after capture()');
+  const body = source.slice(start, end);
+
+  const calls = [...body.matchAll(/page\.screenshot\(\{\s*path:\s*([^,\s]+)/g)];
+  assert.equal(calls.length, 11, `expected 11 staged page.screenshot calls, found ${calls.length}`);
+  for (const [, target] of calls) {
+    assert.match(target, /^stagedShots\./, `page.screenshot must use a staged path, got ${target}`);
+  }
+
+  assert.match(body, /mkdirSync\(stagedDir, \{ recursive: true \}\)/);
+  assert.doesNotMatch(body, /\bshotsDir\b/);
+  assert.doesNotMatch(body, /\bCOMMITTED_SHOTS\b/);
+
+  const validationAt = source.indexOf('pngSize(stagedShots[');
+  const commitAt = source.indexOf('commitScreenshotSet({');
+  assert.ok(validationAt > end, 'the staged size checks must follow capture()');
+  assert.ok(commitAt > validationAt, 'the commit must follow every staged size check');
+  assert.match(source, /suffix: randomUUID\(\)/);
+});

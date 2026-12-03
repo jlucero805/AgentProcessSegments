@@ -2,7 +2,8 @@
 // Regenerate the README/Help screenshots from a staged demo board.
 //
 // The images are committed, so this is a maintainer tool rather than a test. It
-// needs a built SPA and Puppeteer, which is deliberately not a project dependency:
+// needs current builds of both the SPA and the server, plus Puppeteer, which is
+// deliberately not a project dependency:
 //   npm run build
 //   npm install --no-save puppeteer
 //   npx puppeteer browsers install chrome
@@ -10,7 +11,8 @@
 //
 // A missing Puppeteer fails the run: a skipped capture is not a refresh of the
 // committed images. --allow-missing-puppeteer is the deliberate opt-out and
-// prints the current image timestamps instead.
+// prints the current image timestamps instead. A missing or stale build also
+// fails before anything is captured; rerun `npm run build` after changing code.
 //
 // Everything runs against a throwaway database, data dir, and config. The
 // spawned server and the capture browser both get a pinned env from
@@ -27,11 +29,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkBuildFreshness } from './e2e/build-freshness.mjs';
 import {
   buildPinnedEnv,
   buildScreenshotPins,
@@ -42,7 +45,6 @@ import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const appPath = path.join(root, 'src', 'server', 'dist', 'app.js');
-const webIndex = path.join(root, 'src', 'web', 'dist', 'index.html');
 const shotsDir = path.join(root, 'docs', 'screenshots');
 // Host paths are visible in the Skills and Terminal screenshots. Keep them
 // stable and outside the checkout so a capture does not depend on the worktree.
@@ -120,8 +122,10 @@ if (!guard.ok) {
 }
 const puppeteer = guard.puppeteer;
 
-if (!existsSync(appPath) || !existsSync(webIndex)) {
-  console.error('screenshots: built app not found; run `npm run build` first');
+const freshness = checkBuildFreshness({ root });
+if (!freshness.ok) {
+  console.error('screenshots: the built app is missing or stale; run `npm run build` first:');
+  for (const problem of freshness.problems) console.error(`  ${problem}`);
   process.exit(1);
 }
 

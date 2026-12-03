@@ -121,6 +121,9 @@ npx puppeteer browsers install chrome
 node scripts/screenshots.mjs
 ```
 
+The script refuses to run when `src/web/dist` or `src/server/dist` is missing or
+older than its sources; rerun `npm run build` rather than capturing from a stale build.
+
 The script exits non-zero when Puppeteer is missing, because a skipped capture is not a
 refresh of the committed images. Rerun with `--allow-missing-puppeteer` only when you
 mean to skip: it prints each image's timestamp so a stale capture stays visible.
@@ -967,7 +970,8 @@ is the visual baseline for the three rendered Getting started Mermaid diagrams. 
 locates the staged board through `data-testid` hooks and Help `data-slug`s rather than
 app copy; the only text it matches is seeded fixture data and the brand identity.
 `scripts/screenshots.test.mjs` enforces the hook and slug contract without Puppeteer.
-It needs `npm run build` first and exits non-zero when Puppeteer is absent; pass
+It needs a current `npm run build` (it refuses a missing or stale `src/web/dist` or
+`src/server/dist`) and exits non-zero when Puppeteer is absent; pass
 `--allow-missing-puppeteer` to skip the capture deliberately (it prints the current
 image timestamps). The spawned server and the capture browser both get a pinned
 environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*` settings,

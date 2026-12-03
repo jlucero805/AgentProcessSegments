@@ -70,6 +70,11 @@ const REFRESH_SCOPE_ORDER = ['workflow', 'repo'];
 const HANDOFF_TIMEOUT_MS = 30_000;
 const HANDOFF_POLL_MS = 100;
 
+// GitHub device codes live about 15 minutes. The handoff is stamped after the
+// code is printed, within HANDOFF_TIMEOUT_MS, so 14 minutes still leaves margin
+// against reusing a code that has already expired.
+const HANDOFF_MAX_AGE_MS = 14 * 60_000;
+
 // Built from a char code so the source stays free of literal control characters.
 const ANSI_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
@@ -167,16 +172,22 @@ function pidAlive(pid) {
   }
 }
 
-/** Reuse a handoff whose detached `gh` is still polling; otherwise return null. */
-function readPendingHandoff(file, isPidAlive) {
+/**
+ * Reuse a handoff whose detached `gh` is still polling and whose device code is
+ * still young enough to approve; otherwise return null.
+ */
+function readPendingHandoff(file, isPidAlive, nowMs, maxAgeMs) {
   try {
     const value = JSON.parse(readFileSync(file, 'utf8'));
+    const startedMs = typeof value?.startedAt === 'string' ? Date.parse(value.startedAt) : NaN;
     if (
       value !== null &&
       typeof value === 'object' &&
       typeof value.host === 'string' &&
       typeof value.code === 'string' &&
       typeof value.url === 'string' &&
+      Number.isFinite(startedMs) &&
+      Math.abs(nowMs - startedMs) <= maxAgeMs &&
       isPidAlive(value.pid)
     ) {
       return value;
@@ -223,6 +234,7 @@ export async function startHandoff(host, missing, file, options = {}) {
   const wait = options.sleep ?? ((ms) => delay(ms));
   const timeoutMs = options.timeoutMs ?? HANDOFF_TIMEOUT_MS;
   const pollMs = options.pollMs ?? HANDOFF_POLL_MS;
+  const maxAgeMs = options.maxAgeMs ?? HANDOFF_MAX_AGE_MS;
 
   const target = path.resolve(file);
   const dir = path.dirname(target);
@@ -230,7 +242,7 @@ export async function startHandoff(host, missing, file, options = {}) {
     return { ok: false, reason: `parent directory does not exist: ${dir}`, log: null };
   }
 
-  const pending = readPendingHandoff(target, isPidAlive);
+  const pending = readPendingHandoff(target, isPidAlive, now().getTime(), maxAgeMs);
   if (pending !== null) return { ok: true, handoff: pending, reused: true };
 
   const logPath = `${target}.log`;

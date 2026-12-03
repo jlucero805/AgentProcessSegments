@@ -510,8 +510,8 @@ export function TerminalPanel({
     };
 
     socket.onopen = () => {
-      // A `ready` frame is the attach confirmation; ownership is claimed there,
-      // after the server has registered its message handler.
+      // A `ready` frame is the attach confirmation; ownership is claimed there.
+      // The server buffers frames sent while the attach handshake runs.
     };
     socket.onerror = () => {
       // The close handler classifies the failure; retryable attempts stay quiet.

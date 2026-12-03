@@ -206,6 +206,12 @@ legacy resizing.
   `1009` (`terminal input too large`) and is never written to the PTY. Non-string
   `data` is ignored. Both limits are defensive and comfortably above clipboard-sized
   pastes; the frame cap also applies to `/ws`.
+- The route registers its inbound frame handler before awaiting the backend attach.
+  Frames that arrive while the attach handshake runs are queued in arrival order and
+  replayed once the attachment exists, so input typed while the panel says
+  `connecting…` is not lost. The pending queue is capped at 4 MiB; exceeding it closes
+  the socket with `1013` (`terminal attach backlog exceeded`) and detaches. A close or
+  failed attach discards the queue instead of writing to a stale session.
 - Every 30 s the server pings; a socket that misses a pong is terminated and detached, so
   a half-open connection cannot keep collecting output.
 - The SPA reconnects automatically after a transient close (`1001`, `1006`, `1012`,

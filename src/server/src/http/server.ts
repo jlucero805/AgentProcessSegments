@@ -59,6 +59,7 @@ import {
 import {
   MAX_TERMINAL_FRAME_BYTES,
   MAX_TERMINAL_INPUT_CHARS,
+  createBoundedFrameQueue,
   createJsonSocketSender,
   startHeartbeat,
   type Heartbeat,
@@ -1443,10 +1444,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     let sender: JsonSocketSender | null = null;
     let heartbeat: Heartbeat | null = null;
     let finished = false;
+    const pendingFrames = createBoundedFrameQueue();
 
     const finish = (): void => {
       if (finished) return;
       finished = true;
+      pendingFrames.clear();
       attachment?.detach();
       heartbeat?.dispose();
       sender?.dispose();
@@ -1459,6 +1462,59 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     // handshake must not leave the backend listener or heartbeat attached.
     socket.on('close', finish);
     socket.on('error', finish);
+
+    // Register the frame handler before awaiting attach. The daemon handshake is
+    // asynchronous, so a client can send input/resize/focus while it runs; queue
+    // those frames and replay them in arrival order once the attachment exists.
+    const handleFrame = (frame: string): void => {
+      if (finished) return;
+      const current = attachment;
+      if (current === null) {
+        if (!pendingFrames.push(frame)) {
+          if (socket.readyState === 1) {
+            socket.close(1013, 'terminal attach backlog exceeded');
+          }
+          finish();
+        }
+        return;
+      }
+      try {
+        const message = JSON.parse(frame) as {
+          type?: string;
+          data?: string;
+          cols?: number;
+          rows?: number;
+        };
+        if (message.type === 'input' && typeof message.data === 'string') {
+          if (message.data.length > MAX_TERMINAL_INPUT_CHARS) {
+            if (socket.readyState === 1) {
+              socket.close(1009, 'terminal input too large');
+            }
+            finish();
+            return;
+          }
+          current.write(message.data);
+        } else if (message.type === 'resize') {
+          const cols = Number(message.cols);
+          const rows = Number(message.rows);
+          if (Number.isFinite(cols) && Number.isFinite(rows)) {
+            current.resize(cols, rows);
+          }
+        } else if (message.type === 'focus') {
+          const cols = Number(message.cols);
+          const rows = Number(message.rows);
+          if (Number.isFinite(cols) && Number.isFinite(rows)) {
+            current.focus(cols, rows);
+          } else {
+            current.focus();
+          }
+        }
+      } catch {
+        // Malformed frame; ignore it rather than tearing down the shell.
+      }
+    };
+
+    socket.on('message', (raw: Buffer) => handleFrame(raw.toString()));
 
     if (sessionId === '') {
       outbound.send({ t: 'error', message: 'terminal session not found' });
@@ -1525,43 +1581,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
     heartbeat = startHeartbeat(socket, { onDead: finish });
 
-    socket.on('message', (raw: Buffer) => {
-      if (finished) return;
-      try {
-        const message = JSON.parse(raw.toString()) as {
-          type?: string;
-          data?: string;
-          cols?: number;
-          rows?: number;
-        };
-        if (message.type === 'input' && typeof message.data === 'string') {
-          if (message.data.length > MAX_TERMINAL_INPUT_CHARS) {
-            if (socket.readyState === 1) {
-              socket.close(1009, 'terminal input too large');
-            }
-            finish();
-            return;
-          }
-          attachment.write(message.data);
-        } else if (message.type === 'resize') {
-          const cols = Number(message.cols);
-          const rows = Number(message.rows);
-          if (Number.isFinite(cols) && Number.isFinite(rows)) {
-            attachment.resize(cols, rows);
-          }
-        } else if (message.type === 'focus') {
-          const cols = Number(message.cols);
-          const rows = Number(message.rows);
-          if (Number.isFinite(cols) && Number.isFinite(rows)) {
-            attachment.focus(cols, rows);
-          } else {
-            attachment.focus();
-          }
-        }
-      } catch {
-        // Malformed frame; ignore it rather than tearing down the shell.
-      }
-    });
+    // Replay frames that arrived during the attach handshake in arrival order.
+    for (const frame of pendingFrames.drain()) {
+      if (finished) break;
+      handleFrame(frame);
+    }
   });
 
   const hasWebDir = existsSync(config.webDir);

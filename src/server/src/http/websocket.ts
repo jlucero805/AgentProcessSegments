@@ -13,6 +13,9 @@ export const MAX_TERMINAL_FRAME_BYTES = 1024 * 1024;
 /** Largest decoded terminal input forwarded to a PTY; comfortably paste-sized. */
 export const MAX_TERMINAL_INPUT_CHARS = 256 * 1024;
 
+/** Frames held while the terminal attach handshake runs; a hard memory bound. */
+export const MAX_PENDING_TERMINAL_FRAME_BYTES = 4 * 1024 * 1024;
+
 const OPEN = 1;
 const CLOSED = 3;
 const TERMINATE_GRACE_MS = 5_000;
@@ -126,6 +129,55 @@ export function createJsonSocketSender(
         clearTimeout(grace);
         grace = null;
       }
+    },
+  };
+}
+
+export interface BoundedFrameQueue {
+  /** Bytes currently queued. */
+  readonly bytes: number;
+  /** Enqueue a client frame; false when it would exceed the queue's cap. */
+  push(frame: string): boolean;
+  /** Remove and return every queued frame in arrival order. */
+  drain(): string[];
+  /** Drop every queued frame. */
+  clear(): void;
+}
+
+/**
+ * Holds inbound terminal frames while `terminal.attach` is still resolving. The
+ * route drains it in arrival order once the attachment exists, so early input and
+ * resize frames are not lost; the byte cap keeps a slow attach from growing memory
+ * without limit.
+ */
+export function createBoundedFrameQueue(
+  maxBytes = MAX_PENDING_TERMINAL_FRAME_BYTES,
+): BoundedFrameQueue {
+  const frames: string[] = [];
+  let queuedBytes = 0;
+
+  return {
+    get bytes(): number {
+      return queuedBytes;
+    },
+
+    push(frame: string): boolean {
+      const bytes = Buffer.byteLength(frame);
+      if (queuedBytes + bytes > maxBytes) return false;
+      frames.push(frame);
+      queuedBytes += bytes;
+      return true;
+    },
+
+    drain(): string[] {
+      const drained = frames.splice(0);
+      queuedBytes = 0;
+      return drained;
+    },
+
+    clear(): void {
+      frames.length = 0;
+      queuedBytes = 0;
     },
   };
 }

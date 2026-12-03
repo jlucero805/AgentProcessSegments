@@ -220,6 +220,95 @@ function fakeTerminal(): FakeTerminal {
   return { backend, write, detach };
 }
 
+interface DelayedTerminal extends FakeTerminal {
+  resize: ReturnType<typeof vi.fn>;
+  focus: ReturnType<typeof vi.fn>;
+  releaseAttach: () => void;
+  rejectAttach: (error: Error) => void;
+}
+
+/** A backend whose attach promise the test settles by hand. */
+function delayedTerminal(): DelayedTerminal {
+  const session: TerminalSessionInfo = {
+    id: 'fake-session',
+    pid: 1,
+    shell: '/bin/sh',
+    cwd: '/',
+    createdAt: 0,
+    lastActivityAt: 0,
+    attached: 1,
+    alive: true,
+    exitCode: null,
+  };
+  const write = vi.fn();
+  const resize = vi.fn();
+  const focus = vi.fn();
+  const detach = vi.fn();
+  let releaseAttach!: () => void;
+  let rejectAttach!: (error: Error) => void;
+  const gate = new Promise<void>((resolve, reject) => {
+    releaseAttach = resolve;
+    rejectAttach = reject;
+  });
+  const backend: TerminalBackend = {
+    status: async () => ({
+      available: true,
+      cwd: '/',
+      sessions: 1,
+      alive: 1,
+      exited: 0,
+      persistent: false,
+    }),
+    list: async () => [session],
+    create: async () => session,
+    ensure: async () => ({ session, created: false, sessions: [session] }),
+    attach: async (_id, listener) => {
+      await gate;
+      listener({ t: 'ready', session });
+      return { write, focus, resize, detach };
+    },
+    close: async () => true,
+    closeIfUnattached: async () => 'closed',
+    dispose: async () => {},
+  };
+  return { backend, write, resize, focus, detach, releaseAttach, rejectAttach };
+}
+
+async function openDelayedTerminal(terminal: DelayedTerminal): Promise<{
+  frames: Array<Record<string, unknown>>;
+  ws: Awaited<ReturnType<FastifyInstance['injectWS']>>;
+}> {
+  const current = await makeApp(
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    terminal.backend,
+  );
+  const frames: Array<Record<string, unknown>> = [];
+  const ws = await current.app.injectWS(
+    '/ws/terminal?sessionId=fake-session&cols=80&rows=24',
+    {},
+    {
+      onInit: (client) => {
+        client.on('message', (raw: Buffer) => {
+          frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+        });
+      },
+    },
+  );
+  return { frames, ws };
+}
+
+/** Let the simulated WebSocket deliver frames before a test settles the attach. */
+async function flushImmediates(): Promise<void> {
+  for (let i = 0; i < 4; i += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
 async function openFakeTerminal(fake: FakeTerminal): Promise<{
   frames: Array<Record<string, unknown>>;
   ws: Awaited<ReturnType<FastifyInstance['injectWS']>>;
@@ -762,6 +851,73 @@ describe('http api', () => {
     await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith(data));
     expect(fake.write).toHaveBeenCalledTimes(1);
     ws.terminate();
+  });
+
+  it('buffers terminal frames sent before the attach handshake resolves', async () => {
+    const terminal = delayedTerminal();
+    const calls: string[] = [];
+    terminal.write.mockImplementation((data: string) => calls.push(`write:${data}`));
+    terminal.resize.mockImplementation((cols: number, rows: number) =>
+      calls.push(`resize:${cols}:${rows}`),
+    );
+    terminal.focus.mockImplementation((cols?: number, rows?: number) =>
+      calls.push(`focus:${cols}:${rows}`),
+    );
+
+    const { frames, ws } = await openDelayedTerminal(terminal);
+    ws.send(JSON.stringify({ type: 'input', data: 'early' }));
+    ws.send(JSON.stringify({ type: 'resize', cols: 100, rows: 30 }));
+    ws.send(JSON.stringify({ type: 'focus', cols: 120, rows: 40 }));
+    ws.send(JSON.stringify({ type: 'input', data: 'later' }));
+    await flushImmediates();
+
+    expect(calls).toEqual([]);
+
+    terminal.releaseAttach();
+    await vi.waitFor(() => expect(frames.some((frame) => frame.t === 'ready')).toBe(true));
+    await vi.waitFor(() => expect(calls).toHaveLength(4));
+    expect(calls).toEqual(['write:early', 'resize:100:30', 'focus:120:40', 'write:later']);
+    ws.terminate();
+  });
+
+  it('discards buffered terminal frames when attach fails', async () => {
+    const terminal = delayedTerminal();
+    const { frames, ws } = await openDelayedTerminal(terminal);
+    ws.send(JSON.stringify({ type: 'input', data: 'early' }));
+    await flushImmediates();
+
+    terminal.rejectAttach(new Error('attach failed'));
+
+    await vi.waitFor(() =>
+      expect(frames).toContainEqual({ t: 'error', message: 'terminal attach failed' }),
+    );
+    expect(terminal.write).not.toHaveBeenCalled();
+    ws.terminate();
+  });
+
+  it('closes a terminal socket when frames buffered during attach exceed the cap', async () => {
+    const terminal = delayedTerminal();
+    const { ws } = await openDelayedTerminal(terminal);
+    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+      ws.on('close', (code: number, reason: Buffer) =>
+        resolve({ code, reason: reason.toString() }),
+      );
+    });
+    const frame = JSON.stringify({ type: 'input', data: 'x'.repeat(900 * 1024) });
+    for (let i = 0; i < 5; i += 1) {
+      try {
+        ws.send(frame);
+      } catch {
+        break;
+      }
+    }
+
+    const result = await closed;
+    expect(result).toEqual({ code: 1013, reason: 'terminal attach backlog exceeded' });
+    expect(terminal.write).not.toHaveBeenCalled();
+
+    terminal.releaseAttach();
+    await vi.waitFor(() => expect(terminal.detach).toHaveBeenCalled());
   });
 
   it('gives resize ownership to the focused terminal websocket', async () => {

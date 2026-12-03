@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_SOCKET_BACKLOG_BYTES,
+  createBoundedFrameQueue,
   createJsonSocketSender,
   startHeartbeat,
   type SocketLike,
@@ -164,5 +165,37 @@ describe('startHeartbeat', () => {
     vi.advanceTimersByTime(1_000);
     expect(onDead).toHaveBeenCalledTimes(1);
     expect(socket.terminated).toBe(1);
+  });
+});
+
+describe('createBoundedFrameQueue', () => {
+  it('drains queued frames in arrival order and resets its byte count', () => {
+    const queue = createBoundedFrameQueue(16);
+
+    expect(queue.push('first')).toBe(true);
+    expect(queue.push('second')).toBe(true);
+    expect(queue.bytes).toBe(11);
+    expect(queue.drain()).toEqual(['first', 'second']);
+    expect(queue.bytes).toBe(0);
+    expect(queue.drain()).toEqual([]);
+  });
+
+  it('refuses a frame that would exceed the cap without dropping earlier frames', () => {
+    const queue = createBoundedFrameQueue(4);
+
+    expect(queue.push('abc')).toBe(true);
+    expect(queue.push('de')).toBe(false);
+    expect(queue.bytes).toBe(3);
+    expect(queue.drain()).toEqual(['abc']);
+  });
+
+  it('clears queued frames', () => {
+    const queue = createBoundedFrameQueue(16);
+
+    expect(queue.push('one')).toBe(true);
+    queue.clear();
+
+    expect(queue.bytes).toBe(0);
+    expect(queue.drain()).toEqual([]);
   });
 });

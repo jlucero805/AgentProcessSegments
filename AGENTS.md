@@ -45,7 +45,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1897 vitest cases: 1272 server across 65 files (one environmental root-skip) and 625 web across 42 files, all green.
+- 1903 vitest cases: 1278 server across 65 files (one environmental root-skip) and 625 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -126,7 +126,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1272 server + 625 web, the umask re-runs, and the e2e env guard
+npm test                       # 1278 server + 625 web, the umask re-runs, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -464,7 +464,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 17. **Terminal sessions are daemon-owned and visible.** The detached
     `agent-process-segments-terminal.service` owns the PTYs; the brain never spawns it
     and never sends close-all on shutdown. A WebSocket attaches/detaches; it must never
-    kill the PTY on close. Hide detaches, an explicit close kills, and
+    kill the PTY on close. The route registers its inbound frame handler before awaiting
+    the attach and buffers frames received during the handshake (4 MiB cap, replayed in
+    arrival order and discarded on close), so early input/resize/focus is never dropped.
+    Hide detaches, an explicit close kills, and
     `GET /api/terminals` lists every session. Auto-open uses the atomic
     `POST /api/terminals/ensure` (a daemon/store `ensure` op), so two tabs share one
     shell instead of each creating one; the creator's unmount cleanup is conditional and

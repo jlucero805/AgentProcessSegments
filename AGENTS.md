@@ -153,7 +153,8 @@ node scripts/claude-mock-smoke.mjs  # real claude binary + mock Anthropic API
 node scripts/ui-smoke.mjs      # optional real-browser check; fails without Puppeteer
                                # (--allow-missing-puppeteer skips deliberately)
 UI_MOBILE=1 node scripts/ui-smoke.mjs  # same smoke at 390x844
-node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a built SPA
+node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
+                               # `npm run build` (fails on a missing/stale build)
                                # and optional Puppeteer; fails without Puppeteer
                                # (--allow-missing-puppeteer skips deliberately)
                                # SIGINT/SIGTERM close the browser, brain, and temp dir
@@ -358,7 +359,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshots.mjs` follows the same rule: it locates the staged board through
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
   the brand identity as text. `scripts/screenshots.test.mjs` fails when a hook or slug
-  it uses disappears, or when `clickText`/body-copy matching returns.
+  it uses disappears, or when `clickText`/body-copy matching returns. The capture
+  also refuses a missing or stale `src/web/dist` or `src/server/dist` before any
+  image is written; `scripts/e2e/build-freshness.test.mjs` proves that policy without
+  a build, Puppeteer, or Chrome.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.

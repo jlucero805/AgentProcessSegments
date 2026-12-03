@@ -192,6 +192,23 @@ test('screenshots capture opens Help pages through slugs that exist in the manif
   }
 });
 
+test('screenshots capture checks build freshness before importing the built server', () => {
+  const source = readFileSync(script, 'utf8');
+  const guard = source.indexOf('resolvePuppeteer({');
+  const freshness = source.indexOf('checkBuildFreshness({ root })');
+  const builtImport = source.indexOf("'src', 'server', 'dist', 'db.js'");
+
+  assert.ok(guard >= 0, 'screenshots must resolve Puppeteer first');
+  assert.ok(freshness >= 0, 'screenshots must check build freshness');
+  assert.ok(builtImport >= 0, 'screenshots must import the built server modules');
+  assert.ok(guard < freshness, 'the Puppeteer guard must run before the build check');
+  assert.ok(
+    freshness < builtImport,
+    'the build check must run before importing built server modules',
+  );
+  assert.match(source, /from '\.\/e2e\/build-freshness\.mjs'/);
+});
+
 test('every committed screenshot is referenced by the README in capture order', () => {
   const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
   const committed = readdirSync(path.join(repoRoot, 'docs', 'screenshots'))

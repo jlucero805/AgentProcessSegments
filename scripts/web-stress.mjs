@@ -28,9 +28,9 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPinnedEnv } from './e2e/env.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 import { parseArgs, USAGE, UsageError } from './web-stress/args.mjs';
+import { buildStressEnv } from './web-stress/env.mjs';
 import { checkHogs, startHogs, stopHogs } from './web-stress/hogs.mjs';
 import { ResultsError, formatFailures, formatRunLine, formatSlowest, readResults } from './web-stress/results.mjs';
 import { SUITES, suiteArgs } from './web-stress/suites.mjs';
@@ -70,6 +70,15 @@ const label = suite.label;
 function fail(message) {
   console.error(`${label}: ${message}`);
   process.exit(2);
+}
+
+// Validate the one inherited override the suite needs before creating the log
+// dir or starting hogs, so a typo is a usage error instead of a Vitest crash.
+let suiteEnv;
+try {
+  suiteEnv = buildStressEnv(process.env);
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
 }
 
 const defaultLogDir = options.logDir === null;
@@ -221,7 +230,7 @@ function runSuite({ resultsPath, outputPath }) {
         : npmArgs,
       {
         cwd: root,
-        env: buildPinnedEnv(process.env, { NODE_ENV: 'test' }),
+        env: suiteEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: useSupervisor,
       },

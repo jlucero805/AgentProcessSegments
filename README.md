@@ -797,7 +797,7 @@ host does not oversubscribe and fail with spawn/git/exec errors. Set
 `APS_TEST_MAX_WORKERS=<positive integer>` to change the count, or
 `APS_TEST_MAX_WORKERS=0`/`off` to leave Vitest's own default in place.
 
-`npm test` runs 2009 vitest cases: 1351 server cases across 68 files (state machine,
+`npm test` runs 2015 vitest cases: 1351 server cases across 68 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -813,7 +813,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 658 web cases across 42 files (shared contract re-exports, NDJSON
+real socket) and 664 web cases across 43 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -842,6 +842,16 @@ The root `npm test` script re-runs the full server suite under `umask 077`
 every host instead of only on a hardened one. `scripts/test-umask-gate.test.mjs` guards
 that wiring, and `src/server/test/ci-workflow.test.ts` guards that CI still invokes
 `npm test`.
+
+The web Vitest config caps concurrency at `min(4, availableParallelism())` workers,
+because Vitest otherwise spawns one worker per core and each `vmThreads` worker builds
+its own jsdom environment, so a high-core, memory-constrained host can oversubscribe
+memory and fail with OOM or spawn errors. A 4-core CI runner runs four workers, one more
+than Vitest's own default of three; the manual stress runner already exercises that
+width. Set `APS_TEST_MAX_WORKERS=<positive integer>` to choose another count;
+`APS_TEST_MAX_WORKERS=0` (or `off`) removes the cap and restores Vitest's default, and
+any other value fails the run before tests start. The manual stress runners scrub
+inherited `APS_*` variables, so they keep the capped default.
 
 Server tests are also guarded against wall-clock sleeps: the `no-restricted-syntax`
 override in `eslint.config.mjs` rejects `setTimeout`, `setInterval`, and

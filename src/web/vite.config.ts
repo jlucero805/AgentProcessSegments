@@ -1,5 +1,12 @@
+import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { resolveMaxWorkers } from './src/test/vitest-workers.js';
+
+const maxWorkers = resolveMaxWorkers(
+  process.env.APS_TEST_MAX_WORKERS,
+  availableParallelism(),
+);
 
 export default defineConfig({
   plugins: [react()],
@@ -18,6 +25,10 @@ export default defineConfig({
     // value into the test graph, so React loads its production build where act() throws.
     // Pin it here so every invocation runs as a test.
     env: { NODE_ENV: 'test' },
+    // Vitest defaults to one worker per core. Cap it so a high-core,
+    // memory-constrained host cannot oversubscribe jsdom workers; 0/off restores
+    // Vitest's default and a positive integer sets an exact count.
+    ...(maxWorkers === undefined ? {} : { maxWorkers }),
   },
   server: {
     host: '127.0.0.1',

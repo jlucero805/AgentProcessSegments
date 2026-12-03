@@ -3,7 +3,12 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { api, describeError } from './api';
-import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
+import {
+  reconnectDelay,
+  shouldAutoReconnect,
+  TERMINAL_INPUT_TOO_LARGE_CODE,
+  TERMINAL_INPUT_TOO_LARGE_MESSAGE,
+} from './terminalConnection';
 import {
   pickTerminalSession,
   readTerminalLayout,
@@ -498,6 +503,15 @@ export function TerminalPanel({
       // The one-shot re-ensure owns the recoverable close; another socket may
       // also close with the stale id while that attempt is still running.
       if (recovering || recoveryPending.current) return;
+      if (event.code === TERMINAL_INPUT_TOO_LARGE_CODE) {
+        // The PTY survives the detach, but the paste never reached it. Retrying
+        // would close the next socket the same way without sending anything, so
+        // make the lost input visible and leave reconnecting to the operator.
+        term.write(`\r\n\x1b[31m[${TERMINAL_INPUT_TOO_LARGE_MESSAGE}]\x1b[0m\r\n`);
+        setConnection('error');
+        void refreshSessions();
+        return;
+      }
       if (intentional || !shouldAutoReconnect(event.code)) {
         if (lastError !== null) {
           term.write(`\r\n\x1b[31m${lastError}\x1b[0m\r\n`);

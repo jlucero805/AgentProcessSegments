@@ -875,9 +875,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     other non-interactive caller can start the same flow without holding the turn open:
     `npm run grant:github-scope -- --device-code-file <path>` runs the refresh as a
     detached child, writes the one-time code and verification URL to `<path>` (JSON, mode
-    0600) plus `<path>.log`, prints them, and exits 3 while approval is pending. A live
-    pending handoff is reused, not duplicated. Relay the code to the account owner, then
-    verify with `check:github-scope` (exit 0 only) and delete the handoff and log.
+    0600) plus `<path>.log`, prints them, and exits 3 while approval is pending. A live,
+    unexpired pending handoff is reused, not duplicated; an older handoff is replaced even
+    when its pid is still alive, because the pid may have been recycled and the device code
+    expires after about 15 minutes. Relay the code to the account owner, then verify with
+    `check:github-scope` (exit 0 only) and delete the handoff and log.
     Alternatively
     export `GH_TOKEN`/`GITHUB_TOKEN` with a classic PAT holding `repo` and `workflow` (or a
     fine-grained PAT with Contents and Workflows read/write). Do not add a deploy key,

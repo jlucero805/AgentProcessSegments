@@ -170,6 +170,126 @@ describe('usage repository', () => {
     });
   });
 
+  it('filters every aggregate by model, including the unknown bucket', () => {
+    const h = setup();
+    const alpha = h.cells.create('Alpha');
+    const beta = h.cells.create('Beta');
+    const first = h.requests.create({ title: 'First', cellId: alpha.id });
+    const second = h.requests.create({ title: 'Second', cellId: beta.id });
+
+    h.usage.record(
+      event({
+        requestId: first.id,
+        sessionId: first.id,
+        cellId: alpha.id,
+        model: 'model-a',
+        segment: 'implement',
+        inputTokens: 10,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        costUsd: 0.1,
+      }),
+    );
+    h.usage.record(
+      event({
+        turnId: randomUUID(),
+        requestId: first.id,
+        sessionId: first.id,
+        cellId: alpha.id,
+        model: 'model-b',
+        segment: 'review',
+        inputTokens: 20,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        costUsd: null,
+      }),
+    );
+    h.usage.record(
+      event({
+        turnId: randomUUID(),
+        requestId: second.id,
+        sessionId: second.id,
+        cellId: beta.id,
+        model: 'model-a',
+        segment: 'implement',
+        inputTokens: 30,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        costUsd: 0.3,
+      }),
+    );
+    h.usage.record(
+      event({
+        turnId: randomUUID(),
+        requestId: first.id,
+        sessionId: first.id,
+        cellId: alpha.id,
+        model: '',
+        segment: 'implement',
+        inputTokens: 40,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        costUsd: 0.4,
+      }),
+    );
+
+    const modelA = h.usage.query({ model: 'model-a' });
+    expect(modelA.totals).toMatchObject({ turns: 2, totalTokens: 40 });
+    expect(h.usage.totals({ model: 'model-a' })).toEqual(modelA.totals);
+    expect(modelA.byModel.map((row) => row.key)).toEqual(['model-a']);
+    expect(modelA.byCell.map((row) => row.key).sort()).toEqual([alpha.id, beta.id].sort());
+    expect(modelA.byRequest.map((row) => row.key).sort()).toEqual([first.id, second.id].sort());
+    expect(
+      modelA.byCellSegment.map((row) => ({
+        cellId: row.cellId,
+        segment: row.segment,
+        turns: row.turns,
+        totalTokens: row.totalTokens,
+        totalCostUsd: row.totalCostUsd,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          cellId: alpha.id,
+          segment: 'implement',
+          turns: 1,
+          totalTokens: 10,
+          totalCostUsd: 0.1,
+        },
+        {
+          cellId: beta.id,
+          segment: 'implement',
+          turns: 1,
+          totalTokens: 30,
+          totalCostUsd: 0.3,
+        },
+      ]),
+    );
+
+    const unknown = h.usage.query({ model: '' });
+    expect(unknown.totals).toMatchObject({ turns: 1, totalTokens: 40 });
+    expect(unknown.byModel).toMatchObject([
+      { key: '', label: 'Unknown model', turns: 1, totalTokens: 40 },
+    ]);
+
+    const combined = h.usage.query({
+      model: 'model-a',
+      cellId: alpha.id,
+      segment: 'implement',
+    });
+    expect(combined.totals).toMatchObject({ turns: 1, totalTokens: 10 });
+    expect(combined.byRequest.map((row) => row.key)).toEqual([first.id]);
+    expect(combined.byCellSegment.map((row) => row.cellId)).toEqual([alpha.id]);
+  });
+
   it('aggregates cache-field presence independently from token totals', () => {
     const h = setup();
     h.usage.record(
@@ -714,6 +834,12 @@ describe('usage repository', () => {
     expect(h.usage.query({ requestId: request.id }).totals).toEqual(
       beforeRequest.totals,
     );
+    // The daily rollup keeps the model dimension too.
+    expect(h.usage.query({ model: 'model-b' })).toMatchObject({
+      totals: { turns: 1 },
+      byModel: [{ key: 'model-b', turns: 1 }],
+    });
+    expect(h.usage.query({ model: 'model-a' }).totals.turns).toBe(2);
 
     // Budgets read the same merged totals, so the month is not understated.
     expect(h.usage.totals({ from: day0, to: day0 + 2 * DAY })).toMatchObject({

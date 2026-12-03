@@ -450,8 +450,8 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   separates reported cost, estimated cost, and turns that remain unpriced; one chart
   stacks reported and estimated spend, and a second stacks input, output, cache read,
   cache write, and reasoning tokens for the same buckets.
-  `?page=usage&cell=…&segment=…` restores the scoped view on reload or from a shared link;
-  changing the cell clears the segment scope.
+  `?page=usage&cell=…&segment=…&model=…` restores the scoped view on reload or from a
+  shared link; changing the cell clears the segment scope but keeps the model scope.
 - The breakdown tables are also scope controls. Click a cell in **By cell** to focus that
   cell (this clears an active segment). Click a cell/segment pair in **By cell and process
   segment** to focus both; the next fetch uses both filters. *Unassigned* rows and rows
@@ -462,7 +462,13 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   Click the request name or the row; `?request=…` is added next to the current
   `?page=usage&cell=…&segment=…`, so the scoped summary, charts, tables, and filters stay
   in place when the drawer opens and after it closes. A row with no recorded request id
-  is inert, while an unassigned request still opens. **By model** stays read-only.
+  is inert, while an unassigned request still opens.
+- The **By model** rows scope the whole page to that model, including the summary, both
+  timelines, and every table. The scope line names the active model, and **Clear model
+  filter** returns to all models without changing the cell or segment scope. `?model=` is
+  the unknown-model bucket. Cycle time is not model-attributed, so the cell/segment
+  table's wall and active times stay segment-wide while its cost, tokens, and turns follow
+  the model filter; budget status also stays overall/per-cell.
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)

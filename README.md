@@ -176,8 +176,14 @@ provider-reported cache read and cache write tokens with a cache hit rate
 turn reported that field, and the rate is a dash when no turn reported cache reads or
 the denominator is zero), and breaks cost and cycle time down by cell and process
 segment: wall-clock time includes waiting in the segment, active time counts only agent
-turns, and every revisit is summed. The request drawer's compact **Usage** card shows the
-same cache read/write pair and hit rate for a single request.
+turns, and every revisit is summed. Click a **By model** row to scope the whole page to
+that model; the scope line names it and **Clear model filter** returns to all models.
+`?page=usage&model=…` restores the scope, `?model=` selects the unknown-model bucket, and
+changing the cell or segment keeps the model. Cycle time has no model attribution, so the
+cell/segment table's wall and active times stay segment-wide while its cost, tokens, and
+turns follow the model; budget status also stays overall/per-cell. The request drawer's
+compact **Usage** card shows the same cache read/write pair and hit rate for a single
+request.
 Reported cost is never overwritten; a turn with neither a reported cost nor an effective
 price renders as unknown or as an explicit lower bound, never as zero.
 

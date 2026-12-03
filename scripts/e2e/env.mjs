@@ -322,8 +322,12 @@ export const SCREENSHOT_BROWSER_PINS = Object.freeze({
 });
 
 /**
- * Pins for the screenshots server: the staged temp board, no agent CLI, and
- * temp XDG dirs so the run cannot read the host's config or state.
+ * Pins for the screenshots server and its terminal daemon: the staged temp
+ * board, no agent CLI, and temp XDG dirs so the run cannot read the host's
+ * config or state. Both children get the same pins, so the sticky paths in the
+ * Skills and Terminal images are identical and the brain dials the socket the
+ * script's own daemon owns. The daemon is pinned on because it is the default
+ * backend; the capture starts one instead of attaching to a host service.
  */
 export function buildScreenshotPins({
   root,
@@ -335,6 +339,8 @@ export function buildScreenshotPins({
   errorLogPath,
   xdgConfig,
   xdgState,
+  pluginsDir,
+  terminalCwd,
   port,
   authToken,
 }) {
@@ -349,6 +355,8 @@ export function buildScreenshotPins({
   requireAbsolutePath('xdgConfig', xdgConfig, builder);
   requireAbsolutePath('xdgState', xdgState, builder);
   requireString('authToken', authToken, builder);
+  requireAbsolutePath('pluginsDir', pluginsDir, builder);
+  requireAbsolutePath('terminalCwd', terminalCwd, builder);
   requirePort(port, builder);
 
   return {
@@ -364,10 +372,14 @@ export function buildScreenshotPins({
     APS_WEB_DIR: path.join(root, 'src', 'web', 'dist'),
     APS_DOCS_DIR: path.join(root, 'docs'),
     APS_AUTH_TOKEN: authToken,
+    APS_PLUGINS_DIR: pluginsDir,
     APS_HARNESS: 'claude',
     APS_CLAUDE_BIN: '/bin/false',
     APS_OPENCODE_BIN: '/bin/false',
-    APS_TERMINAL_CWD: root,
+    APS_TERMINAL: '1',
+    APS_TERMINAL_DAEMON: '1',
+    APS_TERMINAL_CWD: terminalCwd,
+    APS_TERMINAL_SOCKET: path.join(dataDir, 'terminal.sock'),
     XDG_CONFIG_HOME: xdgConfig,
     XDG_STATE_HOME: xdgState,
   };

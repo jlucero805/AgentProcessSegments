@@ -94,6 +94,10 @@ including after the brain restarts.
   daemon opens no TCP port.
 - The brain never spawns the daemon. A daemon started as a brain child would die with the
   service cgroup on restart.
+- The screenshots proof is not the brain: `scripts/screenshots.mjs` starts its own daemon
+  on the throwaway temp socket so the terminal capture stays daemon-backed without a host
+  service. It pins the same data dir and socket for both children and stops the daemon
+  during cleanup.
 - `APS_TERMINAL_DAEMON=0` is an explicit opt-out that keeps the old in-process PTYs for
   local work. Do not use it on a VPS: sessions then stop with the brain and
   `GET /api/terminal` reports `persistent: false`.

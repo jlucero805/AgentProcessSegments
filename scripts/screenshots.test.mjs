@@ -231,3 +231,35 @@ test('screenshots capture does not click or scan visible body copy', () => {
   assert.doesNotMatch(source, /Rendering diagram/);
   assert.doesNotMatch(source, /HELP_FENCE_MARKERS/);
 });
+
+test('screenshots capture starts its own daemon and proves the persistent backend', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(
+    source,
+    /'src', 'server', 'dist', 'terminal', 'daemon-main\.js'/,
+    'the capture must start the built terminal daemon',
+  );
+  assert.match(source, /existsSync\(appPath\).*existsSync\(daemonPath\)/s);
+  assert.match(
+    source,
+    /status\.available === true && status\.persistent === true/,
+    'the capture must wait for a reachable daemon backend',
+  );
+  assert.match(
+    source,
+    /message\.t === 'ready'/,
+    'the capture must wait for the daemon attach before sending input',
+  );
+  assert.match(
+    source,
+    /terminal-persistence/,
+    'the capture must assert the daemon-backed status line',
+  );
+  assert.match(
+    source,
+    /\['terminal daemon', stopDaemon\]/,
+    'cleanup must stop the daemon',
+  );
+  assert.match(source, /daemon\.kill\('SIGKILL'\)/, 'the force path must kill the daemon');
+});

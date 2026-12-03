@@ -487,6 +487,10 @@ terminal_unit_hint() {
   log "WARNING: install the terminal unit manually: mkdir -p \"$HOME/.config/systemd/user\" && cp \"$NEW_CLONE/$TERMINAL_UNIT_REL\" \"$HOME/.config/systemd/user/\" && systemctl --user daemon-reload && systemctl --user enable --now $TERMINAL_UNIT"
 }
 
+terminal_unit_skip_hint() {
+  log "WARNING: install the terminal unit manually with a drop-in for this layout; see deploy/vps.md"
+}
+
 target_terminal_unit_exists() {
   [[ -f "$1/$TERMINAL_UNIT_REL" ]]
 }
@@ -585,6 +589,7 @@ plan_terminal_unit() {
       ;;
     skipped)
       log "plan: terminal unit $TERMINAL_UNIT.service: skipped ($TERMINAL_UNIT_REASON)"
+      terminal_unit_skip_hint
       ;;
     absent)
       log "plan: terminal unit $TERMINAL_UNIT.service: not in target; no action"
@@ -610,7 +615,12 @@ install_terminal_unit() {
       fi
       return 0
       ;;
-    skipped|absent|"")
+    skipped)
+      log "WARNING: terminal unit $TERMINAL_UNIT.service skipped ($TERMINAL_UNIT_REASON)"
+      terminal_unit_skip_hint
+      return 0
+      ;;
+    absent|"")
       log "terminal unit $TERMINAL_UNIT.service skipped ($TERMINAL_UNIT_REASON)"
       return 0
       ;;
@@ -671,6 +681,7 @@ install_terminal_unit() {
     log "terminal unit reloaded"
   else
     log "WARNING: systemctl --user daemon-reload failed after installing $TERMINAL_UNIT.service"
+    terminal_unit_hint
   fi
 
   if systemctl --user enable --now "$TERMINAL_UNIT"; then
@@ -1528,6 +1539,11 @@ if [[ "$ALREADY_MIGRATED" -eq 1 ]]; then
   if ! unit_active "$NEW_UNIT"; then
     log "ERROR: paths are migrated but $NEW_UNIT is not active; inspect the previous run and start it manually"
     exit 1
+  fi
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    plan_terminal_unit
+    log "dry run complete; nothing was changed"
+    exit 0
   fi
   install_terminal_unit
   exit 0

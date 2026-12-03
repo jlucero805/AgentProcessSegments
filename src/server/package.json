@@ -6,7 +6,7 @@
   "main": "dist/app.js",
   "scripts": {
     "prebuild": "node ../../scripts/check-dev-deps.mjs build-server",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node ../../scripts/e2e/build-manifest.mjs server",
     "pretypecheck": "node ../../scripts/check-dev-deps.mjs typecheck",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "pretest": "node ../../scripts/check-dev-deps.mjs test",

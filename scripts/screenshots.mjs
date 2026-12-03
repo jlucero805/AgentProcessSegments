@@ -11,8 +11,8 @@
 //
 // A missing Puppeteer fails the run: a skipped capture is not a refresh of the
 // committed images. --allow-missing-puppeteer is the deliberate opt-out and
-// prints the current image timestamps instead. A missing or stale build also
-// fails before anything is captured; rerun `npm run build` after changing code.
+// prints the current image timestamps instead. A missing, corrupt, or out-of-date
+// build also fails before anything is captured; rerun `npm run build` after changing code.
 //
 // Everything runs against a throwaway database, data dir, and config. The
 // spawned server and the capture browser both get a pinned env from

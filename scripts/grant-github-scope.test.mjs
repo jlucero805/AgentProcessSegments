@@ -584,6 +584,7 @@ test('startHandoff refuses a missing parent directory', async () => {
 test('startHandoff reuses a live pending handoff without spawning', async () => {
   const work = handoffDir('handoff-live');
   const target = path.join(work, 'device.json');
+  const now = new Date('2026-12-03T12:00:00.000Z');
   const pending = {
     host: 'github.com',
     url: 'https://github.com/login/device',
@@ -591,15 +592,209 @@ test('startHandoff reuses a live pending handoff without spawning', async () => 
     scopes: ['workflow'],
     pid: process.pid,
     log: `${target}.log`,
-    startedAt: '2026-11-27T18:00:00.000Z',
+    startedAt: '2026-12-03T11:55:00.000Z',
   };
   writeFileSync(target, `${JSON.stringify(pending)}\n`);
+  const before = readFileSync(target);
   const result = await startHandoff('github.com', ['workflow'], target, {
     spawn: neverRefresh,
+    now: () => now,
   });
   assert.equal(result.ok, true);
   assert.equal(result.reused, true);
   assert.deepEqual(result.handoff, pending);
+  assert.deepEqual(readFileSync(target), before);
+});
+
+test('startHandoff reuses a live handoff exactly at the TTL boundary', async () => {
+  const work = handoffDir('handoff-boundary');
+  const target = path.join(work, 'device.json');
+  const now = new Date('2026-12-03T12:14:00.000Z');
+  const pending = {
+    host: 'github.com',
+    url: 'https://github.com/login/device',
+    code: 'WXYZ-9876',
+    scopes: ['workflow'],
+    pid: process.pid,
+    log: `${target}.log`,
+    startedAt: '2026-12-03T12:00:00.000Z',
+  };
+  writeFileSync(target, `${JSON.stringify(pending)}\n`);
+  const result = await startHandoff('github.com', ['workflow'], target, {
+    spawn: neverRefresh,
+    now: () => now,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.reused, true);
+  assert.deepEqual(result.handoff, pending);
+});
+
+test('startHandoff replaces a handoff a millisecond past the TTL', async () => {
+  const work = handoffDir('handoff-past-ttl');
+  const target = path.join(work, 'device.json');
+  const now = new Date('2026-12-03T12:14:00.000Z');
+  writeFileSync(
+    target,
+    `${JSON.stringify({
+      host: 'github.com',
+      url: 'https://github.com/login/device',
+      code: 'WXYZ-9876',
+      scopes: ['workflow'],
+      pid: process.pid,
+      log: `${target}.log`,
+      startedAt: '2026-12-03T11:59:59.999Z',
+    })}\n`,
+  );
+  let spawned = false;
+  const result = await startHandoff('github.com', ['workflow'], target, {
+    isPidAlive: () => true,
+    now: () => now,
+    spawn: () => {
+      spawned = true;
+      throw new Error('spawned');
+    },
+  });
+  assert.equal(spawned, true);
+  assert.equal(result.ok, false);
+});
+
+test('startHandoff replaces a live handoff with no usable startedAt', async () => {
+  const now = new Date('2026-12-03T12:00:00.000Z');
+  const variants = [
+    ['missing', null],
+    ['empty', ''],
+    ['non-string', 42],
+    ['unparseable', 'not-a-date'],
+  ];
+  for (const [name, startedAt] of variants) {
+    const work = handoffDir(`handoff-started-${name}`);
+    const target = path.join(work, 'device.json');
+    const pending = {
+      host: 'github.com',
+      url: 'https://github.com/login/device',
+      code: 'WXYZ-9876',
+      scopes: ['workflow'],
+      pid: process.pid,
+      log: `${target}.log`,
+    };
+    if (startedAt !== null) pending.startedAt = startedAt;
+    writeFileSync(target, `${JSON.stringify(pending)}\n`);
+    let spawned = false;
+    const result = await startHandoff('github.com', ['workflow'], target, {
+      isPidAlive: () => true,
+      now: () => now,
+      spawn: () => {
+        spawned = true;
+        throw new Error('spawned');
+      },
+    });
+    assert.equal(spawned, true, name);
+    assert.equal(result.ok, false, name);
+  }
+});
+
+test('startHandoff replaces a live handoff with a far-future startedAt', async () => {
+  const work = handoffDir('handoff-future');
+  const target = path.join(work, 'device.json');
+  const now = new Date('2026-12-03T12:00:00.000Z');
+  writeFileSync(
+    target,
+    `${JSON.stringify({
+      host: 'github.com',
+      url: 'https://github.com/login/device',
+      code: 'WXYZ-9876',
+      scopes: ['workflow'],
+      pid: process.pid,
+      log: `${target}.log`,
+      startedAt: '2026-12-03T12:30:00.000Z',
+    })}\n`,
+  );
+  let spawned = false;
+  const result = await startHandoff('github.com', ['workflow'], target, {
+    isPidAlive: () => true,
+    now: () => now,
+    spawn: () => {
+      spawned = true;
+      throw new Error('spawned');
+    },
+  });
+  assert.equal(spawned, true);
+  assert.equal(result.ok, false);
+});
+
+test('startHandoff honors an injected maxAgeMs', async () => {
+  const now = new Date('2026-12-03T12:00:02.000Z');
+
+  const freshWork = handoffDir('handoff-injected-fresh');
+  const freshTarget = path.join(freshWork, 'device.json');
+  const fresh = {
+    host: 'github.com',
+    url: 'https://github.com/login/device',
+    code: 'WXYZ-9876',
+    scopes: ['workflow'],
+    pid: process.pid,
+    log: `${freshTarget}.log`,
+    startedAt: '2026-12-03T12:00:00.000Z',
+  };
+  writeFileSync(freshTarget, `${JSON.stringify(fresh)}\n`);
+  const reused = await startHandoff('github.com', ['workflow'], freshTarget, {
+    spawn: neverRefresh,
+    now: () => now,
+    maxAgeMs: 3000,
+  });
+  assert.equal(reused.ok, true);
+  assert.equal(reused.reused, true);
+
+  const staleWork = handoffDir('handoff-injected-stale');
+  const staleTarget = path.join(staleWork, 'device.json');
+  writeFileSync(staleTarget, `${JSON.stringify({ ...fresh, log: `${staleTarget}.log` })}\n`);
+  let spawned = false;
+  const replaced = await startHandoff('github.com', ['workflow'], staleTarget, {
+    isPidAlive: () => true,
+    now: () => now,
+    maxAgeMs: 1000,
+    spawn: () => {
+      spawned = true;
+      throw new Error('spawned');
+    },
+  });
+  assert.equal(spawned, true);
+  assert.equal(replaced.ok, false);
+});
+
+test('startHandoff replaces a live handoff older than the TTL', posixOnly, async () => {
+  const work = handoffDir('handoff-expired');
+  const target = path.join(work, 'device.json');
+  const now = new Date('2026-12-03T12:15:00.000Z');
+  writeFileSync(
+    target,
+    `${JSON.stringify({
+      host: 'github.com',
+      url: 'https://github.com/login/device',
+      code: 'WXYZ-9876',
+      scopes: ['workflow'],
+      pid: process.pid,
+      log: `${target}.log`,
+      startedAt: '2026-12-03T12:00:00.000Z',
+    })}\n`,
+  );
+  let handoff;
+  try {
+    const result = await startHandoff('github.com', ['workflow'], target, {
+      bin: successScript(),
+      isPidAlive: () => true,
+      now: () => now,
+      timeoutMs: 5000,
+      pollMs: 20,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.reused, false);
+    handoff = result.handoff;
+    assert.equal(handoff.code, 'ABCD-1234');
+    assert.equal(handoff.startedAt, now.toISOString());
+  } finally {
+    killQuietly(handoff?.pid);
+  }
 });
 
 test('startHandoff replaces a dead handoff', posixOnly, async () => {

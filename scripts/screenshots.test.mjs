@@ -4,7 +4,10 @@
 // module-resolution hook, so the top-level wiring, exit code, output stream, and
 // untouched PNGs are proven without Puppeteer, Chrome, or a built app. Source
 // checks also prove every data-testid hook and Help slug the capture uses exists
-// in production code, and that it never clicks or scans visible body copy.
+// in production code, and that it never clicks or scans visible body copy. The
+// expected images come from the capture script itself, and the README paragraph
+// that documents it must name every one, so a new capture cannot leave the docs
+// stale.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -15,19 +18,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'screenshots.mjs');
-const images = [
-  'docs/screenshots/board.png',
-  'docs/screenshots/master.png',
-  'docs/screenshots/request.png',
-  'docs/screenshots/usage.png',
-  'docs/screenshots/scorecards.png',
-  'docs/screenshots/kb.png',
-  'docs/screenshots/skills.png',
-  'docs/screenshots/config.png',
-  'docs/screenshots/cell-wizard.png',
-  'docs/screenshots/terminal.png',
-  'docs/screenshots/help-getting-started.png',
-].map((label) => ({ label, file: path.join(repoRoot, label) }));
+
+function captureLabelsFromScript() {
+  const source = readFileSync(script, 'utf8');
+  const block = source.match(/const shots = Object\.freeze\(\{([\s\S]*?)\n\}\);/);
+  assert.ok(block, 'scripts/screenshots.mjs must define the shots object');
+  const labels = [...block[1].matchAll(/path\.join\(shotsDir,\s*'([^']+\.png)'\)/g)].map(
+    (match) => `docs/screenshots/${match[1]}`,
+  );
+  assert.ok(labels.length > 0, 'scripts/screenshots.mjs must define at least one capture');
+  return labels;
+}
+
+const captureLabels = captureLabelsFromScript();
+const images = captureLabels.map((label) => ({ label, file: path.join(repoRoot, label) }));
 
 function snapshotImages() {
   return images.map(({ file }) => {
@@ -207,6 +211,93 @@ test('screenshots capture checks build freshness before importing the built serv
     'the build check must run before importing built server modules',
   );
   assert.match(source, /from '\.\/e2e\/build-freshness\.mjs'/);
+});
+
+function readmeCaptureProblems(readme, expectedLabels) {
+  const blocks = readme
+    .split(/\n\s*\n/)
+    .filter((block) => block.includes('`node scripts/screenshots.mjs`'));
+  if (blocks.length !== 1) {
+    return [
+      `README must have exactly one paragraph documenting \`node scripts/screenshots.mjs\`; ` +
+        `found ${blocks.length}`,
+    ];
+  }
+
+  const paragraph = blocks[0];
+  const problems = [];
+  const count = paragraph.match(/\b\d+\s+(?:committed\s+)?(?:captures?|screenshots?)\b/);
+  if (count) {
+    problems.push(
+      `README screenshot paragraph must not hardcode a capture count ("${count[0]}"); ` +
+        'say "every committed capture" instead',
+    );
+  }
+
+  const found = [
+    ...new Set(
+      [...paragraph.matchAll(/`(?:docs\/screenshots\/)?([A-Za-z0-9._-]+\.png)`/g)].map(
+        (match) => `docs/screenshots/${match[1]}`,
+      ),
+    ),
+  ];
+  for (const label of expectedLabels) {
+    if (!found.includes(label)) {
+      problems.push(`README screenshot paragraph does not name ${label}`);
+    }
+  }
+  for (const label of found) {
+    if (!expectedLabels.includes(label)) {
+      problems.push(`README screenshot paragraph names ${label}, which is not a capture`);
+    }
+  }
+
+  const expectedOrder = expectedLabels.filter((label) => found.includes(label));
+  const foundOrder = found.filter((label) => expectedLabels.includes(label));
+  if (foundOrder.join() !== expectedOrder.join()) {
+    problems.push(
+      'README screenshot paragraph must name captures in capture order: ' +
+        expectedOrder.map((label) => path.basename(label)).join(', '),
+    );
+  }
+  return problems;
+}
+
+test('the README screenshot paragraph names every capture in capture order', () => {
+  const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
+
+  assert.deepEqual(readmeCaptureProblems(readme, captureLabels), []);
+});
+
+test('the README capture-list guard rejects stale screenshot prose', () => {
+  const stale = [
+    '`node scripts/screenshots.mjs` rebuilds',
+    '`docs/screenshots/board.png`, `docs/screenshots/master.png`, and',
+    '`docs/screenshots/help-getting-started.png` from a staged temp board.',
+  ].join('\n');
+  const staleProblems = readmeCaptureProblems(stale, captureLabels);
+  assert.ok(
+    staleProblems.some((problem) => problem.includes('docs/screenshots/request.png')),
+    'the stale three-capture paragraph must report the missing captures',
+  );
+
+  const reorderedLabels = [captureLabels[1], captureLabels[0], ...captureLabels.slice(2)];
+  const reordered = [
+    '`node scripts/screenshots.mjs` rebuilds',
+    reorderedLabels.map((label) => `\`${path.basename(label)}\``).join(', '),
+  ].join(' ');
+  const reorderedProblems = readmeCaptureProblems(reordered, captureLabels);
+  assert.ok(
+    reorderedProblems.some((problem) => problem.includes('capture order')),
+    'a paragraph that names every capture out of order must be reported',
+  );
+
+  const counted = `\`node scripts/screenshots.mjs\` rebuilds all 11 captures: ${captureLabels
+    .map((label) => `\`${path.basename(label)}\``)
+    .join(', ')}.`;
+  const countProblems = readmeCaptureProblems(counted, captureLabels);
+  assert.equal(countProblems.length, 1, 'a hardcoded count must be the only problem');
+  assert.match(countProblems[0], /must not hardcode a capture count/);
 });
 
 test('every committed screenshot is referenced by the README in capture order', () => {

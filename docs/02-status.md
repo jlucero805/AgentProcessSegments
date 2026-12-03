@@ -124,7 +124,7 @@ built and vended by the brain; real-CLI verification is still pending.
   hits and recency.
 - HTTP: health, request CRUD, patch, transition, drop, seen, clarify start/send/stream,
   clarify snapshot, dispatch, finalize, index, index-all, models, usage, pricing, KB,
-  cells, config, budgets, docs, websocket echo, and optional SPA vend with an `index.html`
+  cells, config, budgets, docs, and optional SPA vend with an `index.html`
   fallback. Clarify start/send, dispatch, and finalize accept `?detach=1` to start a turn
   and return immediately.
 - In-app Help: a sidebar **Help** row opens a full-height documentation overlay, grouped

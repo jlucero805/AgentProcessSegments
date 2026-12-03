@@ -38,7 +38,14 @@ export class BrainApi {
 
   async call(method: string, path: string, body?: unknown): Promise<BrainResponse> {
     let source = this.auth.token();
-    if (source === null) throw new AuthTokenError(this.auth.tokenPath());
+    if (source === null) {
+      // A pre-auth brain has no token file and no guard. Make one unauthenticated
+      // attempt so the bundled proxy keeps working; a 401 is the signal that the
+      // guard is on and the operator must supply the token.
+      const response = await this.request(method, path, body, null);
+      if (response.status === 401) throw new AuthTokenError(this.auth.tokenPath());
+      return response;
+    }
 
     let retried = false;
     while (true) {
@@ -68,12 +75,11 @@ export class BrainApi {
     method: string,
     path: string,
     body: unknown,
-    source: AuthTokenSource,
+    source: AuthTokenSource | null,
   ): Promise<BrainResponse> {
     const init: RequestInit = { method };
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${source.token}`,
-    };
+    const headers: Record<string, string> = {};
+    if (source !== null) headers.authorization = `Bearer ${source.token}`;
     if (body !== undefined) {
       init.body = JSON.stringify(body);
       headers['content-type'] = 'application/json';

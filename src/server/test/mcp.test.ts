@@ -435,13 +435,33 @@ describe('bundled aps mcp server', () => {
     expect(calls[1]?.headers.get('content-type')).toBe('application/json');
   });
 
-  it('fails an MCP call with an actionable error when no token exists', async () => {
+  it('keeps working on a pre-auth brain with no token', async () => {
+    const seen: Array<{ url: string; auth: string | null }> = [];
+    const { call } = await connect('req-1', undefined, undefined, {
+      auth: authProvider(''),
+      fetchImpl: async (url, init) => {
+        seen.push({
+          url,
+          auth: new Headers(init?.headers).get('authorization'),
+        });
+        return json({ id: 'req-1' });
+      },
+    });
+
+    const result = await call('get_request');
+
+    expect(result.isError).toBeFalsy();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.auth).toBeNull();
+  });
+
+  it('fails an MCP call with an actionable error when no token exists and the brain returns 401', async () => {
     const calls: string[] = [];
     const { call } = await connect('req-1', undefined, undefined, {
       auth: authProvider(''),
       fetchImpl: async (url) => {
         calls.push(url);
-        return json({});
+        return json({ error: 'unauthorized' }, 401);
       },
     });
 
@@ -450,7 +470,7 @@ describe('bundled aps mcp server', () => {
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain('APS_AUTH_TOKEN');
     expect(textOf(result)).toContain('/tmp/test-data/auth-token');
-    expect(calls).toEqual([]);
+    expect(calls).toHaveLength(1);
   });
 
   it('re-reads the token file once and retries after a rotation', async () => {

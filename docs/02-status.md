@@ -239,10 +239,11 @@ built and vended by the brain; real-CLI verification is still pending.
   `isError` result, so a stalled loopback call cannot hold the agent forever. The proxy
   resolves `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token`, sends
   `Authorization: Bearer`, re-reads the file once on `401`, and reports a missing or
-  rejected credential as an actionable `isError`. The harness injects the token into the
-  bundled MCP child only and scrubs it from the agent shell; generated MCP configs are
-  `0600`. Proof scripts pin a per-run token, browser scripts log in for `aps_session`,
-  and `migrate-paths` remains `/health`-only.
+  rejected credential as an actionable `isError`. With no token it makes one
+  unauthenticated attempt so a pre-auth brain keeps working. The harness injects the
+  token into the bundled MCP child only and scrubs it from the agent shell; generated
+  MCP configs are `0600`. Proof scripts pin a per-run token, browser scripts log in for
+  `aps_session`, and `migrate-paths` remains `/health`-only.
 - Harness seam (`clarify/harness.ts`): per-session config prep, spawn, parser, and model
   probe behind one interface, with a cached registry of `claude` and `opencode` adapters.
   `APS_HARNESS` (legacy `SBOX_HARNESS`) sets the process default; each cell can store
@@ -587,7 +588,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1985 vitest cases (one environmental root-skip): 1334 server across 67 files and 651 web across 43 files,
+- 1998 vitest cases (one environmental root-skip): 1347 server across 68 files and 651 web across 43 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

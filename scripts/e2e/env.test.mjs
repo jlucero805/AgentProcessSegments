@@ -314,6 +314,8 @@ const screenshotPinsArgs = {
   errorLogPath: '/tmp/screenshots/errors.log',
   xdgConfig: '/tmp/screenshots/xdg-config',
   xdgState: '/tmp/screenshots/xdg-state',
+  pluginsDir: '/tmp/screenshots/plugins',
+  terminalCwd: '/tmp/screenshots/repo',
   port: 7393,
 };
 
@@ -575,7 +577,7 @@ test('buildScreenshotPins keeps the staged paths and pins XDG/HOME', () => {
   assert.equal(pinned.APS_ERROR_LOG, '/tmp/screenshots/errors.log');
   assert.equal(pinned.HOME, '/tmp/screenshots/home');
   assert.equal(pinned.XDG_CONFIG_HOME, '/tmp/screenshots/xdg-config');
-  assert.equal(pinned.APS_TERMINAL_CWD, repoRoot);
+  assert.equal(pinned.APS_TERMINAL_CWD, '/tmp/screenshots/repo');
 
   const env = buildPinnedEnv(proofHostile, pinned);
   assertOnlyPinnedScrubNames(env, pinned);
@@ -583,6 +585,31 @@ test('buildScreenshotPins keeps the staged paths and pins XDG/HOME', () => {
   assert.equal(env.HOME, '/tmp/screenshots/home');
   assert.equal(Object.hasOwn(env, 'ANTHROPIC_API_KEY'), false);
   assert.equal(Object.hasOwn(env, 'SBOX_HARNESS'), false);
+});
+
+test('buildScreenshotPins makes the capture own its terminal daemon', () => {
+  const pinned = buildScreenshotPins(screenshotPinsArgs);
+  assert.equal(pinned.APS_TERMINAL, '1');
+  assert.equal(pinned.APS_TERMINAL_DAEMON, '1');
+  assert.equal(pinned.APS_TERMINAL_SOCKET, '/tmp/screenshots/data/terminal.sock');
+  assert.equal(pinned.APS_TERMINAL_CWD, '/tmp/screenshots/repo');
+  assert.equal(pinned.APS_PLUGINS_DIR, '/tmp/screenshots/plugins');
+
+  // A host daemon socket, cwd, or backend choice must never win over the pins.
+  const env = buildPinnedEnv(
+    {
+      ...proofHostile,
+      APS_TERMINAL_SOCKET: '/run/user/1/agent-process-segments/terminal.sock',
+      APS_TERMINAL_CWD: '/srv/live',
+      APS_TERMINAL_DAEMON: '0',
+      APS_TERMINAL: '0',
+    },
+    pinned,
+  );
+  assert.equal(env.APS_TERMINAL_SOCKET, '/tmp/screenshots/data/terminal.sock');
+  assert.equal(env.APS_TERMINAL_CWD, '/tmp/screenshots/repo');
+  assert.equal(env.APS_TERMINAL_DAEMON, '1');
+  assert.equal(env.APS_TERMINAL, '1');
 });
 
 test('the screenshot browser env pins locale and timezone and drops app env', () => {
@@ -632,6 +659,8 @@ test('proof pin builders reject missing, empty, and relative paths', () => {
         'errorLogPath',
         'xdgConfig',
         'xdgState',
+        'pluginsDir',
+        'terminalCwd',
       ],
     ],
   ];
@@ -690,7 +719,8 @@ test('every proof script builds child env through the shared helper', () => {
     ['scripts/e2e.mjs', 'buildE2eEnv', 1],
     ['scripts/claude-mock-smoke.mjs', 'buildPinnedEnv', 1],
     ['scripts/mcp-smoke.mjs', 'buildPinnedEnv', 2],
-    ['scripts/screenshots.mjs', 'buildPinnedEnv', 2],
+    // brain, terminal daemon, and capture browser
+    ['scripts/screenshots.mjs', 'buildPinnedEnv', 3],
   ];
 
   for (const [file, builder, count] of expected) {

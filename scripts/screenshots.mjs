@@ -13,15 +13,17 @@
 // prints the current image timestamps instead.
 //
 // Everything runs against a throwaway database, data dir, and config. The
-// spawned server and the capture browser both get a pinned env from
-// scripts/e2e/env.mjs, so host app settings, credentials, and locale cannot
-// change the staged images. No agent turn starts: the master timer is longer
-// than this script's deadline, and a current scorecard keeps the summary
-// scheduler from catching up.
+// script starts its own brain and terminal daemon on that temp socket, so no
+// pre-running app or terminal service is needed; both children and the capture
+// browser get a pinned env from scripts/e2e/env.mjs, so host app settings,
+// credentials, and locale cannot change the staged images. No agent turn starts:
+// the master timer is longer than this script's deadline, and a current
+// scorecard keeps the summary scheduler from catching up.
 //
 // Locate the staged UI through data-testid hooks and Help data-slugs, never
 // through app-owned copy. The only text this script matches is seeded fixture
-// data (ids and the staged chat line) plus the brand identity.
+// data (ids and the staged chat line), the brand identity, and the terminal
+// backend status line that proves the capture is daemon-backed.
 // scripts/screenshots.test.mjs fails when a hook or slug disappears or
 // body-copy matching returns.
 import assert from 'node:assert/strict';
@@ -42,6 +44,7 @@ import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const appPath = path.join(root, 'src', 'server', 'dist', 'app.js');
+const daemonPath = path.join(root, 'src', 'server', 'dist', 'terminal', 'daemon-main.js');
 const webIndex = path.join(root, 'src', 'web', 'dist', 'index.html');
 const shotsDir = path.join(root, 'docs', 'screenshots');
 // Host paths are visible in the Skills and Terminal screenshots. Keep them
@@ -97,6 +100,9 @@ const OLD_BRAND_TAGLINE = 'process segments for agents';
 const SEED_CHAT_MESSAGE = 'Give me a quick status for this cell.';
 const SEED_REQUEST_MESSAGE = 'Which files does the search ranking change touch?';
 const TERMINAL_MARKER = 'wrote docs/screenshots/terminal.png';
+// The one app-owned line this capture asserts on purpose: it proves the panel
+// is showing the daemon backend rather than the in-process escape hatch.
+const TERMINAL_PERSISTENT_TEXT = 'Persistent — shells survive a brain restart';
 const PLUGIN_SEEDS = Object.freeze([
   {
     slug: 'release-checklist',
@@ -120,7 +126,7 @@ if (!guard.ok) {
 }
 const puppeteer = guard.puppeteer;
 
-if (!existsSync(appPath) || !existsSync(webIndex)) {
+if (!existsSync(appPath) || !existsSync(daemonPath) || !existsSync(webIndex)) {
   console.error('screenshots: built app not found; run `npm run build` first');
   process.exit(1);
 }
@@ -156,9 +162,11 @@ const masterConfig = {
 };
 
 let server = null;
+let daemon = null;
 let browser = null;
 let helpCaptureHeight = 0;
 const serverLogs = [];
+const daemonLogs = [];
 const CLEANUP_TIMEOUT_MS = 3000;
 let cleanupFailed = false;
 
@@ -193,16 +201,12 @@ async function closeBrowser() {
   }
 }
 
-async function stopServer() {
-  const current = server;
-  if (!current) return;
-  if (current.exitCode !== null || current.signalCode !== null) {
-    server = null;
-    return;
-  }
+/** Stop a child with the shared SIGTERM → SIGKILL grace window. */
+async function stopChild(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
 
-  const exited = new Promise((resolve) => current.once('exit', resolve));
-  current.kill('SIGTERM');
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGTERM');
   let timer;
   try {
     await Promise.race([
@@ -210,9 +214,9 @@ async function stopServer() {
       new Promise((resolve) => {
         timer = setTimeout(() => {
           try {
-            current.kill('SIGKILL');
+            child.kill('SIGKILL');
           } catch {
-            // The server exited between SIGTERM and the timeout.
+            // The child exited between SIGTERM and the timeout.
           }
           resolve();
         }, CLEANUP_TIMEOUT_MS);
@@ -220,7 +224,26 @@ async function stopServer() {
     ]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function stopServer() {
+  const current = server;
+  if (!current) return;
+  try {
+    await stopChild(current);
+  } finally {
     if (server === current) server = null;
+  }
+}
+
+async function stopDaemon() {
+  const current = daemon;
+  if (!current) return;
+  try {
+    await stopChild(current);
+  } finally {
+    if (daemon === current) daemon = null;
   }
 }
 
@@ -232,6 +255,7 @@ async function cleanup() {
   const steps = [
     ['browser', closeBrowser],
     ['server', stopServer],
+    ['terminal daemon', stopDaemon],
     ['temp dir', removeTemp],
   ];
   for (const [label, step] of steps) {
@@ -265,6 +289,14 @@ function forceCleanup() {
     }
     server = null;
   }
+  if (daemon) {
+    try {
+      daemon.kill('SIGKILL');
+    } catch {
+      // The daemon already exited.
+    }
+    daemon = null;
+  }
   try {
     rmSync(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   } catch {
@@ -292,10 +324,12 @@ function settle(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitFor(check, label, timeout = 20_000) {
+async function waitFor(check, label, timeout = 20_000, failFast = null) {
   const deadline = Date.now() + timeout;
   let lastError;
   while (Date.now() < deadline) {
+    const reason = failFast?.();
+    if (reason) throw new Error(reason);
     try {
       if (await check()) return;
     } catch (error) {
@@ -833,8 +867,9 @@ function writeConfig() {
   );
 }
 
-function startServer(port) {
-  const pins = buildScreenshotPins({
+/** One pin set for the brain and the terminal daemon it dials. */
+function screenshotPins(port) {
+  return buildScreenshotPins({
     root,
     temp,
     dbPath,
@@ -844,18 +879,75 @@ function startServer(port) {
     errorLogPath: errorLog,
     xdgConfig,
     xdgState,
+    // Stable paths keep the visible Skills and Terminal locations identical on
+    // every capture and keep the request worktree out of the image.
+    pluginsDir,
+    terminalCwd,
     port,
   });
-  // Stable paths keep the visible Skills and Terminal locations identical on
-  // every capture and keep the request worktree out of the image.
-  pins.APS_PLUGINS_DIR = pluginsDir;
-  pins.APS_TERMINAL_CWD = terminalCwd;
+}
 
-  return spawn(process.execPath, [appPath], {
+function startServer(pins) {
+  const child = spawn(process.execPath, [appPath], {
     cwd: root,
     env: buildPinnedEnv(process.env, pins),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  child.stdout.on('data', (chunk) => serverLogs.push(chunk.toString()));
+  child.stderr.on('data', (chunk) => serverLogs.push(chunk.toString()));
+  return child;
+}
+
+/**
+ * Start the terminal daemon the capture's brain dials. The pinned socket lives
+ * in the throwaway data dir, so the run never attaches to the host's service;
+ * daemon-main replaces a stale socket only after its connect probe fails.
+ */
+function startDaemon(pins) {
+  const child = spawn(process.execPath, [daemonPath], {
+    cwd: root,
+    env: buildPinnedEnv(process.env, pins),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (chunk) => daemonLogs.push(chunk.toString()));
+  child.stderr.on('data', (chunk) => daemonLogs.push(chunk.toString()));
+  return child;
+}
+
+function tailLogs(lines) {
+  return lines.join('').trim().split('\n').slice(-20).join('\n');
+}
+
+function daemonExitReason() {
+  const current = daemon;
+  if (!current) return null;
+  if (current.exitCode === null && current.signalCode === null) return null;
+  const status =
+    current.exitCode === null
+      ? `signal ${String(current.signalCode)}`
+      : `code ${current.exitCode}`;
+  const detail = tailLogs(daemonLogs);
+  return `the terminal daemon exited (${status}) before it was ready` +
+    (detail === '' ? '' : `:\n${detail}`);
+}
+
+/**
+ * Wait until the brain reports a reachable, persistent terminal backend. That
+ * is the daemon path; a missing daemon reports `available:false`, and the
+ * in-process escape hatch reports `persistent:false`.
+ */
+async function waitForTerminal(base) {
+  await waitFor(
+    async () => {
+      const response = await fetch(`${base}/api/terminal`);
+      if (!response.ok) return false;
+      const status = await response.json();
+      return status.available === true && status.persistent === true;
+    },
+    'the terminal daemon',
+    20_000,
+    daemonExitReason,
+  );
 }
 
 function markWorking() {
@@ -901,11 +993,40 @@ async function stageTerminal(base, port) {
   const socket = new WebSocket(
     `ws://127.0.0.1:${port}/ws/terminal?sessionId=${encodeURIComponent(session.id)}&cols=120&rows=30`,
   );
+  // A daemon-backed attach finishes asynchronously: the brain only starts
+  // forwarding browser input after its socket round-trip. Sending on `open`
+  // loses the command against a detached daemon, so wait for its ready frame.
   await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true });
-    socket.addEventListener('error', () => reject(new Error('terminal websocket failed')), {
-      once: true,
-    });
+    const timer = setTimeout(
+      () => finish(new Error('terminal websocket not ready')),
+      15_000,
+    );
+    function finish(error) {
+      clearTimeout(timer);
+      socket.removeEventListener('message', onMessage);
+      socket.removeEventListener('error', onError);
+      socket.removeEventListener('close', onClose);
+      if (error) reject(error);
+      else resolve();
+    }
+    function onMessage(event) {
+      let message;
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (message.t === 'ready') finish();
+    }
+    function onError() {
+      finish(new Error('terminal websocket failed'));
+    }
+    function onClose() {
+      finish(new Error('terminal websocket closed before ready'));
+    }
+    socket.addEventListener('message', onMessage);
+    socket.addEventListener('error', onError);
+    socket.addEventListener('close', onClose);
   });
 
   // The command is echoed before `clear` runs, so the marker appears twice:
@@ -1107,9 +1228,9 @@ async function capture() {
 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  server = startServer(port);
-  server.stdout.on('data', (chunk) => serverLogs.push(chunk.toString()));
-  server.stderr.on('data', (chunk) => serverLogs.push(chunk.toString()));
+  const pins = screenshotPins(port);
+  daemon = startDaemon(pins);
+  server = startServer(pins);
 
   await waitFor(async () => {
     try {
@@ -1118,6 +1239,10 @@ async function capture() {
       return false;
     }
   }, 'the brain to listen');
+
+  // The brain dials the daemon's pinned socket, so the capture must not stage a
+  // PTY until the daemon is actually answering.
+  await waitForTerminal(base);
 
   // Startup reconcile rewrites persisted `working` to `idle`; apply the staged
   // working card once the server is up.
@@ -1326,6 +1451,15 @@ async function capture() {
     { timeout: 20_000 },
     TERMINAL_MARKER,
   );
+  await waitFor(
+    async () =>
+      (await page.evaluate(
+        () =>
+          document.querySelector('[data-testid="terminal-persistence"]')?.textContent?.trim() ??
+          '',
+      )) === TERMINAL_PERSISTENT_TEXT,
+    'the persistent terminal status line',
+  );
   await settle(500);
   await page.screenshot({ path: terminalShot, captureBeyondViewport: false });
 
@@ -1365,9 +1499,14 @@ try {
   }
 } catch (error) {
   console.error('screenshot capture failed:', error.message);
-  if (serverLogs.length > 0) {
-    console.error('server log:');
-    console.error(serverLogs.join('').trim().split('\n').slice(-20).join('\n'));
+  for (const [label, logs] of [
+    ['server', serverLogs],
+    ['terminal daemon', daemonLogs],
+  ]) {
+    const text = tailLogs(logs);
+    if (text === '') continue;
+    console.error(`${label} log:`);
+    console.error(text);
   }
   process.exitCode = 1;
 } finally {

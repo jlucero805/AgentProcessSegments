@@ -154,7 +154,9 @@ UI_MOBILE=1 node scripts/ui-smoke.mjs  # same smoke at 390x844
 node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a built SPA
                                # and optional Puppeteer; fails without Puppeteer
                                # (--allow-missing-puppeteer skips deliberately)
-                               # SIGINT/SIGTERM close the browser, brain, and temp dir
+                               # starts its own brain and terminal daemon;
+                               # SIGINT/SIGTERM close the browser, brain, daemon,
+                               # and temp dir
 node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to delete
 npm run migrate:paths           # move legacy paths; refuses while a brain unit, process,
                                 # answering health endpoint, or fresh brain lock is present
@@ -217,7 +219,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   silently changes what a proof proves. The screenshot tool also pins its capture
   browser (`SCREENSHOT_BROWSER_PINS`, `--lang=en-US`): the master drawer formats clock
   text in the browser, so an inherited `LANG`/`TZ` would otherwise change the committed
-  image. The Claude and MCP smokes keep deliberate
+  image. It starts its own terminal daemon from the built `daemon-main.js` with the same
+  pins, so the terminal capture stays on the daemon backend and never attaches to the
+  host's socket. The Claude and MCP smokes keep deliberate
   `SBOX_*` pins to prove the legacy aliases: scrubbing inherited `APS_*` first is what
   makes those pins authoritative. The Claude smoke pins its legacy
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical

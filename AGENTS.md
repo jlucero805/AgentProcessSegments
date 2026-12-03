@@ -193,8 +193,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (`npm run test:web-stress`, `npm run test:server-stress`) pin `NODE_ENV=test` through
   `buildPinnedEnv` for the same reason, independent of the config pin.
 - **The web suite runs in `pool: 'vmThreads'`.** It creates one jsdom environment per
-  worker instead of one per test file (35 files), which roughly halves wall time while
-  keeping per-file isolation. A VM context has no `ReadableStream`/`TransformStream`, so
+  worker instead of one per test file, which roughly halves wall time while keeping
+  per-file isolation. A VM context has no `ReadableStream`/`TransformStream`, so
   `src/web/src/test/setup.ts` seeds them from `node:stream/web`; `viteConfig.test.ts`
   guards both the pool and the `NODE_ENV=test` pin. Do not switch to `isolate: false`:
   it shares one environment across files and breaks the HelpPanel Mermaid and ClarifyChat

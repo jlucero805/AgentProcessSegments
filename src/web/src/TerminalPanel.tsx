@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { api, describeError } from './api';
+import { ApiError, api, describeError } from './api';
 import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
 import {
   pickTerminalSession,
@@ -120,6 +120,7 @@ export function TerminalPanel({
   const [connection, setConnection] = useState<Connection>('connecting');
   const [reconnectKey, setReconnectKey] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [closingExited, setClosingExited] = useState(false);
   const reconnectAttempts = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -133,6 +134,7 @@ export function TerminalPanel({
   const backgroundSync = useRef(false);
   const recoveryAttempted = useRef(false);
   const recoveryPending = useRef(false);
+  const closingExitedRef = useRef(false);
   const mounted = useRef(true);
   const activeIdRef = useRef<string | null>(null);
 
@@ -359,6 +361,7 @@ export function TerminalPanel({
   }, [onError, onSessionsChanged, restoreId]);
 
   const active = sessions.find((session) => session.id === activeId) ?? null;
+  const hasExited = sessions.some((session) => !session.alive);
   const persistent = status?.persistent === true;
   const allLive =
     sessions.length >= TERMINAL_SESSION_LIMIT &&
@@ -614,6 +617,58 @@ export function TerminalPanel({
     }
   }
 
+  async function closeExited() {
+    if (closingExitedRef.current) return;
+    const exited = sessionsRef.current
+      .filter((session) => !session.alive)
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    if (exited.length === 0) return;
+
+    closingExitedRef.current = true;
+    setClosingExited(true);
+    let firstFailure: unknown = null;
+    try {
+      for (const session of exited) {
+        try {
+          await api.closeTerminal(session.id);
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) continue;
+          if (firstFailure === null) firstFailure = error;
+        }
+      }
+
+      if (firstFailure === null) {
+        // The local removal is authoritative for this run. Bump the sequence so a
+        // list response started before the bulk close cannot restore dead tabs.
+        listSeq.current += 1;
+        const closed = new Set(exited.map((session) => session.id));
+        const next = sessionsRef.current.filter((session) => !closed.has(session.id));
+        sessionsRef.current = next;
+        setSessions(next);
+        const nextActiveId = pickTerminalSession(
+          next,
+          next.some((session) => session.id === activeIdRef.current)
+            ? activeIdRef.current
+            : null,
+        );
+        setActiveId(nextActiveId);
+        if (nextActiveId === null) setConnection('closed');
+        updateTerminalLayout({ activeId: nextActiveId });
+        onSessionsChanged?.();
+      } else {
+        // A failed delete may have left its session alive, so reconcile with the
+        // server instead of assuming the local list is still accurate.
+        const refreshed = await refreshSessions(activeIdRef.current);
+        if (refreshed === null) onSessionsChanged?.();
+        onError(describeError(firstFailure));
+      }
+    } finally {
+      closingExitedRef.current = false;
+      setClosingExited(false);
+      announceTerminalSessionsChanged();
+    }
+  }
+
   return (
     <section
       data-testid="terminal-panel"
@@ -689,6 +744,19 @@ export function TerminalPanel({
         >
           {connection === 'reconnecting' ? 'reconnecting…' : connection}
         </span>
+        {hasExited && (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="terminal-close-exited"
+            aria-label="Close all exited terminals"
+            title="Close every exited terminal tab; running shells are left alone."
+            disabled={closingExited}
+            onClick={() => void closeExited()}
+          >
+            Close exited
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"

@@ -79,6 +79,18 @@ TERMINAL_DAEMON=1
 TERMINAL_SOCKET=""
 TERMINAL_CWD=""
 
+DATA_DIR=""
+AUTH_DATA_DIR=""
+AUTH_HEADER_DIR=""
+AUTH_HEADER_FILE=""
+AUTH_STATUS_BODY=""
+AUTH_ENV_FILE=""
+AUTH_WORK_DIR=""
+AUTH_TOKEN=""
+AUTH_TOKEN_SOURCE=""
+AUTH_TOKEN_PATH=""
+AUTH_MODE=""
+
 usage() {
   cat <<'EOF'
 Usage: deploy/upgrade-vps.sh [options]
@@ -734,27 +746,196 @@ main_process_cwd() {
   readlink "/proc/$pid/cwd" 2>/dev/null || true
 }
 
+default_data_dir() {
+  if [[ -d "$HOME/.agent-process-segments" ]]; then
+    printf '%s' "$HOME/.agent-process-segments"
+  elif [[ -d "$HOME/.sandbox-harness" ]]; then
+    printf '%s' "$HOME/.sandbox-harness"
+  else
+    printf '%s' "$HOME/.agent-process-segments"
+  fi
+}
+
+trim_value() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+cleanup_api_auth() {
+  if [[ -n "$AUTH_HEADER_FILE" ]]; then rm -f "$AUTH_HEADER_FILE"; fi
+  if [[ -n "$AUTH_STATUS_BODY" ]]; then rm -f "$AUTH_STATUS_BODY"; fi
+  if [[ -n "$AUTH_ENV_FILE" ]]; then rm -f "$AUTH_ENV_FILE"; fi
+  if [[ -n "$AUTH_WORK_DIR" ]]; then
+    rm -rf "$AUTH_WORK_DIR"
+    AUTH_WORK_DIR=""
+  fi
+  return 0
+}
+
+trap cleanup_api_auth EXIT
+
+auth_error() {
+  printf 'ERROR: %s\n' "$*" >&2
+  return 1
+}
+
+ensure_auth_dir() {
+  if [[ -n "$AUTH_HEADER_DIR" ]]; then return 0; fi
+  if [[ -n "${RUN_DIR:-}" && -d "$RUN_DIR" ]]; then
+    AUTH_HEADER_DIR="$RUN_DIR"
+  else
+    AUTH_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aps-upgrade-work.XXXXXX")"
+    chmod 700 "$AUTH_WORK_DIR"
+    AUTH_HEADER_DIR="$AUTH_WORK_DIR"
+  fi
+}
+
+api_path_needs_auth() {
+  local path="$1"
+  [[ "$path" == "/api" || "$path" == /api/* ]]
+}
+
+resolve_api_token() {
+  AUTH_TOKEN_PATH="${AUTH_DATA_DIR}/auth-token"
+  local raw token
+  raw="${APS_AUTH_TOKEN-}"
+  token="$(trim_value "$raw")"
+  if [[ -n "$token" ]]; then
+    AUTH_TOKEN="$token"
+    AUTH_TOKEN_SOURCE="env"
+    return 0
+  fi
+  raw="${SBOX_AUTH_TOKEN-}"
+  token="$(trim_value "$raw")"
+  if [[ -n "$token" ]]; then
+    AUTH_TOKEN="$token"
+    AUTH_TOKEN_SOURCE="env"
+    return 0
+  fi
+  [[ -f "$AUTH_TOKEN_PATH" ]] || return 1
+  if ! raw="$(<"$AUTH_TOKEN_PATH")"; then
+    auth_error "could not read auth token file $AUTH_TOKEN_PATH"
+    return 1
+  fi
+  AUTH_TOKEN="$(trim_value "$raw")"
+  AUTH_TOKEN_SOURCE="file"
+  return 0
+}
+
+validate_api_token() {
+  local source="$1" token="$2"
+  if [[ "$token" =~ ^[!-~]{16,512}$ ]]; then return 0; fi
+  if [[ "$source" == "env" ]]; then
+    auth_error "invalid APS_AUTH_TOKEN/SBOX_AUTH_TOKEN: expected 16-512 visible ASCII characters with no whitespace"
+  else
+    auth_error "invalid auth token file $AUTH_TOKEN_PATH: expected 16-512 visible ASCII characters with no whitespace"
+  fi
+  return 1
+}
+
+write_api_header() {
+  ensure_auth_dir
+  AUTH_HEADER_FILE="$AUTH_HEADER_DIR/.api-auth-header"
+  (umask 077; printf 'Authorization: Bearer %s\n' "$AUTH_TOKEN" >"$AUTH_HEADER_FILE")
+  chmod 600 "$AUTH_HEADER_FILE"
+}
+
+detect_api_auth_mode() {
+  if [[ -n "$AUTH_MODE" ]]; then return 0; fi
+  ensure_auth_dir
+  AUTH_STATUS_BODY="$AUTH_HEADER_DIR/.api-auth-status.json"
+  local status
+  status="$(curl -sS -o "$AUTH_STATUS_BODY" -w '%{http_code}' --max-time 10 \
+    "$(api_url /api/auth/status)" 2>/dev/null || true)"
+  case "$status" in
+    200)
+      if grep -q '"authenticated"[[:space:]]*:[[:space:]]*true' "$AUTH_STATUS_BODY"; then
+        AUTH_MODE="off"
+        return 0
+      fi
+      if grep -q '"authenticated"[[:space:]]*:[[:space:]]*false' "$AUTH_STATUS_BODY"; then
+        AUTH_MODE="on"
+        return 0
+      fi
+      auth_error "could not read authentication status from $(api_url /api/auth/status)"
+      return 1
+      ;;
+    404)
+      AUTH_MODE="none"
+      return 0
+      ;;
+    *)
+      auth_error "could not determine authentication state at $(api_url /api/auth/status) (HTTP ${status:-000})"
+      return 1
+      ;;
+  esac
+}
+
+reset_api_auth() {
+  if [[ -n "$AUTH_HEADER_FILE" ]]; then rm -f "$AUTH_HEADER_FILE"; fi
+  AUTH_HEADER_FILE=""
+  if [[ -n "$AUTH_STATUS_BODY" ]]; then rm -f "$AUTH_STATUS_BODY"; fi
+  AUTH_STATUS_BODY=""
+  AUTH_TOKEN=""
+  AUTH_TOKEN_SOURCE=""
+  AUTH_MODE=""
+}
+
+ensure_api_auth() {
+  local path="$1"
+  if ! api_path_needs_auth "$path"; then return 0; fi
+  if [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then return 0; fi
+  if resolve_api_token; then
+    validate_api_token "$AUTH_TOKEN_SOURCE" "$AUTH_TOKEN" || return 1
+    write_api_header
+    return 0
+  fi
+  detect_api_auth_mode || return 1
+  if [[ "$AUTH_MODE" == "on" ]]; then
+    auth_error "authentication required: set APS_AUTH_TOKEN (or SBOX_AUTH_TOKEN) or create $AUTH_TOKEN_PATH"
+    return 1
+  fi
+  return 0
+}
+
 api_url() {
   printf 'http://%s:%s%s' "$HOST" "$PORT" "$1"
 }
 
 api_get() {
-  curl -fsS --max-time 10 "$(api_url "$1")"
+  local path="$1" args=()
+  ensure_api_auth "$path" || return 1
+  if api_path_needs_auth "$path" && [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
+    args=(-H "@$AUTH_HEADER_FILE")
+  fi
+  curl -fsS --max-time 10 "${args[@]}" "$(api_url "$path")"
 }
 
 api_patch_config() {
-  curl -fsS --max-time 10 -X PATCH -H 'content-type: application/json' \
-    -d "$1" "$(api_url /api/config)" >/dev/null
+  local args=(-X PATCH -H 'content-type: application/json')
+  ensure_api_auth /api/config || return 1
+  if [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
+    args+=(-H "@$AUTH_HEADER_FILE")
+  fi
+  curl -fsS --max-time 10 "${args[@]}" -d "$1" "$(api_url /api/config)" >/dev/null
 }
 
 http_status() {
-  local status
-  status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$(api_url "$1")" 2>/dev/null || true)"
+  local path="$1" status args=()
+  ensure_api_auth "$path" || return 1
+  if api_path_needs_auth "$path" && [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
+    args=(-H "@$AUTH_HEADER_FILE")
+  fi
+  status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${args[@]}" \
+    "$(api_url "$path")" 2>/dev/null || true)"
   printf '%s' "${status:-000}"
 }
 
 models_harness() {
   local body
+  ensure_api_auth /api/models || return 1
   body="$(api_get /api/models 2>/dev/null || true)"
   [[ -n "$body" ]] || return 0
   printf '%s' "$body" | node -e '
@@ -800,7 +981,7 @@ json_equal_without_path() {
 }
 
 count_working() {
-  curl -fsS --max-time 10 "$(api_url /api/requests)" | node -e '
+  api_get /api/requests | node -e '
     let body = "";
     process.stdin.setEncoding("utf8");
     process.stdin.on("data", (chunk) => { body += chunk; });
@@ -917,9 +1098,17 @@ detect_service_settings() {
   raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_DB=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
   raw="${raw//%h/$HOME}"
   DB="$(normalize_path "${raw:-$CLONE/agent-process-segments.sqlite}")"
-  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_DATA_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  raw="$(printf '%s\n' "$text" | grep -oE 'APS_DATA_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  if [[ -z "$raw" ]]; then
+    raw="$(printf '%s\n' "$text" | grep -oE 'SBOX_DATA_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  fi
   raw="${raw//%h/$HOME}"
-  DATA_DIR="$(normalize_path "${raw:-$HOME/.agent-process-segments}")"
+  if [[ -n "$raw" ]]; then
+    DATA_DIR="$(normalize_path "$raw")"
+  else
+    DATA_DIR="$(normalize_path "$(default_data_dir)")"
+  fi
+  AUTH_DATA_DIR="$DATA_DIR"
   raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_WEB_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
   raw="${raw//%h/$HOME}"
   WEB_DIR="$(normalize_path "${raw:-$CLONE/src/web/dist}")"
@@ -1029,6 +1218,7 @@ check_preflight() {
   fi
 
   detect_service_settings
+  ensure_auth_dir
   classify_terminal_unit
   [[ -f "$DB" ]] || refuse "database not found at $DB"
 
@@ -1037,6 +1227,7 @@ check_preflight() {
   [[ "$health" == "200" ]] \
     || refuse "$UNIT is active but /health returned $health at $(api_url /health)"
 
+  ensure_api_auth /api/models
   HARNESS_BEFORE="$(models_harness)"
 }
 
@@ -1137,7 +1328,16 @@ detach_upgrade() {
     args+=(--keep-runs "$KEEP_RUNS" --keep-days "$KEEP_DAYS")
   fi
 
+  local auth_props=()
+  if [[ -n "$AUTH_TOKEN" && "$AUTH_TOKEN_SOURCE" == "env" ]]; then
+    AUTH_ENV_FILE="$RUN_DIR/.api-auth.env"
+    (umask 077; printf 'APS_AUTH_TOKEN=%s\n' "$AUTH_TOKEN" >"$AUTH_ENV_FILE")
+    chmod 600 "$AUTH_ENV_FILE"
+    auth_props=(--property=EnvironmentFile="$AUTH_ENV_FILE")
+  fi
+
   if ! systemd-run --user --unit="$unit" --collect --property=Type=oneshot \
+    "${auth_props[@]}" \
     --setenv=HOME="$HOME" --setenv=PATH="$PATH" \
     --setenv=XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
     --working-directory="$HOME" \
@@ -1486,6 +1686,7 @@ rollback() {
     systemctl --user restart "$UNIT"
     if wait_for_health; then
       log "rolled back; $UNIT is healthy again on $(short_sha "$OLD_SHA")"
+      reset_api_auth
       restore_master
       write_state rolled_back
       phase="rolled_back"
@@ -1574,6 +1775,7 @@ run_upgrade() {
   RESTART_EPOCH="$(date +%s)"
   systemctl --user restart "$UNIT"
   RESTARTED=1
+  reset_api_auth
 
   verify_live
   restore_master

@@ -220,7 +220,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   silently changes what a proof proves. The screenshot tool also pins its capture
   browser (`SCREENSHOT_BROWSER_PINS`, `--lang=en-US`): the master drawer formats clock
   text in the browser, so an inherited `LANG`/`TZ` would otherwise change the committed
-  image. The Claude and MCP smokes keep deliberate
+  image. It also runs the seed, the spawned server (through the
+  `scripts/e2e/pinned-clock-preload.mjs` `--import` hook), and the capture browser at one
+  fixture instant from `scripts/e2e/pinned-clock.mjs`, and derives fixture ids from stable
+  labels, so a real date change or a fresh UUID cannot alter the images. The Claude and MCP smokes keep deliberate
   `SBOX_*` pins to prove the legacy aliases: scrubbing inherited `APS_*` first is what
   makes those pins authoritative. The Claude smoke pins its legacy
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical

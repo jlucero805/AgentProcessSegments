@@ -223,6 +223,44 @@ test('screenshots capture finds staged cards by request id, not title copy', () 
   assert.doesNotMatch(source, /for \(const title of \[/);
 });
 
+test('screenshots capture pins one fixture clock and deterministic ids', () => {
+  const source = readFileSync(script, 'utf8');
+  const seedStart = source.indexOf('function seed() {');
+  const seedEnd = source.indexOf('function writeConfig()');
+
+  assert.ok(seedStart >= 0, 'the capture must keep a seed() function');
+  assert.ok(seedEnd > seedStart, 'writeConfig() must follow seed() so the guard can scope it');
+  const seedBody = source.slice(seedStart, seedEnd);
+  assert.doesNotMatch(
+    seedBody,
+    /Date\.now\(/,
+    'seed() must read the pinned fixture clock, not the wall clock',
+  );
+  assert.doesNotMatch(
+    seedBody,
+    /randomUUID\(/,
+    'seed() must derive fixture ids from stable labels, not a fresh UUID',
+  );
+  assert.match(source, /function fixtureId\(label\)/, 'the capture must keep the stable id helper');
+  assert.match(seedBody, /fixtureId\(/, 'the seed must use fixtureId()');
+  assert.match(
+    source,
+    /import \{[^}]*\bPINNED_NOW\b[^}]*\} from '\.\/e2e\/pinned-clock\.mjs';/,
+    'the capture must import the shared fixture clock',
+  );
+  assert.match(source, /const now = PINNED_NOW;/, 'the seed clock must come from PINNED_NOW');
+  assert.match(
+    source,
+    /page\.evaluateOnNewDocument\(installPinnedDate, PINNED_NOW\)/,
+    'the capture page must install the pinned clock before the app loads',
+  );
+  assert.match(
+    source,
+    /\['--import', pinnedClockPreload, appPath\]/,
+    'the spawned server must load the pinned-clock preload',
+  );
+});
+
 test('screenshots capture does not click or scan visible body copy', () => {
   const source = readFileSync(script, 'utf8');
 

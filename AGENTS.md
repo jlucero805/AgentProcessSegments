@@ -400,7 +400,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   11.3.7's `injectWS` sent that header as a number, so every test using it failed with
   `Unexpected server response: 400` once `ws` floated to 8.23.1. Keep
   `@fastify/websocket` at >= 11.3.8 and do not pin `ws` back to 8.23.0; real upgrade
-  requests were never affected because Node sends string headers.
+  requests were never affected because Node sends string headers. The root `ws`
+  devDependency stays a caret range (`^8.23.1`) because `scripts/screenshots.mjs` and
+  `scripts/systemd-sandbox-probe.mjs` import it to carry auth cookies; it is a real
+  direct dependency, not an exact version pin.
 - **`NODE_ENV=production` hides devDependencies from npm.** The brain unit exports it and
   agent shells inherit it, so a bare `npm install` or `npm ci` installs production
   dependencies only: `typescript`, `vite`, `vitest`, ESLint, and the rest of the

@@ -38,7 +38,9 @@ including after the brain restarts.
   (or the newest exited one when none are live). The signal carries no session data,
   never closes a session, and a failed background refresh is silent.
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
-  removes it from the list. This is the only UI action that ends a shell.
+  removes it from the list. This is the only UI action that ends a shell. If the server
+  reports that the session is already gone (`404`), the tab is dropped without an error,
+  exactly like a normal close, so a tab closed elsewhere cannot linger in the strip.
 - **Closed while opening:** if the panel unmounts before the `ensure` response is applied,
   it deletes the shell it created with `DELETE /api/terminals/:id?onlyIfUnattached=1`.
   That guard returns 409 instead of killing a session another tab has already attached

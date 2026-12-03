@@ -587,6 +587,7 @@ test('buildScreenshotPins keeps the staged paths and pins XDG/HOME', () => {
   assert.equal(pinned.APS_ERROR_LOG, '/tmp/screenshots/errors.log');
   assert.equal(pinned.HOME, '/tmp/screenshots/home');
   assert.equal(pinned.XDG_CONFIG_HOME, '/tmp/screenshots/xdg-config');
+  assert.equal(pinned.APS_TERMINAL_DAEMON, '0');
   assert.equal(pinned.APS_TERMINAL_CWD, repoRoot);
 
   const env = buildPinnedEnv(proofHostile, pinned);

@@ -15,9 +15,11 @@
 // Everything runs against a throwaway database, data dir, and config. The
 // spawned server and the capture browser both get a pinned env from
 // scripts/e2e/env.mjs, so host app settings, credentials, and locale cannot
-// change the staged images. No agent turn starts: the master timer is longer
-// than this script's deadline, and a current scorecard keeps the summary
-// scheduler from catching up.
+// change the staged images. They also share the fixed fixture clock from
+// scripts/e2e/pinned-clock.mjs, so relative ages, schedules, retention notes,
+// and day buckets do not move between runs. No agent turn starts: the master
+// timer is longer than this script's deadline, and a current scorecard keeps
+// the summary scheduler from catching up.
 //
 // Locate the staged UI through data-testid hooks and Help data-slugs, never
 // through app-owned copy. The only text this script matches is seeded fixture
@@ -26,12 +28,11 @@
 // body-copy matching returns.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import {
   cookieHeader,
@@ -44,11 +45,13 @@ import {
   buildScreenshotPins,
   SCREENSHOT_BROWSER_PINS,
 } from './e2e/env.mjs';
+import { installPinnedClock, SCREENSHOT_NOW } from './e2e/pinned-clock.mjs';
 import { resolvePuppeteer } from './e2e/puppeteer.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const appPath = path.join(root, 'src', 'server', 'dist', 'app.js');
+const clockPreload = path.join(root, 'scripts', 'e2e', 'pinned-clock-preload.mjs');
 const webIndex = path.join(root, 'src', 'web', 'dist', 'index.html');
 const shotsDir = path.join(root, 'docs', 'screenshots');
 // Host paths are visible in the Skills and Terminal screenshots. Keep them
@@ -152,7 +155,7 @@ const errorLog = path.join(temp, 'errors.log');
 const xdgConfig = path.join(temp, 'xdg-config');
 const xdgState = path.join(temp, 'xdg-state');
 
-const now = Date.now();
+const now = SCREENSHOT_NOW;
 const day = 24 * 60 * 60_000;
 const masterConfig = {
   enabled: true,
@@ -315,14 +318,22 @@ async function waitFor(check, label, timeout = 20_000) {
 
 function seed() {
   const db = openDb(dbPath);
+  let nextSeedId = 0;
+  // UUIDs are visible in the KB article (the request id prefix), so the fixture
+  // must generate them deterministically instead of using random UUIDs.
+  const seedId = () => {
+    nextSeedId += 1;
+    const hex = nextSeedId.toString(16).padStart(12, '0');
+    return `${hex.slice(-8)}-0000-4000-8000-${hex}`;
+  };
   try {
     const cellProcess = defaultProcess(masterConfig);
     // The demo drawer shows every segment enabled, like an operator who has
     // turned on the full pipeline for this cell.
     cellProcess.segments = cellProcess.segments.map((segment) => ({ ...segment, enabled: true }));
 
-    const personalId = randomUUID();
-    const workId = randomUUID();
+    const personalId = seedId();
+    const workId = seedId();
     const insertCell = db.prepare(
       `INSERT INTO cells
          (id, name, master_enabled, master_interval_minutes, max_concurrent, harness, model,
@@ -356,7 +367,7 @@ function seed() {
     ];
     const ids = new Map();
     for (const [title, state, started, status, unchecked, ageMs] of demo) {
-      const id = randomUUID();
+      const id = seedId();
       ids.set(title, id);
       const updatedAt = now - ageMs;
       insertRequest.run(
@@ -400,7 +411,7 @@ function seed() {
     ];
     for (const [action, title, ageMs, detail] of events) {
       insertEvent.run(
-        randomUUID(),
+        seedId(),
         workId,
         title ? (ids.get(title) ?? null) : null,
         action,
@@ -459,7 +470,7 @@ function seed() {
       ],
     ];
     for (const [title, content, requestTitle, ageMs] of kbSeed) {
-      insertKb.run(randomUUID(), ids.get(requestTitle), title, content, now - ageMs);
+      insertKb.run(seedId(), ids.get(requestTitle), title, content, now - ageMs);
     }
 
     const insertPrice = db.prepare(
@@ -475,7 +486,7 @@ function seed() {
     ];
     for (const [model, input, output, cacheRead, cacheWrite, reasoning, source] of prices) {
       insertPrice.run(
-        randomUUID(),
+        seedId(),
         model,
         now - 30 * day,
         input,
@@ -525,9 +536,9 @@ function seed() {
       const requestId = ids.get(title) ?? null;
       const cellId = title === 'Home lab notes' ? personalId : workId;
       insertUsage.run(
-        randomUUID(),
-        randomUUID(),
-        randomUUID(),
+        seedId(),
+        seedId(),
+        seedId(),
         requestId === null ? 'master' : 'request',
         cellId,
         requestId,
@@ -565,8 +576,8 @@ function seed() {
     for (const [title, cellId, segment, ageMs, activeMs, wallMs] of segmentSeed) {
       const requestId = ids.get(title);
       const start = now - ageMs;
-      insertVisit.run(randomUUID(), requestId, cellId, segment, start, start + wallMs);
-      insertSegmentTurn.run(randomUUID(), requestId, cellId, segment, start, start + activeMs);
+      insertVisit.run(seedId(), requestId, cellId, segment, start, start + wallMs);
+      insertSegmentTurn.run(seedId(), requestId, cellId, segment, start, start + activeMs);
     }
 
     // A current scorecard keeps the summary scheduler from generating one (and
@@ -626,7 +637,7 @@ function seed() {
          (id, cell_id, window_start, window_end, window_minutes, content, stats_json, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      randomUUID(),
+      seedId(),
       workId,
       stats.windowStart,
       stats.windowEnd,
@@ -709,7 +720,7 @@ function seed() {
       },
     };
     insertSummary.run(
-      randomUUID(),
+      seedId(),
       personalId,
       now - 6 * 60 * 60_000,
       now,
@@ -729,7 +740,7 @@ function seed() {
     );
     // A second Work repo report becomes the "Earlier scorecards" disclosure.
     insertSummary.run(
-      randomUUID(),
+      seedId(),
       workId,
       now - 42 * 60 * 60_000,
       now - 36 * 60 * 60_000,
@@ -859,11 +870,15 @@ function startServer(port, authToken) {
   pins.APS_PLUGINS_DIR = pluginsDir;
   pins.APS_TERMINAL_CWD = terminalCwd;
 
-  return spawn(process.execPath, [appPath], {
-    cwd: root,
-    env: buildPinnedEnv(process.env, pins),
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  return spawn(
+    process.execPath,
+    ['--import', pathToFileURL(clockPreload).href, appPath],
+    {
+      cwd: root,
+      env: buildPinnedEnv(process.env, pins),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
 }
 
 function markWorking() {
@@ -1156,6 +1171,9 @@ async function capture() {
     );
   });
   const page = await browser.newPage();
+  // Every captured route reloads; install the fixture clock before the first
+  // navigation so timeAgo, Usage ranges, and scorecard windows never move.
+  await page.evaluateOnNewDocument(installPinnedClock, SCREENSHOT_NOW);
   await setBrowserCookie(page, base, authCookie);
   await page.setViewport({ width: 1440, height: 950, deviceScaleFactor: 2 });
 

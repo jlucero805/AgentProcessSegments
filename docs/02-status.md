@@ -673,9 +673,9 @@ built and vended by the brain; real-CLI verification is still pending.
   `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `OPENCODE_CONFIG_DIR` under its temp dir, so
   its skill catalog cannot read host config. `npm run test:e2e-env` auto-discovers
   `scripts/**/*.test.mjs` and guards the builders, their call sites, the screenshot
-  script's missing-Puppeteer policy, its
-  hook/slug contract, its interrupt cleanup, the GitHub credential-scope preflight, the
-  repair umask runner, and the offline external-link classifier. CI
+  script's missing-Puppeteer policy, its hook/slug contract, its fixed brain/browser
+  clock, its interrupt cleanup, the GitHub credential-scope preflight, the repair umask
+  runner, and the offline external-link classifier. CI
   runs the E2E and MCP stdio smoke steps with the same hostile `SBOX_*`/`APS_*`
   overrides (including `APS_REQUEST_ID`/`SBOX_REQUEST_ID`) exported, so a regression
   that leaks the host env into either proof fails the build;

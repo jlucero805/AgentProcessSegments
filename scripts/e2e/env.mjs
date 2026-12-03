@@ -367,6 +367,10 @@ export function buildScreenshotPins({
     APS_HARNESS: 'claude',
     APS_CLAUDE_BIN: '/bin/false',
     APS_OPENCODE_BIN: '/bin/false',
+    // The capture stages one fixed PTY buffer. A detached daemon would add a
+    // second process and socket to the fixture; the in-process backend is the
+    // deliberate escape hatch for this throwaway board.
+    APS_TERMINAL_DAEMON: '0',
     APS_TERMINAL_CWD: root,
     XDG_CONFIG_HOME: xdgConfig,
     XDG_STATE_HOME: xdgState,

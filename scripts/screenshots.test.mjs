@@ -231,3 +231,49 @@ test('screenshots capture does not click or scan visible body copy', () => {
   assert.doesNotMatch(source, /Rendering diagram/);
   assert.doesNotMatch(source, /HELP_FENCE_MARKERS/);
 });
+
+test('screenshots seeds rows from the shared pinned clock', () => {
+  const source = readFileSync(script, 'utf8');
+  const seedStart = source.indexOf('function seed()');
+  const seedEnd = source.indexOf('function writeConfig()');
+  assert.ok(seedStart >= 0, 'the seed function is missing');
+  assert.ok(seedEnd > seedStart, 'the seed function boundary is missing');
+
+  const seed = source.slice(seedStart, seedEnd);
+  assert.doesNotMatch(seed, /Date\.now\(\)/, 'the seed must not read the host clock');
+  assert.doesNotMatch(
+    seed,
+    /randomUUID\(\)/,
+    'seeded UUIDs are visible in the KB article and must not be random',
+  );
+  assert.match(seed, /const seedId = \(\) =>/, 'the seed must generate stable UUIDs');
+  assert.match(
+    source,
+    /^const now = SCREENSHOT_NOW;$/m,
+    'the fixture instant must feed the seed clock',
+  );
+  assert.match(seed, /\bnow\b/, 'the seed must derive its rows from the fixture instant');
+  assert.match(
+    source,
+    /import \{ installPinnedClock, SCREENSHOT_NOW \} from '\.\/e2e\/pinned-clock\.mjs';/,
+    'the tool must import the shared clock',
+  );
+});
+
+test('the spawned brain and capture browser share the fixture clock', () => {
+  const source = readFileSync(script, 'utf8');
+  const injection = source.indexOf('evaluateOnNewDocument(installPinnedClock, SCREENSHOT_NOW)');
+  const firstNavigation = source.indexOf("await openRoute(page, base, 'Floor')");
+
+  assert.match(
+    source,
+    /'--import',\s*pathToFileURL\(clockPreload\)\.href/,
+    'the spawned brain must load the pinned-clock preload',
+  );
+  assert.match(source, /pinned-clock-preload\.mjs/, 'the preload path must be explicit');
+  assert.ok(injection >= 0, 'the capture browser must install the fixture clock');
+  assert.ok(
+    firstNavigation >= 0 && injection < firstNavigation,
+    'the fixture clock must be installed before the first navigation',
+  );
+});

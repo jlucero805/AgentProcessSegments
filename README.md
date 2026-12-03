@@ -110,7 +110,11 @@ Each image shows one canonical state of an app page: the Floor, the cell master 
 the request drawer, Usage, Scorecards, Knowledge base, Skills, Config, the cell wizard,
 the terminal panel, and Help. The staged fixtures include requests, usage rows, KB
 entries, scorecards, model prices, plugins, and a live terminal session, so every page
-has representative content without starting an agent turn.
+has representative content without starting an agent turn. The fixture clock is pinned
+to one UTC instant and shared by the seeded rows, the spawned brain, and the capture
+browser, so relative ages, schedules, retention notes, and day buckets stay identical
+across reruns. Seeded IDs are deterministic too, because the KB article renders a
+request-id prefix.
 
 Regenerate them against the built SPA with the optional Puppeteer tool:
 
@@ -968,20 +972,21 @@ disappears from the SPA or the Help manifest. `UI_MOBILE=1` runs the same flow a
 `--allow-missing-puppeteer` to skip it deliberately (the skip prints `SKIPPED` and is
 not a pass).
 
-`node scripts/screenshots.mjs` uses the same optional Puppeteer install to rebuild
-`docs/screenshots/board.png`, `docs/screenshots/master.png`, and
-`docs/screenshots/help-getting-started.png` from a staged temp board. The Help capture
-is the visual baseline for the three rendered Getting started Mermaid diagrams. It
-locates the staged board through `data-testid` hooks and Help `data-slug`s rather than
+`node scripts/screenshots.mjs` uses the same optional Puppeteer install to rebuild all
+eleven committed images under `docs/screenshots/` from a staged temp board. The Help
+capture is the visual baseline for the three rendered Getting started Mermaid diagrams.
+It locates the staged board through `data-testid` hooks and Help `data-slug`s rather than
 app copy; the only text it matches is seeded fixture data and the brand identity.
-`scripts/screenshots.test.mjs` enforces the hook and slug contract without Puppeteer.
-It needs `npm run build` first and exits non-zero when Puppeteer is absent; pass
-`--allow-missing-puppeteer` to skip the capture deliberately (it prints the current
+`scripts/screenshots.test.mjs` enforces the hook, slug, and pinned-clock contract without
+Puppeteer. It needs `npm run build` first and exits non-zero when Puppeteer is absent;
+pass `--allow-missing-puppeteer` to skip the capture deliberately (it prints the current
 image timestamps). The spawned server and the capture browser both get a pinned
 environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*` settings,
-credentials, `LANG`, and `TZ` cannot change the staged board; `npm run test:e2e-env`
-guards the pins. Interrupting the run with `SIGINT` or `SIGTERM` closes the capture
-browser, stops the spawned brain, and removes the temp board.
+credentials, `LANG`, and `TZ` cannot change the staged board. They also share the fixed
+fixture clock from `scripts/e2e/pinned-clock.mjs`, so relative ages and rendered
+schedules do not move between runs; `npm run test:e2e-env` guards both pins. Interrupting
+the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the spawned brain,
+and removes the temp board.
 
 CI (`.github/workflows/ci.yml`, published byte-for-byte from the
 `deploy/ci-workflow.yml` template) runs an `npm audit --omit=dev --audit-level=high`

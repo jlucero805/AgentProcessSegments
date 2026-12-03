@@ -148,6 +148,13 @@ export function App() {
   const [usageSegment, setUsageSegment] = useState<UsageSegment | null>(
     initialRoute.usageSegment,
   );
+  // The Usage page reloads its current scope in place when the drawer closes;
+  // a route-keyed remount would discard its range selection.
+  const [usageRefreshToken, setUsageRefreshToken] = useState(0);
+  const previousDrawerRoute = useRef({
+    page: initialRoute.page,
+    detailId: initialRoute.detailId,
+  });
   // Remount the page with the route's values after a history move; user changes
   // update its local state directly and must not remount.
   const [scorecardRouteRevision, setScorecardRouteRevision] = useState(0);
@@ -193,6 +200,21 @@ export function App() {
     setDetailId(id);
     setNavOpen(false);
   }, []);
+
+  // Closing the drawer while Usage stays visible refreshes the breakdown in
+  // place. A route change closes it too, but the page remount loads fresh.
+  useEffect(() => {
+    const previous = previousDrawerRoute.current;
+    previousDrawerRoute.current = { page, detailId };
+    if (
+      previous.page === 'usage' &&
+      page === 'usage' &&
+      previous.detailId !== null &&
+      detailId === null
+    ) {
+      setUsageRefreshToken((token) => token + 1);
+    }
+  }, [detailId, page]);
 
   useEffect(() => {
     cellIdRef.current = cellId;
@@ -647,6 +669,7 @@ export function App() {
               segment={usageSegment}
               onSelectSegment={setUsageSegment}
               onSelectRequest={openRequest}
+              refreshToken={usageRefreshToken}
             />
           ) : null}
           {page === 'scorecards' ? (

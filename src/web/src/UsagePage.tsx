@@ -894,6 +894,7 @@ export function UsagePage({
   segment,
   onSelectSegment,
   onSelectRequest,
+  refreshToken,
 }: {
   onError: (message: string) => void;
   budgetFeed: BudgetFeed;
@@ -903,6 +904,7 @@ export function UsagePage({
   segment: UsageSegment | null;
   onSelectSegment: (segment: UsageSegment | null) => void;
   onSelectRequest: (requestId: string) => void;
+  refreshToken: number;
 }) {
   const [range, setRange] = useState<RangeKey>('30d');
   const [data, setData] = useState<UsageResponse | null>(null);
@@ -966,11 +968,13 @@ export function UsagePage({
     }
   }, [cellId, onError, range, segment]);
 
+  // `refreshToken` is a deliberate reload trigger from the shell: a drawer
+  // close must refetch the current range and scope without remounting the page.
   useEffect(() => {
     void (async () => {
       await load();
     })();
-  }, [load]);
+  }, [load, refreshToken]);
 
   return (
     <div

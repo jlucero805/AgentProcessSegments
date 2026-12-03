@@ -162,7 +162,9 @@ built and vended by the brain; real-CLI verification is still pending.
   rows stay inert. The **Top requests** rows open the request drawer through `?request=`
   without changing the active cell or segment scope; the request label is a button and the
   row is clickable, an empty request id stays inert, and an unassigned request still
-  opens. **By model** stays read-only. Segment names follow the effective process: the
+  opens. Closing the drawer reloads the current breakdown in place with the same range and
+  scope, so a renamed request shows its new label; opening still does not refetch.
+  **By model** stays read-only. Segment names follow the effective process: the
   cell's own policy, or the global template for a cell that inherits it, in the selector,
   scope line, and each table row. It shows reported-versus-estimated cost
   and a stacked token timeline (input, output, cache, and reasoning) for the same buckets,
@@ -572,7 +574,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1903 vitest cases (one environmental root-skip): 1273 server across 65 files and 630 web across 42 files,
+- 1906 vitest cases (one environmental root-skip): 1273 server across 65 files and 633 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

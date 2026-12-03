@@ -20,7 +20,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { SCRUB_PREFIXES } from './e2e/env.mjs';
 import { parseArgs, USAGE, UsageError } from './web-stress/args.mjs';
+import { buildStressEnv } from './web-stress/env.mjs';
 import { checkHogs, HOG_MARKER, startHogs, stopHogs } from './web-stress/hogs.mjs';
 import {
   formatFailures,
@@ -195,6 +197,58 @@ test('parseArgs rejects invalid values with one-line usage errors', () => {
 test('parseArgs lets --help win over a bad argument', () => {
   assert.equal(parseArgs(['--help', '--runs', 'abc']).help, true);
   assert.equal(parseArgs(['-h']).help, true);
+});
+
+test('buildStressEnv forwards the worker override and scrubs every other APS name', () => {
+  const env = buildStressEnv({
+    PATH: '/usr/bin:/bin',
+    NODE_ENV: 'production',
+    APS_TEST_MAX_WORKERS: ' 8 ',
+    APS_HARNESS: 'opencode',
+    APS_AUTH_TOKEN: 'host-token',
+    APS_DEFAULT_MODEL: 'host/model',
+    SBOX_HARNESS: 'opencode',
+    SBOX_AUTH_TOKEN: 'legacy-token',
+    ANTHROPIC_API_KEY: 'sk-live',
+    OPENAI_API_KEY: 'sk-openai',
+  });
+
+  assert.equal(env.APS_TEST_MAX_WORKERS, '8');
+  assert.equal(env.NODE_ENV, 'test');
+  assert.equal(env.PATH, '/usr/bin:/bin');
+  for (const name of [
+    'APS_HARNESS',
+    'APS_AUTH_TOKEN',
+    'APS_DEFAULT_MODEL',
+    'SBOX_HARNESS',
+    'SBOX_AUTH_TOKEN',
+    'ANTHROPIC_API_KEY',
+    'OPENAI_API_KEY',
+  ]) {
+    assert.equal(name in env, false, `${name} must stay scrubbed`);
+  }
+});
+
+test('buildStressEnv leaves unset and empty values unpinned', () => {
+  for (const value of [undefined, '', '   ']) {
+    const env = buildStressEnv({ APS_TEST_MAX_WORKERS: value });
+    assert.equal('APS_TEST_MAX_WORKERS' in env, false, `value: ${JSON.stringify(value)}`);
+    assert.equal(env.NODE_ENV, 'test');
+  }
+});
+
+test('buildStressEnv forwards every value the server resolver accepts', () => {
+  for (const value of ['8', ' 3 ', '0', '00', 'off', 'OFF']) {
+    assert.equal(buildStressEnv({ APS_TEST_MAX_WORKERS: value }).APS_TEST_MAX_WORKERS, value.trim());
+  }
+
+  for (const value of ['-1', '1.5', 'abc', 'on', '1e3', '9'.repeat(40)]) {
+    assert.throws(
+      () => buildStressEnv({ APS_TEST_MAX_WORKERS: value }),
+      (error) => error instanceof TypeError && /APS_TEST_MAX_WORKERS/.test(error.message),
+      `value: ${value}`,
+    );
+  }
 });
 
 test('parseSupervisorArgs accepts the runner contract and rejects malformed input', () => {
@@ -472,6 +526,7 @@ function writeNpmShim(dir, { report = null, exitCode = 0, delayMs = 0, stdout = 
     `#!/usr/bin/env node
 const { writeFileSync } = require('node:fs');
 if (process.env.SHIM_ARGS_FILE) writeFileSync(process.env.SHIM_ARGS_FILE, JSON.stringify(process.argv.slice(2)));
+if (process.env.SHIM_ENV_FILE) writeFileSync(process.env.SHIM_ENV_FILE, JSON.stringify(process.env));
 const prefix = '--outputFile.json=';
 const arg = process.argv.slice(2).find((candidate) => candidate.startsWith(prefix));
 if (${payload} !== 'null' && arg) writeFileSync(arg.slice(prefix.length), ${JSON.stringify(payload)});
@@ -485,19 +540,27 @@ else finish();
   return shim;
 }
 
-function shimHarness(t, behavior) {
+function shimHarness(t, behavior, overrides = {}) {
   const dir = temp(t, 'aps-web-stress-shim-');
   const bin = path.join(dir, 'bin');
   mkdirSync(bin, { recursive: true });
   writeNpmShim(bin, behavior);
   const logDir = path.join(dir, 'logs');
   const argsFile = path.join(dir, 'argv.json');
-  const env = {
-    ...process.env,
+  const envFile = path.join(dir, 'env.json');
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (SCRUB_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+    env[name] = value;
+  }
+  Object.assign(env, {
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
     SHIM_ARGS_FILE: argsFile,
-  };
-  return { env, logDir, argsFile };
+    SHIM_ENV_FILE: envFile,
+    ...overrides,
+  });
+  return { env, logDir, argsFile, envFile };
 }
 
 function runEntry(args, env) {
@@ -797,6 +860,90 @@ test(
     assert.equal(path.isAbsolute(reportPath), true);
     assert.match(reportPath, /run-1\/results\.json$/);
     assert.deepEqual(await waitForPidsGone(hogPids(result.stdout)), []);
+  },
+);
+
+test(
+  'the stress child gets the worker override while other harness names stay scrubbed',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const hostile = {
+      APS_TEST_MAX_WORKERS: '8',
+      APS_HARNESS: 'opencode',
+      APS_AUTH_TOKEN: 'host-token-must-not-survive',
+      APS_DEFAULT_MODEL: 'host/model',
+      SBOX_HARNESS: 'opencode',
+      SBOX_AUTH_TOKEN: 'legacy-token-must-not-survive',
+      ANTHROPIC_API_KEY: 'sk-live',
+      OPENAI_API_KEY: 'sk-openai',
+    };
+    const scrubbed = [
+      'APS_HARNESS',
+      'APS_AUTH_TOKEN',
+      'APS_DEFAULT_MODEL',
+      'SBOX_HARNESS',
+      'SBOX_AUTH_TOKEN',
+      'ANTHROPIC_API_KEY',
+      'OPENAI_API_KEY',
+    ];
+
+    for (const suiteArgs of [[], ['--suite', 'server']]) {
+      const { env, logDir, envFile } = shimHarness(t, { report: passingReport() }, hostile);
+      const result = runEntry(
+        [...suiteArgs, '--runs', '1', '--hogs', '0', '--log-dir', logDir],
+        env,
+      );
+
+      assert.equal(result.status, 0, result.stderr);
+      const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
+      assert.equal(childEnv.APS_TEST_MAX_WORKERS, '8', suiteArgs.join(' ') || 'web suite');
+      assert.equal(childEnv.NODE_ENV, 'test');
+      assert.match(childEnv.PATH, /aps-web-stress-shim-/);
+      for (const name of scrubbed) {
+        assert.equal(name in childEnv, false, `${name} must stay scrubbed`);
+      }
+    }
+  },
+);
+
+test(
+  'an unset or empty worker override leaves the child env without it',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    for (const value of [undefined, '']) {
+      const overrides = value === undefined ? {} : { APS_TEST_MAX_WORKERS: value };
+      const { env, logDir, envFile } = shimHarness(t, { report: passingReport() }, overrides);
+      const result = runEntry(
+        ['--runs', '1', '--hogs', '0', '--log-dir', logDir],
+        env,
+      );
+
+      assert.equal(result.status, 0, result.stderr);
+      const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
+      assert.equal('APS_TEST_MAX_WORKERS' in childEnv, false, `value: ${JSON.stringify(value)}`);
+      assert.equal(childEnv.NODE_ENV, 'test');
+    }
+  },
+);
+
+test(
+  'an invalid worker override exits 2 before the suite starts',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const { env, logDir, argsFile, envFile } = shimHarness(
+      t,
+      { report: passingReport() },
+      { APS_TEST_MAX_WORKERS: 'abc' },
+    );
+
+    const result = runEntry(['--runs', '1', '--hogs', '0', '--log-dir', logDir], env);
+
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^web-stress: invalid APS_TEST_MAX_WORKERS "abc"/);
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
+    assert.equal(existsSync(argsFile), false, 'the suite must not be spawned');
+    assert.equal(existsSync(envFile), false, 'the suite must not be spawned');
   },
 );
 

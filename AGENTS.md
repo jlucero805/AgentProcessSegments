@@ -206,9 +206,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   as `min(4, availableParallelism())`; the guard is `src/server/test/vitest-workers.test.ts`.
   `APS_TEST_MAX_WORKERS=<positive integer>` sets an exact count (it may exceed the core
   count), while `APS_TEST_MAX_WORKERS=0` or `off` leaves `maxWorkers` unset. Any other value
-  fails config load. The manual stress runners scrub inherited `APS_*` through
-  `buildPinnedEnv`, so the override does not reach `npm run test:web-stress` or
-  `npm run test:server-stress` yet.
+  fails config load. The manual stress runners forward `APS_TEST_MAX_WORKERS` from the
+  operator's shell through their pinned child env (validated before the suite starts),
+  so the override reaches `npm run test:server-stress`; they still scrub every other
+  inherited `APS_*` name. Unset or empty keeps the capped default inside the stress run.
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair

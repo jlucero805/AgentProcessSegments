@@ -3458,6 +3458,101 @@ describe('http api', () => {
     expect(disabled.lastPrune).toEqual({ ranAt: base, deletedRows: 1234 });
   });
 
+  it('filters usage by model, including the unknown bucket', async () => {
+    const { h } = await makeApp();
+    const base = Date.UTC(2026, 0, 1, 10);
+    const cell = h.cells.create('Model cell');
+    const request = h.repo.create({ title: 'Model request', cellId: cell.id });
+
+    h.usage.record({
+      turnId: 'model-turn-a',
+      sessionId: request.id,
+      scope: 'request',
+      cellId: cell.id,
+      requestId: request.id,
+      model: 'model-a',
+      effort: 'high',
+      inputTokens: 10,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadReported: false,
+      cacheWriteReported: false,
+      reasoningTokens: 0,
+      costUsd: 0.1,
+      segment: 'implement',
+      createdAt: base,
+    });
+    h.usage.record({
+      turnId: 'model-turn-b',
+      sessionId: request.id,
+      scope: 'request',
+      cellId: cell.id,
+      requestId: request.id,
+      model: 'model-b',
+      effort: null,
+      inputTokens: 20,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadReported: false,
+      cacheWriteReported: false,
+      reasoningTokens: 0,
+      costUsd: 0.2,
+      segment: 'review',
+      createdAt: base + 1,
+    });
+    h.usage.record({
+      turnId: 'model-turn-unknown',
+      sessionId: '__kb__',
+      scope: 'kb',
+      cellId: null,
+      requestId: null,
+      model: '',
+      effort: null,
+      inputTokens: 30,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadReported: false,
+      cacheWriteReported: false,
+      reasoningTokens: 0,
+      costUsd: 0.3,
+      segment: null,
+      createdAt: base + 2,
+    });
+
+    const all = await call('GET', '/api/usage');
+    expect(all.status).toBe(200);
+    expect(all.json().totals.turns).toBe(3);
+
+    const modelA = await call('GET', '/api/usage?model=model-a');
+    expect(modelA.status).toBe(200);
+    expect(modelA.json().totals).toMatchObject({ turns: 1, totalTokens: 10 });
+    expect(modelA.json().byModel).toMatchObject([{ key: 'model-a', turns: 1 }]);
+
+    const unknown = await call('GET', '/api/usage?model=');
+    expect(unknown.status).toBe(200);
+    expect(unknown.json().totals).toMatchObject({ turns: 1, totalTokens: 30 });
+    expect(unknown.json().byModel).toMatchObject([
+      { key: '', label: 'Unknown model', turns: 1 },
+    ]);
+
+    const combined = await call(
+      'GET',
+      `/api/usage?model=model-a&cellId=${cell.id}&segment=implement`,
+    );
+    expect(combined.status).toBe(200);
+    expect(combined.json().totals.turns).toBe(1);
+    expect(combined.json().byRequest.map((row: { key: string }) => row.key)).toEqual([
+      request.id,
+    ]);
+
+    const missing = await call('GET', '/api/usage?model=missing');
+    expect(missing.status).toBe(200);
+    expect(missing.json().totals.turns).toBe(0);
+  });
+
   it('manages effective-dated model pricing and estimates unreported usage', async () => {
     const { h } = await makeApp();
     const empty = await call('GET', '/api/pricing');

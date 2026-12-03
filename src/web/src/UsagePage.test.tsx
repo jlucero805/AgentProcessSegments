@@ -113,14 +113,17 @@ function renderUsage(
   scope: {
     cellId?: string | null;
     segment?: UsageSegment | null;
+    model?: string | null;
     onSelectCell?: (cellId: string | null) => void;
     onSelectSegment?: (segment: UsageSegment | null) => void;
+    onSelectModel?: (model: string | null) => void;
     onSelectRequest?: (requestId: string) => void;
   } = {},
 ) {
   const budgetFeed = makeFeed(overrides);
   const onSelectCell = scope.onSelectCell ?? vi.fn();
   const onSelectSegment = scope.onSelectSegment ?? vi.fn();
+  const onSelectModel = scope.onSelectModel ?? vi.fn();
   const onSelectRequest = scope.onSelectRequest ?? vi.fn();
   const view = render(
     <UsagePage
@@ -131,6 +134,8 @@ function renderUsage(
       onSelectCell={onSelectCell}
       segment={scope.segment ?? null}
       onSelectSegment={onSelectSegment}
+      model={scope.model ?? null}
+      onSelectModel={onSelectModel}
       onSelectRequest={onSelectRequest}
     />,
   );
@@ -141,6 +146,7 @@ function renderUsage(
     onError,
     onSelectCell,
     onSelectSegment,
+    onSelectModel,
     onSelectRequest,
   };
 }
@@ -1172,11 +1178,123 @@ describe('UsagePage', () => {
     });
     await screen.findByText('Effective cost');
 
-    expect(screen.queryByRole('button', { name: /Scope usage to/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /^Scope usage to (?!model )/ }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByText('Unassigned')[0]!);
     fireEvent.click(screen.getAllByText('Ghost')[0]!);
     expect(onSelectCell).not.toHaveBeenCalled();
     expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('scopes usage from a By model row and treats the whole row as the control', async () => {
+    installFetch();
+    const onSelectModel = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), { onSelectModel });
+    await screen.findByText('Effective cost');
+
+    const button = screen.getByRole('button', { name: 'Scope usage to model Model A' });
+    fireEvent.click(button);
+    expect(onSelectModel).toHaveBeenCalledWith('model-a');
+
+    onSelectModel.mockClear();
+    fireEvent.click(button.closest('tr')!);
+    expect(onSelectModel).toHaveBeenCalledWith('model-a');
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('does nothing when the active model row is clicked', async () => {
+    installFetch();
+    const onSelectModel = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      model: 'model-a',
+      onSelectModel,
+    });
+    await screen.findByText('Effective cost');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scope usage to model Model A' }));
+    expect(onSelectModel).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('shows and clears the active model scope while keeping cell and segment', async () => {
+    const fetchMock = installFetch();
+    const onSelectModel = vi.fn();
+    const onSelectCell = vi.fn();
+    const onSelectSegment = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+      segment: 'review',
+      model: 'model-a',
+      onSelectCell,
+      onSelectSegment,
+      onSelectModel,
+    });
+    await screen.findByText('Effective cost');
+
+    expect(screen.getByTestId('usage-scope')).toHaveTextContent(
+      'Showing Alpha · Review · model model-a.',
+    );
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(
+      urls.some(
+        (url) =>
+          url.includes('cellId=cell-1') &&
+          url.includes('segment=review') &&
+          url.includes('model=model-a'),
+      ),
+    ).toBe(true);
+    expect(
+      screen.getByText(/active Usage filters do\s+not change budget status/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Cycle time is\s+segment-wide/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear model filter' }));
+    expect(onSelectModel).toHaveBeenCalledWith(null);
+    expect(onSelectCell).not.toHaveBeenCalled();
+    expect(onSelectSegment).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('scopes the unknown model from an empty key and keeps it clearable', async () => {
+    const base = makeUsageResponse();
+    installFetch({
+      ...base,
+      byModel: [{ ...base.byModel[0]!, key: '', label: 'Unknown model' }],
+    });
+    const onSelectModel = vi.fn();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      model: '',
+      onSelectModel,
+    });
+    await screen.findByText('Effective cost');
+
+    expect(screen.getByTestId('usage-scope')).toHaveTextContent(
+      'Showing all cells · model Unknown model.',
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Scope usage to model Unknown model' }),
+    );
+    expect(onSelectModel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear model filter' }));
+    expect(onSelectModel).toHaveBeenCalledWith(null);
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('keeps the model scope clearable when the filter has no turns', async () => {
+    const base = makeUsageResponse();
+    installFetch({
+      ...base,
+      totals: { ...base.totals, turns: 0 },
+      series: [],
+      byModel: [],
+      byCell: [],
+      byRequest: [],
+      byCellSegment: [],
+    });
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), { model: 'model-a' });
+    await screen.findByText('No usage in this range');
+
+    expect(screen.getByTestId('usage-scope')).toHaveTextContent(
+      'Showing all cells · model model-a.',
+    );
+    expect(screen.getByRole('button', { name: 'Clear model filter' })).toBeInTheDocument();
   }, USAGE_TEST_TIMEOUT_MS);
 
   it('opens a request from a Top requests row without applying the cell scope', async () => {

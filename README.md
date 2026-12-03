@@ -176,8 +176,14 @@ provider-reported cache read and cache write tokens with a cache hit rate
 turn reported that field, and the rate is a dash when no turn reported cache reads or
 the denominator is zero), and breaks cost and cycle time down by cell and process
 segment: wall-clock time includes waiting in the segment, active time counts only agent
-turns, and every revisit is summed. The request drawer's compact **Usage** card shows the
-same cache read/write pair and hit rate for a single request.
+turns, and every revisit is summed. Click a **By model** row to scope the whole page to
+that model; the scope line names it and **Clear model filter** returns to all models.
+`?page=usage&model=…` restores the scope, `?model=` selects the unknown-model bucket, and
+changing the cell or segment keeps the model. Cycle time has no model attribution, so the
+cell/segment table's wall and active times stay segment-wide while its cost, tokens, and
+turns follow the model; budget status also stays overall/per-cell. The request drawer's
+compact **Usage** card shows the same cache read/write pair and hit rate for a single
+request.
 Reported cost is never overwritten; a turn with neither a reported cost nor an effective
 price renders as unknown or as an explicit lower bound, never as zero.
 
@@ -774,7 +780,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1903 vitest cases: 1273 server cases across 65 files (state machine,
+`npm test` runs 1914 vitest cases: 1275 server cases across 65 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -790,7 +796,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 630 web cases across 42 files (shared contract re-exports, NDJSON
+real socket) and 639 web cases across 42 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,

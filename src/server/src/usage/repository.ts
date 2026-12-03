@@ -395,6 +395,10 @@ export class UsageRepository {
         params['segment'] = filter.segment;
       }
     }
+    if (filter.model !== undefined) {
+      clauses.push('x.model = @model');
+      params['model'] = filter.model;
+    }
     if (filter.from !== undefined) {
       clauses.push('x.period_end > @from');
       params['from'] = filter.from;

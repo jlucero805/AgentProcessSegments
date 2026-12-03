@@ -53,6 +53,7 @@ function readRoute(): {
   scorecardPeriod: ScorecardPeriodSelection;
   scorecardView: ScorecardsView;
   usageSegment: UsageSegment | null;
+  usageModel: string | null;
 } {
   if (typeof window === 'undefined') {
     return {
@@ -65,6 +66,7 @@ function readRoute(): {
       scorecardPeriod: { range: DEFAULT_RANGE },
       scorecardView: DEFAULT_SCORECARDS_VIEW,
       usageSegment: null,
+      usageModel: null,
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -87,6 +89,11 @@ function readRoute(): {
     (USAGE_SEGMENTS as readonly string[]).includes(rawSegment)
       ? (rawSegment as UsageSegment)
       : null;
+  // A model scope is global, so it can apply with or without a focused cell.
+  // `has` keeps an empty value: `?model=` is the unknown-model bucket.
+  const rawModel = params.get('model');
+  const usageModel: string | null =
+    page === 'usage' && rawModel !== null ? rawModel : null;
   // Only a real cell owns a master; the "all cells" filter cannot open one.
   const masterOpen = params.get('master') === '1' && cellId !== null;
   const helpSlug = params.get('help') || null;
@@ -103,6 +110,7 @@ function readRoute(): {
     scorecardView:
       page === 'scorecards' ? parseScorecardView(params) : DEFAULT_SCORECARDS_VIEW,
     usageSegment,
+    usageModel,
   };
 }
 
@@ -148,6 +156,7 @@ export function App() {
   const [usageSegment, setUsageSegment] = useState<UsageSegment | null>(
     initialRoute.usageSegment,
   );
+  const [usageModel, setUsageModel] = useState<string | null>(initialRoute.usageModel);
   // Remount the page with the route's values after a history move; user changes
   // update its local state directly and must not remount.
   const [scorecardRouteRevision, setScorecardRouteRevision] = useState(0);
@@ -269,6 +278,10 @@ export function App() {
       'segment',
       page === 'usage' && cellId !== null && usageSegment !== null ? usageSegment : null,
     );
+    // The empty string is a real scope (the unknown-model bucket), so it must
+    // not go through the truthy setOrDelete helper.
+    if (page === 'usage' && usageModel !== null) params.set('model', usageModel);
+    else params.delete('model');
     if (page === 'scorecards') {
       writeScorecardPeriod(params, scorecardPeriod);
       writeScorecardView(params, scorecardView);
@@ -300,7 +313,7 @@ export function App() {
     } else {
       window.history.replaceState(null, '', url);
     }
-  }, [page, cellId, detailId, masterOpen, helpSlug, helpAnchor, scorecardPeriod, scorecardView, usageSegment]);
+  }, [page, cellId, detailId, masterOpen, helpSlug, helpAnchor, scorecardPeriod, scorecardView, usageSegment, usageModel]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -316,6 +329,7 @@ export function App() {
       setScorecardPeriod(route.scorecardPeriod);
       setScorecardView(route.scorecardView);
       setUsageSegment(route.usageSegment);
+      setUsageModel(route.usageModel);
       setScorecardRouteRevision((revision) => revision + 1);
       setNavOpen(false);
     };
@@ -368,6 +382,7 @@ export function App() {
     setHelpSlug(null);
     setHelpAnchor(null);
     setUsageSegment(null);
+    setUsageModel(null);
     setNavOpen(false);
   };
 
@@ -646,6 +661,8 @@ export function App() {
               onSelectCell={selectCell}
               segment={usageSegment}
               onSelectSegment={setUsageSegment}
+              model={usageModel}
+              onSelectModel={setUsageModel}
               onSelectRequest={openRequest}
             />
           ) : null}

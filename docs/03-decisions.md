@@ -3842,7 +3842,7 @@ by both the in-process backend and the daemon client. An adopting tab still does
 about sessions created or closed later in another open tab, and two tabs attached to one
 PTY still race on resize; those are separate work. A very narrow window remains where the
 creator's conditional delete wins before another tab's first attach, so that tab sees
-`terminal session not found`; an attach-retry path is a separate follow-up.
+`terminal session not found`; D152 covers that case with one re-ensure.
 
 ## D148. Usage breakdown rows apply the cell and segment scope
 
@@ -3936,3 +3936,30 @@ table and migration; login/logout UI and client credential plumbing; test churn;
 new required Host entry for a Tailscale-only deployment. A leaked token or an XSS on the
 brain origin is full operator control. `APS_AUTH=off` remains a loopback-only escape
 hatch.
+
+## D152. A missing terminal session re-ensures once
+
+**Context.** D147's atomic ensure lets tabs adopt a shared auto-created shell, but the
+creator can unmount and conditionally delete it before an adopting tab's first attach. The
+adopting tab then gets `{t:'error', message:'terminal session not found'}` and a `1008`
+close. Before this change the panel treated that as fatal, leaving an open panel pointed
+at an id the daemon no longer has even though another `ensure` would return or create a
+usable session. The same signal also appears when a restored id has disappeared.
+
+**Decision.** The panel allows one automatic recovery per panel mount. The first
+`terminal session not found` frame consumes the attempt, suppresses the fatal 1008 paint,
+and calls `POST /api/terminals/ensure` once; it then attaches to the returned session when
+the id differs, or clears the stale id, clears the stored layout, and surfaces one error
+when the call fails or returns the same id. A second not-found, including one for the
+replacement, is fatal and never starts another ensure. It is per-mount rather than per-id
+so a daemon or server defect that keeps returning short-lived ids cannot loop. Recovery
+never uses `POST /api/terminals`; the explicit create route remains the `+` action. If the
+panel unmounts or the user chooses another tab while the re-ensure is in flight, the
+result is discarded and a `created: true` response is deleted with
+`onlyIfUnattached=1`, mirroring the mount-time cleanup.
+
+**Cost.** A client recovery path with four refs in `TerminalPanel.tsx`, one extra ensure
+request on the rare race, and no server, protocol, schema, or dependency change. The old
+shell's scrollback is not preserved because the replacement is a different PTY. This
+recovery is independent of the cross-tab session sync and resize ownership added around
+the same terminal transport.

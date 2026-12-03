@@ -40,6 +40,14 @@ including after the brain restarts.
   it deletes the shell it created with `DELETE /api/terminals/:id?onlyIfUnattached=1`.
   That guard returns 409 instead of killing a session another tab has already attached
   to; the cleanup swallows 409 and 404.
+- **Shared session lost before attach:** if another tab's conditional cleanup deletes a
+  session this tab adopted from `ensure` before its first WebSocket attaches, the daemon
+  returns `terminal session not found` and closes with `1008`. The panel makes one fresh
+  `ensure` call and attaches to the returned session. The attempt is once per panel mount:
+  if it fails, returns the same id, or the replacement also disappears, the panel clears
+  the stale id and surfaces the error instead of retrying. A recovery that created a shell
+  but was discarded because the panel closed or the user switched tabs is deleted with the
+  same `onlyIfUnattached=1` guard.
 - **Natural `exit`:** the session remains in the list as `alive: false` until explicitly
   closed or a new create needs its slot, so a dead shell is visible rather than silently
   orphaned.
@@ -208,8 +216,14 @@ legacy resizing.
   This path only reads the list: it never closes a session, writes to xterm, or sends
   input, and it does not sync scrollback or attachment state between tabs.
 - It does **not** reconnect after a shell `exit`/normal close (`1000`), a `closed` frame,
-  a missing session (`1008`), a terminal error (`1011`), when the panel unmounts, or when
-  the session tab changes. Manual **Reconnect** resets the backoff and connects at once.
+  a missing session (`1008`) once the one-shot recovery below is spent, a terminal error
+  (`1011`), when the panel unmounts, or when the session tab changes. Manual **Reconnect**
+  resets the backoff and connects at once but does not grant another automatic recovery.
+- A `1008` whose error frame is exactly `terminal session not found` is the one exception:
+  the first such frame in a panel mount triggers one `POST /api/terminals/ensure` and
+  attaches to the returned session. A later not-found, including one for the replacement,
+  is fatal and never starts another ensure, so a deleted session or an unresponsive daemon
+  cannot loop the panel. The mount-time ensure and its conditional cleanup are unchanged.
 
 A closing WebSocket only detaches; it never calls `kill`. The browser-facing frames are
 unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix socket.

@@ -3,9 +3,10 @@
 The brain is one Node process. It serves the SPA, the API, and the websocket on a single
 loopback port (`127.0.0.1:7391` by default). The tunnel in front of that port is the
 audience gate; do not widen the bind. A non-loopback `APS_HOST` is refused at startup
-unless `APS_ALLOW_REMOTE_BIND=1`, which adds no authentication. The in-process operator
-auth and Host-allowlist design is `docs/15-security-model.md` (D151); it is not built
-yet, so the tunnel remains the only gate.
+unless `APS_ALLOW_REMOTE_BIND=1`, which adds no authentication. The exact Host allowlist
+is built; the in-process operator auth and SPA login are designed in
+`docs/15-security-model.md` (D151) and are not built yet, so the tunnel remains the
+audience gate.
 
 This runbook assumes a single-user VPS with:
 
@@ -349,20 +350,29 @@ and exact commands are in [Tailscale](#tailscale).
 - Any reverse proxy or SSO tunnel: proxy to `http://127.0.0.1:7391`.
 
 Before sharing a tunnel, check that anonymous requests to `/` and `/api` hit the SSO
-redirect. The brain has no in-process auth today; the app-wide auth and Host-allowlist
-design is `docs/15-security-model.md` (D151), not built. The tunnel/SSO is the only gate
-until it lands.
+redirect. The brain has no in-process auth today; the operator auth design is
+`docs/15-security-model.md` (D151), not built. The exact Host allowlist is built, so the
+tunnel/SSO remains the audience gate.
 
-The brain rejects API and WebSocket requests whose browser `Origin` does not match its
-`Host`. Tailscale Serve preserves `Host`, so no extra configuration is needed. A reverse
-proxy that rewrites `Host` must set `APS_ALLOWED_ORIGINS=https://<public-origin>` (comma
-separate multiple origins). Do not set `APS_ALLOW_REMOTE_BIND=1` unless the tunnel is
-already the gate; it only lets the process bind beyond loopback and adds no auth.
+The brain checks the raw `Host` against an exact allowlist and rejects API and WebSocket
+requests whose browser `Origin` does not match it. Tailscale Serve preserves `Host`, so
+add the public MagicDNS name to `APS_ALLOWED_HOSTS` (a bare entry covers both `443` and
+`:8443`); without it the public URL gets `403 forbidden_host`. A reverse proxy that
+rewrites `Host` to `127.0.0.1:7391` needs no Host entry but must set
+`APS_ALLOWED_ORIGINS=https://<public-origin>` (comma separate multiple origins). Do not
+set `APS_ALLOW_REMOTE_BIND=1` unless the tunnel is already the gate; it only lets the
+process bind beyond loopback and adds no auth.
 
-When the Host allowlist and operator auth land, a Tailscale Serve deployment will add its
-MagicDNS name to `APS_ALLOWED_HOSTS` and log in once; the design has the migration. A
-proxy that rewrites `Host` to `127.0.0.1:7391` will pass the Host check through the
-rewritten name and still need `APS_ALLOWED_ORIGINS` for the public origin.
+After restart, verify the public URL loads and an unknown name fails closed:
+
+```bash
+curl -i -H 'Host: evil.example' http://127.0.0.1:7391/health
+# HTTP/1.1 403 Forbidden
+# {"error":"forbidden_host","message":"host not allowed"}
+```
+
+Operator auth and SPA login are separate follow-ups; the Host allowlist does not replace
+the tunnel gate.
 
 Tunnel the one port. The SPA, API, and websocket must share an origin, so do not serve
 `src/web/dist` from a separate web server.
@@ -822,6 +832,8 @@ Environment=APS_DOCS_DIR=/srv/agent-process-segments/docs
 Environment=APS_DATA_DIR=/home/sandbox/.agent-process-segments
 Environment=PATH=/home/sandbox/.local/bin:/home/sandbox/.opencode/bin:/usr/local/bin:/usr/bin:/bin
 # Optional: Environment=APS_HARNESS=opencode
+# Tailscale Serve: Environment=APS_ALLOWED_HOSTS=myhost.tailnet-xxxx.ts.net
+# Host-rewriting proxy: Environment=APS_ALLOWED_ORIGINS=https://public.example
 # Same reviewed sandboxing set as the user unit; see D96 and D114 in docs/03-decisions.md.
 NoNewPrivileges=yes
 PrivateTmp=yes

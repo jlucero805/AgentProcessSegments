@@ -1,10 +1,10 @@
 # Security model
 
-**Status:** designed, not built. Today the brain enforces the same-origin check and the
-loopback/bind guard. The operator token, session cookie, and exact `Host` allowlist
-described here are tracked by separate implementation requests; this page is the
-decision record and the contract they implement. `docs/02-status.md` is the built versus
-not-built authority.
+**Status:** partially built. The exact `Host` allowlist is implemented; the operator
+token, session cookie, and SPA login described here are still tracked by separate
+implementation requests. Today the brain also enforces the same-origin check and the
+loopback/bind guard. This page is the decision record and the contract the remaining
+slices implement. `docs/02-status.md` is the built versus not-built authority.
 
 The brain is a single-operator service. It binds `127.0.0.1:7391` by default, and the
 tunnel or reverse proxy in front of that port is the audience gate. This model keeps
@@ -17,17 +17,21 @@ session, and an exact name boundary for every request.
   `APS_ALLOW_REMOTE_BIND=1`.
 - There is no in-process user authentication. A process that can reach the port, or a
   tunnel that forwards without its own gate, gets full control, including the PTY shell.
+- Every request's raw `Host` must match an exact allowlist, checked before routing
+  (including `/health` and the SPA). Unknown names get `403 forbidden_host`. Loopback,
+  the concrete bind host, and `APS_ALLOWED_ORIGINS` hostnames are trusted by default;
+  `APS_ALLOWED_HOSTS` adds more.
 - Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected
   with `403 forbidden_origin` before routing. A missing `Origin` is treated as a
   non-browser client and allowed. `APS_ALLOWED_ORIGINS` adds exact public origins for a
   reverse proxy that rewrites `Host`.
-- The origin check compares the request `Host` with the `Origin` hostname. It therefore
+- The origin check compares the request `Host` with the `Origin` hostname. Alone it
   cannot tell a rebound page from the brain: a page at `evil.example` that resolves to
   `127.0.0.1` presents `Origin: http://evil.example` and `Host: evil.example`, and the
-  two agree.
+  two agree. The Host allowlist runs first, so that shape now fails `forbidden_host`.
 
-The next two sections replace "no in-process auth by design" with a single operator
-credential and add the name boundary that makes the rebinding failure explicit.
+The remaining slices add a single operator credential and the browser session on top of
+the name boundary that is already built.
 
 ## Goals and non-goals
 
@@ -290,8 +294,10 @@ Parsing rules:
 - IPv6 with a port must be bracketed; an unbracketed multi-colon value is a bare IPv6
   hostname.
 
-A bare entry matches any port. A `host:port` entry matches only that port. That is why
-the Tailscale recommendation is a bare MagicDNS name: it covers both `443` and `:8443`.
+A bare entry matches any port. A `host:port` entry matches only that port, and a request
+`Host` that carries no port matches only a bare entry; there is no scheme-based 80/443
+default in this check. That is why the Tailscale recommendation is a bare MagicDNS name:
+it covers both `443` and `:8443`.
 
 ### Matching
 

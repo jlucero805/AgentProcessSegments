@@ -106,9 +106,9 @@ built and vended by the brain; real-CLI verification is still pending.
   vanishing. `APS_TERMINAL=0` disables it, and `APS_TERMINAL_DAEMON=0` is the explicit
   in-process escape hatch. A missing daemon returns `available:false` and `503` for session
   work. The UI hides the action below
-  `md`, but the session API is live and same-origin-checked, so the brain must stay
-  behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`. There
-  is no in-process auth yet; the design is `docs/15-security-model.md` (D151).
+  `md`, but the session API is live and Host- and same-origin-checked, so the brain must
+  stay behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`.
+  There is no in-process auth yet; the design is `docs/15-security-model.md` (D151).
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -120,6 +120,11 @@ built and vended by the brain; real-CLI verification is still pending.
   cells, config, budgets, docs, websocket echo, and optional SPA vend with an `index.html`
   fallback. Clarify start/send, dispatch, and finalize accept `?detach=1` to start a turn
   and return immediately.
+- Exact `Host` allowlist: every route, including `/health`, the SPA, and `/assets/*`,
+  checks the raw `Host` before routing and returns `403 forbidden_host` for an unknown
+  name. `APS_ALLOWED_HOSTS` adds exact `host`/`host:port` entries to the derived loopback,
+  bind-host, and `APS_ALLOWED_ORIGINS` hostnames; a malformed entry fails startup. The
+  terminal WebSocket is rejected at the handshake before attach.
 - In-app Help: a sidebar **Help** row opens a full-height documentation overlay, grouped
   by manifest order from `GET /api/docs`, with an article, sticky “On this page” anchors,
   “Copy as Markdown”, in-app doc links, external links in a new tab, and screenshots via
@@ -568,7 +573,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1892 vitest cases (one environmental root-skip): 1272 server across 65 files and 620 web across 42 files,
+- 1911 vitest cases (one environmental root-skip): 1291 server across 66 files and 620 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -727,10 +732,10 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ## Not built yet
 
-- In-process operator auth and the exact Host allowlist: designed in
-  `docs/15-security-model.md` (D151), not built. Today the `/api` and `/ws/terminal`
-  routes are same-origin-checked but unauthenticated, DNS rebinding remains open, and the
-  tunnel/SSO is the only gate. The implementation is split into the Host allowlist,
+- In-process operator auth, SPA login, and MCP/script credentials: designed in
+  `docs/15-security-model.md` (D151), not built. The exact Host allowlist and same-origin
+  check are built, but the `/api` and `/ws/terminal` routes are still unauthenticated
+  and the tunnel/SSO remains the audience gate. The remaining work is split into the
   server auth core, SPA login, and MCP/script credential requests.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
@@ -825,10 +830,12 @@ DELETE /api/terminals/:id[?onlyIfUnattached=1]
 GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
 ```
 
-Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with
-`403`; a missing `Origin` (non-browser client) is allowed. `/health` and the SPA are
-exempt. There is no in-process auth or Host allowlist yet; see
-`docs/15-security-model.md` (D151) for the design and the split implementation requests.
+Every request's raw `Host` must match the exact allowlist, so unknown names get
+`403 forbidden_host` even on `/health`, the SPA, and `/assets/*`. Every `/api/*` request and
+`/ws*` upgrade with a foreign browser `Origin` is also rejected with `403`; a missing
+`Origin` (non-browser client) is allowed. There is no in-process auth yet; see
+`docs/15-security-model.md` (D151) for the remaining server auth, SPA login, and client
+credential design.
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

@@ -6,9 +6,11 @@ import {
   assertLoopbackBind,
   blankPathEnvNames,
   blankPathWarning,
+  defaultAllowedHosts,
   isLoopbackHost,
   legacyPathWarning,
   loadConfig,
+  parseAllowedHosts,
   parseAllowedOrigins,
   requestDir,
 } from '../src/config.js';
@@ -663,6 +665,110 @@ describe('origin and bind config', () => {
     expect(() => assertLoopbackBind('::', false)).toThrow(/no in-process authentication/);
     expect(() => assertLoopbackBind('0.0.0.0', true)).not.toThrow();
     expect(() => assertLoopbackBind('brain.example', true)).not.toThrow();
+  });
+});
+
+describe('host allowlist config', () => {
+  it('parses, normalizes, and dedupes APS_ALLOWED_HOSTS', () => {
+    expect(parseAllowedHosts(undefined)).toEqual([]);
+    expect(parseAllowedHosts('')).toEqual([]);
+    expect(parseAllowedHosts(' , ')).toEqual([]);
+    expect(
+      parseAllowedHosts(
+        'EXAMPLE.com., brain.example, brain.example:443, [0:0:0:0:0:0:0:1]:7391, ::1',
+      ),
+    ).toEqual(['example.com', 'brain.example', 'brain.example:443', '[::1]:7391', '::1']);
+  });
+
+  it('rejects malformed APS_ALLOWED_HOSTS entries', () => {
+    for (const value of [
+      '*',
+      '*.example.com',
+      'https://example.com',
+      'example.com/path',
+      'example.com?q=1',
+      'example.com#frag',
+      'user@example.com',
+      'exa mple.com',
+      'example.com:0',
+      'example.com:65536',
+      'example.com:abc',
+      'example.com:',
+      '[::1',
+      '[fe80::1%25eth0]',
+    ]) {
+      expect(() => parseAllowedHosts(value)).toThrow(/APS_ALLOWED_HOSTS/);
+      expect(() => parseAllowedHosts(value)).toThrow(value);
+    }
+  });
+
+  it('derives loopback, bind, origin, and explicit hosts in order', () => {
+    expect(
+      defaultAllowedHosts(
+        'brain.example',
+        ['https://public.example:8443', 'http://[::2]:5173'],
+        ['alt.example'],
+      ),
+    ).toEqual([
+      'localhost',
+      '127.0.0.1',
+      '::1',
+      'brain.example',
+      'public.example',
+      '::2',
+      'alt.example',
+    ]);
+  });
+
+  it('skips wildcard binds and dedupes overlaps', () => {
+    expect(defaultAllowedHosts('0.0.0.0', [])).toEqual(['localhost', '127.0.0.1', '::1']);
+    expect(defaultAllowedHosts('::', [])).toEqual(['localhost', '127.0.0.1', '::1']);
+    expect(
+      defaultAllowedHosts('127.0.0.1', ['https://127.0.0.1:7391', 'https://example.com']),
+    ).toEqual(['localhost', '127.0.0.1', '::1', 'example.com']);
+  });
+
+  it('loads the merged set and prefers APS over SBOX', () => {
+    const { base, home } = workspace();
+    const config = loadConfig(
+      {
+        APS_HOST: 'brain.example',
+        APS_ALLOWED_ORIGINS: 'https://public.example',
+        APS_ALLOWED_HOSTS: 'alt.example, secure.example:443',
+        SBOX_ALLOWED_HOSTS: 'legacy.example',
+      },
+      base,
+      home,
+    );
+
+    expect(config.allowedHosts).toEqual([
+      'localhost',
+      '127.0.0.1',
+      '::1',
+      'brain.example',
+      'public.example',
+      'alt.example',
+      'secure.example:443',
+    ]);
+  });
+
+  it('treats a blank APS value as no explicit entries', () => {
+    const { base, home } = workspace();
+    const config = loadConfig(
+      { APS_ALLOWED_HOSTS: '', SBOX_ALLOWED_HOSTS: 'legacy.example' },
+      base,
+      home,
+    );
+
+    expect(config.allowedHosts).toEqual(['localhost', '127.0.0.1', '::1']);
+  });
+
+  it('fails startup on a malformed explicit entry', () => {
+    const { base, home } = workspace();
+
+    expect(() =>
+      loadConfig({ APS_ALLOWED_HOSTS: 'https://evil.example' }, base, home),
+    ).toThrow(/APS_ALLOWED_HOSTS.*https:\/\/evil\.example/);
   });
 });
 

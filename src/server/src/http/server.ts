@@ -67,6 +67,7 @@ import {
 import type { UsageRepository } from '../usage/repository.js';
 import { USAGE_BUCKETS, USAGE_BUCKET_MS, USAGE_SEGMENTS } from '../usage/types.js';
 import { errorMessage } from '../util/errors.js';
+import { isAllowedHost } from './host.js';
 import { isAllowedOrigin } from './origin.js';
 
 export interface ServerDeps {
@@ -578,13 +579,29 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
   const docs = deps.docs ?? new DocsService(config.docsDir);
 
-  // A WebSocket upgrade bypasses CORS, and the SPA/API/socket are intentionally
-  // single-origin. Reject a foreign browser Origin before any route or PTY
-  // attach runs; @fastify/websocket runs this hook before the handshake.
+  // The raw Host is an exact name boundary for every route, so a rebound page
+  // whose Origin happens to match its Host still fails. Then a WebSocket
+  // upgrade bypasses CORS, and the SPA/API/socket are intentionally
+  // single-origin: reject a foreign browser Origin before any route or PTY
+  // attach runs. @fastify/websocket runs this hook before the handshake.
   app.addHook('onRequest', async (request, reply) => {
+    const host = headerValue(request.headers.host);
+    if (!isAllowedHost(host, config.allowedHosts)) {
+      // The production app uses Fastify's no-op logger, and the error sink is
+      // error-only, so a rejected request is recorded on the console. Escape
+      // the Host so a crafted value cannot forge a log line.
+      console.warn(
+        `host not allowed: ${request.method} ${pathOnly(request.url)} ` +
+          `host=${JSON.stringify(host ?? '')}`,
+      );
+      return reply.code(403).send({
+        error: 'forbidden_host',
+        message: 'host not allowed',
+      });
+    }
+
     if (!needsOriginCheck(request.url)) return;
     const origin = headerValue(request.headers.origin);
-    const host = headerValue(request.headers.host);
     if (isAllowedOrigin({ origin, host, allowedOrigins: config.allowedOrigins })) return;
     // The production app uses Fastify's no-op logger, and the error sink is
     // error-only, so a rejected browser request is recorded on the console.

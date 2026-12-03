@@ -58,18 +58,22 @@ auth, so opt in only behind an authenticated tunnel or SSO. The audience gate is
 tunnel, not the process. Before sharing a tunnel, verify that anonymous requests to `/`
 and `/api` hit the SSO redirect.
 
-The SPA, API, and sockets are one origin. Every `/api/*` request and `/ws*` upgrade that
-carries a foreign browser `Origin` is rejected with `403` before the route runs. A missing
-`Origin` is a non-browser client and is allowed; loopback-to-loopback origins are allowed
-for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a reverse proxy
-that rewrites `Host` (Tailscale Serve preserves it). This is an origin check, not
-authentication: DNS rebinding that makes `Origin` and `Host` agree is not stopped by it.
-The app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151); it is
-designed, not built. Today the tunnel remains the only gate and that gap is open.
+The SPA, API, and sockets are one origin. Every request's raw `Host` must match an exact
+allowlist, checked before routing (including `/health` and the SPA). Unknown names get
+`403 forbidden_host`; loopback, the concrete bind host, and `APS_ALLOWED_ORIGINS`
+hostnames are trusted by default, and `APS_ALLOWED_HOSTS` adds more. This closes the DNS
+rebinding shape that the Origin check alone cannot: a rebound page whose `Origin` and
+`Host` agree still fails `forbidden_host`. Every `/api/*` request and `/ws*` upgrade that
+carries a foreign browser `Origin` is also rejected with `403` before the route runs. A
+missing `Origin` is a non-browser client and is allowed; loopback-to-loopback origins are
+allowed for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a
+reverse proxy that rewrites `Host` (Tailscale Serve preserves it). The operator token,
+session cookie, and SPA login remain designed in `docs/15-security-model.md` (D151); the
+tunnel remains the audience gate.
 
-The design adds one operator bearer token, a host-only `aps_session` cookie, a
-default-deny `/api`/`/ws*` guard, and an exact additive `APS_ALLOWED_HOSTS` allowlist.
-Until it lands, do not expose the port without an authenticated tunnel or SSO.
+The remaining design adds one operator bearer token, a host-only `aps_session` cookie,
+and a default-deny `/api`/`/ws*` guard. Until those land, do not expose the port without
+an authenticated tunnel or SSO.
 
 The agent child is non-interactive and auto-approves exactly the tools in its
 `--allowedTools` allowlist,
@@ -110,14 +114,18 @@ contains merged global user settings) applies.
 - **Entry:** `src/server/app.ts` opens the database, constructs `RequestRepository`,
   `KbRepository`, `CellRepository`, `PluginManager`, and the engine, builds the server,
   and listens. Loopback only by default; no in-process auth today, because the tunnel is
-  the gate. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. The app-wide auth and
-  Host-allowlist design is `docs/15-security-model.md` (D151), not built.
+  the gate. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. The exact Host
+  allowlist is built; operator auth, the session cookie, and SPA login remain designed in
+  `docs/15-security-model.md` (D151), not built.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)
+  - `allowedHosts` = loopback, the concrete `APS_HOST` (unless a wildcard bind), and
+    `APS_ALLOWED_ORIGINS` hostnames, plus `APS_ALLOWED_HOSTS` (comma-separated exact
+    `host`/`host:port`; a malformed entry fails startup)
   - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off; adds no auth)
-  - **Planned, not read today:** `APS_AUTH` (default on), `APS_AUTH_TOKEN` or
-    `<dataDir>/auth-token`, and `APS_ALLOWED_HOSTS`; see `docs/15-security-model.md`.
+  - **Planned, not read today:** `APS_AUTH` (default on) and `APS_AUTH_TOKEN` or
+    `<dataDir>/auth-token`; see `docs/15-security-model.md`.
   - `dbPath` = `APS_DB` ?? `agent-process-segments.sqlite`
   - `webDir` = `APS_WEB_DIR` ?? `<cwd>/src/web/dist`
   - `dataDir` = `APS_DATA_DIR` ?? `~/.agent-process-segments` (per-request workdirs)

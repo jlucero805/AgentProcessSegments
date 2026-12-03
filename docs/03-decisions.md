@@ -505,11 +505,12 @@ dot and an explicit close that kills it. Up to four sessions exist at once.
 `APS_TERMINAL=0` disables creation and `APS_TERMINAL_CWD` moves the start directory.
 
 **Cost.** A direct shell is more powerful than the agent tools. The route has no
-in-process user auth today; `/api` and `/ws/terminal` reject a foreign browser origin.
-The app-wide auth and Host-allowlist design in `docs/15-security-model.md` (D151) is the
-planned replacement; until it lands, the brain must stay loopback-only or behind an
-authenticated tunnel (a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`). The UI hides
-the action below `md`, but the session API remains reachable.
+in-process user auth today; `/api` and `/ws/terminal` check the raw `Host` against the
+exact allowlist and reject a foreign browser origin. Operator auth and SPA login in
+`docs/15-security-model.md` (D151) are the remaining slices; until they land, the brain
+must stay loopback-only or behind an authenticated tunnel (a non-loopback bind needs
+`APS_ALLOW_REMOTE_BIND=1`). The UI hides the action below `md`, but the session API
+remains reachable.
 
 ## D30. Per-cell concurrency and model defaults
 
@@ -3927,9 +3928,9 @@ bearer token from `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (mode `0600`), an o
 `auth_sessions` table, login/logout/status endpoints, and a default-deny auth guard for
 `/api/*` and `/ws*`. Add an exact, additive `APS_ALLOWED_HOSTS` allowlist with the Host
 check before the origin check and before routing. Keep the tunnel/SSO as the audience
-gate; add no multi-user accounts or in-process SSO. Status: designed here, not built. The
-Host allowlist, server auth core, SPA login, and MCP/script credentials are separate
-requests.
+gate; add no multi-user accounts or in-process SSO. Status: the exact Host allowlist is
+built; the server auth core, SPA login, and MCP/script credentials remain designed here
+and tracked as separate requests.
 
 **Cost.** A login step and a 30-day session; a token file to create and rotate; a session
 table and migration; login/logout UI and client credential plumbing; test churn; and a

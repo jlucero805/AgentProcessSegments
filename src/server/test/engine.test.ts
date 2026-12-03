@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { tmpDir } from './tmp.js';
+import { modeOf, tmpDir } from './tmp.js';
 import {
   createHarness,
   defaultScript,
@@ -92,11 +92,6 @@ function gitRepo(): string {
 
 function gitBranches(repo: string): string {
   return execFileSync('git', ['-C', repo, 'branch', '--list'], { encoding: 'utf8' });
-}
-
-/** POSIX permission bits for a path (owner/group/other). */
-function modeOf(target: string): number {
-  return statSync(target).mode & 0o777;
 }
 
 afterEach(() => {

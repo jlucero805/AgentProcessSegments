@@ -7,7 +7,6 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -17,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { runProcess } from './run-process.js';
-import { tmpDir } from './tmp.js';
+import { modeOf, tmpDir } from './tmp.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const script = path.join(repoRoot, 'deploy/cutover-vps.sh');
@@ -452,10 +451,6 @@ function runCutover(fixture: Fixture, args: string[], signal?: AbortSignal, umas
       ? [script, ...args]
       : ['-c', `umask ${umask}; exec bash "$@"`, 'bash', script, ...args];
   return runProcess('bash', bashArgs, { env: fixture.env, signal });
-}
-
-function modeOf(target: string): number {
-  return statSync(target).mode & 0o777;
 }
 
 function liveArgs(fixture: Fixture, runDir: string, extra: string[] = []): string[] {

@@ -5,12 +5,11 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tmpDir } from './tmp.js';
+import { modeOf, tmpDir } from './tmp.js';
 import { describe, expect, it } from 'vitest';
 import { migrate, openDb, openExistingDb, reconcile } from '../src/db.js';
 import { walkFiles } from '../src/util/files.js';
@@ -21,11 +20,6 @@ function columns(db: Database.Database, table: string): string[] {
   return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
     (column) => column.name,
   );
-}
-
-/** POSIX permission bits for a path. */
-function modeOf(target: string): number {
-  return statSync(target).mode & 0o777;
 }
 
 describe('db migrations', () => {

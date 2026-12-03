@@ -8,7 +8,6 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -18,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { runProcess } from './run-process.js';
-import { tmpDir } from './tmp.js';
+import { modeOf, tmpDir } from './tmp.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const script = path.join(repoRoot, 'deploy/upgrade-vps.sh');
@@ -402,10 +401,6 @@ function seedSuccessfulRuns(fixture: Fixture, count: number, ageDays = 40): stri
   });
   for (const name of names) seedUpgradeRun(fixture, name, { state: 'success', ageDays });
   return names;
-}
-
-function modeOf(target: string): number {
-  return statSync(target).mode & 0o777;
 }
 
 function stateOf(fixture: Fixture): string {

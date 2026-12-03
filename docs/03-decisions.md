@@ -4060,3 +4060,40 @@ the process-group kill and listener cleanup correct. The remaining short script 
 (`prune-cutover-runs`, `migrate-paths`, `tmp`) still use `spawnSync` under the five-second
 default and are left for a follow-up. Converting them would remove the last sync script
 calls in server tests but is not needed for the observed timeouts.
+
+## D157. Fixture modes are proven under the inherited umask and `077`
+
+**Context.** Fixtures that create directories and files with `mkdirSync` or
+`writeFileSync` inherit the caller's umask. A suite that passes under the usual `022`
+can therefore fail on a host that runs `0077`, and the repair/permission code asserts
+exact directory and file modes. Three commits added the test gate without recording why:
+`50af931` re-ran the fixture and permission-repair suites under `0077`; `28559fc`
+re-ran the whole server suite under `077` and wired that pass into root `npm test`;
+`946479b` guarded the bare `npm test` CI step that carries it.
+
+**Decision.** Fixtures force their own modes and never rely on creation defaults, and
+root `npm test` exercises the suite under both the inherited umask and `077`. The narrow
+`test:umask` runner (`scripts/test-repair-umask.mjs`) re-runs the five fixture and
+permission-repair suites under `077` and skips on Windows, where `process.umask` and the
+mode assertions are unavailable. The full-suite `test:server-umask` runs
+`sh -c 'umask 077 && npm test --workspace src/server'` and has no Windows branch: it
+needs a POSIX `sh`. At the time of this decision root `npm test` runs the default server
+suite, then `test:umask`, then `test:server-umask`, then the web suite and
+`test:e2e-env`, so the hardened pass is not conditional on CI.
+
+The gate lives in root `npm test` because CI already invokes bare `npm test`; putting it
+in a workflow step would require editing `.github/workflows/`, which needs a
+`workflow`-scoped credential the rebuild host did not have, and AGENTS invariant 47
+forbids deploy-key, SSH, or API workarounds. Removal is guarded from several sides:
+`scripts/test-umask-gate.test.mjs` pins the full-suite gate and its unconditional
+`umask 077`; `scripts/test-repair-umask.test.mjs` and
+`src/server/test/dev-preflight.test.ts` pin the exact root `test` string and the narrow
+runner's five files and Windows skip; and `src/server/test/ci-workflow.test.ts` fails if
+either workflow stops invoking bare `npm test`.
+
+**Cost.** The server suite runs a second time under `077` (about 90–100 s on the rebuild
+host), and the five-file targeted pass adds a third, shorter run. The targeted runner
+duplicates files the full-suite pass already covers; it stays useful as a fast focused
+command, while the two mechanisms remain until or unless the narrow automatic invocation
+is retired. In exchange, a fixture that silently depends on permissive creation defaults
+fails locally and in CI instead of only on a hardened host.

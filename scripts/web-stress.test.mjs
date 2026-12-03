@@ -472,6 +472,13 @@ function writeNpmShim(dir, { report = null, exitCode = 0, delayMs = 0, stdout = 
     `#!/usr/bin/env node
 const { writeFileSync } = require('node:fs');
 if (process.env.SHIM_ARGS_FILE) writeFileSync(process.env.SHIM_ARGS_FILE, JSON.stringify(process.argv.slice(2)));
+if (process.env.SHIM_ENV_FILE) writeFileSync(process.env.SHIM_ENV_FILE, JSON.stringify({
+  NODE_ENV: process.env.NODE_ENV ?? null,
+  APS_TEST_MAX_WORKERS: process.env.APS_TEST_MAX_WORKERS ?? null,
+  APS_HARNESS: process.env.APS_HARNESS ?? null,
+  SBOX_DB: process.env.SBOX_DB ?? null,
+  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? null,
+}));
 const prefix = '--outputFile.json=';
 const arg = process.argv.slice(2).find((candidate) => candidate.startsWith(prefix));
 if (${payload} !== 'null' && arg) writeFileSync(arg.slice(prefix.length), ${JSON.stringify(payload)});
@@ -797,6 +804,74 @@ test(
     assert.equal(path.isAbsolute(reportPath), true);
     assert.match(reportPath, /run-1\/results\.json$/);
     assert.deepEqual(await waitForPidsGone(hogPids(result.stdout)), []);
+  },
+);
+
+test(
+  'forwards APS_TEST_MAX_WORKERS and keeps the rest of the child env hermetic',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { env, logDir, argsFile } = shimHarness(t, { report: passingReport() });
+    const envFile = path.join(path.dirname(argsFile), 'child-env.json');
+
+    const result = runEntry(['--runs', '1', '--hogs', '1', '--log-dir', logDir], {
+      ...env,
+      SHIM_ENV_FILE: envFile,
+      NODE_ENV: 'production',
+      APS_TEST_MAX_WORKERS: '2',
+      APS_HARNESS: 'opencode',
+      SBOX_DB: '/hostile/agent.db',
+      ANTHROPIC_API_KEY: 'secret',
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /maxWorkers=2/);
+    const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
+    assert.equal(childEnv.NODE_ENV, 'test');
+    assert.equal(childEnv.APS_TEST_MAX_WORKERS, '2');
+    assert.equal(childEnv.APS_HARNESS, null);
+    assert.equal(childEnv.SBOX_DB, null);
+    assert.equal(childEnv.ANTHROPIC_API_KEY, null);
+    assert.deepEqual(await waitForPidsGone(hogPids(result.stdout)), []);
+  },
+);
+
+test(
+  'an unset worker override reports the default and leaves the key out of the child env',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { env, logDir, argsFile } = shimHarness(t, { report: passingReport() });
+    const envFile = path.join(path.dirname(argsFile), 'child-env.json');
+    const hostEnv = { ...env, SHIM_ENV_FILE: envFile };
+    delete hostEnv.APS_TEST_MAX_WORKERS;
+
+    const result = runEntry(['--runs', '1', '--hogs', '0', '--log-dir', logDir], hostEnv);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /maxWorkers=default/);
+    const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
+    assert.equal(childEnv.APS_TEST_MAX_WORKERS, null);
+  },
+);
+
+test(
+  'an invalid worker override exits 2 before any suite or hog starts',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { env, logDir, argsFile } = shimHarness(t, { report: passingReport() });
+
+    const result = runEntry(['--runs', '1', '--hogs', '1', '--log-dir', logDir], {
+      ...env,
+      APS_TEST_MAX_WORKERS: 'nope',
+    });
+
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(
+      result.stderr,
+      /web-stress: invalid APS_TEST_MAX_WORKERS "nope": expected a positive integer, "0", or "off"/,
+    );
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
+    assert.equal(existsSync(argsFile), false, 'the npm shim must never run');
   },
 );
 

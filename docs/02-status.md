@@ -610,7 +610,8 @@ built and vended by the brain; real-CLI verification is still pending.
   `npm run test:web-stress` and `npm run test:server-stress` run the web or server suite
   three times under four CPU hogs on demand; they fail closed on a failed iteration, a
   dead hog, or a missing report, leave no hog or suite processes behind, and are manual
-  (not part of `npm test` or CI).
+  (not part of `npm test` or CI). The runner forwards `APS_TEST_MAX_WORKERS` (when set)
+  to the suite and scrubs the other inherited `APS_*` values.
   The web suite also resolves every local documentation link, image, and Help `#anchor`,
   checks links on Help-served pages against the manifest in
   `src/server/src/docs/manifest.ts`, requires served images and non-Markdown links to

@@ -28,9 +28,9 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPinnedEnv } from './e2e/env.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 import { parseArgs, USAGE, UsageError } from './web-stress/args.mjs';
+import { buildStressEnv, resolveStressMaxWorkers } from './web-stress/env.mjs';
 import { checkHogs, startHogs, stopHogs } from './web-stress/hogs.mjs';
 import { ResultsError, formatFailures, formatRunLine, formatSlowest, readResults } from './web-stress/results.mjs';
 import { SUITES, suiteArgs } from './web-stress/suites.mjs';
@@ -72,6 +72,16 @@ function fail(message) {
   process.exit(2);
 }
 
+// Resolve before the log directory or any hog exists, so a typo is a usage
+// error rather than a failed suite iteration.
+let maxWorkers;
+try {
+  maxWorkers = resolveStressMaxWorkers(process.env.APS_TEST_MAX_WORKERS);
+} catch (error) {
+  if (!(error instanceof TypeError)) throw error;
+  fail(error.message);
+}
+
 const defaultLogDir = options.logDir === null;
 let logDir;
 try {
@@ -87,7 +97,7 @@ const cpus =
   typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
 console.log(
   `${label}: suite=${options.suite} cpus=${cpus} hogs=${options.hogs} runs=${options.runs} ` +
-    `node=${process.version} tmp=${logDir}`,
+    `maxWorkers=${maxWorkers ?? 'default'} node=${process.version} tmp=${logDir}`,
 );
 if (options.hogs > cpus) {
   console.log(`${label}: note: ${options.hogs} hogs on ${cpus} CPUs oversubscribes heavily`);
@@ -221,7 +231,7 @@ function runSuite({ resultsPath, outputPath }) {
         : npmArgs,
       {
         cwd: root,
-        env: buildPinnedEnv(process.env, { NODE_ENV: 'test' }),
+        env: buildStressEnv(process.env, maxWorkers),
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: useSupervisor,
       },

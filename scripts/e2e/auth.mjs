@@ -178,8 +178,3 @@ export async function setBrowserCookie(page, base, cookie) {
   });
 }
 
-/** Resolve a token or explain why the script cannot talk to an auth-enabled brain. */
-export function tokenForBase(base, { env = process.env, ...options } = {}) {
-  const resolved = requireAuthToken({ env, ...options });
-  return { ...resolved, headers: bearerHeaders(resolved.token), base };
-}

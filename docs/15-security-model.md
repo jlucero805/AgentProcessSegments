@@ -372,8 +372,11 @@ derived defaults; a deployment that needs the old behaviour must revert the code
 | `scripts/e2e.mjs`, smoke probes | the header for HTTP; a login request for browser contexts | A clear failure naming the missing credential |
 | `migrate-paths`, health checks | none for `/health`; the header for any API | `/health` stays public |
 
-The MCP proxy and script rows are built. The SPA and terminal rows describe the design
-until the SPA login slice lands; the browser proof scripts already log in through the API.
+The MCP proxy and script rows are built. When no token exists, the proxy makes one
+unauthenticated attempt so a pre-auth brain keeps working; a `401` from that attempt
+surfaces the actionable missing-token error. The SPA and terminal rows describe the
+design until the SPA login slice lands; the browser proof scripts already log in through
+the API.
 
 The agent child does not receive the operator token in its own environment. The bundled
 `aps` MCP server needs it, so the harness config injects it into that child only. An agent

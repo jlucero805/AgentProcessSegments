@@ -39,14 +39,13 @@ digests.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
 15. `docs/15-security-model.md` is the app-wide operator auth and Host-allowlist design
-    (D151). The server auth core, SPA login, and MCP/script client credentials are built;
-    the exact Host allowlist is tracked separately. `docs/02-status.md` is the
-    built/not-built authority.
+    (D151). The server auth core, SPA login, MCP/script client credentials, and the exact
+    Host allowlist are built. `docs/02-status.md` is the built/not-built authority.
 
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1998 vitest cases: 1347 server across 68 files (one environmental root-skip) and 651 web across 43 files, all green.
+- 2017 vitest cases: 1366 server across 69 files (one environmental root-skip) and 651 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +127,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1347 server + 651 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1366 server + 651 web, the umask 077 re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -334,6 +333,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **Errors are the only persisted logs.** `$XDG_STATE_HOME/agent-process-segments/errors.log`
   (`APS_ERROR_LOG`, `APS_ERROR_LOG_MAX_BYTES`) is NDJSON, size-rotated to `.1`, and
   written only by explicit error paths. Never add routine logging to it.
+- **Every request is Host-checked first.** The raw `Host` must match
+  `config.allowedHosts` before the Origin check and before routing; `/health`, the SPA,
+  and `/assets/*` are not exempt. Defaults are `localhost`, `127.0.0.1`, canonical
+  `::1`, the concrete `APS_HOST` (never the wildcard bind `0.0.0.0`/`::`), and
+  `APS_ALLOWED_ORIGINS` hostnames; `APS_ALLOWED_HOSTS` adds exact `host`/`host:port`
+  entries and a malformed entry fails startup. A miss is `403 forbidden_host`. Never
+  trust `X-Forwarded-Host`/`Forwarded` for identity, and never add a wildcard, suffix, or
+  DNS rule.
 - **The browser terminal is a real PTY.** `APS_TERMINAL=0` disables creation;
   `APS_TERMINAL_CWD` sets its starting directory. Sessions are owned by the detached
   `agent-process-segments-terminal.service` and listed in the UI; hiding the panel only
@@ -498,12 +505,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     four-session cap, create evicts exited sessions oldest-first and refuses with an
     actionable error only when all four are live. Keep scrollback bounded and the UI
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
-    the local in-process escape hatch. The terminal API and socket use the operator-auth
-    guard: the HTTP routes accept the `aps_session` cookie or a bearer token, and the
-    WebSocket handshake requires the cookie. The panel probes `GET /api/auth/status` on a
+    the local in-process escape hatch. The terminal API and socket use the exact Host
+    allowlist and the operator-auth guard: the HTTP routes accept the `aps_session` cookie
+    or a bearer token, the WebSocket handshake requires the cookie, and an unknown `Host`
+    gets `403 forbidden_host` before attach. The panel probes `GET /api/auth/status` on a
     retryable close and returns to login after an auth failure. A non-loopback bind
-    requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only. The exact Host
-    allowlist is the remaining slice; see `docs/15-security-model.md` (D151).
+    requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and
@@ -1002,9 +1009,6 @@ by mutating the global file.
    its idle window; add a `chain` flag only if operators want same-cycle handoff.
 2. **KB embeddings.** Search is now ranked literal terms (`GET /api/kb?q=`); semantic
    recall still needs an embedding provider.
-3. **Remaining auth slice.** The server auth core, SPA login, and MCP/script bearer
-   credentials are built. Add the exact Host allowlist (`APS_ALLOWED_HOSTS`) from
-   `docs/15-security-model.md`. Keep the tunnel/SSO as the audience gate.
 
 ## Conventions
 

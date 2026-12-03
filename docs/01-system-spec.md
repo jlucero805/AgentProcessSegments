@@ -60,20 +60,23 @@ loopback-only escape hatch and refuses `APS_ALLOW_REMOTE_BIND=1`; production sta
 an authenticated tunnel or SSO as the audience gate. Before sharing a tunnel, verify that
 anonymous requests to `/` and `/api` are gated.
 
-The SPA, API, and sockets are one origin. Every `/api/*` request and `/ws*` upgrade that
-carries a foreign browser `Origin` is rejected with `403` before the route runs. A missing
-`Origin` is a non-browser client and is allowed; loopback-to-loopback origins are allowed
-for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a reverse proxy
-that rewrites `Host` (Tailscale Serve preserves it). This is an origin check, not the
-credential boundary: DNS rebinding that makes `Origin` and `Host` agree is closed by the
-separate exact `APS_ALLOWED_HOSTS` allowlist, still a separate implementation slice.
+The SPA, API, and sockets are one origin. Every request's raw `Host` must match an exact
+allowlist, checked before routing (including `/health` and the SPA). Unknown names get
+`403 forbidden_host`; loopback, the concrete bind host, and `APS_ALLOWED_ORIGINS`
+hostnames are trusted by default, and `APS_ALLOWED_HOSTS` adds more. This closes the DNS
+rebinding shape that the Origin check alone cannot: a rebound page whose `Origin` and
+`Host` agree still fails `forbidden_host`. Every `/api/*` request and `/ws*` upgrade that
+carries a foreign browser `Origin` is also rejected with `403` before the route runs. A
+missing `Origin` is a non-browser client and is allowed; loopback-to-loopback origins are
+allowed for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a
+reverse proxy that rewrites `Host` (Tailscale Serve preserves it).
 
 Every `/api/*` request and `/ws*` upgrade is default-deny except
 `POST /api/auth/login`, `GET /api/auth/status`, and `POST /api/auth/logout`. `/health`,
 `/`, `/assets/*`, and the SPA fallback stay public. The token file is created as
 `<dataDir>/auth-token` with mode `0600` and only its path is printed. The SPA login,
-logout, and 401-to-login flow sit on top of that guard; the exact Host allowlist and the
-MCP/script credential clients remain separate slices.
+logout, and 401-to-login flow and the MCP/script credential clients sit on top of that
+guard.
 
 The agent child is non-interactive and auto-approves exactly the tools in its
 `--allowedTools` allowlist,
@@ -117,16 +120,17 @@ contains merged global user settings) applies.
   repositories/engine, builds the server, and listens. Loopback only by default; auth is
   on by default. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off`
   refuses both a non-loopback host and the remote-bind opt-in. The exact Host allowlist
-  remains a separate slice of `docs/15-security-model.md` (D151).
+  is part of this guard.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)
+  - `allowedHosts` = loopback, the concrete `APS_HOST` (unless a wildcard bind), and
+    `APS_ALLOWED_ORIGINS` hostnames, plus `APS_ALLOWED_HOSTS` (comma-separated exact
+    `host`/`host:port`; a malformed entry fails startup)
   - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off)
   - `authEnabled` = `APS_AUTH` (default on; `off` is loopback-only)
   - `authToken` = non-blank `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`; when unset, the token is
     read from `authTokenPath` = `<dataDir>/auth-token` (created `0600` if missing)
-  - `APS_ALLOWED_HOSTS` is still the separate Host-allowlist slice. See
-    `docs/15-security-model.md`.
   - `dbPath` = `APS_DB` ?? `agent-process-segments.sqlite`
   - `webDir` = `APS_WEB_DIR` ?? `<cwd>/src/web/dist`
   - `dataDir` = `APS_DATA_DIR` ?? `~/.agent-process-segments` (per-request workdirs)

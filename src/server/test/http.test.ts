@@ -252,7 +252,7 @@ async function openFakeTerminal(fake: FakeTerminal): Promise<{
   const frames: Array<Record<string, unknown>> = [];
   const ws = await current.app.injectWS(
     '/ws/terminal?sessionId=fake-session&cols=80&rows=24',
-    {},
+    { headers: { host: '127.0.0.1' } },
     {
       onInit: (client) => {
         client.on('error', () => {
@@ -311,6 +311,29 @@ async function loginCookie(token = TEST_AUTH_TOKEN): Promise<string> {
   const response = await call('POST', '/api/auth/login', { token });
   if (response.status !== 204) throw new Error(`login failed: ${response.status}`);
   return sessionCookieFrom(response);
+}
+
+// Undici's `fetch` ignores an explicit Host header, so Host-specific cases go
+// through Fastify inject. It runs the same onRequest hook and accepts a raw Host.
+async function injectCall(
+  method: string,
+  url: string,
+  options: { body?: unknown; headers?: Record<string, string> } = {},
+): Promise<{ status: number; json: () => JsonBody; text: string }> {
+  if (!open) throw new Error('no server');
+  const headers: Record<string, string> = { ...(options.headers ?? {}) };
+  let payload: string | undefined;
+  if (options.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    payload = JSON.stringify(options.body);
+  }
+  const response = await open.app.inject({ method, url, headers, payload });
+  const text = response.body;
+  return {
+    status: response.statusCode,
+    text,
+    json: () => (text === '' ? null : JSON.parse(text)),
+  };
 }
 
 function gitRepo(): string {
@@ -561,18 +584,20 @@ describe('auth guard', () => {
     const id = created.json().id as string;
 
     await expect(
-      open!.app.injectWS(`/ws/terminal?sessionId=${id}&cols=80&rows=24`),
+      open!.app.injectWS(`/ws/terminal?sessionId=${id}&cols=80&rows=24`, {
+        headers: { host: '127.0.0.1' },
+      }),
     ).rejects.toThrow(/401/);
     await expect(
       open!.app.injectWS(`/ws/terminal?sessionId=${id}&cols=80&rows=24`, {
-        headers: { authorization: `Bearer ${TEST_AUTH_TOKEN}` },
+        headers: { host: '127.0.0.1', authorization: `Bearer ${TEST_AUTH_TOKEN}` },
       }),
     ).rejects.toThrow(/401/);
     expect(fake.attach).not.toHaveBeenCalled();
 
     const socket = await open!.app.injectWS(
       `/ws/terminal?sessionId=${id}&cols=80&rows=24`,
-      { headers: { cookie } },
+      { headers: { host: '127.0.0.1', cookie } },
     );
     expect(fake.attach).toHaveBeenCalledTimes(1);
     socket.terminate();
@@ -839,6 +864,110 @@ describe('http api', () => {
     ).toBe(403);
   });
 
+  it('rejects a foreign Host on every route before routing', async () => {
+    await makeApp({ allowedHosts: ['brain.example'] });
+    const foreign = { host: 'evil.example' };
+
+    for (const [method, url] of [
+      ['GET', '/api/requests'],
+      ['GET', '/health'],
+      ['GET', '/'],
+      ['GET', '/assets/app.js'],
+      ['GET', '/some/spa/route'],
+    ] as const) {
+      const response = await injectCall(method, url, { headers: foreign });
+      expect({ method, url, status: response.status }).toEqual({ method, url, status: 403 });
+      expect(response.json()).toEqual({
+        error: 'forbidden_host',
+        message: 'host not allowed',
+      });
+    }
+
+    expect(
+      (await injectCall('GET', '/api/requests', { headers: { host: 'brain.example' } })).status,
+    ).toBe(200);
+    expect(
+      (await injectCall('GET', '/api/requests', { headers: { host: 'brain.example:7391' } }))
+        .status,
+    ).toBe(200);
+  });
+
+  it('rejects a foreign Host on mutations without side effects', async () => {
+    await makeApp();
+    const foreign = { host: 'evil.example' };
+    const before = (await call('GET', '/api/requests')).json().length;
+
+    expect(
+      (await injectCall('POST', '/api/requests', { body: { title: 'x' }, headers: foreign }))
+        .status,
+    ).toBe(403);
+    expect((await call('GET', '/api/requests')).json()).toHaveLength(before);
+
+    expect(
+      (await injectCall('POST', '/api/terminals', { body: {}, headers: foreign })).status,
+    ).toBe(403);
+    expect((await call('GET', '/api/terminals')).json()).toEqual([]);
+
+    const created = await call('POST', '/api/terminals', {});
+    const id = created.json().id as string;
+    expect((await injectCall('DELETE', `/api/terminals/${id}`, { headers: foreign })).status).toBe(
+      403,
+    );
+    expect((await call('GET', '/api/terminals')).json()).toHaveLength(1);
+    await call('DELETE', `/api/terminals/${id}`);
+  });
+
+  it('ignores forwarded Host headers', async () => {
+    await makeApp();
+
+    expect(
+      (
+        await injectCall('GET', '/api/requests', {
+          headers: { host: '127.0.0.1:7391', 'x-forwarded-host': 'evil.example' },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await injectCall('GET', '/api/requests', {
+          headers: {
+            host: 'evil.example',
+            'x-forwarded-host': '127.0.0.1:7391',
+            forwarded: 'host=127.0.0.1:7391',
+          },
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it('rejects the DNS-rebinding shape before the Origin check', async () => {
+    await makeApp();
+
+    const rebound = await injectCall('GET', '/api/requests', {
+      headers: { origin: 'http://evil.example', host: 'evil.example' },
+    });
+    expect(rebound.status).toBe(403);
+    expect(rebound.json()).toEqual({ error: 'forbidden_host', message: 'host not allowed' });
+
+    expect(
+      (await call('GET', '/api/requests', undefined, { origin: 'http://127.0.0.1:5173' })).status,
+    ).toBe(200);
+  });
+
+  it('rejects a foreign-Host WebSocket upgrade before it attaches', async () => {
+    const current = await makeApp();
+    const created = await call('POST', '/api/terminals', {});
+    const id = created.json().id as string;
+
+    await expect(
+      current.app.injectWS(`/ws/terminal?sessionId=${id}`, {
+        headers: { host: 'evil.example' },
+      }),
+    ).rejects.toThrow(/403/);
+    expect((await call('GET', '/api/terminals')).json()[0].attached).toBe(0);
+    await call('DELETE', `/api/terminals/${id}`);
+  });
+
   it('rejects a foreign-origin WebSocket upgrade before it attaches', async () => {
     const current = await makeApp();
     const host = new URL(current.base).host;
@@ -900,7 +1029,7 @@ describe('http api', () => {
     const frames: Array<Record<string, unknown>> = [];
     const ws = await open.app.injectWS(
       `/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-      {},
+      { headers: { host: '127.0.0.1' } },
       {
         onInit: (client) => {
           client.on('message', (raw: Buffer) => {
@@ -1010,7 +1139,7 @@ describe('http api', () => {
     let marker = 0;
 
     const openTerminal = async (url: string, frames: Array<Record<string, unknown>>) =>
-      server.app.injectWS(url, {}, {
+      server.app.injectWS(url, { headers: { host: '127.0.0.1' } }, {
         onInit: (client) => {
           client.on('message', (raw: Buffer) => {
             frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);

@@ -1,12 +1,11 @@
 # Security model
 
-**Status:** the server auth core, the SPA login/logout flow, and the MCP/script client
-credentials are built: the operator token, `auth_sessions`, the `aps_session` cookie,
-`/api/auth/*`, the default-deny API/WebSocket guard, the browser login/logout screen, and
-the bundled `aps`/proof/operator clients that send the bearer token or reuse the session
-cookie. The exact `Host` allowlist is still tracked by a separate implementation request;
-this page is the decision record and the contract it implements.
-`docs/02-status.md` is the built versus not-built authority.
+**Status:** built. The server auth core, the SPA login/logout flow, the MCP/script client
+credentials, and the exact `Host` allowlist are implemented: the operator token,
+`auth_sessions`, the `aps_session` cookie, `/api/auth/*`, the default-deny API/WebSocket
+guard, the browser login/logout screen, the bundled `aps`/proof/operator clients, and the
+exact name boundary for every request. This page is the decision record and the contract
+they implement. `docs/02-status.md` is the built versus not-built authority.
 
 The brain is a single-operator service. It binds `127.0.0.1:7391` by default, and the
 tunnel or reverse proxy in front of that port is the audience gate. This model keeps
@@ -22,15 +21,20 @@ session, and an exact name boundary for every request.
   mode `0600` on first start, path printed, value never logged). The SPA exchanges it once
   for a host-only session cookie and offers a visible **Log out**; non-browser HTTP
   clients send it as a bearer header.
+- Every request's raw `Host` must match an exact allowlist, checked before routing
+  (including `/health` and the SPA). Unknown names get `403 forbidden_host`. Loopback,
+  the concrete bind host, and `APS_ALLOWED_ORIGINS` hostnames are trusted by default;
+  `APS_ALLOWED_HOSTS` adds more.
 - Every `/api/*` request and `/ws*` upgrade is default-deny except the three
   `/api/auth/*` routes. `/health`, `/`, `/assets/*`, and the SPA fallback stay public.
 - Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected
   with `403 forbidden_origin` before routing. A missing `Origin` is treated as a
   non-browser client and allowed. `APS_ALLOWED_ORIGINS` adds exact public origins for a
   reverse proxy that rewrites `Host`.
-- The origin check compares the request `Host` with the `Origin` hostname. The separate
-  exact `Host` allowlist (not built yet) closes the DNS-rebinding shape where a page at
-  `evil.example` resolves to `127.0.0.1` and presents agreeing `Origin` and `Host` values.
+- The origin check compares the request `Host` with the `Origin` hostname. The exact
+  `Host` allowlist runs first, so a page at `evil.example` that resolves to `127.0.0.1`
+  and presents `Origin: http://evil.example` with `Host: evil.example` fails
+  `forbidden_host` instead of passing on the agreeing pair.
 
 ## Goals and non-goals
 
@@ -295,8 +299,10 @@ Parsing rules:
 - IPv6 with a port must be bracketed; an unbracketed multi-colon value is a bare IPv6
   hostname.
 
-A bare entry matches any port. A `host:port` entry matches only that port. That is why
-the Tailscale recommendation is a bare MagicDNS name: it covers both `443` and `:8443`.
+A bare entry matches any port. A `host:port` entry matches only that port, and a request
+`Host` that carries no port matches only a bare entry; there is no scheme-based 80/443
+default in this check. That is why the Tailscale recommendation is a bare MagicDNS name:
+it covers both `443` and `:8443`.
 
 ### Matching
 

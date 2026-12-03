@@ -505,11 +505,12 @@ dot and an explicit close that kills it. Up to four sessions exist at once.
 `APS_TERMINAL=0` disables creation and `APS_TERMINAL_CWD` moves the start directory.
 
 **Cost.** A direct shell is more powerful than the agent tools. The route has no
-in-process user auth today; `/api` and `/ws/terminal` reject a foreign browser origin.
-The app-wide auth and Host-allowlist design in `docs/15-security-model.md` (D151) is the
-planned replacement; until it lands, the brain must stay loopback-only or behind an
-authenticated tunnel (a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`). The UI hides
-the action below `md`, but the session API remains reachable.
+in-process user auth today; `/api` and `/ws/terminal` check the raw `Host` against the
+exact allowlist and reject a foreign browser origin. Operator auth and SPA login in
+`docs/15-security-model.md` (D151) are the remaining slices; until they land, the brain
+must stay loopback-only or behind an authenticated tunnel (a non-loopback bind needs
+`APS_ALLOW_REMOTE_BIND=1`). The UI hides the action below `md`, but the session API
+remains reachable.
 
 ## D30. Per-cell concurrency and model defaults
 
@@ -3937,8 +3938,8 @@ bearer token from `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (mode `0600`), an o
 screen, logout action, and 401-to-login flow are built on that contract. Add an exact,
 additive `APS_ALLOWED_HOSTS` allowlist with the Host check before the origin check and
 before routing. Keep the tunnel/SSO as the audience gate; add no multi-user accounts or
-in-process SSO. Status: the server auth core and SPA login are built; the exact Host
-allowlist and the MCP/script credentials remain separate requests.
+in-process SSO. Status: the server auth core, SPA login, MCP/script credentials, and exact
+Host allowlist are built.
 
 **Cost.** A login step and a 30-day session; a token file to create and rotate; a session
 table and migration; login/logout UI and client credential plumbing; test churn; and a

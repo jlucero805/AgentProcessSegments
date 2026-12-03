@@ -116,8 +116,8 @@ built and vended by the brain; real-CLI verification is still pending.
   The token is never stored in browser storage or a URL. The bundled `aps` MCP proxy and
   proof/operator scripts send the bearer token; browser proof scripts log in through the
   API. A non-loopback bind still needs `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is
-  loopback-only. The exact Host allowlist remains the separate slice in
-  `docs/15-security-model.md` (D151).
+  loopback-only. The raw `Host` is checked against the exact allowlist before the Origin
+  and auth guards, including this route and its WebSocket handshake.
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -129,6 +129,11 @@ built and vended by the brain; real-CLI verification is still pending.
   cells, config, budgets, docs, websocket echo, and optional SPA vend with an `index.html`
   fallback. Clarify start/send, dispatch, and finalize accept `?detach=1` to start a turn
   and return immediately.
+- Exact `Host` allowlist: every route, including `/health`, the SPA, and `/assets/*`,
+  checks the raw `Host` before routing and returns `403 forbidden_host` for an unknown
+  name. `APS_ALLOWED_HOSTS` adds exact `host`/`host:port` entries to the derived loopback,
+  bind-host, and `APS_ALLOWED_ORIGINS` hostnames; a malformed entry fails startup. The
+  terminal WebSocket is rejected at the handshake before attach.
 - In-app Help: a sidebar **Help** row opens a full-height documentation overlay, grouped
   by manifest order from `GET /api/docs`, with an article, sticky “On this page” anchors,
   “Copy as Markdown”, in-app doc links, external links in a new tab, and screenshots via
@@ -588,7 +593,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1998 vitest cases (one environmental root-skip): 1347 server across 68 files and 651 web across 43 files,
+- 2017 vitest cases (one environmental root-skip): 1366 server across 69 files and 651 web across 43 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -754,10 +759,6 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ## Not built yet
 
-- The exact Host allowlist: the server auth core, SPA login, and MCP/script client
-  credentials are built in `docs/15-security-model.md` (D151). Today `/api` and
-  `/ws/terminal` are authenticated, but DNS rebinding is still open until the exact Host
-  allowlist lands.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic
@@ -857,14 +858,15 @@ DELETE /api/terminals/:id[?onlyIfUnattached=1]
 GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
 ```
 
-Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with
-`403`; a missing `Origin` (non-browser client) is allowed. `/health`, `/`, `/assets/*`,
-and the SPA fallback are public. Every other `/api/*` request requires the `aps_session`
-cookie or `Authorization: Bearer <token>`; every `/ws*` upgrade requires the cookie, and a
-missing session gets `401` before PTY attach. The SPA shows the login screen for a missing
-session and returns to it on a `401`. The bundled `aps` MCP proxy and proof/operator
-scripts send the bearer token, and browser proof scripts log in for the cookie. The exact
-Host allowlist is still the separate slice in `docs/15-security-model.md` (D151).
+Every request's raw `Host` must match the exact allowlist, so unknown names get
+`403 forbidden_host` even on `/health`, the SPA, and `/assets/*`. Every `/api/*` request
+and `/ws*` upgrade with a foreign browser `Origin` is also rejected with `403`; a missing
+`Origin` (non-browser client) is allowed. `/health`, `/`, `/assets/*`, and the SPA
+fallback are public. Every other `/api/*` request requires the `aps_session` cookie or
+`Authorization: Bearer <token>`; every `/ws*` upgrade requires the cookie, and a missing
+session gets `401` before PTY attach. The SPA shows the login screen for a missing session
+and returns to it on a `401`. The bundled `aps` MCP proxy and proof/operator scripts send
+the bearer token, and browser proof scripts log in for the cookie.
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

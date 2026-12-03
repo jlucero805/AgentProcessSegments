@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HARNESS_IDS, isHarnessId, type HarnessId } from './domain/harness.js';
 import { readEnv, readNonBlankEnv, readNonEmptyEnv } from './env.js';
+import { normalizeHostEntry } from './http/host.js';
 
 export type { HarnessId };
 
@@ -82,6 +83,66 @@ export function parseAllowedOrigins(raw: string | undefined): string[] {
   return origins;
 }
 
+/**
+ * Explicit exact `Host` names from `APS_ALLOWED_HOSTS`. A bare host matches any
+ * port; a `host:port` entry matches that port exactly. Malformed input is a
+ * startup error so a typo cannot silently narrow the allowlist.
+ */
+export function parseAllowedHosts(raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  const hosts: string[] = [];
+  for (const entry of raw.split(',')) {
+    const value = entry.trim();
+    if (value === '') continue;
+    const normalized = normalizeHostEntry(value);
+    if (normalized === null) {
+      throw new Error(
+        `invalid APS_ALLOWED_HOSTS entry "${value}": expected an exact host or host:port`,
+      );
+    }
+    if (!hosts.includes(normalized)) hosts.push(normalized);
+  }
+  return hosts;
+}
+
+/**
+ * The Host entries every deployment trusts: loopback, the concrete bind host,
+ * hostnames already configured as browser origins, and the explicit
+ * `APS_ALLOWED_HOSTS` entries. The set is additive and deduplicated; wildcard
+ * binds are skipped because clients never use `0.0.0.0` or `::` as a name.
+ */
+export function defaultAllowedHosts(
+  host: string,
+  allowedOrigins: readonly string[],
+  extra: readonly string[] = [],
+): string[] {
+  const hosts: string[] = [];
+  const add = (value: string | undefined): void => {
+    if (value === undefined) return;
+    const normalized = normalizeHostEntry(value);
+    if (normalized !== null && !hosts.includes(normalized)) hosts.push(normalized);
+  };
+
+  add('localhost');
+  add('127.0.0.1');
+  add('::1');
+
+  const bind = normalizeHostEntry(host);
+  if (bind !== null && bind !== '0.0.0.0' && bind !== '::') add(bind);
+
+  for (const origin of allowedOrigins) {
+    try {
+      add(new URL(origin).hostname);
+    } catch {
+      // parseAllowedOrigins already validated the list; a stray value cannot
+      // create a Host entry.
+    }
+  }
+
+  for (const entry of extra) add(entry);
+  return hosts;
+}
+
 const LOOPBACK_HOSTS = new Set([
   'localhost',
   '127.0.0.1',
@@ -137,6 +198,8 @@ export interface Config {
   port: number;
   /** Extra browser origins allowed to call the API and WebSocket routes. */
   allowedOrigins: string[];
+  /** Exact `Host` names accepted before routing; every request is checked. */
+  allowedHosts: string[];
   /** Opt-in escape hatch for a non-loopback bind; auth is the in-process gate. */
   allowRemoteBind: boolean;
   /** Default on. `APS_AUTH=off` is a loopback-only escape hatch. */
@@ -293,6 +356,13 @@ export function loadConfig(
     .map((choice) => choice.path);
 
   const port = Number(readEnv(env, 'PORT') ?? 7391);
+  const host = readEnv(env, 'HOST') ?? '127.0.0.1';
+  const allowedOrigins = parseAllowedOrigins(readEnv(env, 'ALLOWED_ORIGINS'));
+  const allowedHosts = defaultAllowedHosts(
+    host,
+    allowedOrigins,
+    parseAllowedHosts(readEnv(env, 'ALLOWED_HOSTS')),
+  );
   const harness = parseHarness(readEnv(env, 'HARNESS'));
   // Adapter-specific binaries win. APS_HARNESS_BIN (and its SBOX_* alias) is the
   // legacy fallback for the default adapter only, never for the other adapter.
@@ -329,9 +399,10 @@ export function loadConfig(
   };
 
   return {
-    host: readEnv(env, 'HOST') ?? '127.0.0.1',
+    host,
     port,
-    allowedOrigins: parseAllowedOrigins(readEnv(env, 'ALLOWED_ORIGINS')),
+    allowedOrigins,
+    allowedHosts,
     allowRemoteBind: parseEnabledFlag(readEnv(env, 'ALLOW_REMOTE_BIND')),
     authEnabled: parseAuthEnabled(readEnv(env, 'AUTH')),
     authToken: readNonEmptyEnv(env, 'AUTH_TOKEN') ?? null,

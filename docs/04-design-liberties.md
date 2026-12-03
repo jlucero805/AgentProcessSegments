@@ -203,8 +203,9 @@ separate local terminal app.
 **Why.** The operator asked for occasional shell work without leaving the harness and for
 reuse instead of a fresh shell every open. Server-owned sessions make hiding, reload, and
 phone/laptop handoff reattach to the same shell. Cost: a native dependency, a bounded
-scrollback buffer, a powerful endpoint now gated by the operator session (see
-`docs/15-security-model.md`, D151), and a desktop-only UI that relies on the
+scrollback buffer, a powerful endpoint now gated by the exact Host allowlist and the
+operator session (see `docs/15-security-model.md`, D151), and a desktop-only UI that
+relies on the
 loopback/trusted-tunnel boundary.
 
 ## 14. Cell concurrency and model defaults over per-segment settings

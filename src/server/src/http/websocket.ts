@@ -13,6 +13,9 @@ export const MAX_TERMINAL_FRAME_BYTES = 1024 * 1024;
 /** Largest decoded terminal input forwarded to a PTY; comfortably paste-sized. */
 export const MAX_TERMINAL_INPUT_CHARS = 256 * 1024;
 
+/** Bound on frames held while a terminal attachment is still being established. */
+export const MAX_TERMINAL_PREATTACH_BYTES = 1024 * 1024;
+
 const OPEN = 1;
 const CLOSED = 3;
 const TERMINATE_GRACE_MS = 5_000;

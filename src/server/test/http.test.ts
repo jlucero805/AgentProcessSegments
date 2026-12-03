@@ -17,6 +17,7 @@ import { buildServer } from '../src/http/server.js';
 import {
   MAX_TERMINAL_FRAME_BYTES,
   MAX_TERMINAL_INPUT_CHARS,
+  MAX_TERMINAL_PREATTACH_BYTES,
 } from '../src/http/websocket.js';
 import type { TerminalBackend, TerminalSessionInfo } from '../src/terminal/types.js';
 import { MasterEventRepository } from '../src/master/events.js';
@@ -234,6 +235,123 @@ function fakeTerminal(): FakeTerminal {
     dispose: async () => {},
   };
   return { backend, attach, write, detach };
+}
+
+type DeferredTerminalAction =
+  | { kind: 'write'; data: string }
+  | { kind: 'resize'; cols: number; rows: number }
+  | { kind: 'focus'; cols?: number; rows?: number };
+
+interface DeferredTerminal extends FakeTerminal {
+  actions: DeferredTerminalAction[];
+  started: Promise<void>;
+  release: () => void;
+}
+
+/**
+ * A terminal whose attach stays pending until the test calls `release`, so frames
+ * sent through the websocket arrive before the attachment exists.
+ */
+function deferredTerminal(): DeferredTerminal {
+  const session: TerminalSessionInfo = {
+    id: 'fake-session',
+    pid: 1,
+    shell: '/bin/sh',
+    cwd: '/',
+    createdAt: 0,
+    lastActivityAt: 0,
+    attached: 1,
+    alive: true,
+    exitCode: null,
+  };
+  const actions: DeferredTerminalAction[] = [];
+  const write = vi.fn((data: string) => {
+    actions.push({ kind: 'write', data });
+  });
+  const resize = vi.fn((cols: number, rows: number) => {
+    actions.push({ kind: 'resize', cols, rows });
+  });
+  const focus = vi.fn((cols?: number, rows?: number) => {
+    actions.push({ kind: 'focus', cols, rows });
+  });
+  const detach = vi.fn();
+  let signalStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const attach = vi.fn(
+    async (
+      _id: string,
+      listener: Parameters<TerminalBackend['attach']>[1],
+      _options?: Parameters<TerminalBackend['attach']>[2],
+    ) => {
+      signalStarted();
+      await gate;
+      listener({ t: 'ready', session });
+      return { write, focus, resize, detach };
+    },
+  );
+
+  const backend: TerminalBackend = {
+    status: async () => ({
+      available: true,
+      cwd: '/',
+      sessions: 1,
+      alive: 1,
+      exited: 0,
+      persistent: false,
+    }),
+    list: async () => [session],
+    create: async () => session,
+    ensure: async () => ({ session, created: false, sessions: [session] }),
+    attach,
+    close: async () => true,
+    closeIfUnattached: async () => 'closed',
+    dispose: async () => {},
+  };
+  return { backend, attach, write, detach, actions, started, release };
+}
+
+async function openDeferredTerminal(fake: DeferredTerminal): Promise<{
+  frames: Array<Record<string, unknown>>;
+  ws: Awaited<ReturnType<FastifyInstance['injectWS']>>;
+}> {
+  const current = await makeApp(
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    fake.backend,
+  );
+  const frames: Array<Record<string, unknown>> = [];
+  const ws = await current.app.injectWS(
+    '/ws/terminal?sessionId=fake-session&cols=80&rows=24',
+    { headers: { host: '127.0.0.1' } },
+    {
+      onInit: (client) => {
+        client.on('error', () => {
+          // The close path can terminate the connection abruptly.
+        });
+        client.on('message', (raw: Buffer) => {
+          frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+        });
+      },
+    },
+  );
+  await fake.started;
+  return { frames, ws };
+}
+
+/** Let already-sent in-process websocket frames reach the server, without a timer. */
+async function flushSocketFrames(): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 async function openFakeTerminal(fake: FakeTerminal): Promise<{
@@ -1125,6 +1243,133 @@ describe('http api', () => {
     await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith(data));
     expect(fake.write).toHaveBeenCalledTimes(1);
     ws.terminate();
+  });
+
+  it('buffers input sent before the terminal attach resolves', async () => {
+    const fake = deferredTerminal();
+    const { ws } = await openDeferredTerminal(fake);
+
+    ws.send(JSON.stringify({ type: 'input', data: 'EARLY_INPUT' }));
+    await flushSocketFrames();
+    expect(fake.write).not.toHaveBeenCalled();
+
+    fake.release();
+    await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith('EARLY_INPUT'));
+    expect(fake.write).toHaveBeenCalledTimes(1);
+
+    ws.terminate();
+    await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
+  });
+
+  it('flushes pre-attach frames in arrival order', async () => {
+    const fake = deferredTerminal();
+    const { ws } = await openDeferredTerminal(fake);
+
+    ws.send(JSON.stringify({ type: 'input', data: 'first' }));
+    ws.send(JSON.stringify({ type: 'resize', cols: 100, rows: 30 }));
+    ws.send(JSON.stringify({ type: 'focus', cols: 120, rows: 40 }));
+    ws.send(JSON.stringify({ type: 'input', data: 'second' }));
+    await flushSocketFrames();
+    expect(fake.actions).toEqual([]);
+
+    fake.release();
+    await vi.waitFor(() => expect(fake.actions).toHaveLength(4));
+    expect(fake.actions).toEqual([
+      { kind: 'write', data: 'first' },
+      { kind: 'resize', cols: 100, rows: 30 },
+      { kind: 'focus', cols: 120, rows: 40 },
+      { kind: 'write', data: 'second' },
+    ]);
+
+    ws.terminate();
+    await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
+  });
+
+  it('ignores malformed frames while the terminal attach is pending', async () => {
+    const fake = deferredTerminal();
+    const { ws } = await openDeferredTerminal(fake);
+
+    ws.send('not json');
+    ws.send(JSON.stringify({ type: 'input', data: 42 }));
+    ws.send(JSON.stringify({ type: 'unknown' }));
+    ws.send(JSON.stringify({ type: 'input', data: 'after-malformed' }));
+    await flushSocketFrames();
+    expect(fake.actions).toEqual([]);
+
+    fake.release();
+    await vi.waitFor(() =>
+      expect(fake.write).toHaveBeenCalledWith('after-malformed'),
+    );
+    expect(fake.actions).toEqual([{ kind: 'write', data: 'after-malformed' }]);
+
+    ws.terminate();
+    await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
+  });
+
+  it('closes on oversized input received before the terminal attach resolves', async () => {
+    const fake = deferredTerminal();
+    const { ws } = await openDeferredTerminal(fake);
+
+    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+      ws.on('close', (code: number, reason: Buffer) =>
+        resolve({ code, reason: reason.toString() }),
+      );
+    });
+    ws.send(
+      JSON.stringify({
+        type: 'input',
+        data: 'x'.repeat(MAX_TERMINAL_INPUT_CHARS + 1),
+      }),
+    );
+    const result = await closed;
+
+    expect(result).toEqual({ code: 1009, reason: 'terminal input too large' });
+    expect(fake.write).not.toHaveBeenCalled();
+    fake.release();
+    await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
+  });
+
+  it('bounds frames buffered before the terminal attach resolves', async () => {
+    const fake = deferredTerminal();
+    const { ws } = await openDeferredTerminal(fake);
+    const frame = JSON.stringify({
+      type: 'input',
+      data: 'x'.repeat(MAX_TERMINAL_INPUT_CHARS),
+    });
+    const framesToOverflow =
+      Math.floor(MAX_TERMINAL_PREATTACH_BYTES / Buffer.byteLength(frame)) + 1;
+
+    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+      ws.on('close', (code: number, reason: Buffer) =>
+        resolve({ code, reason: reason.toString() }),
+      );
+    });
+    for (let index = 0; index < framesToOverflow; index += 1) ws.send(frame);
+    const result = await closed;
+
+    expect(result).toEqual({
+      code: 1009,
+      reason: 'terminal pre-attach backlog exceeded',
+    });
+    expect(fake.write).not.toHaveBeenCalled();
+    fake.release();
+    await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
+  });
+
+  it('drops buffered frames when the socket closes before attach resolves', async () => {
+    const fake = deferredTerminal();
+    const { ws } = await openDeferredTerminal(fake);
+
+    const closed = new Promise<void>((resolve) => {
+      ws.on('close', () => resolve());
+    });
+    ws.send(JSON.stringify({ type: 'input', data: 'LOST' }));
+    ws.terminate();
+    await closed;
+    fake.release();
+
+    await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
+    expect(fake.write).not.toHaveBeenCalled();
   });
 
   it('gives resize ownership to the focused terminal websocket', async () => {

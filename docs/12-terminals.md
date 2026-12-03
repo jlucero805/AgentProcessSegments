@@ -230,6 +230,11 @@ legacy resizing.
   `data` is ignored. Both limits are defensive: an ordinary clipboard paste fits, but a
   very large one can reach them and produces the visible notice below. The frame cap
   also applies to `/ws`.
+- Frames are accepted as soon as the upgrade completes. Until the backend attachment
+  exists, validated `input`/`resize`/`focus` actions are held in a bounded FIFO (1 MiB
+  of raw frame bytes) and then applied in arrival order after `ready`. Overflow closes
+  with `1009` (`terminal pre-attach backlog exceeded`) and detaches; malformed frames
+  are still ignored immediately.
 - Every 30 s the server pings; a socket that misses a pong is terminated and detached, so
   a half-open connection cannot keep collecting output.
 - The SPA reconnects automatically after a transient close (`1001`, `1006`, `1012`,

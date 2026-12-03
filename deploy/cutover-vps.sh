@@ -35,7 +35,22 @@ ROLLED_BACK=0
 
 OLD_UNIT="sandbox-harness"
 NEW_UNIT="agent-process-segments"
+TERMINAL_UNIT="agent-process-segments-terminal"
+TERMINAL_UNIT_REL="deploy/${TERMINAL_UNIT}.service"
 DEFAULT_BRANCH="main"
+
+TERMINAL_ENABLED=1
+TERMINAL_DAEMON=1
+TERMINAL_SOCKET=""
+TERMINAL_CWD=""
+TERMINAL_UNIT_PATH=""
+TERMINAL_UNIT_ACTION=""
+TERMINAL_UNIT_REASON=""
+TERMINAL_UNIT_ACTIVE=0
+TERMINAL_UNIT_EXISTED=0
+TERMINAL_UNIT_INSTALLED=0
+TERMINAL_UNIT_STARTED=0
+TERMINAL_UNIT_BACKUP=""
 
 usage() {
   cat <<'EOF'
@@ -72,6 +87,12 @@ Options:
 A real cutover prunes older run directories under ~/.aps-cutover/runs before it
 starts and after it writes a terminal state, keeping the current run and the
 `latest` target. Use --keep-runs/--keep-days to tune it or --no-prune to opt out.
+
+On the default layout the cutover also installs, enables, and starts the terminal
+daemon unit when the target tree includes it. It never restarts or stops a daemon
+that was already active, and a terminal-only failure warns without failing the
+cutover. Non-default clone, data, socket, or terminal settings keep the manual
+drop-in path.
 
 The run writes ~/.aps-cutover/runs/<UTC>/ with cutover.log, before.json,
 after.json, config-before.json, state, and a backup of the old systemd unit.
@@ -376,21 +397,28 @@ same_device() {
   [[ "$old_dev" == "$new_dev" ]] || die "$label cannot be renamed across filesystems ($old_dev != $new_dev)"
 }
 
-collect_unit_env() {
+collect_unit_env_for() {
+  local unit="$1"
+  local unit_file="$HOME/.config/systemd/user/$unit.service"
+  local dropin_dir="$HOME/.config/systemd/user/$unit.service.d"
   local text=""
-  if unit_loaded "$OLD_UNIT" || [[ -f "$HOME/.config/systemd/user/$OLD_UNIT.service" ]]; then
-    text+="$(systemctl --user show "$OLD_UNIT" -p Environment --value 2>/dev/null || true)"$'\n'
+  if unit_loaded "$unit" || [[ -f "$unit_file" ]]; then
+    text+="$(systemctl --user show "$unit" -p Environment --value 2>/dev/null || true)"$'\n'
   fi
-  if [[ -f "$HOME/.config/systemd/user/$OLD_UNIT.service" ]]; then
-    text+="$(cat "$HOME/.config/systemd/user/$OLD_UNIT.service")"$'\n'
+  if [[ -f "$unit_file" ]]; then
+    text+="$(cat "$unit_file")"$'\n'
   fi
-  if [[ -d "$HOME/.config/systemd/user/$OLD_UNIT.service.d" ]]; then
+  if [[ -d "$dropin_dir" ]]; then
     local file
-    for file in "$HOME/.config/systemd/user/$OLD_UNIT.service.d"/*.conf; do
+    for file in "$dropin_dir"/*.conf; do
       [[ -f "$file" ]] && text+="$(cat "$file")"$'\n'
     done
   fi
   printf '%s' "$text"
+}
+
+collect_unit_env() {
+  collect_unit_env_for "$OLD_UNIT"
 }
 
 detect_service_settings() {
@@ -421,6 +449,281 @@ detect_service_settings() {
   fi
   HARNESS="$harness"
   HARNESS_BIN="$bin"
+}
+
+# Read the terminal flags and paths from a unit. The tracked unit hardcodes the
+# default layout, so a custom socket or cwd keeps the manual drop-in path.
+detect_terminal_settings() {
+  local unit="$1" text raw
+  text="$(collect_unit_env_for "$unit")"
+  text="$(printf '%s\n' "$text" | sed 's/^[[:space:]]*#.*$//')"
+
+  TERMINAL_ENABLED=1
+  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_TERMINAL=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  [[ "$raw" == "0" ]] && TERMINAL_ENABLED=0
+
+  TERMINAL_DAEMON=1
+  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_TERMINAL_DAEMON=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  [[ "$raw" == "0" ]] && TERMINAL_DAEMON=0
+
+  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_TERMINAL_SOCKET=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  raw="${raw//%h/$HOME}"
+  if [[ -n "$raw" ]]; then
+    TERMINAL_SOCKET="$(normalize_path "$raw")"
+  else
+    TERMINAL_SOCKET="$NEW_DATA/terminal.sock"
+  fi
+
+  raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_TERMINAL_CWD=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  raw="${raw//%h/$HOME}"
+  if [[ -n "$raw" ]]; then
+    TERMINAL_CWD="$(normalize_path "$raw")"
+  else
+    TERMINAL_CWD="$NEW_CLONE"
+  fi
+}
+
+terminal_unit_hint() {
+  log "WARNING: install the terminal unit manually: mkdir -p \"$HOME/.config/systemd/user\" && cp \"$NEW_CLONE/$TERMINAL_UNIT_REL\" \"$HOME/.config/systemd/user/\" && systemctl --user daemon-reload && systemctl --user enable --now $TERMINAL_UNIT"
+}
+
+target_terminal_unit_exists() {
+  [[ -f "$1/$TERMINAL_UNIT_REL" ]]
+}
+
+# The tracked unit hardcodes the default single-user layout. Installing it on a
+# host with another clone, data directory, socket, or terminal mode would point
+# the daemon at the wrong tree, so those hosts keep the manual drop-in path.
+terminal_unit_guard() {
+  local expected_clone expected_data expected_socket expected_cwd
+  TERMINAL_UNIT_REASON=""
+  if [[ "$TERMINAL_ENABLED" -eq 0 ]]; then
+    TERMINAL_UNIT_REASON="the brain sets APS_TERMINAL=0"
+    return 1
+  fi
+  if [[ "$TERMINAL_DAEMON" -eq 0 ]]; then
+    TERMINAL_UNIT_REASON="the brain sets APS_TERMINAL_DAEMON=0"
+    return 1
+  fi
+
+  expected_clone="$(normalize_path "$HOME/agent-process-segments")"
+  expected_data="$(normalize_path "$HOME/.agent-process-segments")"
+  expected_socket="$expected_data/terminal.sock"
+  expected_cwd="$expected_clone"
+
+  if [[ "$NEW_CLONE" != "$expected_clone" ]]; then
+    TERMINAL_UNIT_REASON="the new clone is $NEW_CLONE; the tracked unit uses $expected_clone"
+    return 1
+  fi
+  if [[ "$NEW_DATA" != "$expected_data" ]]; then
+    TERMINAL_UNIT_REASON="the data directory is $NEW_DATA; the tracked unit uses $expected_data"
+    return 1
+  fi
+  if [[ "$TERMINAL_SOCKET" != "$expected_socket" ]]; then
+    TERMINAL_UNIT_REASON="the terminal socket is $TERMINAL_SOCKET; the tracked unit uses $expected_socket"
+    return 1
+  fi
+  if [[ "$TERMINAL_CWD" != "$expected_cwd" ]]; then
+    TERMINAL_UNIT_REASON="the terminal cwd is $TERMINAL_CWD; the tracked unit uses $expected_cwd"
+    return 1
+  fi
+  return 0
+}
+
+classify_terminal_unit() {
+  local source="$1"
+  TERMINAL_UNIT_PATH="$HOME/.config/systemd/user/$TERMINAL_UNIT.service"
+  TERMINAL_UNIT_ACTION=""
+  TERMINAL_UNIT_REASON=""
+  TERMINAL_UNIT_ACTIVE=0
+  TERMINAL_UNIT_EXISTED=0
+  if unit_active "$TERMINAL_UNIT"; then
+    TERMINAL_UNIT_ACTIVE=1
+  fi
+  if [[ -f "$TERMINAL_UNIT_PATH" ]]; then
+    TERMINAL_UNIT_EXISTED=1
+  fi
+
+  if ! target_terminal_unit_exists "$source"; then
+    TERMINAL_UNIT_ACTION="absent"
+    TERMINAL_UNIT_REASON="the target does not include $TERMINAL_UNIT_REL"
+    return 0
+  fi
+  if ! terminal_unit_guard; then
+    TERMINAL_UNIT_ACTION="skipped"
+    return 0
+  fi
+  if [[ "$TERMINAL_UNIT_EXISTED" -eq 0 ]]; then
+    TERMINAL_UNIT_ACTION="missing"
+    return 0
+  fi
+  if cmp -s "$source/$TERMINAL_UNIT_REL" "$TERMINAL_UNIT_PATH"; then
+    TERMINAL_UNIT_ACTION="current"
+  else
+    TERMINAL_UNIT_ACTION="changed"
+  fi
+}
+
+plan_terminal_unit() {
+  case "$TERMINAL_UNIT_ACTION" in
+    missing)
+      log "plan: terminal unit $TERMINAL_UNIT.service: install and enable (missing)"
+      ;;
+    changed)
+      if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+        log "plan: terminal unit $TERMINAL_UNIT.service: reinstall and leave the active daemon running"
+      else
+        log "plan: terminal unit $TERMINAL_UNIT.service: reinstall and start (daemon inactive)"
+      fi
+      ;;
+    current)
+      if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+        log "plan: terminal unit $TERMINAL_UNIT.service: already current; leave the active daemon running"
+      else
+        log "plan: terminal unit $TERMINAL_UNIT.service: already current; daemon inactive, terminals stay unavailable"
+      fi
+      ;;
+    skipped)
+      log "plan: terminal unit $TERMINAL_UNIT.service: skipped ($TERMINAL_UNIT_REASON)"
+      ;;
+    absent)
+      log "plan: terminal unit $TERMINAL_UNIT.service: not in target; no action"
+      ;;
+  esac
+}
+
+# Install or refresh the daemon unit. This is deliberately best-effort: a
+# terminal-only problem must not fail the cutover. A daemon that was already
+# active is never restarted, because that would kill its live shells.
+install_terminal_unit() {
+  local dest="$TERMINAL_UNIT_PATH"
+  local src="$NEW_CLONE/$TERMINAL_UNIT_REL"
+  local backup tmp
+  TERMINAL_UNIT_BACKUP=""
+
+  case "$TERMINAL_UNIT_ACTION" in
+    current)
+      if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+        log "terminal unit $TERMINAL_UNIT.service already current; leaving the active daemon running"
+      else
+        log "WARNING: terminal unit $TERMINAL_UNIT.service is current but inactive; terminals stay unavailable until it is started"
+      fi
+      return 0
+      ;;
+    skipped|absent|"")
+      log "terminal unit $TERMINAL_UNIT.service skipped ($TERMINAL_UNIT_REASON)"
+      return 0
+      ;;
+    missing|changed) ;;
+    *) return 0 ;;
+  esac
+
+  if ! mkdir -p "$(dirname "$dest")"; then
+    log "WARNING: could not create $(dirname "$dest")"
+    terminal_unit_hint
+    return 0
+  fi
+  if ! tmp="$(mktemp "$dest.XXXXXX")"; then
+    log "WARNING: could not create a temporary unit file next to $dest"
+    terminal_unit_hint
+    return 0
+  fi
+  if ! cp "$src" "$tmp"; then
+    rm -f "$tmp"
+    log "WARNING: could not read $src"
+    terminal_unit_hint
+    return 0
+  fi
+  if ! chmod 0644 "$tmp"; then
+    rm -f "$tmp"
+    log "WARNING: could not set mode 0644 on the temporary terminal unit"
+    terminal_unit_hint
+    return 0
+  fi
+
+  if [[ "$TERMINAL_UNIT_EXISTED" -eq 1 && -n "$RUN_DIR" && -d "$RUN_DIR" ]]; then
+    backup="$RUN_DIR/backup/systemd/$TERMINAL_UNIT.service.previous"
+    if ! mkdir -p "$(dirname "$backup")"; then
+      rm -f "$tmp"
+      log "WARNING: could not create $(dirname "$backup")"
+      terminal_unit_hint
+      return 0
+    fi
+    if ! cp -p "$dest" "$backup"; then
+      rm -f "$tmp"
+      log "WARNING: could not back up $dest before replacing it"
+      terminal_unit_hint
+      return 0
+    fi
+    TERMINAL_UNIT_BACKUP="$backup"
+  fi
+
+  if ! mv -f "$tmp" "$dest"; then
+    rm -f "$tmp"
+    log "WARNING: could not install $dest"
+    terminal_unit_hint
+    return 0
+  fi
+  TERMINAL_UNIT_INSTALLED=1
+  log "terminal unit installed: $dest"
+
+  if systemctl --user daemon-reload; then
+    log "terminal unit reloaded"
+  else
+    log "WARNING: systemctl --user daemon-reload failed after installing $TERMINAL_UNIT.service"
+  fi
+
+  if systemctl --user enable --now "$TERMINAL_UNIT"; then
+    if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+      log "terminal unit $TERMINAL_UNIT.service is enabled; the active daemon was left running and uses the previous unit until its next start"
+    else
+      TERMINAL_UNIT_STARTED=1
+      log "terminal unit $TERMINAL_UNIT.service enabled and started"
+    fi
+  else
+    log "WARNING: systemctl --user enable --now $TERMINAL_UNIT failed"
+    terminal_unit_hint
+  fi
+}
+
+# Rollback is best-effort. Only stop a daemon this run started; a pre-cutover
+# daemon may own live shells.
+restore_terminal_unit() {
+  [[ "$TERMINAL_UNIT_INSTALLED" -eq 1 ]] || return 0
+  local dest="$TERMINAL_UNIT_PATH"
+
+  if [[ "$TERMINAL_UNIT_STARTED" -eq 1 ]]; then
+    if systemctl --user stop "$TERMINAL_UNIT"; then
+      log "stopped $TERMINAL_UNIT.service (started by this cutover)"
+    else
+      log "WARNING: could not stop $TERMINAL_UNIT.service after a failed cutover"
+    fi
+    TERMINAL_UNIT_STARTED=0
+  fi
+
+  if [[ -n "$TERMINAL_UNIT_BACKUP" && -f "$TERMINAL_UNIT_BACKUP" ]]; then
+    if cp -p "$TERMINAL_UNIT_BACKUP" "$dest"; then
+      log "restored the previous $TERMINAL_UNIT.service"
+    else
+      log "WARNING: could not restore $dest from $TERMINAL_UNIT_BACKUP"
+    fi
+    rm -f "$TERMINAL_UNIT_BACKUP"
+  elif [[ "$TERMINAL_UNIT_EXISTED" -eq 0 ]]; then
+    if rm -f "$dest"; then
+      log "removed $TERMINAL_UNIT.service because this cutover installed it"
+    else
+      log "WARNING: could not remove $dest"
+    fi
+  else
+    log "WARNING: no backup of $TERMINAL_UNIT.service; leaving the installed copy in place"
+  fi
+
+  if systemctl --user daemon-reload; then
+    log "terminal unit reloaded after rollback"
+  else
+    log "WARNING: systemctl --user daemon-reload failed after restoring $TERMINAL_UNIT.service"
+  fi
+  TERMINAL_UNIT_INSTALLED=0
 }
 
 check_preflight() {
@@ -464,6 +767,8 @@ check_preflight() {
     if [[ -e "$NEW_DATA" && -e "$NEW_CONFIG_DIR" && -e "$NEW_STATE_DIR" && -e "$NEW_DB" \
       && ! -e "$OLD_DATA" && ! -e "$OLD_CONFIG_DIR" && ! -e "$OLD_STATE_DIR" ]]; then
       ALREADY_MIGRATED=1
+      detect_terminal_settings "$NEW_UNIT"
+      classify_terminal_unit "$NEW_CLONE"
       return 0
     fi
     die "new clone exists but the migrated data/config/state/database set is incomplete"
@@ -496,6 +801,8 @@ check_preflight() {
   same_device "$OLD_DB" "$(dirname "$NEW_CLONE")" "database"
 
   detect_service_settings
+  detect_terminal_settings "$OLD_UNIT"
+  classify_terminal_unit "$OLD_CLONE"
 
   [[ -f "$OLD_CONFIG" ]] || die "missing $OLD_CONFIG"
   [[ -f "$OLD_PROCESS" ]] || die "missing $OLD_PROCESS"
@@ -543,6 +850,7 @@ plan() {
   log "plan: would repair registered git worktrees"
   log "plan: would back up the old unit/drop-ins"
   log "plan: would install ${NEW_UNIT}.service and migrate the harness drop-in"
+  plan_terminal_unit
   log "plan: would start ${NEW_UNIT} and verify health, environment, database, and UI"
   log "plan: would restore master.enabled=${MASTER_ENABLED}"
   if [[ "$NO_PRUNE" -eq 1 ]]; then
@@ -933,6 +1241,7 @@ rollback() {
   ROLLED_BACK=1
   set +e
   log "rolling back"
+  restore_terminal_unit
   if [[ "$NEW_STARTED" -eq 1 ]]; then
     systemctl --user stop "$NEW_UNIT" >/dev/null 2>&1 || true
     systemctl --user disable "$NEW_UNIT" >/dev/null 2>&1 || true
@@ -1031,6 +1340,14 @@ run_cutover() {
   MASTER_ENABLED=false
   DIST_BACKED_UP=0
   ROLLED_BACK=0
+  TERMINAL_UNIT_PATH=""
+  TERMINAL_UNIT_ACTION=""
+  TERMINAL_UNIT_REASON=""
+  TERMINAL_UNIT_ACTIVE=0
+  TERMINAL_UNIT_EXISTED=0
+  TERMINAL_UNIT_INSTALLED=0
+  TERMINAL_UNIT_STARTED=0
+  TERMINAL_UNIT_BACKUP=""
 
   trap 'on_error $LINENO' ERR
   trap 'on_signal INT' INT
@@ -1042,6 +1359,7 @@ run_cutover() {
     if ! unit_active "$NEW_UNIT"; then
       die "paths are migrated but $NEW_UNIT is not active; inspect the previous run and start it manually"
     fi
+    install_terminal_unit
     write_state success
     trap - ERR INT TERM
     post_run_prune success || true
@@ -1055,6 +1373,9 @@ run_cutover() {
   git -C "$OLD_CLONE" fetch origin --prune
   git -C "$OLD_CLONE" pull --ff-only origin "$DEFAULT_BRANCH"
   HEAD_SHA="$(git -C "$OLD_CLONE" rev-parse HEAD)"
+  # The pull may add or change the terminal unit; classify the tree that will
+  # become the new clone rather than the pre-plan checkout.
+  classify_terminal_unit "$OLD_CLONE"
   backup_dist
   ( cd "$OLD_CLONE" && npm run build ) >>"$RUN_DIR/cutover.log" 2>&1
   log "built $HEAD_SHA"
@@ -1098,6 +1419,7 @@ run_cutover() {
 
   repair_worktrees
   backup_systemd
+  install_terminal_unit
 
   log "installing $NEW_UNIT"
   NEW_STARTED=1
@@ -1207,6 +1529,7 @@ if [[ "$ALREADY_MIGRATED" -eq 1 ]]; then
     log "ERROR: paths are migrated but $NEW_UNIT is not active; inspect the previous run and start it manually"
     exit 1
   fi
+  install_terminal_unit
   exit 0
 fi
 

@@ -605,7 +605,9 @@ built and vended by the brain; real-CLI verification is still pending.
   `StructuredOutput` probe tool.
 - Deployment: the systemd user unit in `deploy/agent-process-segments.service`, the VPS
   runbook in `deploy/vps.md`, the reviewed `deploy/cutover-vps.sh` (`npm run
-  cutover:vps`) for a live self-hosted migration that must survive its own service stop,
+  cutover:vps`) for a live self-hosted migration that must survive its own service stop
+  and that reconciles the terminal daemon unit on the default layout without restarting an
+  active daemon,
   with automatic bounded retention of `~/.aps-cutover/runs/` in `0700` run directories
   and `--keep-runs`/`--keep-days`/`--no-prune`, and `deploy/upgrade-vps.sh` (`npm run
   upgrade:vps`) for upgrading an already migrated host. The upgrade detaches, drains

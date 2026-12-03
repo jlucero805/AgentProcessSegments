@@ -38,7 +38,13 @@ including after the brain restarts.
   (or the newest exited one when none are live). The signal carries no session data,
   never closes a session, and a failed background refresh is silent.
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
-  removes it from the list. This is the only UI action that ends a shell.
+  removes it from the list. This and **Close exited** are the only UI actions that end a
+  shell.
+- **Close exited:** the header's **Close exited** button closes every session with
+  `alive: false`, oldest-first, through the same `DELETE /api/terminals/:id` route. It
+  never touches a live shell, treats a 404 for an already-gone session as success,
+  continues past other failures, and reports the first one. After the run it refreshes
+  this panel, the sidebar badge, and sibling tabs.
 - **Closed while opening:** if the panel unmounts before the `ensure` response is applied,
   it deletes the shell it created with `DELETE /api/terminals/:id?onlyIfUnattached=1`.
   That guard returns 409 instead of killing a session another tab has already attached
@@ -108,6 +114,8 @@ The terminal panel has:
 - a session strip with `#1 cwd`, `#2 cwd`, status dot, and a per-session close button
 - `+` for a new session, labelled with the four-session limit and automatic exited-tab
   eviction; when all four are running it says to close one first
+- **Close exited** only while an exited tab exists; closes only dead tabs and leaves
+  running shells alone
 - automatic reconnect after a dropped socket, with a `reconnecting…` status while it waits
 - **Reconnect** to force an immediate retry and reset the backoff
 - **Maximize/Restore**

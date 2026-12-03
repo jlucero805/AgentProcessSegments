@@ -39,8 +39,9 @@ digests.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
 15. `docs/15-security-model.md` is the app-wide operator auth and Host-allowlist design
-    (D151). The server auth core is built; the exact Host allowlist and client follow-ups
-    are tracked separately. `docs/02-status.md` is the built/not-built authority.
+    (D151). The server auth core, SPA login, and MCP/script client credentials are built;
+    the exact Host allowlist is tracked separately. `docs/02-status.md` is the
+    built/not-built authority.
 
 ## State at handoff
 
@@ -225,9 +226,20 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical
   `APS_*` paths. Both pin `XDG_CONFIG_HOME`/`XDG_STATE_HOME`, and the MCP smoke also pins
   `OPENCODE_CONFIG_DIR`, because `loadConfig()` and `SkillCatalog` read those directories
-  directly, outside `readEnv`. `scripts/e2e/env.test.mjs` guards the builders and
-  each script's call site (`npm run test:e2e-env`); the pin builders reject missing or
-  relative paths so a dropped mock or port cannot fall back to a real CLI on `PATH`.
+  directly, outside `readEnv`. Every proof builder now also requires a per-run
+  `authToken`: the E2E, screenshot, and probe pins carry `APS_AUTH_TOKEN`, the Claude
+  smoke carries the legacy `SBOX_AUTH_TOKEN`, and the MCP client pins use the legacy
+  alias while the MCP brain uses the canonical name. `scripts/e2e/auth.mjs` owns the
+  script-side token lookup, bearer header, login, and cookie helpers; `scripts/e2e/env.test.mjs`
+  guards the builders and each script's call site (`npm run test:e2e-env`); the pin
+  builders reject missing or relative paths so a dropped mock or port cannot fall back to
+  a real CLI on `PATH`.
+  The operator token is never passed in argv, a URL, or a log. The harness injects it
+  only into the bundled MCP child config and scrubs `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`
+  from the agent environment; generated `mcp-config.json` and `opencode.json` are `0600`.
+  Browser proof scripts log in through `POST /api/auth/login` and inject the host-only
+  `aps_session` cookie; Node terminal clients use `ws` to carry that cookie. The shell
+  smoke writes the header to a `0600` curl header file, never `curl -H` in argv.
   CI's E2E, MCP stdio, and Claude mock smoke steps export the same hostile sentinels
   (`SBOX_HARNESS_BIN=/bin/false`, `APS_HARNESS=opencode`,
   `APS_BRAIN_URL=http://127.0.0.1:1`, `APS_REQUEST_ID=hostile-request`, ...);
@@ -489,8 +501,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     WebSocket handshake requires the cookie. The panel probes `GET /api/auth/status` on a
     retryable close and returns to login after an auth failure. A non-loopback bind
     requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only. The exact Host
-    allowlist and the MCP/script credential clients are separate slices; see
-    `docs/15-security-model.md` (D151).
+    allowlist is the remaining slice; see `docs/15-security-model.md` (D151).
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and
@@ -989,9 +1000,9 @@ by mutating the global file.
    its idle window; add a `chain` flag only if operators want same-cycle handoff.
 2. **KB embeddings.** Search is now ranked literal terms (`GET /api/kb?q=`); semantic
    recall still needs an embedding provider.
-3. **Remaining auth slices.** The server auth core and SPA login are built. Add the exact
-   Host allowlist (`APS_ALLOWED_HOSTS`) and the `aps`/script bearer credentials from
-   `docs/15-security-model.md`, in that order. Keep the tunnel/SSO as the audience gate.
+3. **Remaining auth slice.** The server auth core, SPA login, and MCP/script bearer
+   credentials are built. Add the exact Host allowlist (`APS_ALLOWED_HOSTS`) from
+   `docs/15-security-model.md`. Keep the tunnel/SSO as the audience gate.
 
 ## Conventions
 

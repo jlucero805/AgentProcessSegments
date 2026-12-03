@@ -360,6 +360,13 @@ invalid. `APS_AUTH=off` is a loopback-only escape hatch and refuses
 `APS_ALLOW_REMOTE_BIND=1`. The exact Host allowlist is still the separate slice in
 `docs/15-security-model.md` (D151), not built yet.
 
+The bundled `aps` MCP proxy and the repo's proof/operator scripts resolve
+`APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token` and send
+`Authorization: Bearer`; browser proof scripts log in through `/api/auth/login` for the
+host-only `aps_session` cookie. Never put the token in a unit file, URL, query string, or
+`curl` argv; use a `0600` header file (`curl -H @file`) or the token file on the host. The
+deploy upgrade/cutover scripts' own API probes are the remaining client follow-up.
+
 The brain rejects API and WebSocket requests whose browser `Origin` does not match its
 `Host`. Tailscale Serve preserves `Host`, so no extra configuration is needed. A reverse
 proxy that rewrites `Host` must set `APS_ALLOWED_ORIGINS=https://<public-origin>` (comma

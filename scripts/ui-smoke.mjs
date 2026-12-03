@@ -17,6 +17,13 @@
 // Locate elements through the data-testid hooks, accessible aria-labels, and Help
 // data-slugs below, never through visible copy. scripts/ui-smoke.test.mjs fails when
 // one used here is missing from the SPA or the Help manifest.
+import {
+  authStatus,
+  cookieHeader,
+  loginForCookie,
+  requireAuthToken,
+  setBrowserCookie,
+} from './e2e/auth.mjs';
 import { resolveUiSmokePuppeteer } from './e2e/puppeteer.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 import { cleanupUiSmokeArtifacts } from './e2e/ui-smoke-cleanup.mjs';
@@ -42,9 +49,11 @@ let baselineCellIds = null;
 let baselineReady = false;
 let artifactsRemoved = false;
 let cleanupFailed = false;
+let authHeaders = {};
+let authCookie = null;
 
 async function fetchJson(route) {
-  const response = await fetch(`${base}${route}`);
+  const response = await fetch(`${base}${route}`, { headers: authHeaders });
   if (!response.ok) throw new Error(`GET ${route} -> ${response.status}`);
   return response.json();
 }
@@ -60,6 +69,7 @@ async function removeArtifacts() {
       cell: { id: cellId, name: CELL_NAME },
       baselineRequestIds: baselineReady ? baselineRequestIds : null,
       baselineCellIds: baselineReady ? baselineCellIds : null,
+      headers: authHeaders,
       log: (message) => console.error(message),
     });
     if (failures.length > 0) {
@@ -113,6 +123,21 @@ function forceCleanup() {
 const signalCleanup = createSignalCleanup({ cleanup, force: forceCleanup });
 
 try {
+  const status = await authStatus({ base });
+  if (status.available && !status.authenticated) {
+    const token = requireAuthToken();
+    authCookie = await loginForCookie({ base, token: token.token });
+    if (authCookie !== null) authHeaders = cookieHeader(authCookie);
+  }
+} catch (error) {
+  console.error(`ui smoke FAILED: cannot authenticate to ${base}: ${error.message}`);
+  console.error(
+    '  hint: set APS_AUTH_TOKEN or read the token from <dataDir>/auth-token (mode 0600)',
+  );
+  process.exit(1);
+}
+
+try {
   browser = await puppeteer.launch({
     headless: true,
     // Puppeteer's default signal handlers exit immediately and would skip cleanup.
@@ -121,6 +146,7 @@ try {
     args: ['--no-sandbox'],
   });
   page = await browser.newPage();
+  await setBrowserCookie(page, base, authCookie);
   if (mobile) await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
 } catch (error) {
   if (browser) await browser.close().catch(() => {});

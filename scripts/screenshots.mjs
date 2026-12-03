@@ -32,6 +32,13 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
+import {
+  cookieHeader,
+  generateAuthToken,
+  loginForCookie,
+  setBrowserCookie,
+} from './e2e/auth.mjs';
 import {
   buildPinnedEnv,
   buildScreenshotPins,
@@ -833,7 +840,7 @@ function writeConfig() {
   );
 }
 
-function startServer(port) {
+function startServer(port, authToken) {
   const pins = buildScreenshotPins({
     root,
     temp,
@@ -845,6 +852,7 @@ function startServer(port) {
     xdgConfig,
     xdgState,
     port,
+    authToken,
   });
   // Stable paths keep the visible Skills and Terminal locations identical on
   // every capture and keep the request worktree out of the image.
@@ -888,10 +896,11 @@ async function openRoute(page, url, label) {
  * on the host prompt, user, or working directory. The shell stays alive; the
  * browser attaches to the same session and replays this buffer.
  */
-async function stageTerminal(base, port) {
+async function stageTerminal(base, port, authCookie) {
+  const authHeaders = authCookie === null ? {} : cookieHeader(authCookie);
   const response = await fetch(`${base}/api/terminals`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...authHeaders, 'content-type': 'application/json' },
     body: '{}',
   });
   assert.equal(response.status, 201, `terminal create returned ${response.status}`);
@@ -900,12 +909,11 @@ async function stageTerminal(base, port) {
 
   const socket = new WebSocket(
     `ws://127.0.0.1:${port}/ws/terminal?sessionId=${encodeURIComponent(session.id)}&cols=120&rows=30`,
+    { headers: authHeaders },
   );
   await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true });
-    socket.addEventListener('error', () => reject(new Error('terminal websocket failed')), {
-      once: true,
-    });
+    socket.once('open', resolve);
+    socket.once('error', () => reject(new Error('terminal websocket failed')));
   });
 
   // The command is echoed before `clear` runs, so the marker appears twice:
@@ -917,10 +925,10 @@ async function stageTerminal(base, port) {
   await new Promise((resolve, reject) => {
     let seen = 0;
     const timer = setTimeout(() => reject(new Error('terminal output marker not seen')), 15_000);
-    socket.addEventListener('message', (event) => {
+    socket.on('message', (data) => {
       let message;
       try {
-        message = JSON.parse(String(event.data));
+        message = JSON.parse(String(data));
       } catch {
         return;
       }
@@ -1107,7 +1115,8 @@ async function capture() {
 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  server = startServer(port);
+  const authToken = generateAuthToken();
+  server = startServer(port, authToken);
   server.stdout.on('data', (chunk) => serverLogs.push(chunk.toString()));
   server.stderr.on('data', (chunk) => serverLogs.push(chunk.toString()));
 
@@ -1123,9 +1132,13 @@ async function capture() {
   // working card once the server is up.
   markWorking();
 
+  // Log in once and reuse the host-only cookie for the staged terminal and the
+  // capture browser. A pre-auth brain returns null and keeps the old public flow.
+  const authCookie = await loginForCookie({ base, token: authToken });
+
   // The terminal screenshot needs a live session with fixed output. Staging it
   // before the browser opens keeps the PTY buffer deterministic.
-  await stageTerminal(base, port);
+  await stageTerminal(base, port, authCookie);
 
   browser = await puppeteer.launch({
     headless: true,
@@ -1143,6 +1156,7 @@ async function capture() {
     );
   });
   const page = await browser.newPage();
+  await setBrowserCookie(page, base, authCookie);
   await page.setViewport({ width: 1440, height: 950, deviceScaleFactor: 2 });
 
   const pageErrors = [];

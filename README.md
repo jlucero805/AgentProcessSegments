@@ -222,9 +222,11 @@ foreign browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a prox
 rewrites `Host` (Tailscale Serve preserves it). The first start creates
 `<dataDir>/auth-token` (mode `0600`, path only printed). A browser logs in once through
 the SPA for a 30-day `aps_session` cookie and **Log out** ends it; non-browser HTTP clients
-may send `Authorization: Bearer`. The token is never stored in the browser or put in a
-URL. `APS_AUTH=off` is loopback-only. The exact Host allowlist and MCP/script credentials
-remain separate slices in `docs/15-security-model.md` (D151).
+may send `Authorization: Bearer`, and the bundled `aps` MCP proxy plus the repo's
+proof/operator scripts do so. Browser proof scripts log in through `/api/auth/login` and
+reuse the session cookie. The token is never stored in the browser or put in a URL.
+`APS_AUTH=off` is loopback-only. The exact Host allowlist remains the separate slice in
+`docs/15-security-model.md` (D151).
 
 The sidebar **Help** row renders the operator docs in-app from the same origin, including
 the screenshots, with grouped navigation and `?help=<slug>` deep links. Served pages may
@@ -678,8 +680,8 @@ internal-only notes below stay out of Help.
 - `docs/12-terminals.md` daemon-owned PTY sessions, reattach, restart survival, and close
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
-- `docs/15-security-model.md` operator auth, the SPA login flow, the Host allowlist, and
-  the threat model
+- `docs/15-security-model.md` operator auth, the SPA login flow, MCP/script credentials,
+  the Host allowlist, and the threat model
 - `deploy/vps.md` VPS, systemd, and Tailscale runbook
 - `AGENTS.md` handoff: environment traps, invariants, extension recipes, next units
 

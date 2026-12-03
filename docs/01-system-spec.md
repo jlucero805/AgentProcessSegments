@@ -95,8 +95,9 @@ contains merged global user settings) applies.
   `tailwind-merge`; Tailwind v3 with preflight on, `darkMode: 'class'`, dark by default,
   plus a hand-rolled shadcn-style kit (`ui.tsx`).
 - **Monorepo:** npm workspaces (`src/server`, `src/web`). Root scripts: `build` (web
-  then server), `typecheck`, `test` (server + web + the e2e env guard, plus the full
-  server suite again under `umask 077`), `check:docs`
+  then server), `typecheck`, `test` (server at the inherited umask, then the full server
+  suite again under `umask 077` via `test:server-umask`, then web and the e2e env guard),
+  `check:docs`
   (documentation links, images, Help anchors, manifest pages, and served screenshots),
   `check:docs:external` (manual external-link fetch; never a gate), `lint` (eslint
   over `src`, the JS tooling, and `.opencode` plugin sources, plus `bash -n` and
@@ -104,7 +105,8 @@ contains merged global user settings) applies.
   `actionlint` over `deploy/ci-workflow.yml` and `.github/workflows/ci.yml`,
   `systemd-analyze verify` plus the reviewed sandboxing directives and the offline
   security exposure ceiling on the deploy unit, and `markdownlint-cli2` over every
-  tracked `*.md`; zero warnings), `dev` (both).
+  tracked `*.md`; zero warnings), `dev` (both). `npm run test:umask` remains an optional
+  targeted repair/permission runner outside `npm test`.
 
 ---
 
@@ -1284,8 +1286,8 @@ carried in the `done` event:
 npm ci --include=dev        # workspaces; survives inherited NODE_ENV=production
 npm run build               # web (vite) then server (tsc) into src/*/dist
 npm run typecheck           # tsc --noEmit for server src + tests + vitest config and both web projects
-npm test                    # vitest: server + web, plus the e2e env guard and the
-                            # full server suite again under umask 077;
+npm test                    # vitest: server at the inherited umask, the full server suite
+                            # again under umask 077, web, and the e2e env guard;
                             # server workers capped at 4 (APS_TEST_MAX_WORKERS=<n>
                             # overrides, 0/off uncaps)
 npm run check:docs          # local Markdown links, images, Help anchors, manifest pages,

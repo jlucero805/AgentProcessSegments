@@ -89,6 +89,8 @@ const CURL_STUB = String.raw`#!/usr/bin/env bash
 root="$FIXTURE_ROOT"
 method=GET
 status_only=0
+output=""
+header=""
 data=""
 url=""
 while [[ $# -gt 0 ]]; do
@@ -96,15 +98,29 @@ while [[ $# -gt 0 ]]; do
     -X) method="$2"; shift 2 ;;
     -d) data="$2"; shift 2 ;;
     -w) status_only=1; shift 2 ;;
-    -o) shift 2 ;;
-    -H) shift 2 ;;
+    -o) output="$2"; shift 2 ;;
+    -H) header="$2"; shift 2 ;;
     --max-time) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
 done
 path="$(printf "%s" "$url" | sed -E "s#^[a-z]+://[^/]+##")"
-printf "%s %s %s\n" "$method" "$path" "$data" >>"$root/curl.calls"
+log_header="$header"
+[[ -n "$log_header" ]] || log_header=none
+printf "%s %s %s %s\n" "$method" "$path" "$data" "$log_header" >>"$root/curl.calls"
+case "$header" in
+  @*)
+    hfile="$(printf "%s" "$header" | sed "s/^@//")"
+    printf "%s\n" "$hfile" >>"$root/curl.header.paths"
+    if [[ -f "$hfile" ]]; then
+      cp -p "$hfile" "$root/curl.header.snapshot"
+      stat -c "%a" "$hfile" >"$root/curl.header.mode"
+    else
+      printf "missing\n" >"$root/curl.header.snapshot"
+    fi
+    ;;
+esac
 restarts="$(cat "$root/restarts" 2>/dev/null || echo 0)"
 if [[ -f "$root/fail-health-once" && "$restarts" -eq 1 ]]; then unhealthy=1; else unhealthy=0; fi
 status=200
@@ -112,19 +128,27 @@ body=""
 case "$path" in
   /health)
     if [[ "$unhealthy" -eq 1 ]]; then status=503; body='{"ok":false}'; else body='{"ok":true}'; fi ;;
+  /api/auth/status)
+    if [[ -f "$root/auth-preauth" ]]; then status=404; body='{"error":"not_found"}';
+    elif [[ -f "$root/auth-off" ]]; then body='{"authenticated":true}';
+    elif [[ -f "$root/auth-malformed" ]]; then body='{}';
+    else body='{"authenticated":false}'; fi ;;
   /api/config)
     if [[ "$method" == "PATCH" ]]; then
       printf "%s\n" "$data" >>"$root/config.patches"
-      cat "$root/config.json"
-      exit 0
     fi
-    cat "$root/config.json" ;;
+    body="$(cat "$root/config.json")" ;;
   /api/requests) body='[]' ;;
   /api/requests/*) body='{"id":"fixture"}' ;;
   /api/models) body='{"harness":"opencode","source":"probe"}' ;;
   /api/notifications/status) body='{"enabled":true}' ;;
   *) status=404; body='{"error":"not_found"}' ;;
 esac
+if [[ -f "$root/reject-token" && "$path" == /api/* && "$path" != /api/auth/* ]]; then
+  status=401
+  body='{"error":"unauthorized"}'
+fi
+if [[ -n "$output" && "$output" != "/dev/null" ]]; then printf "%s" "$body" >"$output"; fi
 if [[ "$status_only" -eq 1 ]]; then printf "%s" "$status"; else printf "%s" "$body"; fi
 `;
 
@@ -172,6 +196,15 @@ interface FixtureOptions {
 }
 
 const TERMINAL_UNIT_NAME = 'agent-process-segments-terminal.service';
+const AUTH_TOKEN = 'fixture-operator-token-0123456789abcdef';
+
+function seedAuthToken(dir: string, token = AUTH_TOKEN): string {
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'auth-token');
+  writeFileSync(file, `${token}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return file;
+}
 
 function terminalUnitText(version: string): string {
   return `[Unit]\nDescription=fixture terminal ${version}\n\n[Service]\nExecStart=/bin/true\n`;
@@ -277,11 +310,13 @@ function createEnv(root: string, home: string, clone: string, bin: string): Node
     'APS_CONFIG',
     'APS_PROCESS',
     'APS_ERROR_LOG',
+    'APS_AUTH_TOKEN',
     'SBOX_DB',
     'SBOX_DATA_DIR',
     'SBOX_CONFIG',
     'SBOX_PROCESS',
     'SBOX_ERROR_LOG',
+    'SBOX_AUTH_TOKEN',
   ]) {
     delete env[key];
   }
@@ -298,6 +333,7 @@ function createFixture(options: FixtureOptions = {}): Fixture {
 
   mkdirSync(home, { recursive: true });
   mkdirSync(bin, { recursive: true });
+  seedAuthToken(path.join(home, '.agent-process-segments'));
   execFileSync('git', ['init', '--bare', '--initial-branch=main', origin]);
 
   mkdirSync(builder, { recursive: true });
@@ -415,6 +451,21 @@ function stateOf(fixture: Fixture): string {
 function calls(fixture: Fixture, file: string): string {
   const full = path.join(fixture.root, file);
   return existsSync(full) ? readFileSync(full, 'utf8') : '';
+}
+
+function curlCalls(fixture: Fixture): Array<{ method: string; path: string; header: string }> {
+  return calls(fixture, 'curl.calls')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const parts = line.split(' ');
+      return {
+        method: parts[0] ?? '',
+        path: parts[1] ?? '',
+        header: parts[parts.length - 1] ?? '',
+      };
+    });
 }
 
 function occurrences(haystack: string, needle: string): number {
@@ -746,7 +797,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(`${noPrune.stdout}${noPrune.stderr}`).toContain(
       'plan: would skip pruning upgrade runs (--no-prune)',
     );
-  });
+  }, 30_000);
 
   it('prints the plan and changes nothing on --dry-run', async ({ signal }) => {
     const fixture = createFixture();
@@ -978,10 +1029,9 @@ describe('deploy/upgrade-vps.sh', () => {
 
   it('skips the terminal unit when the brain uses a custom data directory', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
-    writeFileSync(
-      path.join(fixture.root, 'unit-extra-env'),
-      `APS_DATA_DIR=${path.join(fixture.root, 'custom-data')}\n`,
-    );
+    const customData = path.join(fixture.root, 'custom-data');
+    seedAuthToken(customData);
+    writeFileSync(path.join(fixture.root, 'unit-extra-env'), `APS_DATA_DIR=${customData}\n`);
 
     const result = await runScript(fixture, ['--dry-run'], signal);
     const output = `${result.stdout}${result.stderr}`;
@@ -1373,4 +1423,140 @@ describe('deploy/upgrade-vps.sh', () => {
     },
     30_000,
   );
+
+  it('authenticates every protected API call and keeps public checks unauthenticated', async ({ signal }) => {
+    const fixture = createFixture();
+
+    const result = await runScript(fixture, ['--dry-run'], signal);
+    expect(result.status).toBe(0);
+
+    const apiCalls = curlCalls(fixture);
+    expect(apiCalls.length).toBeGreaterThan(0);
+    for (const call of apiCalls) {
+      if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+        expect(call.header).toMatch(/^@/);
+      } else {
+        expect(call.header).toBe('none');
+      }
+    }
+    expect(readFileSync(path.join(fixture.root, 'curl.header.snapshot'), 'utf8')).toBe(
+      `Authorization: Bearer ${AUTH_TOKEN}\n`,
+    );
+    expect(readFileSync(path.join(fixture.root, 'curl.header.mode'), 'utf8').trim()).toBe('600');
+    const headerPaths = calls(fixture, 'curl.header.paths').trim().split('\n').filter(Boolean);
+    expect(headerPaths.length).toBeGreaterThan(0);
+    for (const headerPath of headerPaths) expect(existsSync(headerPath)).toBe(false);
+    expect(`${result.stdout}${result.stderr}`).not.toContain(AUTH_TOKEN);
+  }, 30_000);
+
+  it('fails before a protected call when auth is on and no token exists', async ({ signal }) => {
+    const fixture = createFixture();
+    rmSync(path.join(fixture.home, '.agent-process-segments', 'auth-token'));
+
+    const result = await runScript(fixture, ['--dry-run'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).not.toBe(0);
+    expect(output).toContain('APS_AUTH_TOKEN');
+    expect(output).toContain(path.join(fixture.home, '.agent-process-segments', 'auth-token'));
+    expect(output).not.toContain(AUTH_TOKEN);
+    const paths = curlCalls(fixture).map((call) => call.path);
+    expect(paths).toContain('/api/auth/status');
+    expect(paths).not.toContain('/api/models');
+    expect(paths).not.toContain('/api/config');
+  }, 30_000);
+
+  it('proceeds without a header when auth is off', async ({ signal }) => {
+    const fixture = createFixture();
+    rmSync(path.join(fixture.home, '.agent-process-segments', 'auth-token'));
+    writeFileSync(path.join(fixture.root, 'auth-off'), '');
+
+    const result = await runScript(fixture, ['--dry-run'], signal);
+    expect(result.status).toBe(0);
+    for (const call of curlCalls(fixture)) {
+      if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+        expect(call.header).toBe('none');
+      }
+    }
+  }, 30_000);
+
+  it('allows a pre-auth build without a token', async ({ signal }) => {
+    const fixture = createFixture();
+    rmSync(path.join(fixture.home, '.agent-process-segments', 'auth-token'));
+    writeFileSync(path.join(fixture.root, 'auth-preauth'), '');
+
+    const result = await runScript(fixture, ['--dry-run'], signal);
+    expect(result.status).toBe(0);
+    for (const call of curlCalls(fixture)) {
+      if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+        expect(call.header).toBe('none');
+      }
+    }
+  }, 30_000);
+
+  it('rejects a malformed token without printing it', async ({ signal }) => {
+    const fixture = createFixture();
+    const badToken = 'not a valid token';
+    seedAuthToken(path.join(fixture.home, '.agent-process-segments'), badToken);
+
+    const result = await runScript(fixture, ['--dry-run'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).not.toBe(0);
+    expect(output).toContain('auth-token');
+    expect(output).toContain('invalid');
+    expect(output).not.toContain(badToken);
+  }, 30_000);
+
+  it('surfaces a rejected token as an actionable error', async ({ signal }) => {
+    const fixture = createFixture();
+    writeFileSync(path.join(fixture.root, 'reject-token'), '');
+
+    const result = await runScript(fixture, ['--dry-run'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).not.toBe(0);
+    expect(output).toContain('401');
+    expect(output).toContain('APS_AUTH_TOKEN');
+    expect(output).toContain(path.join(fixture.home, '.agent-process-segments', 'auth-token'));
+    expect(output).not.toContain(AUTH_TOKEN);
+  }, 30_000);
+
+  it('honors the SBOX_AUTH_TOKEN alias', async ({ signal }) => {
+    const fixture = createFixture();
+    rmSync(path.join(fixture.home, '.agent-process-segments', 'auth-token'));
+    fixture.env.SBOX_AUTH_TOKEN = AUTH_TOKEN;
+
+    const result = await runScript(fixture, ['--dry-run'], signal);
+    expect(result.status).toBe(0);
+    expect(readFileSync(path.join(fixture.root, 'curl.header.snapshot'), 'utf8')).toBe(
+      `Authorization: Bearer ${AUTH_TOKEN}\n`,
+    );
+  }, 30_000);
+
+  it('forwards an environment token through a path in a detached run', async ({ signal }) => {
+    const fixture = createFixture();
+    rmSync(path.join(fixture.home, '.agent-process-segments', 'auth-token'));
+    fixture.env.APS_AUTH_TOKEN = AUTH_TOKEN;
+
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
+    expect(result.status).toBe(0);
+
+    const systemdRun = calls(fixture, 'systemd-run.calls');
+    expect(systemdRun).toContain('--auth-token-file');
+    expect(systemdRun).toContain('/auth-token.env');
+    expect(systemdRun).not.toContain(AUTH_TOKEN);
+    expect(existsSync(path.join(latestRun(fixture), 'auth-token.env'))).toBe(false);
+    for (const call of curlCalls(fixture)) {
+      if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+        expect(call.header).toMatch(/^@/);
+      }
+    }
+    expect(readFileSync(path.join(fixture.root, 'curl.header.snapshot'), 'utf8')).toBe(
+      `Authorization: Bearer ${AUTH_TOKEN}\n`,
+    );
+    expect(readFileSync(path.join(latestRun(fixture), 'upgrade.log'), 'utf8')).not.toContain(
+      AUTH_TOKEN,
+    );
+  }, 30_000);
 });

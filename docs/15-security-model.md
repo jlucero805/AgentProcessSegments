@@ -367,6 +367,7 @@ derived defaults; a deployment that needs the old behaviour must revert the code
 | Terminal WebSocket | the same cookie on the upgrade | `401` at the handshake; no reconnect loop |
 | `aps` MCP proxy | `Authorization: Bearer <token>` from `APS_AUTH_TOKEN` or the token file | An actionable `isError`, never empty data |
 | `scripts/e2e.mjs`, smoke probes | the header for HTTP; a login request for browser contexts | A clear failure naming the missing credential |
+| `deploy/upgrade-vps.sh`, `deploy/cutover-vps.sh` | `Authorization: Bearer <token>` from `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token`, sent through a `0600` header file | A clear failure before a protected call; `/health` and `/` stay public |
 | `migrate-paths`, health checks | none for `/health`; the header for any API | `/health` stays public |
 
 The agent child does not receive the operator token in its own environment. The bundled

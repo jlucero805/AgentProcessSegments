@@ -574,7 +574,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1911 vitest cases (one environmental root-skip): 1279 server across 66 files and 632 web across 42 files,
+- 1925 vitest cases (one environmental root-skip): 1293 server across 66 files and 632 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -628,7 +628,10 @@ built and vended by the brain; real-CLI verification is still pending.
   Runs and snapshots left by an older version are tightened with `npm run repair:upgrades`
   (dry run first), and cutover run directories and the shared `~/.aps-cutover` root with
   `npm run repair:runs` (dry run first). Both deploy scripts warn when an existing shared
-  root is not `0700` and leave it unchanged.
+  root is not `0700` and leave it unchanged. When operator auth is enabled, both scripts
+  resolve `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token`, send the bearer
+  header from a `0600` file on every protected `/api` call, keep `/health` and `/` public,
+  and re-read the token after a restart or data-directory move.
   This host runs `agent-process-segments.service` from `$HOME/agent-process-segments`
   with APS paths, bound to `127.0.0.1:7391`; SPA and API are served with `/api` winning
   over the SPA fallback, and unknown routes return `{ "error": "not_found" }`. The

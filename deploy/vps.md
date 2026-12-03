@@ -456,6 +456,13 @@ Options: `--unit NAME`, `--branch NAME`, `--to REF`, `--wait-seconds N`,
 and `--no-prune`. `--clone` must resolve to the unit's `WorkingDirectory`; the script
 refuses any other directory because that is not the live deployment.
 
+When the brain enforces operator auth, the upgrade reads `APS_AUTH_TOKEN` (then
+`SBOX_AUTH_TOKEN`) or `<dataDir>/auth-token`, validates it, and sends it on every
+protected `/api` call through a mode-`0600` header file. `/health` and the `/` title check
+stay public. A missing token with auth on fails before the protected call; `APS_AUTH=off`
+and pre-auth builds continue without a header. `--detach` forwards an environment token
+only as a path to a `0600` file that the child reads and unlinks at startup.
+
 Watch the run, and read the evidence afterwards:
 
 ```bash
@@ -675,6 +682,12 @@ npm run cutover:vps -- --detach --request-id <request-id>
 Options: `--dry-run`, `--detach`, `--request-id ID`, `--home DIR`, `--old-clone DIR`,
 `--new-clone DIR`, `--wait-seconds N`, `--allow-busy`, `--keep-runs N`, `--keep-days D`,
 `--no-prune`, `--help`.
+
+The cutover uses the same operator-token rules as the upgrade. It reads the token from the
+old data directory before the move, then re-reads `<newDataDir>/auth-token` after the
+migration and new-unit start, so a token created by the new brain is picked up
+automatically. A missing token with auth on fails before the protected call; `/health` and
+the public `/` check stay unauthenticated.
 
 A real cutover also prunes older run directories before it creates the new one and after
 it writes `success`, `failed`, or `rolled-back`. By default it keeps the newest 10 runs

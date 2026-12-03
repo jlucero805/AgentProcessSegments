@@ -39,6 +39,7 @@ DETACH=0
 ALLOW_BUSY=0
 INTERNAL_RUN=0
 RUN_DIR_ARG=""
+AUTH_TOKEN_FILE_ARG=""
 KEEP_RUNS=5
 KEEP_DAYS=30
 NO_PRUNE=0
@@ -529,24 +530,345 @@ api_url() {
   printf 'http://%s:%s%s' "$HOST" "$PORT" "$1"
 }
 
+# ---- operator auth -------------------------------------------------------
+
+AUTH_ENV_TOKEN=""
+AUTH_TOKEN=""
+AUTH_TOKEN_SOURCE=""
+AUTH_HEADER_FILE=""
+AUTH_WORK_DIR=""
+AUTH_DATA_DIR=""
+AUTH_PROBE_STATE=""
+AUTH_LOAD_FAILED=0
+AUTH_WAIT_FOR_TOKEN=0
+
+auth_trim() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+auth_token_path() {
+  printf '%s/auth-token' "$AUTH_DATA_DIR"
+}
+
+# Auth diagnostics must reach stderr even when a caller redirects stdout to a
+# file (for example the /api/config snapshots), or the operator only sees a
+# generic "unreachable" message.
+auth_die() {
+  local message="$1"
+  die "$message"
+  printf '%s\n' "$(date -u +%FT%TZ) ERROR: $message" >&2
+  return 1
+}
+
+auth_validate() {
+  local value="$1" source="$2"
+  if [[ ! "$value" =~ ^[!-~]{16,512}$ ]]; then
+    auth_die "the operator token from $source is invalid; expected 16-512 visible ASCII characters with no whitespace"
+    return 1
+  fi
+  return 0
+}
+
+# Resolve the token in the brain's precedence order. A non-blank environment
+# token wins over the token file; a blank one falls through so a hostile host
+# variable cannot mask the real file. A malformed value is terminal.
+auth_load_token() {
+  local name raw file
+  AUTH_LOAD_FAILED=0
+  AUTH_TOKEN=""
+  AUTH_TOKEN_SOURCE=""
+  if [[ -n "${AUTH_ENV_TOKEN:-}" ]]; then
+    AUTH_TOKEN="$AUTH_ENV_TOKEN"
+    AUTH_TOKEN_SOURCE="--auth-token-file"
+    return 0
+  fi
+  for name in APS_AUTH_TOKEN SBOX_AUTH_TOKEN; do
+    raw="${!name:-}"
+    raw="$(auth_trim "$raw")"
+    [[ -n "$raw" ]] || continue
+    auth_validate "$raw" "$name" || { AUTH_LOAD_FAILED=1; return 1; }
+    AUTH_TOKEN="$raw"
+    AUTH_TOKEN_SOURCE="$name"
+    return 0
+  done
+  file="$(auth_token_path)"
+  [[ -e "$file" ]] || return 1
+  if ! raw="$(cat "$file" 2>/dev/null)"; then
+    auth_die "could not read the operator token file $file"
+    AUTH_LOAD_FAILED=1
+    return 1
+  fi
+  raw="$(auth_trim "$raw")"
+  auth_validate "$raw" "$file" || { AUTH_LOAD_FAILED=1; return 1; }
+  AUTH_TOKEN="$raw"
+  AUTH_TOKEN_SOURCE="$file"
+  return 0
+}
+
+auth_work_dir() {
+  if [[ -n "${AUTH_WORK_DIR:-}" && -d "$AUTH_WORK_DIR" ]]; then
+    return 0
+  fi
+  AUTH_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aps-upgrade-auth.XXXXXX")" || {
+    auth_die "could not create a private work directory for the operator token"
+    return 1
+  }
+  chmod 700 "$AUTH_WORK_DIR"
+}
+
+auth_write_header() {
+  auth_work_dir || return 1
+  AUTH_HEADER_FILE="$AUTH_WORK_DIR/auth-header"
+  (umask 077; printf 'Authorization: Bearer %s\n' "$AUTH_TOKEN" >"$AUTH_HEADER_FILE") || {
+    auth_die "could not write the operator auth header file"
+    return 1
+  }
+  chmod 600 "$AUTH_HEADER_FILE"
+}
+
+auth_probe_decision() {
+  node -e '
+    const fs = require("node:fs");
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    } catch {
+      process.exit(2);
+    }
+    if (data && data.authenticated === true) { process.stdout.write("off"); process.exit(0); }
+    if (data && data.authenticated === false) { process.stdout.write("on"); process.exit(0); }
+    process.exit(2);
+  ' "$1"
+}
+
+# Ask the public status route only when no token is available. Auth-off and
+# pre-auth brains keep working; an auth-on brain fails before a protected call.
+auth_probe() {
+  local body status decision
+  if [[ -n "${AUTH_PROBE_STATE:-}" ]]; then
+    return 0
+  fi
+  auth_work_dir || return 1
+  body="$AUTH_WORK_DIR/auth-status.json"
+  status="$(curl -sS -o "$body" -w '%{http_code}' --max-time 5 "$(api_url /api/auth/status)" 2>/dev/null || true)"
+  case "$status" in
+    200)
+      if ! decision="$(auth_probe_decision "$body")"; then
+        auth_die "could not read the authenticated flag from $(api_url /api/auth/status)"
+        return 1
+      fi
+      AUTH_PROBE_STATE="$decision"
+      ;;
+    404)
+      AUTH_PROBE_STATE="preauth"
+      ;;
+    *)
+      auth_die "$(api_url /api/auth/status) returned ${status:-000}; cannot determine whether a token is required"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+auth_path_is_public() {
+  case "$1" in
+    /|/health) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+auth_ready_for() {
+  local path="$1"
+  auth_path_is_public "$path" && return 0
+  if auth_load_token; then
+    auth_write_header || return 1
+    return 0
+  fi
+  (( AUTH_LOAD_FAILED == 0 )) || return 1
+  auth_probe || return 1
+  case "$AUTH_PROBE_STATE" in
+    off|preauth)
+      AUTH_HEADER_FILE=""
+      return 0
+      ;;
+    on)
+      if [[ "$AUTH_WAIT_FOR_TOKEN" -eq 1 ]]; then
+        AUTH_WAIT_FOR_TOKEN=0
+        local deadline=$((SECONDS + 5))
+        while (( SECONDS < deadline )); do
+          if auth_load_token; then
+            auth_write_header || return 1
+            return 0
+          fi
+          (( AUTH_LOAD_FAILED == 0 )) || return 1
+          sleep 0.2
+        done
+      fi
+      auth_die "auth is enabled but no operator token is available; set APS_AUTH_TOKEN (or SBOX_AUTH_TOKEN) or create $(auth_token_path)"
+      return 1
+      ;;
+    *)
+      auth_die "unexpected auth status '$AUTH_PROBE_STATE' from $(api_url /api/auth/status)"
+      return 1
+      ;;
+  esac
+}
+
+auth_reset() {
+  if [[ -n "${AUTH_HEADER_FILE:-}" ]]; then
+    rm -f "$AUTH_HEADER_FILE"
+  fi
+  AUTH_HEADER_FILE=""
+  AUTH_TOKEN=""
+  AUTH_TOKEN_SOURCE=""
+  AUTH_PROBE_STATE=""
+  AUTH_LOAD_FAILED=0
+}
+
+auth_cleanup() {
+  if [[ -n "${AUTH_HEADER_FILE:-}" ]]; then
+    rm -f "$AUTH_HEADER_FILE"
+  fi
+  if [[ -n "${AUTH_WORK_DIR:-}" ]]; then
+    rm -rf "$AUTH_WORK_DIR"
+  fi
+  AUTH_HEADER_FILE=""
+  AUTH_WORK_DIR=""
+}
+
+auth_header_for() {
+  local path="$1"
+  if ! auth_path_is_public "$path" && [[ -n "${AUTH_HEADER_FILE:-}" ]]; then
+    printf '%s' "@$AUTH_HEADER_FILE"
+  fi
+}
+
+auth_unauthorized() {
+  local method="$1" path="$2" message
+  message="$method $path returned 401; the operator token was rejected; set APS_AUTH_TOKEN (or SBOX_AUTH_TOKEN) or recreate $(auth_token_path)"
+  log "$message"
+  # A caller may capture stdout in a command substitution; keep the actionable
+  # auth failure visible on stderr so it is never silently swallowed.
+  printf '%s\n' "$message" >&2
+  return 1
+}
+
+auth_read_run_token_file() {
+  local path="$1" raw
+  [[ -f "$path" ]] || { auth_die "auth token file not found: $path"; return 1; }
+  if ! raw="$(cat "$path" 2>/dev/null)"; then
+    auth_die "could not read auth token file $path"
+    return 1
+  fi
+  rm -f "$path"
+  raw="$(auth_trim "$raw")"
+  auth_validate "$raw" "$path" || return 1
+  AUTH_ENV_TOKEN="$raw"
+}
+
 api_get() {
-  curl -fsS --max-time 10 "$(api_url "$1")"
+  local path="$1" body status header
+  auth_ready_for "$path" || return 1
+  auth_work_dir || return 1
+  body="$(mktemp "$AUTH_WORK_DIR/api-body.XXXXXX")" || {
+    die "could not create a temporary API body file"
+    return 1
+  }
+  rm -f "$AUTH_WORK_DIR/auth-401"
+  local -a args=(--max-time 10)
+  header="$(auth_header_for "$path")"
+  [[ -n "$header" ]] && args+=(-H "$header")
+  status="$(curl -sS -o "$body" -w '%{http_code}' "${args[@]}" "$(api_url "$path")" 2>/dev/null || true)"
+  case "$status" in
+    2*)
+      cat "$body"
+      rm -f "$body"
+      return 0
+      ;;
+    401)
+      : >"$AUTH_WORK_DIR/auth-401"
+      rm -f "$body"
+      auth_unauthorized GET "$path"
+      return 1
+      ;;
+    000)
+      rm -f "$body"
+      die "could not reach $(api_url "$path")"
+      return 1
+      ;;
+    *)
+      cat "$body" >&2 || true
+      rm -f "$body"
+      die "GET $path returned HTTP $status"
+      return 1
+      ;;
+  esac
 }
 
 api_patch_config() {
-  curl -fsS --max-time 10 -X PATCH -H 'content-type: application/json' \
-    -d "$1" "$(api_url /api/config)" >/dev/null
+  local data="$1" path="/api/config" body status header
+  auth_ready_for "$path" || return 1
+  auth_work_dir || return 1
+  body="$(mktemp "$AUTH_WORK_DIR/api-body.XXXXXX")" || {
+    die "could not create a temporary API body file"
+    return 1
+  }
+  local -a args=(-X PATCH -H 'content-type: application/json' -d "$data" --max-time 10)
+  header="$(auth_header_for "$path")"
+  [[ -n "$header" ]] && args+=(-H "$header")
+  status="$(curl -sS -o "$body" -w '%{http_code}' "${args[@]}" "$(api_url "$path")" 2>/dev/null || true)"
+  case "$status" in
+    2*)
+      rm -f "$body"
+      return 0
+      ;;
+    401)
+      rm -f "$body"
+      auth_unauthorized PATCH "$path"
+      return 1
+      ;;
+    000)
+      rm -f "$body"
+      die "could not reach $(api_url "$path")"
+      return 1
+      ;;
+    *)
+      cat "$body" >&2 || true
+      rm -f "$body"
+      die "PATCH $path returned HTTP $status"
+      return 1
+      ;;
+  esac
 }
 
 http_status() {
-  local status
-  status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$(api_url "$1")" 2>/dev/null || true)"
+  local path="$1" status header
+  auth_ready_for "$path" || return 1
+  local -a args=(--max-time 10)
+  header="$(auth_header_for "$path")"
+  [[ -n "$header" ]] && args+=(-H "$header")
+  status="$(curl -sS -o /dev/null -w '%{http_code}' "${args[@]}" "$(api_url "$path")" 2>/dev/null || true)"
+  if [[ "${status:-000}" == "401" ]]; then
+    auth_unauthorized GET "$path"
+    return 1
+  fi
   printf '%s' "${status:-000}"
 }
 
 models_harness() {
   local body
+  auth_ready_for /api/models || return 1
+  auth_work_dir || return 1
+  rm -f "$AUTH_WORK_DIR/auth-401"
   body="$(api_get /api/models 2>/dev/null || true)"
+  if [[ -f "$AUTH_WORK_DIR/auth-401" ]]; then
+    rm -f "$AUTH_WORK_DIR/auth-401"
+    auth_unauthorized GET /api/models
+    return 1
+  fi
   [[ -n "$body" ]] || return 0
   printf '%s' "$body" | node -e '
     let body = "";
@@ -591,7 +913,7 @@ json_equal_without_path() {
 }
 
 count_working() {
-  curl -fsS --max-time 10 "$(api_url /api/requests)" | node -e '
+  api_get /api/requests | node -e '
     let body = "";
     process.stdin.setEncoding("utf8");
     process.stdin.on("data", (chunk) => { body += chunk; });
@@ -710,7 +1032,15 @@ detect_service_settings() {
   DB="$(normalize_path "${raw:-$CLONE/agent-process-segments.sqlite}")"
   raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_DATA_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
   raw="${raw//%h/$HOME}"
-  DATA_DIR="$(normalize_path "${raw:-$HOME/.agent-process-segments}")"
+  if [[ -n "$raw" ]]; then
+    DATA_DIR="$(normalize_path "$raw")"
+  elif [[ -d "$HOME/.agent-process-segments" ]]; then
+    DATA_DIR="$HOME/.agent-process-segments"
+  elif [[ -d "$HOME/.sandbox-harness" ]]; then
+    DATA_DIR="$HOME/.sandbox-harness"
+  else
+    DATA_DIR="$HOME/.agent-process-segments"
+  fi
   raw="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_WEB_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
   raw="${raw//%h/$HOME}"
   WEB_DIR="$(normalize_path "${raw:-$CLONE/src/web/dist}")"
@@ -820,6 +1150,10 @@ check_preflight() {
   fi
 
   detect_service_settings
+  AUTH_DATA_DIR="$DATA_DIR"
+  # Create the owner-only work directory in the top-level shell so a token
+  # resolved inside a command substitution still has one EXIT cleanup owner.
+  auth_work_dir || return 1
   classify_terminal_unit
   [[ -f "$DB" ]] || refuse "database not found at $DB"
 
@@ -841,6 +1175,7 @@ plan() {
     return 0
   fi
 
+  auth_ready_for /api/config || return 1
   master="$(api_get /api/config | node -e '
     let body = "";
     process.stdin.setEncoding("utf8");
@@ -928,11 +1263,32 @@ detach_upgrade() {
     args+=(--keep-runs "$KEEP_RUNS" --keep-days "$KEEP_DAYS")
   fi
 
+  # An environment token is lost across systemd-run. Pass it as a path to a
+  # mode-0600 file the child reads and unlinks at startup; a file-sourced token
+  # needs no forwarding because the child can read the same data directory.
+  local auth_token_file=""
+  auth_load_token || true
+  if [[ "$AUTH_LOAD_FAILED" -eq 1 ]]; then
+    exit 1
+  fi
+  case "${AUTH_TOKEN_SOURCE:-}" in
+    APS_AUTH_TOKEN|SBOX_AUTH_TOKEN|--auth-token-file)
+      auth_token_file="$RUN_DIR/auth-token.env"
+      (umask 077; printf '%s\n' "$AUTH_TOKEN" >"$auth_token_file") || {
+        die "could not write the detached operator token file"
+        exit 1
+      }
+      chmod 600 "$auth_token_file"
+      args+=(--auth-token-file "$auth_token_file")
+      ;;
+  esac
+
   if ! systemd-run --user --unit="$unit" --collect --property=Type=oneshot \
     --setenv=HOME="$HOME" --setenv=PATH="$PATH" \
     --setenv=XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
     --working-directory="$HOME" \
     /bin/bash "$RUN_DIR/upgrade.sh" "${args[@]}"; then
+    [[ -n "$auth_token_file" ]] && rm -f "$auth_token_file"
     if [[ "$(cat "$RUN_DIR/state" 2>/dev/null || true)" == "launched" ]]; then
       write_state failed
       retention_after failed || true
@@ -1208,8 +1564,11 @@ verify_live() {
     log "WARNING: could not parse ActiveEnterTimestamp '$entered'; skipping that check"
   fi
 
+  auth_ready_for /api/models || return 1
+
   if git -C "$CLONE" grep -q "'/api/notifications/status'" "$TARGET" -- src/server/src/http/server.ts; then
     local notifications
+    auth_ready_for /api/notifications/status || return 1
     notifications="$(http_status /api/notifications/status)"
     [[ "$notifications" == "200" ]] \
       || die "/api/notifications/status returned $notifications; the new build is not serving"
@@ -1219,6 +1578,7 @@ verify_live() {
   fi
 
   local harness
+  auth_ready_for /api/models || return 1
   harness="$(models_harness)"
   if [[ -n "$HARNESS_BEFORE" ]]; then
     [[ "$harness" == "$HARNESS_BEFORE" ]] \
@@ -1275,6 +1635,9 @@ rollback() {
     restore_dist
     log "restarting $UNIT on $(short_sha "$OLD_SHA")"
     systemctl --user restart "$UNIT"
+    auth_reset
+    AUTH_DATA_DIR="$DATA_DIR"
+    AUTH_WAIT_FOR_TOKEN=1
     if wait_for_health; then
       log "rolled back; $UNIT is healthy again on $(short_sha "$OLD_SHA")"
       restore_master
@@ -1365,6 +1728,9 @@ run_upgrade() {
   RESTART_EPOCH="$(date +%s)"
   systemctl --user restart "$UNIT"
   RESTARTED=1
+  auth_reset
+  AUTH_DATA_DIR="$DATA_DIR"
+  AUTH_WAIT_FOR_TOKEN=1
 
   verify_live
   restore_master
@@ -1413,6 +1779,7 @@ while [[ $# -gt 0 ]]; do
     --no-prune) NO_PRUNE=1; shift ;;
     --run) INTERNAL_RUN=1; shift ;;
     --run-dir) RUN_DIR_ARG="$2"; shift 2 ;;
+    --auth-token-file) AUTH_TOKEN_FILE_ARG="$2"; shift 2 ;;
     --help|-h) usage; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -1422,6 +1789,7 @@ HOME="$(normalize_path "$HOME_ARG")"
 export HOME
 CUTOVER_ROOT="$HOME/.aps-cutover"
 UPGRADE_ROOT="$CUTOVER_ROOT/upgrades"
+trap auth_cleanup EXIT
 
 if [[ "$DRY_RUN" -eq 1 && "$DETACH" -eq 1 ]]; then
   printf '%s\n' '--dry-run and --detach cannot be combined' >&2
@@ -1432,6 +1800,10 @@ if [[ "$INTERNAL_RUN" -eq 1 ]]; then
   RUN_DIR="$(normalize_path "$RUN_DIR_ARG")"
 else
   RUN_DIR=""
+fi
+
+if [[ -n "$AUTH_TOKEN_FILE_ARG" ]]; then
+  auth_read_run_token_file "$AUTH_TOKEN_FILE_ARG" || exit 2
 fi
 
 if [[ "$INTERNAL_RUN" -eq 1 ]]; then

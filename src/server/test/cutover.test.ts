@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
   cpSync,
@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  rmSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -22,6 +23,15 @@ import { tmpDir } from './tmp.js';
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const script = path.join(repoRoot, 'deploy/cutover-vps.sh');
 const TEST_TIMEOUT = 30_000;
+const AUTH_TOKEN = 'fixture-operator-token-0123456789abcdef';
+
+function seedAuthToken(dir: string, token = AUTH_TOKEN): string {
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'auth-token');
+  writeFileSync(file, `${token}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return file;
+}
 
 interface Fixture {
   root: string;
@@ -122,7 +132,14 @@ function writeSystemctlMock(bin: string, state: string): void {
       '    exit 1 ;;',
       '  *show*)',
       '    if [[ "$*" == *LoadState* ]]; then echo loaded; exit 0; fi',
-      '    if [[ "$*" == *MainPID* ]]; then echo 0; exit 0; fi',
+      '    if [[ "$*" == *MainPID* ]]; then',
+      '      if [ -f "$state/main-pid" ]; then cat "$state/main-pid"; else echo 0; fi',
+      '      exit 0',
+      '    fi',
+      '    if [[ "$*" == *Environment* ]] && [ "$unit" = new ] && [ -f "$state/unit-env" ]; then',
+      '      cat "$state/unit-env"',
+      '      exit 0',
+      '    fi',
       '    exit 0 ;;',
       '  *) exit 0 ;;',
       'esac',
@@ -140,44 +157,74 @@ function writeCurlMock(bin: string, state: string): void {
       `state=${statePath}`,
       'method=GET',
       'url=""',
-      'body=""',
+      'payload=""',
+      'header=""',
+      'status_only=0',
+      'output=""',
       'while [ $# -gt 0 ]; do',
       '  case "$1" in',
       '    -X) method="$2"; shift 2 ;;',
-      '    -d|--data|--data-raw) body="$2"; shift 2 ;;',
-      '    -H|--max-time|-o|--output) shift 2 ;;',
+      '    -d|--data|--data-raw) payload="$2"; shift 2 ;;',
+      '    -w) status_only=1; shift 2 ;;',
+      '    -o|--output) output="$2"; shift 2 ;;',
+      '    -H) header="$2"; shift 2 ;;',
+      '    --max-time) shift 2 ;;',
       '    -*) shift ;;',
       '    *) url="$1"; shift ;;',
       '  esac',
       'done',
-      'printf \'%s %s %s\\n\' "$method" "$url" "$body" >> "$state/curl.log"',
+      'log_header="$header"',
+      '[ -n "$log_header" ] || log_header=none',
+      'printf \'%s %s %s %s\\n\' "$method" "$url" "$payload" "$log_header" >> "$state/curl.log"',
+      'case "$header" in',
+      '  @*)',
+      '    hfile=$(printf \'%s\' "$header" | sed \'s/^@//\')',
+      '    printf \'%s\\n\' "$hfile" >> "$state/curl.header.paths"',
+      '    if [ -f "$hfile" ]; then',
+      '      cp -p "$hfile" "$state/curl.header.snapshot"',
+      '      stat -c \'%a\' "$hfile" > "$state/curl.header.mode"',
+      '    else',
+      '      printf \'missing\\n\' > "$state/curl.header.snapshot"',
+      '    fi',
+      '    ;;',
+      'esac',
+      'status=200',
+      'body=""',
       'case "$url" in',
+      '  */api/auth/status)',
+      '    if [ -f "$state/auth-preauth" ]; then status=404; body=\'{"error":"not_found"}\';',
+      '    elif [ -f "$state/auth-off" ]; then body=\'{"authenticated":true}\';',
+      '    elif [ -f "$state/auth-malformed" ]; then body=\'{}\';',
+      '    else body=\'{"authenticated":false}\'; fi ;;',
       '  */api/config)',
       '    if [ "$method" = PATCH ]; then',
-      '      printf \'%s\\n\' "$body" >> "$state/config-patches.log"',
-      '      exit 0',
+      '      printf \'%s\\n\' "$payload" >> "$state/config-patches.log"',
       '    fi',
-      '    printf \'%s\' \'{"master":{"enabled":true},"path":"mock"}\'',
-      '    exit 0',
-      '    ;;',
+      '    body=$(cat "$state/config.json" 2>/dev/null || printf \'{"master":{"enabled":true},"path":"mock"}\') ;;',
       '  */api/requests)',
       '    if [ -f "$state/requests-working" ]; then',
-      '      printf \'%s\' \'[{"agentStatus":"working"}]\'',
+      '      body=\'[{"agentStatus":"working"}]\'',
+      '    elif [ -f "$state/requests-one" ]; then',
+      '      body=\'[{"agentStatus":"idle"}]\'',
       '    else',
-      '      printf \'%s\' \'[]\'',
-      '    fi',
-      '    exit 0',
-      '    ;;',
-      '  */api/requests/*) printf \'%s\' \'{}\'; exit 0 ;;',
+      '      body=\'[]\'',
+      '    fi ;;',
+      '  */api/requests/*) body=\'{}\' ;;',
+      '  */api/models) body=\'{"harness":"opencode","source":"probe"}\' ;;',
+      '  */api/notifications/status) body=\'{"enabled":true}\' ;;',
+      '  */) body=\'<html><title>Agent Process Segments</title></html>\' ;;',
       '  */health)',
-      '    if [ -f "$state/old.active" ] || [ -f "$state/new.active" ]; then',
-      '      printf \'%s\' \'{"ok":true}\'',
-      '      exit 0',
-      '    fi',
-      '    exit 7',
-      '    ;;',
-      '  *) exit 22 ;;',
+      '    if [ ! -f "$state/old.active" ] && [ ! -f "$state/new.active" ]; then exit 7; fi',
+      '    body=\'{"ok":true}\' ;;',
+      '  *) status=22 ;;',
       'esac',
+      'case "$url" in',
+      '  */api/auth/*) : ;;',
+      '  */api/*) if [ -f "$state/reject-token" ]; then status=401; body=\'{"error":"unauthorized"}\'; fi ;;',
+      'esac',
+      'if [ -n "$output" ] && [ "$output" != "/dev/null" ]; then printf \'%s\' "$body" > "$output"; fi',
+      'if [ "$status_only" -eq 1 ]; then printf \'%s\' "$status"; else printf \'%s\' "$body"; fi',
+      'exit 0',
       '',
     ].join('\n'),
   );
@@ -277,6 +324,7 @@ function createFixture(options: FixtureOptions = {}): Fixture {
   mkdirSync(path.join(home, '.sandbox-harness', 'requests', 'req-1'), { recursive: true });
   mkdirSync(path.join(home, '.config', 'sandbox-harness'), { recursive: true });
   mkdirSync(path.join(home, '.local', 'state', 'sandbox-harness'), { recursive: true });
+  seedAuthToken(path.join(home, '.sandbox-harness'));
   mkdirSync(bin, { recursive: true });
   mkdirSync(oldClone, { recursive: true });
   mkdirSync(state, { recursive: true });
@@ -388,6 +436,7 @@ function createMigratedFixture(options: FixtureOptions = {}): Fixture {
   mkdirSync(path.join(home, '.agent-process-segments', 'requests', 'req-1'), { recursive: true });
   mkdirSync(path.join(home, '.config', 'agent-process-segments'), { recursive: true });
   mkdirSync(path.join(home, '.local', 'state', 'agent-process-segments'), { recursive: true });
+  seedAuthToken(path.join(home, '.agent-process-segments'));
   mkdirSync(bin, { recursive: true });
   mkdirSync(newClone, { recursive: true });
   mkdirSync(state, { recursive: true });
@@ -487,6 +536,24 @@ function readLines(file: string): string[] {
     .trim()
     .split('\n')
     .filter(Boolean);
+}
+
+function curlCalls(fixture: Fixture): Array<{ method: string; path: string; header: string }> {
+  return readLines(path.join(fixture.state, 'curl.log')).map((line) => {
+    const parts = line.split(' ');
+    const url = parts[1] ?? '';
+    let path = url;
+    try {
+      path = new URL(url).pathname;
+    } catch {
+      // A malformed URL still records the last token as the header.
+    }
+    return {
+      method: parts[0] ?? '',
+      path,
+      header: parts[parts.length - 1] ?? '',
+    };
+  });
 }
 
 function occurrences(haystack: string, needle: string): number {
@@ -1266,4 +1333,196 @@ describe('deploy/cutover-vps.sh', () => {
     },
     TEST_TIMEOUT,
   );
+
+  it('authenticates every protected API call and keeps health unauthenticated', async ({ signal }) => {
+    const fixture = createFixture({ oldActive: true });
+
+    const result = await runCutover(
+      fixture,
+      [
+        '--dry-run',
+        '--home',
+        fixture.home,
+        '--old-clone',
+        fixture.oldClone,
+        '--new-clone',
+        fixture.newClone,
+      ],
+      signal,
+    );
+    expect(result.status).toBe(0);
+
+    const apiCalls = curlCalls(fixture);
+    expect(apiCalls.length).toBeGreaterThan(0);
+    for (const call of apiCalls) {
+      if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+        expect(call.header).toMatch(/^@/);
+      } else {
+        expect(call.header).toBe('none');
+      }
+    }
+    expect(readFileSync(path.join(fixture.state, 'curl.header.snapshot'), 'utf8')).toBe(
+      `Authorization: Bearer ${AUTH_TOKEN}\n`,
+    );
+    expect(readFileSync(path.join(fixture.state, 'curl.header.mode'), 'utf8').trim()).toBe('600');
+    for (const headerPath of readLines(path.join(fixture.state, 'curl.header.paths'))) {
+      expect(existsSync(headerPath)).toBe(false);
+    }
+    expect(`${result.stdout}${result.stderr}`).not.toContain(AUTH_TOKEN);
+  }, TEST_TIMEOUT);
+
+  it('fails before a protected call when auth is on and no token exists', async ({ signal }) => {
+    const fixture = createFixture({ oldActive: true });
+    rmSync(path.join(fixture.home, '.sandbox-harness', 'auth-token'));
+
+    const result = await runCutover(
+      fixture,
+      [
+        '--dry-run',
+        '--home',
+        fixture.home,
+        '--old-clone',
+        fixture.oldClone,
+        '--new-clone',
+        fixture.newClone,
+      ],
+      signal,
+    );
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).not.toBe(0);
+    expect(output).toContain('APS_AUTH_TOKEN');
+    expect(output).toContain(path.join(fixture.home, '.sandbox-harness', 'auth-token'));
+    expect(output).not.toContain(AUTH_TOKEN);
+    const paths = curlCalls(fixture).map((call) => call.path);
+    expect(paths).toContain('/api/auth/status');
+    expect(paths).not.toContain('/api/config');
+  }, TEST_TIMEOUT);
+
+  it('proceeds without a header when auth is off', async ({ signal }) => {
+    const fixture = createFixture({ oldActive: true });
+    rmSync(path.join(fixture.home, '.sandbox-harness', 'auth-token'));
+    writeFileSync(path.join(fixture.state, 'auth-off'), '');
+
+    const result = await runCutover(
+      fixture,
+      [
+        '--dry-run',
+        '--home',
+        fixture.home,
+        '--old-clone',
+        fixture.oldClone,
+        '--new-clone',
+        fixture.newClone,
+      ],
+      signal,
+    );
+    expect(result.status).toBe(0);
+    for (const call of curlCalls(fixture)) {
+      if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+        expect(call.header).toBe('none');
+      }
+    }
+  }, TEST_TIMEOUT);
+
+  it('allows a pre-auth build without a token', async ({ signal }) => {
+    const fixture = createFixture({ oldActive: true });
+    rmSync(path.join(fixture.home, '.sandbox-harness', 'auth-token'));
+    writeFileSync(path.join(fixture.state, 'auth-preauth'), '');
+
+    const result = await runCutover(
+      fixture,
+      [
+        '--dry-run',
+        '--home',
+        fixture.home,
+        '--old-clone',
+        fixture.oldClone,
+        '--new-clone',
+        fixture.newClone,
+      ],
+      signal,
+    );
+    expect(result.status).toBe(0);
+    for (const call of curlCalls(fixture)) {
+      if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+        expect(call.header).toBe('none');
+      }
+    }
+  }, TEST_TIMEOUT);
+
+  it('moves the token from the legacy data dir to the canonical dir and re-reads it', async ({ signal }) => {
+    const fixture = createFixture({ oldActive: true });
+    const runDir = path.join(fixture.root, 'run');
+    const fake = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      cwd: fixture.oldClone,
+      env: { ...fixture.env, APS_HARNESS: 'opencode' },
+      stdio: 'ignore',
+    });
+    writeFileSync(path.join(fixture.state, 'main-pid'), `${fake.pid}\n`);
+    writeFileSync(path.join(fixture.state, 'requests-one'), '');
+    writeFileSync(
+      path.join(fixture.state, 'unit-env'),
+      `APS_DB=${path.join(fixture.newClone, 'agent-process-segments.sqlite')} APS_DATA_DIR=${path.join(fixture.home, '.agent-process-segments')}\n`,
+    );
+
+    try {
+      const result = await runCutover(fixture, liveArgs(fixture, runDir), signal);
+      expect(result.status).toBe(0);
+
+      expect(existsSync(path.join(fixture.home, '.sandbox-harness', 'auth-token'))).toBe(false);
+      expect(
+        readFileSync(path.join(fixture.home, '.agent-process-segments', 'auth-token'), 'utf8'),
+      ).toBe(`${AUTH_TOKEN}\n`);
+      for (const call of curlCalls(fixture)) {
+        if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+          expect(call.header).toMatch(/^@/);
+        }
+      }
+      for (const headerPath of readLines(path.join(fixture.state, 'curl.header.paths'))) {
+        expect(existsSync(headerPath)).toBe(false);
+      }
+      expect(readRunLog(runDir)).not.toContain(AUTH_TOKEN);
+    } finally {
+      fake.kill('SIGKILL');
+    }
+  }, TEST_TIMEOUT);
+
+  it('reads and unlinks an internal auth token file', async ({ signal }) => {
+    const fixture = createFixture({ oldActive: true });
+    rmSync(path.join(fixture.home, '.sandbox-harness', 'auth-token'));
+    const forwarded = path.join(fixture.root, 'forwarded-token');
+    writeFileSync(forwarded, `${AUTH_TOKEN}\n`, { mode: 0o600 });
+    chmodSync(forwarded, 0o600);
+    const runDir = path.join(fixture.root, 'run');
+    const fake = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      cwd: fixture.oldClone,
+      env: { ...fixture.env, APS_HARNESS: 'opencode' },
+      stdio: 'ignore',
+    });
+    writeFileSync(path.join(fixture.state, 'main-pid'), `${fake.pid}\n`);
+    writeFileSync(path.join(fixture.state, 'requests-one'), '');
+    writeFileSync(
+      path.join(fixture.state, 'unit-env'),
+      `APS_DB=${path.join(fixture.newClone, 'agent-process-segments.sqlite')} APS_DATA_DIR=${path.join(fixture.home, '.agent-process-segments')}\n`,
+    );
+
+    try {
+      const result = await runCutover(
+        fixture,
+        [...liveArgs(fixture, runDir), '--auth-token-file', forwarded],
+        signal,
+      );
+      expect(result.status).toBe(0);
+      expect(existsSync(forwarded)).toBe(false);
+      for (const call of curlCalls(fixture)) {
+        if (call.path.startsWith('/api/') && !call.path.startsWith('/api/auth/')) {
+          expect(call.header).toMatch(/^@/);
+        }
+      }
+      expect(readRunLog(runDir)).not.toContain(AUTH_TOKEN);
+    } finally {
+      fake.kill('SIGKILL');
+    }
+  }, TEST_TIMEOUT);
 });

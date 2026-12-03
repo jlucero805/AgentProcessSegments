@@ -1,6 +1,6 @@
-// Offline guard for scripts/test-repair-umask.mjs. The runner itself spawns
-// Vitest, so these tests check the wiring and the files it names instead of
-// executing the suite a second time.
+// Offline guard for scripts/test-repair-umask.mjs, the optional targeted runner.
+// The runner spawns Vitest, so these tests check the wiring and the files it names
+// instead of executing the suite a second time.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,11 +20,11 @@ const FILES = [
   'test/permission-repair.test.ts',
 ];
 
-test('npm test runs the repair suites under umask 0077', () => {
+test('npm run test:umask runs the repair suites under umask 0077', () => {
   const command = packageJson.scripts['test'];
   assert.equal(
     command,
-    'npm test --workspace src/server && npm run test:umask && npm run test:server-umask ' +
+    'npm test --workspace src/server && npm run test:server-umask ' +
       '&& npm test --workspace src/web && npm run test:e2e-env',
   );
   assert.equal(packageJson.scripts['test:umask'], 'node scripts/test-repair-umask.mjs');
@@ -33,11 +33,20 @@ test('npm test runs the repair suites under umask 0077', () => {
     "sh -c 'umask 077 && npm test --workspace src/server'",
   );
 
+  assert.equal(
+    command.includes('npm run test:umask'),
+    false,
+    'the root test script must not run the narrow repair umask pass',
+  );
   const server = command.indexOf('npm test --workspace src/server');
-  const umask = command.indexOf('npm run test:umask');
+  const fullUmask = command.indexOf('npm run test:server-umask');
   const web = command.indexOf('npm test --workspace src/web');
-  assert.ok(server > -1 && umask > -1 && web > -1);
-  assert.ok(server < umask && umask < web, 'umask run must sit between the server and web suites');
+  const e2e = command.indexOf('npm run test:e2e-env');
+  assert.ok(server > -1 && fullUmask > -1 && web > -1 && e2e > -1);
+  assert.ok(
+    server < fullUmask && fullUmask < web && web < e2e,
+    'the full umask run must sit between the default server and web suites',
+  );
 });
 
 test('the runner hardens the umask before spawning vitest', () => {

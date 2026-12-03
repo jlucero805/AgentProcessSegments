@@ -579,7 +579,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1985 vitest cases (one environmental root-skip): 1334 server across 67 files and 651 web across 43 files,
+- 1996 vitest cases (one environmental root-skip): 1345 server across 67 files and 651 web across 43 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -635,7 +635,11 @@ built and vended by the brain; real-CLI verification is still pending.
   Runs and snapshots left by an older version are tightened with `npm run repair:upgrades`
   (dry run first), and cutover run directories and the shared `~/.aps-cutover` root with
   `npm run repair:runs` (dry run first). Both deploy scripts warn when an existing shared
-  root is not `0700` and leave it unchanged.
+  root is not `0700` and leave it unchanged. They authenticate every protected `/api`
+  probe with the operator token from `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or
+  `<dataDir>/auth-token`, send it through a mode-`0600` `curl` header file, and keep
+  `/health` public; a missing token fails before the protected call with the expected
+  path.
   This host runs `agent-process-segments.service` from `$HOME/agent-process-segments`
   with APS paths, bound to `127.0.0.1:7391`; SPA and API are served with `/api` winning
   over the SPA fallback, and unknown routes return `{ "error": "not_found" }`. The
@@ -747,7 +751,9 @@ built and vended by the brain; real-CLI verification is still pending.
 - The exact Host allowlist and the `aps`/script credentials: the server auth core and
   SPA login are built in `docs/15-security-model.md` (D151). Today `/api` and
   `/ws/terminal` are authenticated, but DNS rebinding is still open until the exact Host
-  allowlist lands, and the client credential plumbing is a separate request.
+  allowlist lands, and the client credential plumbing is a separate request. The deploy
+  upgrade/cutover probes already authenticate with the operator token; the MCP and proof
+  clients are the remaining client slice.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic

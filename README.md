@@ -216,6 +216,7 @@ workspace `test`/`typecheck`/`build`/`dev`/`preview` invocations, root `dev`, an
 environment-facts bullet for the sibling failures and the `npm config get omit` check.
 
 The brain binds `127.0.0.1:7391` unless `APS_HOST` / `APS_PORT` say otherwise. A
+The brain binds `127.0.0.1:7391` unless `APS_HOST` / `APS_PORT` say otherwise. A
 non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`; operator auth is on by
 default and the tunnel remains the audience gate. API and WebSocket requests with a
 foreign browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that
@@ -224,7 +225,9 @@ rewrites `Host` (Tailscale Serve preserves it). The first start creates
 the SPA for a 30-day `aps_session` cookie and **Log out** ends it; non-browser HTTP clients
 may send `Authorization: Bearer`. The token is never stored in the browser or put in a
 URL. `APS_AUTH=off` is loopback-only. The exact Host allowlist and MCP/script credentials
-remain separate slices in `docs/15-security-model.md` (D151).
+remain separate slices in `docs/15-security-model.md` (D151). The deploy upgrade/cutover
+scripts already send the operator token when one is available (from `APS_AUTH_TOKEN` or
+the token file) and keep `/health` public.
 
 The sidebar **Help** row renders the operator docs in-app from the same origin, including
 the screenshots, with grouped navigation and `?help=<slug>` deep links. Served pages may
@@ -778,7 +781,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1985 vitest cases: 1334 server cases across 67 files (state machine,
+`npm test` runs 1996 vitest cases: 1345 server cases across 67 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

@@ -3,8 +3,8 @@
 **Status:** the server auth core and the SPA login/logout flow are built: the operator
 token, `auth_sessions`, the `aps_session` cookie, `/api/auth/*`, the default-deny
 API/WebSocket guard, and the browser login/logout screen. The exact `Host` allowlist and
-the `aps`/script credentials are still tracked by separate implementation requests; this
-page is the decision record and the contract they implement.
+the `aps`/proof-client credentials are still tracked by separate implementation requests;
+the deploy upgrade/cutover probes are built and send the operator token.
 `docs/02-status.md` is the built versus not-built authority.
 
 The brain is a single-operator service. It binds `127.0.0.1:7391` by default, and the
@@ -371,6 +371,7 @@ derived defaults; a deployment that needs the old behaviour must revert the code
 | Terminal WebSocket | the same cookie on the upgrade | `401` at the handshake; no reconnect loop |
 | `aps` MCP proxy | `Authorization: Bearer <token>` from `APS_AUTH_TOKEN` or the token file | An actionable `isError`, never empty data |
 | `scripts/e2e.mjs`, smoke probes | the header for HTTP; a login request for browser contexts | A clear failure naming the missing credential |
+| Deploy upgrade/cutover probes | `Authorization: Bearer <token>` from `APS_AUTH_TOKEN` or `<dataDir>/auth-token`; `/health` stays public | An actionable failure naming the missing token or `401`, never empty evidence |
 | `migrate-paths`, health checks | none for `/health`; the header for any API | `/health` stays public |
 
 The agent child does not receive the operator token in its own environment. The bundled
@@ -438,6 +439,10 @@ The implementation requests add:
 - **Host:** default and configured hosts pass; a foreign/missing Host gets `403
   forbidden_host`; the rebinding shape gets `forbidden_host`; `/ws/terminal` rejects at
   the handshake; `/health` and the SPA are covered; lookalikes and port mismatches fail.
+- **Clients:** the `aps` MCP proxy and proof scripts send the bearer header or log in for a
+  cookie; the deploy upgrade/cutover probes send the header on every `/api` call, keep
+  `/health` public, and fail before a protected call when auth is on and no token is
+  available.
 - **Regression:** the existing origin tests, terminal attach/close/replay tests, and the
   full suite stay green.
 - **Docs:** the Help page, manifest, and doc-link gates.

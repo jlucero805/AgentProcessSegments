@@ -4066,3 +4066,30 @@ the process-group kill and listener cleanup correct. The remaining short script 
 (`prune-cutover-runs`, `migrate-paths`, `tmp`) still use `spawnSync` under the five-second
 default and are left for a follow-up. Converting them would remove the last sync script
 calls in server tests but is not needed for the observed timeouts.
+
+## D157. The web Vitest config caps workers at four by default
+
+**Context.** Vitest's default `maxWorkers` is `availableParallelism() - 1`. The web suite
+relies on it through `npm test --workspace src/web` and the root `npm test` chain, and it
+runs `pool: 'vmThreads'`, which builds one V8 context and one jsdom environment per
+worker. On a high-core, memory-constrained host that default oversubscribes memory. The
+server suite already reproduced the shape of the failure at about 65 workers (spawn/git/
+exec errors that disappeared at `--maxWorkers=2`); the web suite is the same class of
+risk because jsdom is heavier per worker, though the failure is preventive here.
+
+**Decision.** `src/web/vite.config.ts` resolves `maxWorkers` through
+`src/web/src/test/vitest-workers.ts` to `Math.min(4, availableParallelism())`.
+`APS_TEST_MAX_WORKERS=<positive integer>` sets another count exactly, `0` or `off` leaves
+the key unset so Vitest uses its own default, and any other value throws while the config
+loads. The cap lives in the config rather than the root `test` script because that
+script's exact string is pinned by `scripts/test-repair-umask.test.mjs`, and the config
+also covers direct `npx vitest run` from `src/web`, CI's inherited-`NODE_ENV=production`
+web pass, and both stress runners. Four matches the server cap and GitHub's 4-core
+`ubuntu-latest` runner; on a 4-core host Vitest's own default is 3, so the cap does not
+narrow CI. A host with more cores that can afford more workers opts in. The manual stress
+runners scrub inherited `APS_*` variables, so they always use the capped default;
+forwarding the override is a separate follow-up.
+
+**Cost.** One pure helper, one guard test, one extended config test, and one config
+expression. No runtime, API, dependency, pool, or CI change. The helper duplicates the
+server resolver until both caps can share one module.

@@ -45,7 +45,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2027 vitest cases: 1366 server across 69 files (one environmental root-skip) and 661 web across 43 files, all green.
+- 2033 vitest cases: 1366 server across 69 files (one environmental root-skip) and 667 web across 44 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -127,7 +127,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1366 server + 661 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1366 server + 667 web, the umask 077 re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -192,8 +192,17 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (`.github/workflows/ci.yml`) runs as its own step. The manual stress runners
   (`npm run test:web-stress`, `npm run test:server-stress`) pin `NODE_ENV=test` through
   `buildPinnedEnv` for the same reason, independent of the config pin.
+- **The web Vitest config caps workers at four by default.** Vitest otherwise spawns
+  `availableParallelism() - 1` workers; each `vmThreads` worker builds its own jsdom
+  environment, so a high-core, memory-constrained host can oversubscribe memory and fail
+  with OOM or spawn errors rather than assertions. `src/web/vite.config.ts` resolves
+  `maxWorkers` to `min(4, availableParallelism())`, so a 4-core CI runner stays at four
+  workers (Vitest's own default there is three). `APS_TEST_MAX_WORKERS=<positive integer>`
+  sets another count exactly; `0` or `off` removes the cap and restores Vitest's default;
+  any other value fails the run before tests start. The manual stress runners scrub inherited `APS_*` variables, so
+  they always use the capped default.
 - **The web suite runs in `pool: 'vmThreads'`.** It creates one jsdom environment per
-  worker instead of one per test file (35 files), which roughly halves wall time while
+  worker instead of one per test file (44 files), which roughly halves wall time while
   keeping per-file isolation. A VM context has no `ReadableStream`/`TransformStream`, so
   `src/web/src/test/setup.ts` seeds them from `node:stream/web`; `viteConfig.test.ts`
   guards both the pool and the `NODE_ENV=test` pin. Do not switch to `isolate: false`:

@@ -641,20 +641,31 @@ export function TerminalPanel({
     };
   }, [activeId, recoverMissingSession, reconnectKey, refreshSessions]);
 
+  /** Apply a completed close locally. The server already has no such session. */
+  function applyClosedSession(id: string) {
+    listSeq.current += 1;
+    const next = sessionsRef.current.filter((session) => session.id !== id);
+    sessionsRef.current = next;
+    setSessions(next);
+    if (id === activeId) {
+      setActiveId(pickTerminalSession(next, null));
+      setConnection('closed');
+    }
+    onSessionsChanged?.();
+    announceTerminalSessionsChanged();
+  }
+
   async function closeSession(id: string) {
     try {
       await api.closeTerminal(id);
-      listSeq.current += 1;
-      const next = sessionsRef.current.filter((session) => session.id !== id);
-      sessionsRef.current = next;
-      setSessions(next);
-      if (id === activeId) {
-        setActiveId(pickTerminalSession(next, null));
-        setConnection('closed');
-      }
-      onSessionsChanged?.();
-      announceTerminalSessionsChanged();
+      applyClosedSession(id);
     } catch (error) {
+      // Another tab, a create-time eviction, or an external kill may have
+      // removed the session first. A 404 means the desired state already holds.
+      if (error instanceof ApiError && error.status === 404) {
+        applyClosedSession(id);
+        return;
+      }
       onError(describeError(error));
     }
   }

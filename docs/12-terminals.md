@@ -39,7 +39,9 @@ including after the brain restarts.
   never closes a session, and a failed background refresh is silent.
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
   removes it from the list. This and **Close exited** are the only UI actions that end a
-  shell.
+  shell. A `404` means the session was already gone (closed in another tab, evicted by a
+  create, or killed externally), so the tab is removed without an error. Other failures
+  are reported and keep the tab so the operator can retry.
 - **Close exited:** the header's **Close exited** button closes every session with
   `alive: false`, oldest-first, through the same `DELETE /api/terminals/:id` route. It
   never touches a live shell, treats a 404 for an already-gone session as success,

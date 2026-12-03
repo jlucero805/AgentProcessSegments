@@ -666,7 +666,7 @@ for it. The tracked unit assumes `~/agent-process-segments` and
 `APS_TERMINAL=0` is skipped with a warning and keeps the manual drop-in path. The same
 reconcile runs on an already-migrated rerun, so a host that missed the unit is repaired by
 the next cutover. If the install fails, run the manual commands in the upgrade section
-below.
+above.
 
 The run directory's `state` file records how it ended. `failed` means the run stopped
 before moving the clone or paths: the clone and units are untouched, and `master.enabled`

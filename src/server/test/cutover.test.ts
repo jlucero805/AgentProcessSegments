@@ -42,6 +42,7 @@ interface FixtureOptions {
   failNewEnable?: boolean;
   terminalActive?: boolean;
   failTerminalEnable?: boolean;
+  failTerminalReload?: boolean;
   terminalUnit?: 'include' | 'omit';
   layout?: 'custom' | 'default';
   pruner?: 'real' | 'stub' | 'none';
@@ -145,7 +146,12 @@ function writeSystemctlMock(bin: string, state: string): void {
       '    if [ "$unit" = terminal ] && [ -f "$state/fail-terminal-enable" ]; then exit 1; fi',
       '    if [ -n "$unit" ]; then touch "$state/$unit.active" "$state/$unit.enabled"; fi',
       '    exit 0 ;;',
-      '  *daemon-reload*) exit 0 ;;',
+      '  *daemon-reload*)',
+      '    if [ -f "$state/fail-terminal-reload" ] && [ ! -f "$state/reload-failed" ]; then',
+      '      touch "$state/reload-failed"',
+      '      exit 1',
+      '    fi',
+      '    exit 0 ;;',
       '  *is-active*)',
       '    quiet=0',
       '    [[ "$*" == *--quiet* ]] && quiet=1',
@@ -431,6 +437,7 @@ function createFixture(options: FixtureOptions = {}): Fixture {
   if (options.failNewEnable) writeFileSync(path.join(state, 'fail-new-enable'), '');
   if (options.terminalActive) markUnits(state, ['terminal']);
   if (options.failTerminalEnable) writeFileSync(path.join(state, 'fail-terminal-enable'), '');
+  if (options.failTerminalReload) writeFileSync(path.join(state, 'fail-terminal-reload'), '');
   writeFileSync(path.join(state, 'new-clone'), `${newClone}\n`);
   writeFileSync(path.join(state, 'new-data'), `${path.join(home, '.agent-process-segments')}\n`);
 
@@ -515,6 +522,7 @@ function createMigratedFixture(options: FixtureOptions = {}): Fixture {
   markUnits(state, ['new']);
   if (options.terminalActive) markUnits(state, ['terminal']);
   if (options.failTerminalEnable) writeFileSync(path.join(state, 'fail-terminal-enable'), '');
+  if (options.failTerminalReload) writeFileSync(path.join(state, 'fail-terminal-reload'), '');
   writeFileSync(path.join(state, 'new-clone'), `${newClone}\n`);
   writeFileSync(path.join(state, 'new-data'), `${path.join(home, '.agent-process-segments')}\n`);
 
@@ -1402,6 +1410,30 @@ describe('deploy/cutover-vps.sh', () => {
   );
 
   it(
+    'plans an already-migrated terminal repair without writing it on --dry-run',
+    () => {
+      const fixture = createMigratedFixture({ layout: 'default' });
+      const result = runTopLevel(fixture, ['--dry-run', '--no-prune']);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain('already migrated');
+      expect(output).toContain(
+        'plan: terminal unit agent-process-segments-terminal.service: install and enable (missing)',
+      );
+      expect(output).toContain('dry run complete; nothing was changed');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+      const calls = systemctlCalls(fixture);
+      expect(calls).not.toContain('daemon-reload');
+      expect(calls).not.toContain('enable');
+      expect(calls).not.toContain(' restart ');
+      expect(calls).not.toContain(' stop agent-process-segments-terminal');
+      expect(terminalIsActive(fixture)).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     'plans no terminal action when the target tree omits the unit',
     () => {
       const fixture = createFixture({ layout: 'default', terminalUnit: 'omit' });
@@ -1428,6 +1460,7 @@ describe('deploy/cutover-vps.sh', () => {
       expect(output).toContain(
         'plan: terminal unit agent-process-segments-terminal.service: skipped (the new clone is',
       );
+      expect(output).toContain('install the terminal unit manually with a drop-in');
       expect(existsSync(terminalUnitFile(fixture))).toBe(false);
     },
     TEST_TIMEOUT,
@@ -1451,6 +1484,49 @@ describe('deploy/cutover-vps.sh', () => {
       expect(output).toContain(
         'plan: terminal unit agent-process-segments-terminal.service: skipped (the brain sets APS_TERMINAL=0)',
       );
+      expect(output).toContain('install the terminal unit manually with a drop-in');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'skips the terminal unit when the old unit disables the daemon backend',
+    () => {
+      const fixture = createFixture({ layout: 'default' });
+      writeFileSync(
+        path.join(
+          fixture.home,
+          '.config/systemd/user/sandbox-harness.service.d/terminal.conf',
+        ),
+        '[Service]\nEnvironment=APS_TERMINAL_DAEMON=0\n',
+      );
+      const result = runTopLevel(fixture, ['--dry-run', '--no-prune']);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'plan: terminal unit agent-process-segments-terminal.service: skipped (the brain sets APS_TERMINAL_DAEMON=0)',
+      );
+      expect(output).toContain('install the terminal unit manually with a drop-in');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'prints the manual hint when a custom layout skips the terminal unit',
+    () => {
+      const fixture = createMigratedFixture();
+
+      const result = runTopLevel(fixture);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'WARNING: terminal unit agent-process-segments-terminal.service skipped (the new clone is',
+      );
+      expect(output).toContain('install the terminal unit manually with a drop-in');
       expect(existsSync(terminalUnitFile(fixture))).toBe(false);
     },
     TEST_TIMEOUT,
@@ -1507,6 +1583,28 @@ describe('deploy/cutover-vps.sh', () => {
       } finally {
         stopFakeBrain(fixture);
       }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'warns with the manual hint when daemon-reload fails after installing the unit',
+    () => {
+      const fixture = createMigratedFixture({
+        layout: 'default',
+        failTerminalReload: true,
+      });
+
+      const result = runTopLevel(fixture);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'WARNING: systemctl --user daemon-reload failed after installing agent-process-segments-terminal.service',
+      );
+      expect(output).toContain('install the terminal unit manually');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(true);
+      expect(terminalIsActive(fixture)).toBe(true);
     },
     TEST_TIMEOUT,
   );

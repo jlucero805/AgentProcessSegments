@@ -116,7 +116,9 @@ The terminal panel has:
   eviction; when all four are running it says to close one first
 - **Close exited** only while an exited tab exists; closes only dead tabs and leaves
   running shells alone
-- automatic reconnect after a dropped socket, with a `reconnecting…` status while it waits
+- automatic reconnect after a transient drop, with a `reconnecting…` status while it
+  waits; an oversized input (`1009`) instead prints a notice and leaves the session ready
+  for a manual reconnect
 - **Reconnect** to force an immediate retry and reset the backoff
 - **Maximize/Restore**
 - **Hide** (does not kill the shell)
@@ -223,14 +225,20 @@ legacy resizing.
   larger frame with `1009` before the route sees it. A decoded `{type:'input', data}`
   string may be at most 256 KiB (UTF-16 units); a longer one closes the socket with
   `1009` (`terminal input too large`) and is never written to the PTY. Non-string
-  `data` is ignored. Both limits are defensive and comfortably above clipboard-sized
-  pastes; the frame cap also applies to `/ws`.
+  `data` is ignored. Both limits are defensive: an ordinary clipboard paste fits, but a
+  very large one can reach them and produces the visible notice below. The frame cap
+  also applies to `/ws`.
 - Every 30 s the server pings; a socket that misses a pong is terminated and detached, so
   a half-open connection cannot keep collecting output.
 - The SPA reconnects automatically after a transient close (`1001`, `1006`, `1012`,
-  `1013`, and other abnormal codes) with 1 s, 2 s, 4 s, 8 s, 16 s, then 30 s delays,
-  repeating at 30 s while the panel stays open. It keeps the xterm instance and the
-  visible scrollback during the wait, and shows `reconnecting…`.
+  `1013`, and other abnormal codes except `1009`) with 1 s, 2 s, 4 s, 8 s, 16 s, then
+  30 s delays, repeating at 30 s while the panel stays open. It keeps the xterm instance
+  and the visible scrollback during the wait, and shows `reconnecting…`.
+- An oversized input close (`1009`) is not retried. The panel writes a red
+  `paste too large — input was not sent; split it into smaller chunks, then press
+  Reconnect` notice into the scrollback, shows `error`, and keeps the session and
+  scrollback in place. The close only detached the socket; the PTY is still running, so
+  **Reconnect** attaches again once the operator has split the paste.
 - Before each attempt it probes `GET /api/terminals`. The probe is expected to fail while
   the brain restarts, so a failure only schedules the next delay. A session missing from
   the list, or listed as `alive: false`, ends the loop and falls back to the normal
@@ -249,9 +257,10 @@ legacy resizing.
   create/close has not superseded. It catches exits, evictions, and external-client
   changes that the same-origin storage ping cannot signal.
 - It does **not** reconnect after a shell `exit`/normal close (`1000`), a `closed` frame,
-  a missing session (`1008`) once the one-shot recovery below is spent, a terminal error
-  (`1011`), when the panel unmounts, or when the session tab changes. Manual **Reconnect**
-  resets the backoff and connects at once but does not grant another automatic recovery.
+  a missing session (`1008`) once the one-shot recovery below is spent, an oversized
+  input (`1009`), a terminal error (`1011`), when the panel unmounts, or when the session
+  tab changes. Manual **Reconnect** resets the backoff and connects at once but does not
+  grant another automatic recovery.
 - A `1008` whose error frame is exactly `terminal session not found` is the one exception:
   the first such frame in a panel mount triggers one `POST /api/terminals/ensure` and
   attaches to the returned session. A later not-found, including one for the replacement,

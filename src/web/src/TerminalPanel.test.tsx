@@ -6,6 +6,10 @@ import {
   TerminalPanel,
   TerminalUnavailable,
 } from './TerminalPanel';
+import {
+  TERMINAL_INPUT_TOO_LARGE_CODE,
+  TERMINAL_INPUT_TOO_LARGE_MESSAGE,
+} from './terminalConnection';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import { TERMINAL_SYNC_INTERVAL_MS } from './terminalSync';
 import { jsonResponse } from './test/fixtures';
@@ -1775,6 +1779,31 @@ describe('TerminalPanel reconnect', () => {
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(screen.getByText('error')).toBeInTheDocument();
+  });
+
+  it('surfaces an oversized paste, keeps the session, and waits for manual reconnect', async () => {
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(TERMINAL_INPUT_TOO_LARGE_CODE);
+    await flush();
+
+    const term = xtermMock.terminals[0];
+    const notices = (): string[] =>
+      term?.writes.filter((line) => line.includes(TERMINAL_INPUT_TOO_LARGE_MESSAGE)) ?? [];
+
+    expect(screen.getByText('error')).toBeInTheDocument();
+    expect(notices()).toHaveLength(1);
+    expect(screen.getByText('#1 tmp')).toBeInTheDocument();
+
+    await advance(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(notices()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
   it('cancels a pending reconnect when the panel unmounts', async () => {

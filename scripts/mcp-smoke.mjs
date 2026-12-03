@@ -87,6 +87,7 @@ try {
         base: brainUrl,
         requestId: created.id,
         authToken,
+        dataDir: path.join(work, 'data'),
       }),
     ),
   });

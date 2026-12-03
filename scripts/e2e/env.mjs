@@ -291,12 +291,13 @@ export function buildMcpSmokePins({ root, work, home, port, authToken }) {
  * Pins for the MCP smoke's stdio client. Deliberately legacy SBOX_* names:
  * scrubbing inherited APS_* names is what proves the alias path.
  */
-export function buildMcpSmokeClientPins({ home, base, requestId, authToken }) {
+export function buildMcpSmokeClientPins({ home, base, requestId, authToken, dataDir }) {
   const builder = 'buildMcpSmokeClientPins';
   requireAbsolutePath('home', home, builder);
   requireString('base', base, builder);
   requireString('requestId', requestId, builder);
   requireString('authToken', authToken, builder);
+  requireAbsolutePath('dataDir', dataDir, builder);
 
   return {
     HOME: home,
@@ -304,6 +305,7 @@ export function buildMcpSmokeClientPins({ home, base, requestId, authToken }) {
     SBOX_BRAIN_URL: base,
     SBOX_REQUEST_ID: requestId,
     SBOX_AUTH_TOKEN: authToken,
+    SBOX_DATA_DIR: dataDir,
   };
 }
 

@@ -4095,6 +4095,9 @@ so wall and active time stay segment-wide while cost, tokens, and turns follow t
 the table says so, and the budget card remains overall/per-cell. This supersedes only
 D154's **By model** sentence.
 
+**Superseded in part (D162).** Segment cycle time now follows the model too; the sentence
+above about wall and active time staying segment-wide no longer holds.
+
 **Cost.** One optional filter field, one SQL predicate, one query-schema field, one shell
 route key, and one row control; no database migration, rollup, pricing, or dependency
 change. Model-attributed cycle time would need new data capture and remains separate
@@ -4211,3 +4214,27 @@ runners still scrub inherited `APS_*`, so the override does not reach them yet.
 
 **Cost.** One helper, one guard test, and documentation. No CI workflow, dependency,
 pool, isolation, or `package.json` script change.
+
+## D162. Segment cycle time is attributed to the models that ran in the visit
+
+**Context.** D157 scoped the Usage page by model for cost, tokens, turns, and the
+cell/segment usage columns, but `request_segment_visits` and `request_segment_turns` had
+no model evidence. Wall and active time therefore stayed segment-wide and the table had to
+say so. A visit spans a request state and can contain zero, one, or several model turns;
+the effective model is only resolved when a turn starts, so a visit-level model would be a
+guess.
+
+**Decision.** `request_segment_turns` stores the effective model of each turn (`''` when
+none was reported); visits stay model-less. A model-filtered segment query allocates each
+visit's clipped wall time across its overlapping turns in proportion to their clipped
+active time, and idle time inside the visit follows the same shares. A visit with no turn
+belongs to the `''` unknown bucket. Shares are integer milliseconds and add back to the
+visit's wall time, so omitted-model queries keep today's totals. Active time is filtered
+exactly per turn. Old turn rows are backfilled best-effort from the matching
+`usage_events` row when it survived retention and otherwise stay unknown. No new index is
+needed: the existing time/cell indexes bound the same scans. The segment ledgers remain
+unpruned; they have no daily rollup, so retention is separate work.
+
+**Cost.** One column, one idempotent migration/backfill, one allocation branch in
+`durations()`, and focused tests; no new table, rollup, index, UI control, pricing change,
+or dependency.

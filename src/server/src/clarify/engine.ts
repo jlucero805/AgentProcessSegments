@@ -661,6 +661,7 @@ export class Engine {
             requestId: turn.requestId,
             cellId: turn.cellId,
             segment: turn.segment,
+            model: turn.model,
             startedAt: turn.startedAt,
             endedAt: Date.now(),
           });

@@ -492,14 +492,12 @@ function CellSegmentTable({
   rows,
   cells,
   globalProcess,
-  modelScoped,
   canScope,
   onScope,
 }: {
   rows: UsageCellSegmentGroup[];
   cells: CellDetail[];
   globalProcess: ProcessConfig | null;
-  modelScoped: boolean;
   canScope: (row: UsageCellSegmentGroup) => boolean;
   onScope: (row: UsageCellSegmentGroup) => void;
 }) {
@@ -512,13 +510,6 @@ function CellSegmentTable({
           active time is only while an agent turn ran. Unattributed spend sits
           outside the request pipeline.
         </p>
-        {modelScoped ? (
-          <p className="mt-1 text-[11px] text-zinc-600">
-            Cost, tokens, and turns follow the model filter. Cycle time is
-            segment-wide and has no model attribution, so wall and active time are
-            not filtered by model.
-          </p>
-        ) : null}
       </div>
       {rows.length === 0 ? (
         <p className="text-xs text-zinc-600">No segment activity in this range.</p>
@@ -1154,7 +1145,6 @@ export function UsagePage({
                 rows={data.byCellSegment}
                 cells={cellsFeed.cells}
                 globalProcess={globalProcess}
-                modelScoped={model !== null}
                 canScope={(row) => canScopeCell(row.cellId)}
                 onScope={(row) =>
                   scopeToCellSegment(row.cellId, row.segment ?? 'unattributed')

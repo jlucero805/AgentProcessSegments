@@ -193,6 +193,7 @@ CREATE TABLE IF NOT EXISTS request_segment_turns (
   request_id TEXT NOT NULL,
   cell_id    TEXT,
   segment    TEXT NOT NULL,
+  model      TEXT NOT NULL DEFAULT '',
   started_at INTEGER NOT NULL,
   ended_at   INTEGER NOT NULL
 );
@@ -478,6 +479,40 @@ function migrateUsageDailyCachePresence(db: Db): void {
   })();
 }
 
+/**
+ * Add the model that ran each segment turn. New writes carry it explicitly;
+ * old rows are admitted as the unknown-model bucket. When the matching usage
+ * event survived retention, backfill from it so recent history stays usable
+ * under a model filter. Never guess when the event is gone or had no model.
+ */
+function migrateSegmentTurnModel(db: Db): void {
+  const columns = db
+    .prepare('PRAGMA table_info(request_segment_turns)')
+    .all() as Array<{ name: string }>;
+  if (columns.length === 0 || columns.some((column) => column.name === 'model')) {
+    return;
+  }
+  const eventColumns = db
+    .prepare('PRAGMA table_info(usage_events)')
+    .all() as Array<{ name: string }>;
+  const canBackfill = eventColumns.some((column) => column.name === 'model');
+
+  db.transaction(() => {
+    db.exec("ALTER TABLE request_segment_turns ADD COLUMN model TEXT NOT NULL DEFAULT ''");
+    if (canBackfill) {
+      db.exec(
+        `UPDATE request_segment_turns
+            SET model = COALESCE(
+                  (SELECT e.model FROM usage_events e
+                    WHERE e.turn_id = request_segment_turns.turn_id),
+                  '')
+          WHERE EXISTS (SELECT 1 FROM usage_events e
+                         WHERE e.turn_id = request_segment_turns.turn_id)`,
+      );
+    }
+  })();
+}
+
 export function migrate(db: Db): void {
   db.exec(BASE_SCHEMA);
   // Older event tables may lack `cell_id`; add every column before the event
@@ -486,6 +521,7 @@ export function migrate(db: Db): void {
   migrateBudgetDeliveries(db);
   migrateUsageDailySegment(db);
   migrateUsageDailyCachePresence(db);
+  migrateSegmentTurnModel(db);
   migrateNotificationEventDeliveries(db);
   db.prepare(
     'INSERT OR IGNORE INTO usage_rollup_state (id, rolled_through) VALUES (1, 0)',

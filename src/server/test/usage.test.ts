@@ -340,6 +340,7 @@ describe('usage repository', () => {
       requestId: request.id,
       cellId: cell.id,
       segment: 'implement',
+      model: 'model-a',
       startedAt: start + 30 * MIN,
       endedAt: start + 90 * MIN,
     });
@@ -402,6 +403,7 @@ describe('usage repository', () => {
       requestId: request.id,
       cellId: cell.id,
       segment: 'implement',
+      model: 'model-a',
       startedAt: start + 30 * MIN,
       endedAt: start + 90 * MIN,
     });
@@ -479,6 +481,80 @@ describe('usage repository', () => {
       label: 'Unattributed',
       wallMs: 0,
       activeMs: 0,
+    });
+  });
+
+  it('attributes cycle time to the models that ran in each segment visit', () => {
+    const h = setup();
+    const cell = h.cells.create('Alpha');
+    const request = h.requests.create({ title: 'Mixed models', cellId: cell.id });
+    const start = BASE + DAY;
+    const from = start;
+    const to = start + 3 * HOUR;
+
+    h.usage.segments.enter(request.id, cell.id, 'implement', start);
+    h.usage.segments.recordTurn({
+      turnId: 'turn-a',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      startedAt: start + 30 * MIN,
+      endedAt: start + 60 * MIN,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'turn-b',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-b',
+      startedAt: start + 90 * MIN,
+      endedAt: start + 120 * MIN,
+    });
+    h.usage.segments.enter(request.id, cell.id, 'review', start + 2 * HOUR);
+
+    const all = h.usage.query({ from, to });
+    const implement = all.byCellSegment.find((row) => row.segment === 'implement');
+    expect(implement).toMatchObject({ wallMs: 2 * HOUR, activeMs: 1 * HOUR });
+    expect(all.byCellSegment.find((row) => row.segment === 'review')).toMatchObject({
+      wallMs: 1 * HOUR,
+      activeMs: 0,
+    });
+
+    const modelA = h.usage.query({ model: 'model-a', from, to });
+    const implementA = modelA.byCellSegment.find((row) => row.segment === 'implement');
+    expect(implementA).toMatchObject({ wallMs: 1 * HOUR, activeMs: 30 * MIN });
+    expect(modelA.byCellSegment.some((row) => row.segment === 'review')).toBe(false);
+
+    const modelB = h.usage.query({ model: 'model-b', from, to });
+    const implementB = modelB.byCellSegment.find((row) => row.segment === 'implement');
+    expect(implementB).toMatchObject({ wallMs: 1 * HOUR, activeMs: 30 * MIN });
+    expect((implementA?.wallMs ?? 0) + (implementB?.wallMs ?? 0)).toBe(
+      implement?.wallMs,
+    );
+
+    // A visit with no turn has no model evidence, so only the unknown bucket
+    // sees its wall time.
+    const unknown = h.usage.query({ model: '', from, to });
+    expect(unknown.byCellSegment.some((row) => row.segment === 'implement')).toBe(false);
+    expect(unknown.byCellSegment.find((row) => row.segment === 'review')).toMatchObject({
+      wallMs: 1 * HOUR,
+      activeMs: 0,
+    });
+
+    const combined = h.usage.query({
+      model: 'model-a',
+      cellId: cell.id,
+      segment: 'implement',
+      from,
+      to,
+    });
+    expect(combined.byCellSegment).toHaveLength(1);
+    expect(combined.byCellSegment[0]).toMatchObject({
+      cellId: cell.id,
+      segment: 'implement',
+      wallMs: 1 * HOUR,
+      activeMs: 30 * MIN,
     });
   });
 

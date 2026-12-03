@@ -3163,11 +3163,6 @@ file; no runtime behavior, dependency, or manifest change. The SPA scan is a tex
 not a parser: it catches quoted slug literals (comments included) but not a slug assembled
 at runtime. External URLs are D124; image/non-Markdown targets are checked by D113/D125.
 
-**Cost.** One registry, one gate, and four cases in the existing docs-gate test file; no
-runtime behavior, dependency, or manifest change. The SPA scan is a text guard, not a
-parser: it catches quoted slug literals, and dynamically built `?help=` strings remain out
-of scope. External URLs are D124; image/non-Markdown targets are checked by D113/D125.
-
 ## D124. External documentation links are checked on demand
 
 **Context.** D99's gate resolves local links but deliberately skips external schemes, so

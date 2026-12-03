@@ -4061,3 +4061,25 @@ the process-group kill and listener cleanup correct. The remaining short script 
 (`prune-cutover-runs`, `migrate-paths`, `tmp`) still use `spawnSync` under the five-second
 default and are left for a follow-up. Converting them would remove the last sync script
 calls in server tests but is not needed for the observed timeouts.
+
+## D157. The server suite caps Vitest workers at four by default
+
+**Context.** Vitest defaults `maxWorkers` to `availableParallelism() - 1`. On a 65-core,
+memory-constrained host that spawned ~65 workers and 38 of 65 files failed with
+spawn/git/exec errors (838 failed tests) even though the tree was green at
+`--maxWorkers=2`. The failure mode is environmental oversubscription, not a bad test.
+
+**Decision.** `src/server/vitest.config.mts` resolves `test.maxWorkers` as
+`min(4, availableParallelism())` through the pure `resolveMaxWorkers` helper in
+`src/server/vitest-workers.ts`. A 4-core CI runner stays at four workers and a 65-core
+host is bounded. `APS_TEST_MAX_WORKERS=<positive integer>` sets an exact count (it may
+exceed the core count); `0` or `off` leaves `maxWorkers` unset so Vitest uses its own
+default; any other value fails config load with a message naming the variable and the
+accepted forms. The cap lives in the config rather than the root `test` script so the
+script guards stay untouched and direct `vitest run`, the umask re-runs, and the stress
+runners all see it. `src/server/test/vitest-workers.test.ts` covers the resolver, and
+`AGENTS.md`/`README.md`/`docs/02-status.md` document the override. The manual stress
+runners still scrub inherited `APS_*`, so the override does not reach them yet.
+
+**Cost.** One helper, one guard test, and documentation. No CI workflow, dependency,
+pool, isolation, or `package.json` script change.

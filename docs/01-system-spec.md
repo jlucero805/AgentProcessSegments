@@ -1263,7 +1263,9 @@ npm ci --include=dev        # workspaces; survives inherited NODE_ENV=production
 npm run build               # web (vite) then server (tsc) into src/*/dist
 npm run typecheck           # tsc --noEmit for server src + tests + vitest config and both web projects
 npm test                    # vitest: server + web, plus the e2e env guard and the
-                            # full server suite again under umask 077 + repair rerun
+                            # full server suite again under umask 077 + repair rerun;
+                            # server workers capped at 4 (APS_TEST_MAX_WORKERS=<n>
+                            # overrides, 0/off uncaps)
 npm run check:docs          # local Markdown links, images, Help anchors, manifest pages,
                             # served screenshots, and SPA Help targets
 npm run check:docs:external # manual: fetch external Markdown links (never a gate)

@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { modeOf } from './repair-fixtures.js';
 import { tmpDir } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -47,7 +48,7 @@ describe('BrainLock', () => {
         startedAt: new Date(NOW).toISOString(),
         heartbeatAt: new Date(NOW).toISOString(),
       });
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(modeOf(file)).toBe(0o600);
       expect(existsSync(path.join(dataDir, `.${BRAIN_LOCK_FILE}.${process.pid}.tmp`))).toBe(
         false,
       );

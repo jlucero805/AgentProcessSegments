@@ -1,5 +1,6 @@
-import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { modeOf } from './repair-fixtures.js';
 import { tmpDir, tmpRoot } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EFFORT_LEVELS } from '../src/domain/request.js';
@@ -691,7 +692,7 @@ describe('ClaudeHarness', () => {
       APS_AUTH_TOKEN: 'secret-token',
       APS_DATA_DIR: '/tmp/data',
     });
-    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+    expect(modeOf(configPath)).toBe(0o600);
     expect(command.args.join(' ')).not.toContain('secret-token');
     expect(command.env).not.toHaveProperty('APS_AUTH_TOKEN');
   });
@@ -895,7 +896,7 @@ describe('OpencodeHarness', () => {
       APS_AUTH_TOKEN: 'secret-token',
       APS_DATA_DIR: '/tmp/data',
     });
-    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+    expect(modeOf(configPath)).toBe(0o600);
     expect(command.args.join(' ')).not.toContain('secret-token');
     expect(command.env).not.toHaveProperty('APS_AUTH_TOKEN');
   });

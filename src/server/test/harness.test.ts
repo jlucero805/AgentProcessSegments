@@ -674,7 +674,7 @@ describe('ClaudeHarness', () => {
   it('puts the token only in the bundled MCP child and writes the config 0600', async () => {
     const { home, cwd, dir } = workspace();
     const harness = new ClaudeHarness('claude', 'http://brain:7391', home, undefined, 'secret-token', '/tmp/data');
-    await harness.prepare({
+    const command = await harness.prepare({
       scope: 'request',
       requestId: 'req-1',
       dir,
@@ -692,6 +692,8 @@ describe('ClaudeHarness', () => {
       APS_DATA_DIR: '/tmp/data',
     });
     expect(statSync(configPath).mode & 0o777).toBe(0o600);
+    expect(command.args.join(' ')).not.toContain('secret-token');
+    expect(command.env).not.toHaveProperty('APS_AUTH_TOKEN');
   });
 
   it('does not leak the operator token into the agent child environment', async () => {
@@ -876,7 +878,7 @@ describe('OpencodeHarness', () => {
       'secret-token',
       '/tmp/data',
     );
-    await harness.prepare({
+    const command = await harness.prepare({
       scope: 'request',
       requestId: 'req-1',
       dir,
@@ -894,6 +896,8 @@ describe('OpencodeHarness', () => {
       APS_DATA_DIR: '/tmp/data',
     });
     expect(statSync(configPath).mode & 0o777).toBe(0o600);
+    expect(command.args.join(' ')).not.toContain('secret-token');
+    expect(command.env).not.toHaveProperty('APS_AUTH_TOKEN');
   });
 
   it('disables project config without mutating the input', () => {
@@ -905,6 +909,8 @@ describe('OpencodeHarness', () => {
       OPENCODE_CONFIG_CONTENT: '{"model":"x"}',
       OPENCODE_CONFIG_PROJECT_DISABLE: '0',
       OPENCODE_DISABLE_PROJECT_CONFIG: '0',
+      APS_AUTH_TOKEN: 'secret-token',
+      SBOX_AUTH_TOKEN: 'legacy-secret-token',
     };
 
     expect(opencodeHarnessEnv(input)).toEqual({
@@ -917,6 +923,8 @@ describe('OpencodeHarness', () => {
     expect(input.OPENCODE_CONFIG).toBe('/tmp/custom.json');
     expect(input.OPENCODE_CONFIG_CONTENT).toBe('{"model":"x"}');
     expect(input.OPENCODE_CONFIG_PROJECT_DISABLE).toBe('0');
+    expect(input.APS_AUTH_TOKEN).toBe('secret-token');
+    expect(input.SBOX_AUTH_TOKEN).toBe('legacy-secret-token');
   });
 
   it('warns once for config env overrides without naming their values', async () => {

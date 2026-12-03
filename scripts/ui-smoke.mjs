@@ -20,6 +20,7 @@
 import {
   authStatus,
   cookieHeader,
+  isLoopbackBase,
   loginForCookie,
   requireAuthToken,
   setBrowserCookie,
@@ -125,8 +126,18 @@ const signalCleanup = createSignalCleanup({ cleanup, force: forceCleanup });
 try {
   const status = await authStatus({ base });
   if (status.available && !status.authenticated) {
-    const token = requireAuthToken();
-    authCookie = await loginForCookie({ base, token: token.token });
+    // A remote target must be given an explicit token; the local token file
+    // belongs to this host's brain and may name a different operator.
+    const envToken =
+      [process.env.APS_AUTH_TOKEN, process.env.SBOX_AUTH_TOKEN]
+        .map((value) => (typeof value === 'string' ? value.trim() : ''))
+        .find((value) => value !== '') ?? '';
+    const resolved =
+      envToken !== '' ? { token: envToken } : isLoopbackBase(base) ? requireAuthToken() : null;
+    if (resolved === null) {
+      throw new Error(`no operator auth token for remote UI_BASE ${base}; set APS_AUTH_TOKEN`);
+    }
+    authCookie = await loginForCookie({ base, token: resolved.token });
     if (authCookie !== null) authHeaders = cookieHeader(authCookie);
   }
 } catch (error) {

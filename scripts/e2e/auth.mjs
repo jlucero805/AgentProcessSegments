@@ -86,6 +86,28 @@ export function bearerHeaders(token) {
   return { authorization: `Bearer ${token}` };
 }
 
+/** True for the loopback names a local brain can legitimately answer on. */
+export function isLoopbackHost(hostname) {
+  const host = String(hostname ?? '')
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1'
+  );
+}
+
+/** Parse a base URL and report whether it is loopback; malformed URLs are not. */
+export function isLoopbackBase(base) {
+  try {
+    return isLoopbackHost(new URL(base).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function cookieHeader(cookie) {
   return { cookie: `${cookie.name}=${cookie.value}` };
 }

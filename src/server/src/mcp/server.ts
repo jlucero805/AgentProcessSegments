@@ -5,7 +5,6 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import {
-  AuthTokenError,
   createAuthTokenProvider,
   type AuthTokenProvider,
   type AuthTokenSource,
@@ -37,43 +36,40 @@ export class BrainApi {
   ) {}
 
   async call(method: string, path: string, body?: unknown): Promise<BrainResponse> {
-    let source = this.auth.token();
-    if (source === null) throw new AuthTokenError(this.auth.tokenPath());
+    // A missing token is not fatal: `APS_AUTH=off` deployments and brains from
+    // before the auth core legitimately have none. Send no header and let a
+    // real 401 below become the actionable error.
+    const source = this.auth.token();
+    const response = await this.request(method, path, body, source);
+    if (response.status !== 401) return response;
 
-    let retried = false;
-    while (true) {
-      const response = await this.request(method, path, body, source);
-      if (response.status !== 401 || retried) return response;
-
-      retried = true;
-      const refreshed = this.auth.refresh();
-      if (refreshed !== null && refreshed.token !== source.token) {
-        source = refreshed;
-        continue;
-      }
-      return {
-        ok: false,
-        status: 401,
-        data: {
-          error: 'unauthorized',
-          message:
-            `brain rejected the operator token (401). Set APS_AUTH_TOKEN or replace ` +
-            `${this.auth.tokenPath()}, then retry.`,
-        },
-      };
+    const refreshed = this.auth.refresh();
+    if (refreshed !== null && (source === null || refreshed.token !== source.token)) {
+      const retried = await this.request(method, path, body, refreshed);
+      if (retried.status !== 401) return retried;
     }
+
+    return {
+      ok: false,
+      status: 401,
+      data: {
+        error: 'unauthorized',
+        message:
+          `brain rejected the operator token (401). Set APS_AUTH_TOKEN or replace ` +
+          `${this.auth.tokenPath()}, then retry.`,
+      },
+    };
   }
 
   private async request(
     method: string,
     path: string,
     body: unknown,
-    source: AuthTokenSource,
+    source: AuthTokenSource | null,
   ): Promise<BrainResponse> {
     const init: RequestInit = { method };
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${source.token}`,
-    };
+    const headers: Record<string, string> = {};
+    if (source !== null) headers['authorization'] = `Bearer ${source.token}`;
     if (body !== undefined) {
       init.body = JSON.stringify(body);
       headers['content-type'] = 'application/json';

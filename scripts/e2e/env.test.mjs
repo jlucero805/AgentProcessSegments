@@ -309,6 +309,7 @@ const mcpClientPinsArgs = {
   base: 'http://127.0.0.1:7392',
   requestId: 'request-1',
   authToken: 'test-auth-token-0123456789',
+  dataDir: '/tmp/mcp-smoke/data',
 };
 
 const screenshotPinsArgs = {
@@ -570,8 +571,11 @@ test('buildMcpSmokeClientPins uses legacy names without inherited APS_* names', 
   const env = buildPinnedEnv(proofHostile, pinned);
   assert.equal(env.SBOX_BRAIN_URL, 'http://127.0.0.1:7392');
   assert.equal(env.SBOX_REQUEST_ID, 'request-1');
+  assert.equal(env.SBOX_AUTH_TOKEN, 'test-auth-token-0123456789');
+  assert.equal(env.SBOX_DATA_DIR, '/tmp/mcp-smoke/data');
   assert.equal(Object.hasOwn(env, 'APS_BRAIN_URL'), false);
   assert.equal(Object.hasOwn(env, 'APS_REQUEST_ID'), false);
+  assert.equal(Object.hasOwn(env, 'APS_AUTH_TOKEN'), false);
   assert.equal(env.PATH, '/usr/bin:/bin');
 });
 
@@ -696,6 +700,10 @@ test('proof pin builders reject missing strings and invalid ports', () => {
   assert.throws(
     () => buildMcpSmokeClientPins({ ...mcpClientPinsArgs, requestId: '' }),
     (error) => error instanceof TypeError && error.message.includes('requestId'),
+  );
+  assert.throws(
+    () => buildMcpSmokeClientPins({ ...mcpClientPinsArgs, dataDir: '' }),
+    (error) => error instanceof TypeError && error.message.includes('dataDir'),
   );
 
   for (const [builder, args] of [

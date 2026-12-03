@@ -9,6 +9,8 @@ import {
   bearerHeaders,
   cookieHeader,
   generateAuthToken,
+  isLoopbackBase,
+  isLoopbackHost,
   loginForCookie,
   parseAuthCookie,
   requireAuthToken,
@@ -222,6 +224,19 @@ test('setBrowserCookie injects a host-only cookie without a URL token', async ()
       sameSite: 'Strict',
     },
   ]);
+});
+
+test('loopback detection accepts the local names and rejects everything else', () => {
+  for (const host of ['localhost', '127.0.0.1', '::1', '[::1]', '0:0:0:0:0:0:0:1']) {
+    assert.equal(isLoopbackHost(host), true, host);
+  }
+  for (const host of ['brain.example', '127.0.0.1.evil.com', '10.0.0.1', '']) {
+    assert.equal(isLoopbackHost(host), false, host);
+  }
+  assert.equal(isLoopbackBase('http://127.0.0.1:7391'), true);
+  assert.equal(isLoopbackBase('https://[::1]:8443'), true);
+  assert.equal(isLoopbackBase('https://brain.example'), false);
+  assert.equal(isLoopbackBase('not a url'), false);
 });
 
 test('migrate-paths remains health-only', () => {

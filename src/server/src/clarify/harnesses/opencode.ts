@@ -64,11 +64,13 @@ export function scrubOpencodeConfigEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEn
 
 /**
  * Build a harness child environment: scrub process-level config overrides and
- * disable project/ancestor config discovery. The canonical switch is written
- * last, so a host `0`/empty value cannot turn project discovery back on.
+ * the operator token, then disable project/ancestor config discovery. The
+ * canonical switch is written last, so a host `0`/empty value cannot turn
+ * project discovery back on. Keeping the token scrub here covers both the
+ * spawn path and the model probe.
  */
 export function opencodeHarnessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...scrubOpencodeConfigEnv(env), [PROJECT_DISABLE_ENV]: '1' };
+  return { ...scrubAuthTokenEnv(scrubOpencodeConfigEnv(env)), [PROJECT_DISABLE_ENV]: '1' };
 }
 
 /** Warn once per set override without naming its value; inline config may hold secrets. */
@@ -416,10 +418,10 @@ export class OpencodeProcess extends LineProcess {
       cwd: this.command.cwd,
       // OpenCode resolves its project root from PWD; inheriting the brain's PWD
       // would make it ignore the per-request config/cwd.
-      env: scrubAuthTokenEnv({
+      env: {
         ...opencodeHarnessEnv({ ...process.env, ...this.command.env }),
         PWD: this.command.cwd,
-      }),
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.child = child;
@@ -618,7 +620,7 @@ export async function probeOpencodeModels(
     const { stdout } = await exec(bin, ['models'], {
       timeout: 20_000,
       maxBuffer: 4 * 1024 * 1024,
-      env: scrubAuthTokenEnv(opencodeHarnessEnv(env)),
+      env: opencodeHarnessEnv(env),
     });
     const models: ModelOption[] = [];
     for (const line of stdout.split('\n')) {

@@ -1335,6 +1335,84 @@ describe('TerminalPanel missing session recovery', () => {
     );
   });
 
+  it('does not delete an adopted session when the panel unmounts first', async () => {
+    let ensures = 0;
+    let resolveRecovery!: (response: Response) => void;
+    const pendingRecovery = new Promise<Response>((resolve) => {
+      resolveRecovery = resolve;
+    });
+    const { calls } = stubFetch({
+      ensure: () => {
+        ensures += 1;
+        return ensures === 1 ? ensureResponse([session('shared', 2)]) : pendingRecovery;
+      },
+    });
+
+    const view = renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+
+    current().message(NOT_FOUND);
+    current().drop(1008);
+    await waitFor(() => expect(ensures).toBe(2));
+
+    view.unmount();
+    resolveRecovery(ensureResponse([session('adopted', 3)], false));
+    await flush();
+    await flush();
+
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+  });
+
+  it('keeps a tab selected while recovery is pending', async () => {
+    let ensures = 0;
+    let resolveRecovery!: (response: Response) => void;
+    const pendingRecovery = new Promise<Response>((resolve) => {
+      resolveRecovery = resolve;
+    });
+    const onError = vi.fn();
+    const { calls } = stubFetch({
+      ensure: () => {
+        ensures += 1;
+        return ensures === 1
+          ? ensureResponse([session('first', 2), session('other', 1, { cwd: '/tmp/other' })])
+          : pendingRecovery;
+      },
+      remove: () => new Response(JSON.stringify({ error: 'attached' }), { status: 409 }),
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=first'))).toBe(true),
+    );
+
+    current().message(NOT_FOUND);
+    current().drop(1008);
+    await waitFor(() => expect(ensures).toBe(2));
+
+    fireEvent.click(screen.getByTitle('/bin/bash · /tmp/other · pid 1'));
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=other'))).toBe(true),
+    );
+
+    resolveRecovery(ensureResponse([session('orphan', 5)], true));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'DELETE' &&
+            call.url.includes('orphan') &&
+            call.url.includes('onlyIfUnattached=1'),
+        ),
+      ).toBe(true),
+    );
+    expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=orphan'))).toBe(false);
+    expect(readTerminalLayout().activeId).toBe('other');
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it('does not re-ensure for a non-missing session error', async () => {
     let ensures = 0;
     stubFetch({

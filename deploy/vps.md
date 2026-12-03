@@ -401,26 +401,38 @@ dependencies only when the lockfile or a workspace `package.json` changed, rebui
 restarts the unit, and verifies the new build before restoring the master setting.
 
 The upgrade script restarts only the brain unit, so a running terminal daemon and its
-shells stay up. It also reconciles `agent-process-segments-terminal.service`: when the
-target tree adds or changes the unit, it installs the file into `~/.config/systemd/user/`,
-runs `daemon-reload`, and enables it. It never restarts or stops a daemon that was already
-running, so a changed unit applies on the next deliberate
+shells stay up. It also reconciles `agent-process-segments-terminal.service` and a
+managed path drop-in. When the target tree adds or changes the unit, it installs the
+file into `~/.config/systemd/user/`. When the live clone, `APS_DATA_DIR`,
+`APS_TERMINAL_CWD`, or `APS_TERMINAL_SOCKET` differs from the tracked unit's defaults, it
+writes `~/.config/systemd/user/agent-process-segments-terminal.service.d/zz-aps-upgrade-paths.conf`
+with those resolved values. It runs `daemon-reload` after either file changes and enables
+the unit. It never restarts or stops a daemon that was already running, so a changed unit
+or drop-in applies on the next deliberate
 `systemctl --user restart agent-process-segments-terminal`, which closes every live
-shell. When the daemon was inactive, the upgrade starts it. A daemon source or protocol
-change still needs that manual restart; the version handshake makes a protocol mismatch an
-explicit `available:false` instead of a broken attach.
+shell. When the daemon was inactive, the upgrade starts it. If the layout returns to the
+defaults, the next run removes the managed drop-in. Other drop-ins are left alone; if one
+also sets these paths, the upgrade warns that lexical ordering may make it win. A daemon
+source or protocol change still needs that manual restart; the version handshake makes a
+protocol mismatch an explicit `available:false` instead of a broken attach.
 
-An upgrade run also reconciles the unit when the clone is already at the target commit, so
-a host that pulled the daemon code before this step existed is repaired by the next
-`npm run upgrade:vps`. The tracked unit assumes the default `~/agent-process-segments`
-clone, `~/.agent-process-segments` data directory, and default socket. Other layouts are
-skipped with a warning and need the drop-in described above. If the unit cannot be
-installed, the brain upgrade continues and the terminal reports unavailable until the
-manual commands are run:
+An upgrade run also reconciles the unit and drop-in when the clone is already at the
+target commit, so a host that pulled the daemon code before this step existed is repaired
+by the next `npm run upgrade:vps`. If the unit or drop-in cannot be installed, the brain
+upgrade continues and the terminal reports unavailable until the manual commands are run.
+For a custom layout, write the same four values in the managed drop-in:
 
 ```bash
 mkdir -p ~/.config/systemd/user
 cp deploy/agent-process-segments-terminal.service ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user/agent-process-segments-terminal.service.d
+cat >~/.config/systemd/user/agent-process-segments-terminal.service.d/zz-aps-upgrade-paths.conf <<'EOF'
+[Service]
+WorkingDirectory=/srv/agent-process-segments
+Environment="APS_DATA_DIR=/srv/agent-process-segments-data"
+Environment="APS_TERMINAL_CWD=/srv/agent-process-segments"
+Environment="APS_TERMINAL_SOCKET=/srv/agent-process-segments-data/terminal.sock"
+EOF
 systemctl --user daemon-reload
 systemctl --user enable --now agent-process-segments-terminal
 ```
@@ -431,8 +443,9 @@ it.
 
 A failure before the restart restores the old commit, dependencies, and `dist` in place
 and never restarts. A failure after the restart puts them back, restarts the old build,
-and marks the run `rolled_back`. In both cases a terminal unit installed or replaced by
-this run is restored or removed; a daemon that was already running is left alone.
+and marks the run `rolled_back`. In both cases a terminal unit or managed drop-in
+installed or replaced by this run is restored or removed; a daemon that was already
+running is left alone.
 
 ```bash
 cd ~/agent-process-segments

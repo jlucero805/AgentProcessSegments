@@ -169,9 +169,11 @@ interface FixtureOptions {
   terminalUnitV1?: string;
   terminalUnitV2?: string;
   terminalActive?: boolean;
+  clonePath?: string;
 }
 
 const TERMINAL_UNIT_NAME = 'agent-process-segments-terminal.service';
+const TERMINAL_DROPIN_NAME = 'zz-aps-upgrade-paths.conf';
 
 function terminalUnitText(version: string): string {
   return `[Unit]\nDescription=fixture terminal ${version}\n\n[Service]\nExecStart=/bin/true\n`;
@@ -183,6 +185,32 @@ function installedTerminalUnit(fixture: Fixture): string {
 
 function writeInstalledTerminalUnit(fixture: Fixture, content: string): void {
   const file = installedTerminalUnit(fixture);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content);
+}
+
+function installedTerminalDropin(fixture: Fixture): string {
+  return path.join(
+    fixture.home,
+    '.config/systemd/user',
+    `${TERMINAL_UNIT_NAME}.d`,
+    TERMINAL_DROPIN_NAME,
+  );
+}
+
+function terminalDropinText(
+  fixture: Fixture,
+  values: { clone?: string; dataDir?: string; cwd?: string; socket?: string } = {},
+): string {
+  const clone = values.clone ?? fixture.clone;
+  const dataDir = values.dataDir ?? path.join(fixture.home, '.agent-process-segments');
+  const cwd = values.cwd ?? clone;
+  const socket = values.socket ?? path.join(dataDir, 'terminal.sock');
+  return `[Service]\nWorkingDirectory=${clone}\nEnvironment="APS_DATA_DIR=${dataDir}"\nEnvironment="APS_TERMINAL_CWD=${cwd}"\nEnvironment="APS_TERMINAL_SOCKET=${socket}"\n`;
+}
+
+function writeInstalledTerminalDropin(fixture: Fixture, content: string): void {
+  const file = installedTerminalDropin(fixture);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, content);
 }
@@ -294,10 +322,14 @@ function createFixture(options: FixtureOptions = {}): Fixture {
   const bin = path.join(root, 'bin');
   const origin = path.join(root, 'origin.git');
   const builder = path.join(root, 'builder');
-  const clone = path.join(home, 'agent-process-segments');
+  const clone =
+    options.clonePath === undefined
+      ? path.join(home, 'agent-process-segments')
+      : path.resolve(root, options.clonePath);
 
   mkdirSync(home, { recursive: true });
   mkdirSync(bin, { recursive: true });
+  mkdirSync(path.dirname(clone), { recursive: true });
   execFileSync('git', ['init', '--bare', '--initial-branch=main', origin]);
 
   mkdirSync(builder, { recursive: true });
@@ -807,6 +839,48 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'restarts').trim()).toBe('1');
   }, 30_000);
 
+  it('installs a terminal unit and managed drop-in for a custom clone', async ({ signal }) => {
+    const fixture = createFixture({
+      clonePath: path.join('srv', 'agent-process-segments'),
+      terminalUnitV2: terminalUnitText('v2'),
+    });
+    const dropin = installedTerminalDropin(fixture);
+    const expectedDropin = terminalDropinText(fixture);
+
+    const dry = await runScript(fixture, ['--dry-run'], signal);
+    const dryOutput = `${dry.stdout}${dry.stderr}`;
+
+    expect(dry.status).toBe(0);
+    expect(dryOutput).toContain(`plan: terminal drop-in ${dropin}: create`);
+    expect(dryOutput).toContain(`WorkingDirectory=${fixture.clone}`);
+    expect(dryOutput).toContain(
+      `APS_DATA_DIR=${path.join(fixture.home, '.agent-process-segments')}`,
+    );
+    expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
+    expect(existsSync(dropin)).toBe(false);
+    expect(calls(fixture, 'systemctl.calls')).not.toContain('daemon-reload');
+
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('v2'));
+    expect(readFileSync(dropin, 'utf8')).toBe(expectedDropin);
+    if (process.platform !== 'win32') expect(modeOf(dropin)).toBe(0o644);
+    expect(output).toContain('terminal drop-in installed:');
+    expect(output).toContain(
+      'terminal unit agent-process-segments-terminal.service enabled and started',
+    );
+    expect(calls(fixture, 'systemctl.calls')).toContain('daemon-reload');
+    expect(calls(fixture, 'systemctl.calls')).toContain(
+      '--user enable --now agent-process-segments-terminal',
+    );
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
+  }, 30_000);
+
   it('leaves an identical terminal unit and active daemon alone', async ({ signal }) => {
     const fixture = createFixture({
       terminalUnitV1: terminalUnitText('same'),
@@ -849,12 +923,47 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(stateOf(fixture)).toBe('success');
     expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('v2'));
     expect(output).toContain(
-      'the active daemon was left running and uses the previous unit until its next start',
+      'the active daemon was left running and uses the previous unit and drop-in until its next start',
     );
     expect(calls(fixture, 'systemctl.calls')).toContain('daemon-reload');
     expect(calls(fixture, 'systemctl.calls')).toContain(
       '--user enable --now agent-process-segments-terminal',
     );
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
+  }, 30_000);
+
+  it('updates a changed terminal drop-in without restarting an active daemon', async ({ signal }) => {
+    const fixture = createFixture({
+      terminalUnitV1: terminalUnitText('same'),
+      terminalUnitV2: terminalUnitText('same'),
+      terminalActive: true,
+    });
+    const dataDir = path.join(fixture.root, 'custom-data');
+    writeFileSync(path.join(fixture.root, 'unit-extra-env'), `APS_DATA_DIR=${dataDir}\n`);
+    writeInstalledTerminalUnit(fixture, terminalUnitText('same'));
+    writeInstalledTerminalDropin(fixture, '[Service]\nWorkingDirectory=/stale\n');
+    const dropin = installedTerminalDropin(fixture);
+    const expectedDropin = terminalDropinText(fixture, { dataDir });
+
+    const dry = await runScript(fixture, ['--dry-run'], signal);
+    expect(`${dry.stdout}${dry.stderr}`).toContain(
+      `plan: terminal drop-in ${dropin}: update`,
+    );
+
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(readFileSync(dropin, 'utf8')).toBe(expectedDropin);
+    expect(output).toContain('terminal unit agent-process-segments-terminal.service already current');
+    expect(output).toContain('terminal drop-in installed:');
+    expect(output).toContain(
+      'the active daemon was left running and uses the previous unit and drop-in until its next start',
+    );
+    expect(calls(fixture, 'systemctl.calls')).toContain('daemon-reload');
     expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
     expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
     expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
@@ -897,13 +1006,17 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(false);
   }, 30_000);
 
-  it('restores a changed terminal unit on rollback without touching an active daemon', async ({ signal }) => {
+  it('restores a changed terminal unit and drop-in on rollback without touching an active daemon', async ({ signal }) => {
     const fixture = createFixture({
       terminalUnitV1: terminalUnitText('v1'),
       terminalUnitV2: terminalUnitText('v2'),
       terminalActive: true,
     });
+    const dataDir = path.join(fixture.root, 'custom-data');
+    const oldDropin = '[Service]\nWorkingDirectory=/stale\n';
+    writeFileSync(path.join(fixture.root, 'unit-extra-env'), `APS_DATA_DIR=${dataDir}\n`);
     writeInstalledTerminalUnit(fixture, terminalUnitText('v1'));
+    writeInstalledTerminalDropin(fixture, oldDropin);
     writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
 
     const result = await runScript(fixture, ['--detach', '--health-timeout', '3'], signal);
@@ -911,14 +1024,43 @@ describe('deploy/upgrade-vps.sh', () => {
 
     expect(stateOf(fixture)).toBe('rolled_back');
     expect(output).toContain('restored the previous agent-process-segments-terminal.service');
+    expect(output).toContain('restored the previous terminal drop-in');
     expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('v1'));
+    expect(readFileSync(installedTerminalDropin(fixture), 'utf8')).toBe(oldDropin);
     expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
     expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
     expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
   }, 30_000);
 
-  it('removes a terminal unit this run installed when it rolls back', async ({ signal }) => {
+  it('restores a changed terminal drop-in when the unit is already current', async ({ signal }) => {
+    const fixture = createFixture({
+      terminalUnitV1: terminalUnitText('same'),
+      terminalUnitV2: terminalUnitText('same'),
+      terminalActive: true,
+    });
+    const dataDir = path.join(fixture.root, 'custom-data');
+    const oldDropin = '[Service]\nWorkingDirectory=/stale\n';
+    writeFileSync(path.join(fixture.root, 'unit-extra-env'), `APS_DATA_DIR=${dataDir}\n`);
+    writeInstalledTerminalUnit(fixture, terminalUnitText('same'));
+    writeInstalledTerminalDropin(fixture, oldDropin);
+    writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
+
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '3'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(stateOf(fixture)).toBe('rolled_back');
+    expect(output).toContain('restored the previous terminal drop-in');
+    expect(readFileSync(installedTerminalUnit(fixture), 'utf8')).toBe(terminalUnitText('same'));
+    expect(readFileSync(installedTerminalDropin(fixture), 'utf8')).toBe(oldDropin);
+    expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
+  }, 30_000);
+
+  it('removes a terminal unit and drop-in this run installed when it rolls back', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
+    const dataDir = path.join(fixture.root, 'custom-data');
+    writeFileSync(path.join(fixture.root, 'unit-extra-env'), `APS_DATA_DIR=${dataDir}\n`);
     writeFileSync(path.join(fixture.root, 'fail-health-once'), '1\n');
 
     const result = await runScript(fixture, ['--detach', '--health-timeout', '3'], signal);
@@ -931,7 +1073,9 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(output).toContain(
       'removed agent-process-segments-terminal.service because this upgrade installed it',
     );
+    expect(output).toContain('removed the terminal drop-in because this upgrade installed it');
     expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
+    expect(existsSync(installedTerminalDropin(fixture))).toBe(false);
     expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(false);
     expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
   }, 30_000);
@@ -976,21 +1120,63 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(calls(fixture, 'systemctl.calls')).not.toContain('enable');
   }, 30_000);
 
-  it('skips the terminal unit when the brain uses a custom data directory', async ({ signal }) => {
+  it('installs a terminal unit and drop-in when the brain uses custom paths', async ({ signal }) => {
     const fixture = createFixture({ terminalUnitV2: terminalUnitText('v2') });
+    const dataDir = path.join(fixture.root, 'custom-data');
+    const cwd = path.join(fixture.root, 'custom-cwd');
+    const socket = path.join(fixture.root, 'custom-terminal.sock');
     writeFileSync(
       path.join(fixture.root, 'unit-extra-env'),
-      `APS_DATA_DIR=${path.join(fixture.root, 'custom-data')}\n`,
+      `APS_DATA_DIR=${dataDir}\nAPS_TERMINAL_CWD=${cwd}\nAPS_TERMINAL_SOCKET=${socket}\n`,
     );
+    const dropin = installedTerminalDropin(fixture);
+    const expectedDropin = terminalDropinText(fixture, { dataDir, cwd, socket });
 
-    const result = await runScript(fixture, ['--dry-run'], signal);
+    const dry = await runScript(fixture, ['--dry-run'], signal);
+    const dryOutput = `${dry.stdout}${dry.stderr}`;
+
+    expect(dry.status).toBe(0);
+    expect(dryOutput).toContain(`plan: terminal drop-in ${dropin}: create`);
+    expect(dryOutput).toContain(`APS_TERMINAL_CWD=${cwd}`);
+    expect(dryOutput).toContain(`APS_TERMINAL_SOCKET=${socket}`);
+    expect(existsSync(dropin)).toBe(false);
+
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
     const output = `${result.stdout}${result.stderr}`;
 
     expect(result.status).toBe(0);
-    expect(output).toContain(
-      `skipped (the brain data directory is ${path.join(fixture.root, 'custom-data')}; the tracked unit uses ${path.join(fixture.home, '.agent-process-segments')})`,
+    expect(stateOf(fixture)).toBe('success');
+    expect(readFileSync(dropin, 'utf8')).toBe(expectedDropin);
+    expect(output).toContain('terminal drop-in installed:');
+  }, 30_000);
+
+  it('removes a stale managed drop-in when the layout is back to defaults', async ({ signal }) => {
+    const fixture = createFixture({
+      terminalUnitV1: terminalUnitText('same'),
+      terminalUnitV2: terminalUnitText('same'),
+      terminalActive: true,
+    });
+    writeInstalledTerminalUnit(fixture, terminalUnitText('same'));
+    writeInstalledTerminalDropin(fixture, '[Service]\nWorkingDirectory=/stale\n');
+    const dropin = installedTerminalDropin(fixture);
+
+    const dry = await runScript(fixture, ['--dry-run'], signal);
+    expect(`${dry.stdout}${dry.stderr}`).toContain(
+      `plan: terminal drop-in ${dropin}: remove`,
     );
-    expect(existsSync(installedTerminalUnit(fixture))).toBe(false);
+    expect(existsSync(dropin)).toBe(true);
+
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(output).toContain('terminal drop-in removed:');
+    expect(existsSync(dropin)).toBe(false);
+    expect(calls(fixture, 'systemctl.calls')).toContain('daemon-reload');
+    expect(terminalCalls(fixture).some((line) => line.includes('restart'))).toBe(false);
+    expect(terminalCalls(fixture).some((line) => line.includes('stop'))).toBe(false);
+    expect(existsSync(path.join(fixture.root, 'terminal-active'))).toBe(true);
   }, 30_000);
 
   it('refuses a clone that is not a fast-forward', async ({ signal }) => {

@@ -2,10 +2,11 @@
 # Upgrade an already cut-over, self-hosted Agent Process Segments brain in place.
 #
 # Fast-forwards the clone, installs dependencies only when the lockfile moved,
-# rebuilds, reconciles the terminal daemon unit without restarting an active
-# daemon, restarts the brain unit, verifies the new build, and rolls back in
-# place when a step fails. Running from inside the brain unit requires --detach,
-# because the restart kills the service cgroup, including this script.
+# rebuilds, reconciles the terminal daemon unit and its managed path drop-in
+# without restarting an active daemon, restarts the brain unit, verifies the new
+# build, and rolls back in place when a step fails. Running from inside the brain
+# unit requires --detach, because the restart kills the service cgroup,
+# including this script.
 #
 # This is a sibling of deploy/cutover-vps.sh, not a mode of it: cutover moves a
 # legacy Sandbox Harness install and refuses to run twice, while this script
@@ -65,6 +66,14 @@ TERMINAL_UNIT_INSTALLED=0
 TERMINAL_UNIT_STARTED=0
 TERMINAL_UNIT_EXISTED=0
 TERMINAL_UNIT_BACKUP=""
+TERMINAL_DROPIN_PATH=""
+TERMINAL_DROPIN_ACTION=""
+TERMINAL_DROPIN_REASON=""
+TERMINAL_DROPIN_NEEDED=0
+TERMINAL_DROPIN_EXISTED=0
+TERMINAL_DROPIN_BACKUP=""
+TERMINAL_DROPIN_CHANGED=0
+TERMINAL_RECONCILED=0
 TERMINAL_ENABLED=1
 TERMINAL_DAEMON=1
 TERMINAL_SOCKET=""
@@ -284,18 +293,77 @@ unit_prop() {
 
 terminal_unit_hint() {
   log "WARNING: install the terminal unit manually: mkdir -p \"$HOME/.config/systemd/user\" && cp \"$CLONE/$TERMINAL_UNIT_REL\" \"$HOME/.config/systemd/user/\" && systemctl --user daemon-reload && systemctl --user enable --now $TERMINAL_UNIT"
+  if [[ "$TERMINAL_DROPIN_NEEDED" -eq 1 ]]; then
+    log "WARNING: this custom layout also needs $TERMINAL_DROPIN_PATH with WorkingDirectory=$CLONE, APS_DATA_DIR=$DATA_DIR, APS_TERMINAL_CWD=${TERMINAL_CWD:-$CLONE}, and APS_TERMINAL_SOCKET=${TERMINAL_SOCKET:-$DATA_DIR/terminal.sock}"
+  fi
+}
+
+terminal_dropin_path() {
+  printf '%s' "$HOME/.config/systemd/user/$TERMINAL_UNIT.service.d/zz-aps-upgrade-paths.conf"
+}
+
+terminal_dropin_content() {
+  local clone="${CLONE//%/%%}"
+  local data_dir="${DATA_DIR//%/%%}"
+  local terminal_cwd="${TERMINAL_CWD:-$CLONE}"
+  local terminal_socket="${TERMINAL_SOCKET:-$DATA_DIR/terminal.sock}"
+  terminal_cwd="${terminal_cwd//%/%%}"
+  terminal_socket="${terminal_socket//%/%%}"
+  printf '[Service]\n'
+  printf 'WorkingDirectory=%s\n' "$clone"
+  printf 'Environment="APS_DATA_DIR=%s"\n' "$data_dir"
+  printf 'Environment="APS_TERMINAL_CWD=%s"\n' "$terminal_cwd"
+  printf 'Environment="APS_TERMINAL_SOCKET=%s"\n' "$terminal_socket"
+}
+
+terminal_dropin_state() {
+  local path="$1"
+  if [[ "$TERMINAL_DROPIN_NEEDED" -eq 1 ]]; then
+    if [[ ! -f "$path" ]]; then
+      printf 'missing'
+    elif cmp -s <(terminal_dropin_content) "$path"; then
+      printf 'current'
+    else
+      printf 'changed'
+    fi
+    return 0
+  fi
+  if [[ -f "$path" ]]; then
+    printf 'stale'
+  else
+    printf 'absent'
+  fi
+}
+
+# The managed drop-in must win over a legacy hand-written paths.conf. We cannot
+# modify files we do not own, so report a conflict and let the operator remove it.
+warn_conflicting_terminal_dropins() {
+  local dir file
+  [[ "$TERMINAL_DROPIN_NEEDED" -eq 1 ]] || return 0
+  dir="$(dirname "$TERMINAL_DROPIN_PATH")"
+  [[ -d "$dir" ]] || return 0
+  for file in "$dir"/*.conf; do
+    [[ -f "$file" ]] || continue
+    [[ "$file" == "$TERMINAL_DROPIN_PATH" ]] && continue
+    if grep -Eq '^[[:space:]]*(WorkingDirectory=|Environment=.*(APS_DATA_DIR|APS_TERMINAL_CWD|APS_TERMINAL_SOCKET)=)' "$file"; then
+      log "WARNING: $file also sets terminal daemon paths; systemd loads drop-ins in lexical order, so it may override or conflict with $TERMINAL_DROPIN_PATH"
+    fi
+  done
 }
 
 target_terminal_unit_exists() {
   git -C "$CLONE" cat-file -e "$TARGET:$TERMINAL_UNIT_REL" >/dev/null 2>&1
 }
 
-# The tracked unit hardcodes the default single-user layout. Installing it on a
-# host with another clone, data directory, socket, or terminal mode would point
-# the daemon at the wrong tree, so those hosts keep the manual drop-in path.
+# The tracked unit hardcodes the default single-user layout. A host with another
+# clone, data directory, socket, or terminal cwd gets a managed drop-in instead
+# of being skipped, so the daemon still points at the live tree.
 terminal_unit_guard() {
   local expected_clone expected_data expected_socket expected_cwd actual_socket actual_cwd
+  local reason=""
   TERMINAL_UNIT_REASON=""
+  TERMINAL_DROPIN_REASON=""
+  TERMINAL_DROPIN_NEEDED=0
   if [[ "$TERMINAL_ENABLED" -eq 0 ]]; then
     TERMINAL_UNIT_REASON="the brain sets APS_TERMINAL=0"
     return 1
@@ -313,28 +381,33 @@ terminal_unit_guard() {
   actual_cwd="$(normalize_path "${TERMINAL_CWD:-$expected_cwd}")"
 
   if [[ "$CLONE" != "$expected_clone" ]]; then
-    TERMINAL_UNIT_REASON="the live clone is $CLONE; the tracked unit uses $expected_clone"
-    return 1
+    reason+="${reason:+; }live clone is $CLONE (tracked unit uses $expected_clone)"
   fi
   if [[ "$DATA_DIR" != "$expected_data" ]]; then
-    TERMINAL_UNIT_REASON="the brain data directory is $DATA_DIR; the tracked unit uses $expected_data"
-    return 1
+    reason+="${reason:+; }data directory is $DATA_DIR (tracked unit uses $expected_data)"
   fi
   if [[ "$actual_socket" != "$expected_socket" ]]; then
-    TERMINAL_UNIT_REASON="the terminal socket is $actual_socket; the tracked unit uses $expected_socket"
-    return 1
+    reason+="${reason:+; }terminal socket is $actual_socket (tracked unit uses $expected_socket)"
   fi
   if [[ "$actual_cwd" != "$expected_cwd" ]]; then
-    TERMINAL_UNIT_REASON="the terminal cwd is $actual_cwd; the tracked unit uses $expected_cwd"
-    return 1
+    reason+="${reason:+; }terminal cwd is $actual_cwd (tracked unit uses $expected_cwd)"
+  fi
+  if [[ -n "$reason" ]]; then
+    TERMINAL_DROPIN_NEEDED=1
+    TERMINAL_DROPIN_REASON="$reason"
   fi
   return 0
 }
 
 classify_terminal_unit() {
   TERMINAL_UNIT_PATH="$HOME/.config/systemd/user/$TERMINAL_UNIT.service"
+  TERMINAL_DROPIN_PATH="$(terminal_dropin_path)"
   TERMINAL_UNIT_ACTION=""
   TERMINAL_UNIT_REASON=""
+  TERMINAL_DROPIN_ACTION=""
+  TERMINAL_DROPIN_REASON=""
+  TERMINAL_DROPIN_NEEDED=0
+  TERMINAL_DROPIN_EXISTED=0
   TERMINAL_UNIT_ACTIVE=0
   TERMINAL_UNIT_EXISTED=0
   if unit_active "$TERMINAL_UNIT"; then
@@ -343,25 +416,50 @@ classify_terminal_unit() {
   if [[ -f "$TERMINAL_UNIT_PATH" ]]; then
     TERMINAL_UNIT_EXISTED=1
   fi
+  if [[ -f "$TERMINAL_DROPIN_PATH" ]]; then
+    TERMINAL_DROPIN_EXISTED=1
+  fi
 
   if ! target_terminal_unit_exists; then
     TERMINAL_UNIT_ACTION="absent"
+    TERMINAL_DROPIN_ACTION="absent"
     TERMINAL_UNIT_REASON="the target does not include $TERMINAL_UNIT_REL"
     return 0
   fi
   if ! terminal_unit_guard; then
     TERMINAL_UNIT_ACTION="skipped"
+    TERMINAL_DROPIN_ACTION="absent"
     return 0
   fi
   if [[ "$TERMINAL_UNIT_EXISTED" -eq 0 ]]; then
     TERMINAL_UNIT_ACTION="missing"
-    return 0
-  fi
-  if cmp -s <(git -C "$CLONE" show "$TARGET:$TERMINAL_UNIT_REL" 2>/dev/null) "$TERMINAL_UNIT_PATH"; then
+  elif cmp -s <(git -C "$CLONE" show "$TARGET:$TERMINAL_UNIT_REL" 2>/dev/null) "$TERMINAL_UNIT_PATH"; then
     TERMINAL_UNIT_ACTION="current"
   else
     TERMINAL_UNIT_ACTION="changed"
   fi
+  TERMINAL_DROPIN_ACTION="$(terminal_dropin_state "$TERMINAL_DROPIN_PATH")"
+  warn_conflicting_terminal_dropins
+}
+
+plan_terminal_dropin() {
+  case "$TERMINAL_DROPIN_ACTION" in
+    missing)
+      log "plan: terminal drop-in $TERMINAL_DROPIN_PATH: create (custom layout: $TERMINAL_DROPIN_REASON)"
+      log "plan: terminal drop-in paths: WorkingDirectory=$CLONE APS_DATA_DIR=$DATA_DIR APS_TERMINAL_CWD=${TERMINAL_CWD:-$CLONE} APS_TERMINAL_SOCKET=${TERMINAL_SOCKET:-$DATA_DIR/terminal.sock}"
+      ;;
+    changed)
+      log "plan: terminal drop-in $TERMINAL_DROPIN_PATH: update (custom layout: $TERMINAL_DROPIN_REASON)"
+      log "plan: terminal drop-in paths: WorkingDirectory=$CLONE APS_DATA_DIR=$DATA_DIR APS_TERMINAL_CWD=${TERMINAL_CWD:-$CLONE} APS_TERMINAL_SOCKET=${TERMINAL_SOCKET:-$DATA_DIR/terminal.sock}"
+      ;;
+    stale)
+      log "plan: terminal drop-in $TERMINAL_DROPIN_PATH: remove (layout now matches the tracked unit defaults)"
+      ;;
+    current)
+      log "plan: terminal drop-in $TERMINAL_DROPIN_PATH: already current"
+      ;;
+    absent) ;;
+  esac
 }
 
 plan_terminal_unit() {
@@ -377,7 +475,15 @@ plan_terminal_unit() {
       fi
       ;;
     current)
-      if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+      if [[ "$TERMINAL_DROPIN_ACTION" == "missing" ||
+        "$TERMINAL_DROPIN_ACTION" == "changed" ||
+        "$TERMINAL_DROPIN_ACTION" == "stale" ]]; then
+        if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+          log "plan: terminal unit $TERMINAL_UNIT.service: already current; leave the active daemon running and apply the drop-in change on its next start"
+        else
+          log "plan: terminal unit $TERMINAL_UNIT.service: already current; the drop-in change will start the daemon"
+        fi
+      elif [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
         log "plan: terminal unit $TERMINAL_UNIT.service: already current; leave the active daemon running"
       else
         log "plan: terminal unit $TERMINAL_UNIT.service: already current; daemon inactive, terminals stay unavailable"
@@ -390,84 +496,163 @@ plan_terminal_unit() {
       log "plan: terminal unit $TERMINAL_UNIT.service: not in target; no action"
       ;;
   esac
+  plan_terminal_dropin
 }
 
-# Install or refresh the daemon unit. This is deliberately best-effort: a
-# terminal-only problem must not fail the brain upgrade. A daemon that was
-# already active is never restarted, because that would kill its live shells.
+# Install or refresh the daemon unit and its managed path drop-in. This is
+# deliberately best-effort: a terminal-only problem must not fail the brain
+# upgrade. A daemon that was already active is never restarted, because that
+# would kill its live shells.
 install_terminal_unit() {
   local dest="$TERMINAL_UNIT_PATH"
-  local tmp
+  local dropin="$TERMINAL_DROPIN_PATH"
+  local dropin_dir tmp
+  local unit_pending=0 dropin_pending=0
   TERMINAL_UNIT_BACKUP=""
+  TERMINAL_DROPIN_BACKUP=""
 
   case "$TERMINAL_UNIT_ACTION" in
-    current)
-      if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
-        log "terminal unit $TERMINAL_UNIT.service already current; leaving the active daemon running"
-      else
-        log "WARNING: terminal unit $TERMINAL_UNIT.service is current but inactive; terminals stay unavailable until it is started"
-      fi
-      return 0
-      ;;
+    missing|changed) unit_pending=1 ;;
+    current) ;;
     skipped|absent|"")
       log "terminal unit $TERMINAL_UNIT.service skipped ($TERMINAL_UNIT_REASON)"
       return 0
       ;;
-    missing|changed) ;;
     *) return 0 ;;
   esac
 
-  if ! mkdir -p "$(dirname "$dest")"; then
-    log "WARNING: could not create $(dirname "$dest")"
-    terminal_unit_hint
-    return 0
-  fi
-  if ! tmp="$(mktemp "$dest.XXXXXX")"; then
-    log "WARNING: could not create a temporary unit file next to $dest"
-    terminal_unit_hint
-    return 0
-  fi
-  if ! git -C "$CLONE" show "$TARGET:$TERMINAL_UNIT_REL" >"$tmp" 2>/dev/null; then
-    rm -f "$tmp"
-    log "WARNING: could not read $TERMINAL_UNIT_REL from $(short_sha "$TARGET")"
-    terminal_unit_hint
-    return 0
-  fi
-  if ! chmod 0644 "$tmp"; then
-    rm -f "$tmp"
-    log "WARNING: could not set mode 0644 on the temporary terminal unit"
-    terminal_unit_hint
+  case "$TERMINAL_DROPIN_ACTION" in
+    missing|changed|stale) dropin_pending=1 ;;
+  esac
+
+  if [[ "$unit_pending" -eq 0 && "$dropin_pending" -eq 0 ]]; then
+    if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
+      log "terminal unit $TERMINAL_UNIT.service already current; leaving the active daemon running"
+    else
+      log "WARNING: terminal unit $TERMINAL_UNIT.service is current but inactive; terminals stay unavailable until it is started"
+    fi
     return 0
   fi
 
-  if [[ "$TERMINAL_UNIT_EXISTED" -eq 1 && -n "$RUN_DIR" && -d "$RUN_DIR" ]]; then
-    if ! cp -p "$dest" "$RUN_DIR/terminal-unit.bak"; then
-      rm -f "$tmp"
-      log "WARNING: could not back up $dest before replacing it"
+  if [[ "$dropin_pending" -eq 1 ]]; then
+    dropin_dir="$(dirname "$dropin")"
+    if ! mkdir -p "$dropin_dir"; then
+      log "WARNING: could not create $dropin_dir"
       terminal_unit_hint
       return 0
     fi
-    TERMINAL_UNIT_BACKUP="$RUN_DIR/terminal-unit.bak"
+    if [[ -f "$dropin" ]]; then
+      TERMINAL_DROPIN_EXISTED=1
+      if [[ -n "$RUN_DIR" && -d "$RUN_DIR" ]]; then
+        if ! cp -p "$dropin" "$RUN_DIR/terminal-unit-dropin.bak"; then
+          log "WARNING: could not back up $dropin before replacing it"
+          terminal_unit_hint
+          return 0
+        fi
+        TERMINAL_DROPIN_BACKUP="$RUN_DIR/terminal-unit-dropin.bak"
+      fi
+    else
+      TERMINAL_DROPIN_EXISTED=0
+    fi
+
+    case "$TERMINAL_DROPIN_ACTION" in
+      stale)
+        if ! rm -f "$dropin"; then
+          log "WARNING: could not remove the stale terminal drop-in $dropin"
+          terminal_unit_hint
+          return 0
+        fi
+        TERMINAL_DROPIN_CHANGED=1
+        TERMINAL_RECONCILED=1
+        log "terminal drop-in removed: $dropin"
+        ;;
+      missing|changed)
+        if ! tmp="$(mktemp "$dropin.XXXXXX")"; then
+          log "WARNING: could not create a temporary terminal drop-in next to $dropin"
+          terminal_unit_hint
+          return 0
+        fi
+        if ! terminal_dropin_content >"$tmp"; then
+          rm -f "$tmp"
+          log "WARNING: could not write the terminal drop-in content"
+          terminal_unit_hint
+          return 0
+        fi
+        if ! chmod 0644 "$tmp"; then
+          rm -f "$tmp"
+          log "WARNING: could not set mode 0644 on the temporary terminal drop-in"
+          terminal_unit_hint
+          return 0
+        fi
+        if ! mv -f "$tmp" "$dropin"; then
+          rm -f "$tmp"
+          log "WARNING: could not install $dropin"
+          terminal_unit_hint
+          return 0
+        fi
+        TERMINAL_DROPIN_CHANGED=1
+        TERMINAL_RECONCILED=1
+        log "terminal drop-in installed: $dropin"
+        ;;
+    esac
   fi
 
-  if ! mv -f "$tmp" "$dest"; then
-    rm -f "$tmp"
-    log "WARNING: could not install $dest"
-    terminal_unit_hint
-    return 0
+  if [[ "$unit_pending" -eq 1 ]]; then
+    if ! mkdir -p "$(dirname "$dest")"; then
+      log "WARNING: could not create $(dirname "$dest")"
+      terminal_unit_hint
+      return 0
+    fi
+    if ! tmp="$(mktemp "$dest.XXXXXX")"; then
+      log "WARNING: could not create a temporary unit file next to $dest"
+      terminal_unit_hint
+      return 0
+    fi
+    if ! git -C "$CLONE" show "$TARGET:$TERMINAL_UNIT_REL" >"$tmp" 2>/dev/null; then
+      rm -f "$tmp"
+      log "WARNING: could not read $TERMINAL_UNIT_REL from $(short_sha "$TARGET")"
+      terminal_unit_hint
+      return 0
+    fi
+    if ! chmod 0644 "$tmp"; then
+      rm -f "$tmp"
+      log "WARNING: could not set mode 0644 on the temporary terminal unit"
+      terminal_unit_hint
+      return 0
+    fi
+
+    if [[ "$TERMINAL_UNIT_EXISTED" -eq 1 && -n "$RUN_DIR" && -d "$RUN_DIR" ]]; then
+      if ! cp -p "$dest" "$RUN_DIR/terminal-unit.bak"; then
+        rm -f "$tmp"
+        log "WARNING: could not back up $dest before replacing it"
+        terminal_unit_hint
+        return 0
+      fi
+      TERMINAL_UNIT_BACKUP="$RUN_DIR/terminal-unit.bak"
+    fi
+
+    if ! mv -f "$tmp" "$dest"; then
+      rm -f "$tmp"
+      log "WARNING: could not install $dest"
+      terminal_unit_hint
+      return 0
+    fi
+    TERMINAL_UNIT_INSTALLED=1
+    TERMINAL_RECONCILED=1
+    log "terminal unit installed: $dest"
+  else
+    log "terminal unit $TERMINAL_UNIT.service already current; reconciling the path drop-in"
   fi
-  TERMINAL_UNIT_INSTALLED=1
-  log "terminal unit installed: $dest"
 
   if systemctl --user daemon-reload; then
     log "terminal unit reloaded"
   else
-    log "WARNING: systemctl --user daemon-reload failed after installing $TERMINAL_UNIT.service"
+    log "WARNING: systemctl --user daemon-reload failed after reconciling $TERMINAL_UNIT.service"
   fi
 
   if systemctl --user enable --now "$TERMINAL_UNIT"; then
     if [[ "$TERMINAL_UNIT_ACTIVE" -eq 1 ]]; then
-      log "terminal unit $TERMINAL_UNIT.service is enabled; the active daemon was left running and uses the previous unit until its next start"
+      log "terminal unit $TERMINAL_UNIT.service is enabled; the active daemon was left running and uses the previous unit and drop-in until its next start"
     else
       TERMINAL_UNIT_STARTED=1
       log "terminal unit $TERMINAL_UNIT.service enabled and started"
@@ -481,8 +666,9 @@ install_terminal_unit() {
 # Rollback is best-effort and must not hide the failure that triggered it. Only
 # stop a daemon this run started; a pre-upgrade daemon may own live shells.
 restore_terminal_unit() {
-  [[ "$TERMINAL_UNIT_INSTALLED" -eq 1 ]] || return 0
+  [[ "$TERMINAL_RECONCILED" -eq 1 ]] || return 0
   local dest="$TERMINAL_UNIT_PATH"
+  local dropin="$TERMINAL_DROPIN_PATH"
 
   if [[ "$TERMINAL_UNIT_STARTED" -eq 1 ]]; then
     if systemctl --user stop "$TERMINAL_UNIT"; then
@@ -493,29 +679,52 @@ restore_terminal_unit() {
     TERMINAL_UNIT_STARTED=0
   fi
 
-  if [[ -n "$TERMINAL_UNIT_BACKUP" && -f "$TERMINAL_UNIT_BACKUP" ]]; then
-    if cp -p "$TERMINAL_UNIT_BACKUP" "$dest"; then
-      log "restored the previous $TERMINAL_UNIT.service"
+  if [[ "$TERMINAL_UNIT_INSTALLED" -eq 1 ]]; then
+    if [[ -n "$TERMINAL_UNIT_BACKUP" && -f "$TERMINAL_UNIT_BACKUP" ]]; then
+      if cp -p "$TERMINAL_UNIT_BACKUP" "$dest"; then
+        log "restored the previous $TERMINAL_UNIT.service"
+      else
+        log "WARNING: could not restore $dest from $TERMINAL_UNIT_BACKUP"
+      fi
+      rm -f "$TERMINAL_UNIT_BACKUP"
+    elif [[ "$TERMINAL_UNIT_EXISTED" -eq 0 ]]; then
+      if rm -f "$dest"; then
+        log "removed $TERMINAL_UNIT.service because this upgrade installed it"
+      else
+        log "WARNING: could not remove $dest"
+      fi
     else
-      log "WARNING: could not restore $dest from $TERMINAL_UNIT_BACKUP"
+      log "WARNING: no backup of $TERMINAL_UNIT.service; leaving the installed copy in place"
     fi
-    rm -f "$TERMINAL_UNIT_BACKUP"
-  elif [[ "$TERMINAL_UNIT_EXISTED" -eq 0 ]]; then
-    if rm -f "$dest"; then
-      log "removed $TERMINAL_UNIT.service because this upgrade installed it"
+  fi
+
+  if [[ "$TERMINAL_DROPIN_CHANGED" -eq 1 ]]; then
+    if [[ -n "$TERMINAL_DROPIN_BACKUP" && -f "$TERMINAL_DROPIN_BACKUP" ]]; then
+      if cp -p "$TERMINAL_DROPIN_BACKUP" "$dropin"; then
+        log "restored the previous terminal drop-in"
+      else
+        log "WARNING: could not restore $dropin from $TERMINAL_DROPIN_BACKUP"
+      fi
+      rm -f "$TERMINAL_DROPIN_BACKUP"
+    elif [[ "$TERMINAL_DROPIN_EXISTED" -eq 0 ]]; then
+      if rm -f "$dropin"; then
+        log "removed the terminal drop-in because this upgrade installed it"
+      else
+        log "WARNING: could not remove $dropin"
+      fi
     else
-      log "WARNING: could not remove $dest"
+      log "WARNING: no backup of $dropin; leaving the installed drop-in in place"
     fi
-  else
-    log "WARNING: no backup of $TERMINAL_UNIT.service; leaving the installed copy in place"
   fi
 
   if systemctl --user daemon-reload; then
     log "terminal unit reloaded after rollback"
   else
-    log "WARNING: systemctl --user daemon-reload failed after restoring $TERMINAL_UNIT.service"
+    log "WARNING: systemctl --user daemon-reload failed after restoring the terminal unit"
   fi
   TERMINAL_UNIT_INSTALLED=0
+  TERMINAL_DROPIN_CHANGED=0
+  TERMINAL_RECONCILED=0
 }
 
 main_process_cwd() {

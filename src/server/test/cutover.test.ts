@@ -561,11 +561,14 @@ function topLevelArgs(fixture: Fixture, extra: string[] = []): string[] {
   ];
 }
 
-function runTopLevel(fixture: Fixture, extra: string[] = []) {
-  return spawnSync('bash', [script, ...topLevelArgs(fixture, extra)], {
-    encoding: 'utf8',
+function runTopLevel(
+  fixture: Fixture,
+  extra: string[] = [],
+  signal?: AbortSignal,
+) {
+  return runProcess('bash', [script, ...topLevelArgs(fixture, extra)], {
     env: fixture.env,
-    timeout: SCRIPT_TIMEOUT,
+    signal,
   });
 }
 
@@ -1380,9 +1383,9 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'plans a missing terminal unit without writing it on --dry-run',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ layout: 'default' });
-      const result = runTopLevel(fixture, ['--dry-run', '--no-prune']);
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1399,9 +1402,9 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'plans an already-migrated terminal repair without writing it on --dry-run',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture({ layout: 'default' });
-      const result = runTopLevel(fixture, ['--dry-run', '--no-prune']);
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1423,9 +1426,9 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'plans no terminal action when the target tree omits the unit',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ layout: 'default', terminalUnit: 'omit' });
-      const result = runTopLevel(fixture, ['--dry-run', '--no-prune']);
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1439,9 +1442,9 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'skips the terminal unit on a non-default layout',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture();
-      const result = runTopLevel(fixture, ['--dry-run', '--no-prune']);
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1456,7 +1459,7 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'skips the terminal unit when the old unit disables it',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ layout: 'default' });
       writeFileSync(
         path.join(
@@ -1465,7 +1468,7 @@ describe('deploy/cutover-vps.sh', () => {
         ),
         '[Service]\nEnvironment=APS_TERMINAL=0\n',
       );
-      const result = runTopLevel(fixture, ['--dry-run', '--no-prune']);
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1480,7 +1483,7 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'skips the terminal unit when the old unit disables the daemon backend',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ layout: 'default' });
       writeFileSync(
         path.join(
@@ -1489,7 +1492,7 @@ describe('deploy/cutover-vps.sh', () => {
         ),
         '[Service]\nEnvironment=APS_TERMINAL_DAEMON=0\n',
       );
-      const result = runTopLevel(fixture, ['--dry-run', '--no-prune']);
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1504,10 +1507,10 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'prints the manual hint when a custom layout skips the terminal unit',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture();
 
-      const result = runTopLevel(fixture);
+      const result = await runTopLevel(fixture, [], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1522,11 +1525,11 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'installs and starts a missing terminal unit during a pre-daemon cutover',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ layout: 'default' });
       const runDir = path.join(fixture.root, 'run');
       try {
-        const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+        const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
         const output = `${result.stdout}${result.stderr}`;
 
         expect(result.status).toBe(0);
@@ -1553,11 +1556,11 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'warns and keeps the cutover successful when the terminal unit cannot be enabled',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ layout: 'default', failTerminalEnable: true });
       const runDir = path.join(fixture.root, 'run');
       try {
-        const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+        const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
         const output = `${result.stdout}${result.stderr}`;
 
         expect(result.status).toBe(0);
@@ -1577,13 +1580,13 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'warns with the manual hint when daemon-reload fails after installing the unit',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture({
         layout: 'default',
         failTerminalReload: true,
       });
 
-      const result = runTopLevel(fixture);
+      const result = await runTopLevel(fixture, [], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1599,11 +1602,11 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'leaves a current active terminal unit alone on an already-migrated rerun',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture({ layout: 'default', terminalActive: true });
       writeInstalledTerminalUnit(fixture, terminalUnitText());
 
-      const result = runTopLevel(fixture);
+      const result = await runTopLevel(fixture, [], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1623,11 +1626,11 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'replaces a changed terminal unit without restarting an active daemon',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture({ layout: 'default', terminalActive: true });
       writeInstalledTerminalUnit(fixture, '[Service]\nExecStart=/bin/false\n');
 
-      const result = runTopLevel(fixture);
+      const result = await runTopLevel(fixture, [], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1646,11 +1649,11 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'starts a changed terminal unit when the daemon was inactive',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture({ layout: 'default' });
       writeInstalledTerminalUnit(fixture, '[Service]\nExecStart=/bin/false\n');
 
-      const result = runTopLevel(fixture);
+      const result = await runTopLevel(fixture, [], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1666,10 +1669,10 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'installs a missing terminal unit on the top-level already-migrated rerun',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture({ layout: 'default' });
 
-      const result = runTopLevel(fixture);
+      const result = await runTopLevel(fixture, [], signal);
       const output = `${result.stdout}${result.stderr}`;
 
       expect(result.status).toBe(0);
@@ -1683,11 +1686,11 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'installs a missing terminal unit on the internal already-migrated rerun',
-    () => {
+    async ({ signal }) => {
       const fixture = createMigratedFixture({ layout: 'default' });
       const runDir = path.join(fixture.root, 'run');
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
 
       expect(result.status).toBe(0);
       expect(readState(runDir)).toBe('success');
@@ -1699,11 +1702,11 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'removes a terminal unit installed by a cutover that rolls back',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({ layout: 'default', failNewEnable: true });
       const runDir = path.join(fixture.root, 'run');
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
 
       expect(result.status).not.toBe(0);
       expect(readState(runDir)).toBe('rolled-back');
@@ -1721,7 +1724,7 @@ describe('deploy/cutover-vps.sh', () => {
 
   it(
     'restores a replaced terminal unit on rollback without stopping an active daemon',
-    () => {
+    async ({ signal }) => {
       const fixture = createFixture({
         layout: 'default',
         failNewEnable: true,
@@ -1731,7 +1734,7 @@ describe('deploy/cutover-vps.sh', () => {
       writeInstalledTerminalUnit(fixture, previous);
       const runDir = path.join(fixture.root, 'run');
 
-      const result = runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']));
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
 
       expect(result.status).not.toBe(0);
       expect(readState(runDir)).toBe('rolled-back');

@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2022 vitest cases: 1361 server across 68 files (one environmental root-skip) and 661 web across 42 files, all green.
+- 2027 vitest cases: 1361 server across 68 files (one environmental root-skip) and 666 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,8 +128,8 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1361 server + 661 web, the umask 077 re-run, and the e2e env guard
-                               # server suite caps vitest at 4 workers by default; set
+npm test                       # 1361 server + 666 web, the umask 077 re-run, and the e2e env guard
+                               # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
@@ -201,12 +201,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (`npm run test:web-stress`, `npm run test:server-stress`) pin `NODE_ENV=test` through
   `buildPinnedEnv` for the same reason, independent of the config pin.
 - **The web suite runs in `pool: 'vmThreads'`.** It creates one jsdom environment per
-  worker instead of one per test file (35 files), which roughly halves wall time while
-  keeping per-file isolation. A VM context has no `ReadableStream`/`TransformStream`, so
+  worker instead of one per test file (42 files), which roughly halves wall time while
+  keeping per-file isolation. `test.maxWorkers` defaults to
+  `min(4, availableParallelism())` through `scripts/vitest-workers.mjs`;
+  `APS_TEST_MAX_WORKERS=<positive integer>` sets an exact count and `0`/`off` restores
+  Vitest's default. A VM context has no `ReadableStream`/`TransformStream`, so
   `src/web/src/test/setup.ts` seeds them from `node:stream/web`; `viteConfig.test.ts`
-  guards both the pool and the `NODE_ENV=test` pin. Do not switch to `isolate: false`:
-  it shares one environment across files and breaks the HelpPanel Mermaid and ClarifyChat
-  queue suites.
+  guards the pool, the `NODE_ENV=test` pin, and the worker cap. Do not switch to
+  `isolate: false`: it shares one environment across files and breaks the HelpPanel
+  Mermaid and ClarifyChat queue suites.
 - **The server suite caps Vitest at 4 workers by default.** Vitest's own default is
   `availableParallelism() - 1`, which oversubscribes a high-core, memory-constrained host
   and turns the suite into spawn/git/exec failures instead of assertion failures.
@@ -216,8 +219,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   count), while `APS_TEST_MAX_WORKERS=0` or `off` leaves `maxWorkers` unset. Any other value
   fails config load. The manual stress runners forward `APS_TEST_MAX_WORKERS` from the
   operator's shell through their pinned child env (validated before the suite starts),
-  so the override reaches `npm run test:server-stress`; they still scrub every other
-  inherited `APS_*` name. Unset or empty keeps the capped default inside the stress run.
+  so the override reaches both `npm run test:server-stress` and
+  `npm run test:web-stress`; they still scrub every other inherited `APS_*` name. Unset
+  or empty keeps the capped default inside the stress run.
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair

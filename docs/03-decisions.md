@@ -4266,3 +4266,26 @@ would make the engine read the settings store at turn start.
 **Cost.** One additive column and migration, a cell-editor field, a draft/API field, and
 a wider timeout message. Cell policy is still a snapshot; an operator who wants one cell
 to run longer edits that cell instead of the brain default.
+
+## D164. The web Vitest suite caps its worker pool
+
+**Context.** Vitest defaults `maxWorkers` to `availableParallelism() - 1`. On a
+high-core, memory-constrained host that opens one V8 context per test file and, under
+`pool: 'vmThreads'`, one jsdom environment per worker. D161 bounds the server suite;
+the web suite still had no cap and can exhaust memory the same way.
+
+**Decision.** `src/web/vite.config.ts` resolves `test.maxWorkers` through
+`scripts/vitest-workers.mjs` with the same contract as D161: unset or empty uses
+`max(1, min(4, availableParallelism()))`; a positive safe integer sets that exact count,
+including above the core count; `0`, `00`, and `off` leave the key unset so Vitest uses
+its own default; any other value fails config load with an error naming
+`APS_TEST_MAX_WORKERS`. The config spreads the key only when defined, so the opt-out is a
+true opt-out. `NODE_ENV=test` and `pool: 'vmThreads'` stay pinned, and
+`viteConfig.test.ts` guards the pool, the environment pin, and the cap. The module is a
+neutral location; the server cap keeps its own resolver for now, with consolidation as a
+follow-up.
+
+**Cost.** Four is the default even on a four-core host, where Vitest itself would use
+three; a constrained host can set a lower exact count. The manual stress runners forward
+`APS_TEST_MAX_WORKERS`, so the override reaches both stress paths. The duplicate server
+resolver is a DRY cost until the consolidation follow-up lands.

@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { tmpDir } from './tmp.js';
+import { modeOf, tmpDir } from './tmp.js';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import {
@@ -133,12 +133,12 @@ describe('ProcessStore', () => {
     expect(segmentBy(new ProcessStore(file, () => defaultProcess(DEFAULT_SETTINGS.master)).get(), 'intake').enabled).toBe(true);
     expect(readdirSync(path.dirname(file)).filter((name) => name.includes('.tmp-'))).toEqual([]);
     if (process.platform !== 'win32') {
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(modeOf(file)).toBe(0o600);
       chmodSync(file, 0o644);
       const repaired = defaultProcess(DEFAULT_SETTINGS.master);
       segmentBy(repaired, 'intake').enabled = false;
       store.patch({ segments: repaired.segments });
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(modeOf(file)).toBe(0o600);
       const reread = JSON.parse(readFileSync(file, 'utf8')) as ProcessConfig;
       expect(segmentBy(reread, 'intake').enabled).toBe(false);
     }
@@ -199,7 +199,7 @@ describe('ProcessStore', () => {
     const backup = backupFile(file, names[0]!);
     expect(readFileSync(backup, 'utf8')).toBe(original);
     if (process.platform !== 'win32') {
-      expect(statSync(backup).mode & 0o777).toBe(0o600);
+      expect(modeOf(backup)).toBe(0o600);
     }
     expect(JSON.parse(readFileSync(file, 'utf8')).segments).toHaveLength(6);
     expect(readdirSync(path.dirname(file)).filter((name) => name.includes('.tmp-'))).toEqual([]);

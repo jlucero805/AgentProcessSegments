@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { tmpDir } from './tmp.js';
+import { modeOf, tmpDir } from './tmp.js';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, SettingsStore } from '../src/settings.js';
 
@@ -556,10 +556,10 @@ describe('SettingsStore', () => {
     expect(new SettingsStore(file).get().master.enabled).toBe(false);
     expect(readdirSync(path.dirname(file)).filter((name) => name.includes('.tmp-'))).toEqual([]);
     if (process.platform !== 'win32') {
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(modeOf(file)).toBe(0o600);
       chmodSync(file, 0o644);
       store.patch({ master: { intervalMinutes: 3 } });
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(modeOf(file)).toBe(0o600);
       expect(JSON.parse(readFileSync(file, 'utf8')).master.intervalMinutes).toBe(3);
     }
   });
@@ -1239,7 +1239,7 @@ describe('settings recovery', () => {
     expect(readFileSync(backup, 'utf8')).toBe(original);
     expect(store.preservedPath()).toBe(backup);
     if (process.platform !== 'win32') {
-      expect(statSync(backup).mode & 0o777).toBe(0o600);
+      expect(modeOf(backup)).toBe(0o600);
     }
     expect(JSON.parse(readFileSync(file, 'utf8')).master.intervalMinutes).toBe(2);
 

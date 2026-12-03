@@ -1,6 +1,6 @@
-import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { tmpDir, tmpRoot } from './tmp.js';
+import { modeOf, tmpDir, tmpRoot } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EFFORT_LEVELS } from '../src/domain/request.js';
 import type { HarnessSession } from '../src/clarify/harness.js';
@@ -688,7 +688,7 @@ describe('ClaudeHarness', () => {
     const configPath = path.join(dir, 'mcp-config.json');
     const config = JSON.parse(readFileSync(configPath, 'utf8'));
     expect(config.mcpServers.aps.env).toMatchObject({ APS_DATA_DIR: '/tmp/data' });
-    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+    expect(modeOf(configPath)).toBe(0o600);
     expect(command.env).not.toHaveProperty('APS_AUTH_TOKEN');
   });
 
@@ -860,7 +860,7 @@ describe('OpencodeHarness', () => {
     const configPath = path.join(dir, 'opencode', 'opencode.json');
     const config = JSON.parse(readFileSync(configPath, 'utf8'));
     expect(config.mcp.aps.environment).toMatchObject({ APS_DATA_DIR: '/tmp/data' });
-    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+    expect(modeOf(configPath)).toBe(0o600);
     expect(command.env).not.toHaveProperty('APS_AUTH_TOKEN');
   });
 

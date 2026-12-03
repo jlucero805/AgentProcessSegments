@@ -2,7 +2,6 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -13,7 +12,7 @@ import {
   listPreservedCopies,
   preservedCopyPrefix,
 } from '../src/util/preserved-copies.js';
-import { tmpDir } from './tmp.js';
+import { modeOf, tmpDir } from './tmp.js';
 
 function fixture(): { dir: string; file: string } {
   const dir = tmpDir('preserved-copies');
@@ -101,7 +100,7 @@ describe('createPreservedCopy', () => {
     expect(copy).toBe(`${file}.invalid-${STAMP}`);
     expect(readFileSync(copy, 'utf8')).toBe('{original\n');
     if (process.platform !== 'win32') {
-      expect(statSync(copy).mode & 0o777).toBe(0o600);
+      expect(modeOf(copy)).toBe(0o600);
     }
   });
 

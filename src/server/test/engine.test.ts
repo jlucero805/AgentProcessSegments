@@ -214,6 +214,24 @@ describe('turn engine', () => {
       reasoning_tokens: 0,
       cost_usd: 0.0123,
     });
+
+    const segmentTurns = h.db
+      .prepare('SELECT * FROM request_segment_turns')
+      .all() as Array<Record<string, unknown>>;
+    expect(segmentTurns).toHaveLength(1);
+    expect(segmentTurns[0]).toMatchObject({
+      turn_id: turn.turnId,
+      request_id: request.id,
+      cell_id: cell.id,
+      segment: 'plan',
+      model: 'request-model',
+    });
+    const openVisit = h.db
+      .prepare(
+        'SELECT * FROM request_segment_visits WHERE request_id = ? AND exited_at IS NULL',
+      )
+      .get(request.id) as Record<string, unknown> | undefined;
+    expect(openVisit).toMatchObject({ segment: 'plan', model: 'request-model' });
   });
 
   it('records Claude usage deltas across resumed turns', async () => {

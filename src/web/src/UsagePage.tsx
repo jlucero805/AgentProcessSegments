@@ -514,9 +514,10 @@ function CellSegmentTable({
         </p>
         {modelScoped ? (
           <p className="mt-1 text-[11px] text-zinc-600">
-            Cost, tokens, and turns follow the model filter. Cycle time is
-            segment-wide and has no model attribution, so wall and active time are
-            not filtered by model.
+            Cost, tokens, turns, wall time, and active time follow the model
+            filter. Cycle time is attributed to the model in effect during each
+            visit; waiting before a request's first turn appears only under
+            Unknown model.
           </p>
         ) : null}
       </div>

@@ -510,6 +510,22 @@ export class Engine {
 
     this.turns.set(id, turn);
     this.parsers.set(id, parser);
+    if (turn.requestId && turn.segment) {
+      try {
+        this.deps.usage.segments.attributeTurn({
+          requestId: turn.requestId,
+          cellId: turn.cellId,
+          segment: turn.segment,
+          model: turn.model,
+          at: turn.startedAt,
+        });
+      } catch (error) {
+        this.deps.errors?.error('usage.segment', error, {
+          session: id,
+          turnId: turn.turnId,
+        });
+      }
+    }
     if (request) this.repo.setAgentStatus(id, 'working');
     this.armWatchdog(id, turn, request);
 
@@ -661,6 +677,7 @@ export class Engine {
             requestId: turn.requestId,
             cellId: turn.cellId,
             segment: turn.segment,
+            model: turn.model,
             startedAt: turn.startedAt,
             endedAt: Date.now(),
           });

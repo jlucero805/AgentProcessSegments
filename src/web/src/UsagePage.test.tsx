@@ -1245,7 +1245,9 @@ describe('UsagePage', () => {
     expect(
       screen.getByText(/active Usage filters do\s+not change budget status/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Cycle time is\s+segment-wide/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/wall time, and active time follow the model\s+filter/),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear model filter' }));
     expect(onSelectModel).toHaveBeenCalledWith(null);

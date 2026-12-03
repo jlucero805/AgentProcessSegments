@@ -184,6 +184,7 @@ CREATE TABLE IF NOT EXISTS request_segment_visits (
   request_id TEXT NOT NULL,
   cell_id    TEXT,
   segment    TEXT NOT NULL,
+  model      TEXT NOT NULL DEFAULT '',
   entered_at INTEGER NOT NULL,
   exited_at  INTEGER
 );
@@ -193,6 +194,7 @@ CREATE TABLE IF NOT EXISTS request_segment_turns (
   request_id TEXT NOT NULL,
   cell_id    TEXT,
   segment    TEXT NOT NULL,
+  model      TEXT NOT NULL DEFAULT '',
   started_at INTEGER NOT NULL,
   ended_at   INTEGER NOT NULL
 );
@@ -298,6 +300,8 @@ const COLUMNS: ReadonlyArray<readonly [table: string, column: string, ddl: strin
   ['usage_events', 'segment', 'TEXT'],
   ['usage_events', 'cache_read_reported', 'INTEGER NOT NULL DEFAULT 1'],
   ['usage_events', 'cache_write_reported', 'INTEGER NOT NULL DEFAULT 1'],
+  ['request_segment_visits', 'model', "TEXT NOT NULL DEFAULT ''"],
+  ['request_segment_turns', 'model', "TEXT NOT NULL DEFAULT ''"],
 ];
 
 function addColumn(db: Db, table: string, column: string, ddl: string): void {

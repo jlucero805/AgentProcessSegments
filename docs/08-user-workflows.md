@@ -466,9 +466,11 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
 - The **By model** rows scope the whole page to that model, including the summary, both
   timelines, and every table. The scope line names the active model, and **Clear model
   filter** returns to all models without changing the cell or segment scope. `?model=` is
-  the unknown-model bucket. Cycle time is not model-attributed, so the cell/segment
-  table's wall and active times stay segment-wide while its cost, tokens, and turns follow
-  the model filter; budget status also stays overall/per-cell.
+  the unknown-model bucket. Cycle time is attributed to the model in effect for each visit
+  and turn, so the cell/segment table's wall and active times follow the model filter
+  alongside its cost, tokens, and turns; pre-attribution history and waiting before a
+  request's first turn stay in the unknown-model bucket. Budget status still stays
+  overall/per-cell.
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)

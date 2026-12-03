@@ -7,6 +7,11 @@ export interface SegmentTimeFilter {
   cellId?: string | undefined;
   requestId?: string | undefined;
   segment?: UsageSegment | undefined;
+  /**
+   * Exact model id recorded on the visit or turn. Omit for every model; `''`
+   * filters the unknown-model bucket.
+   */
+  model?: string | undefined;
   from?: number | undefined;
   to?: number | undefined;
 }
@@ -25,14 +30,24 @@ export interface SegmentTurnInput {
   requestId: string;
   cellId: string | null;
   segment: SegmentId;
+  model: string | null;
   startedAt: number;
   endedAt: number;
+}
+
+export interface SegmentTurnAttribution {
+  requestId: string;
+  cellId: string | null;
+  segment: SegmentId;
+  model: string | null;
+  at: number;
 }
 
 interface VisitRow {
   id: string;
   cell_id: string | null;
   segment: SegmentId;
+  model: string;
   entered_at: number;
 }
 
@@ -60,15 +75,13 @@ export class RequestSegmentRepository {
   private openVisit(requestId: string): VisitRow | null {
     const row = this.db
       .prepare(
-        `SELECT id, cell_id, segment, entered_at
+        `SELECT id, cell_id, segment, model, entered_at
            FROM request_segment_visits
           WHERE request_id = ? AND exited_at IS NULL
           ORDER BY entered_at DESC
           LIMIT 1`,
       )
-      .get(requestId) as
-      | { id: string; cell_id: string | null; segment: SegmentId; entered_at: number }
-      | undefined;
+      .get(requestId) as VisitRow | undefined;
     return row ?? null;
   }
 
@@ -85,7 +98,7 @@ export class RequestSegmentRepository {
     }
     this.db.transaction(() => {
       this.closeVisit(open, at);
-      this.insertVisit(requestId, cellId, segment, at);
+      this.insertVisit(requestId, cellId, segment, at, this.latestTurnModel(requestId));
     })();
   }
 
@@ -95,7 +108,7 @@ export class RequestSegmentRepository {
     if (!open || (open.cell_id ?? null) === (cellId ?? null)) return;
     this.db.transaction(() => {
       this.closeVisit(open, at);
-      this.insertVisit(requestId, cellId, open.segment, at);
+      this.insertVisit(requestId, cellId, open.segment, at, open.model);
     })();
   }
 
@@ -106,18 +119,43 @@ export class RequestSegmentRepository {
     this.closeVisit(open, at);
   }
 
+  /**
+   * Attribute the open visit to the model a turn is about to run. A model
+   * change splits the visit at the turn start, so the earlier stretch keeps the
+   * previous model and the new stretch starts with the turn.
+   */
+  attributeTurn(input: SegmentTurnAttribution): void {
+    const open = this.openVisit(input.requestId);
+    if (!open) return;
+    if ((open.cell_id ?? null) !== (input.cellId ?? null)) return;
+    if (open.segment !== input.segment) return;
+    const model = input.model ?? '';
+    if (open.model === model) return;
+    if (input.at <= open.entered_at) {
+      this.db
+        .prepare('UPDATE request_segment_visits SET model = ? WHERE id = ?')
+        .run(model, open.id);
+      return;
+    }
+    this.db.transaction(() => {
+      this.closeVisit(open, input.at);
+      this.insertVisit(input.requestId, open.cell_id, open.segment, input.at, model);
+    })();
+  }
+
   recordTurn(input: SegmentTurnInput): void {
     this.db
       .prepare(
         `INSERT OR IGNORE INTO request_segment_turns
-           (turn_id, request_id, cell_id, segment, started_at, ended_at)
-         VALUES (@turnId, @requestId, @cellId, @segment, @startedAt, @endedAt)`,
+           (turn_id, request_id, cell_id, segment, model, started_at, ended_at)
+         VALUES (@turnId, @requestId, @cellId, @segment, @model, @startedAt, @endedAt)`,
       )
       .run({
         turnId: input.turnId,
         requestId: input.requestId,
         cellId: input.cellId,
         segment: input.segment,
+        model: input.model ?? '',
         startedAt: input.startedAt,
         endedAt: Math.max(input.startedAt, input.endedAt),
       });
@@ -152,6 +190,11 @@ export class RequestSegmentRepository {
       wallClauses.push('segment = @segment');
       activeClauses.push('segment = @segment');
       params['segment'] = filter.segment;
+    }
+    if (filter.model !== undefined) {
+      wallClauses.push('model = @model');
+      activeClauses.push('model = @model');
+      params['model'] = filter.model;
     }
 
     const wall = this.db
@@ -209,18 +252,33 @@ export class RequestSegmentRepository {
       .run(Math.max(open.entered_at, at), open.id);
   }
 
+  /** The last model this request ran a turn with, or `''` before its first turn. */
+  private latestTurnModel(requestId: string): string {
+    const row = this.db
+      .prepare(
+        `SELECT model
+           FROM request_segment_turns
+          WHERE request_id = ?
+          ORDER BY ended_at DESC, started_at DESC
+          LIMIT 1`,
+      )
+      .get(requestId) as { model: string } | undefined;
+    return row?.model ?? '';
+  }
+
   private insertVisit(
     requestId: string,
     cellId: string | null,
     segment: SegmentId,
     at: number,
+    model: string,
   ): void {
     this.db
       .prepare(
         `INSERT INTO request_segment_visits
-           (id, request_id, cell_id, segment, entered_at)
-         VALUES (?, ?, ?, ?, ?)`,
+           (id, request_id, cell_id, segment, model, entered_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(randomUUID(), requestId, cellId, segment, at);
+      .run(randomUUID(), requestId, cellId, segment, model, at);
   }
 }

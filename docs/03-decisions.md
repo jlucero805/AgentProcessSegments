@@ -4065,3 +4065,30 @@ D154's **By model** sentence.
 route key, and one row control; no database migration, rollup, pricing, or dependency
 change. Model-attributed cycle time would need new data capture and remains separate
 work.
+
+## D157. Segment cycle time is attributed to the model in effect
+
+**Context.** D155 let a model scope drive usage columns but left the cell/segment table's
+wall and active time segment-wide, because `request_segment_visits` and
+`request_segment_turns` had no model column. A model-filtered table therefore mixed
+model-scoped cost and tokens with cycle time from every model, and the page had to explain
+the inconsistency.
+
+**Decision.** Both cycle-time tables gain `model TEXT NOT NULL DEFAULT ''`, using the same
+unknown-model bucket as `usage_events`. A turn records its resolved model. At turn start,
+`attributeTurn` splits the open visit when the resolved model differs from the visit's
+model, so every millisecond belongs to exactly one model; a turn at or before the visit
+start updates the visit in place instead of creating a zero-length row. A new segment
+visit inherits the request's most recent turn model, and a cell move carries the open
+model across cells. `durations()` applies `model = @model` to both the wall and active
+queries when the filter is present, keeping `''` distinct from an omitted model. Waiting
+before a request's first turn is unknown, and existing rows are not backfilled: the usage
+ledger is pruned while the cycle-time ledger is not, so a join-based backfill would be
+partial and visit attribution would be a guess. As a result, model-filtered wall and
+active time sum to the unfiltered totals across all model buckets plus the unknown bucket.
+This supersedes only D155's sentence that cycle time stays segment-wide.
+
+**Cost.** Two additive columns, a turn-start split, a seeding query on segment entry, and
+one predicate per aggregate; no table rebuild, rollup, pricing, route, response-shape, or
+dependency change. History recorded before this decision stays in the unknown-model bucket,
+and operators who need it can file a separate backfill request for turns only.

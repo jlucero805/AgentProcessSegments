@@ -3464,6 +3464,41 @@ describe('http api', () => {
     const cell = h.cells.create('Model cell');
     const request = h.repo.create({ title: 'Model request', cellId: cell.id });
 
+    h.usage.segments.enter(request.id, cell.id, 'implement', base);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      at: base,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'model-turn-a',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      startedAt: base,
+      endedAt: base + 1000,
+    });
+    h.usage.segments.enter(request.id, cell.id, 'review', base + 2000);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'review',
+      model: 'model-b',
+      at: base + 2000,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'model-turn-b',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'review',
+      model: 'model-b',
+      startedAt: base + 2000,
+      endedAt: base + 3000,
+    });
+
     h.usage.record({
       turnId: 'model-turn-a',
       sessionId: request.id,
@@ -3547,6 +3582,24 @@ describe('http api', () => {
     expect(combined.json().byRequest.map((row: { key: string }) => row.key)).toEqual([
       request.id,
     ]);
+    expect(combined.json().byCellSegment).toMatchObject([
+      { segment: 'implement', turns: 1, wallMs: 2000, activeMs: 1000 },
+    ]);
+
+    const modelB = await call('GET', '/api/usage?model=model-b');
+    expect(modelB.status).toBe(200);
+    expect(modelB.json().byCellSegment).toMatchObject([
+      { segment: 'review', turns: 1, activeMs: 1000 },
+    ]);
+
+    expect(
+      unknown
+        .json()
+        .byCellSegment.every(
+          (row: { wallMs: number; activeMs: number }) =>
+            row.wallMs === 0 && row.activeMs === 0,
+        ),
+    ).toBe(true);
 
     const missing = await call('GET', '/api/usage?model=missing');
     expect(missing.status).toBe(200);

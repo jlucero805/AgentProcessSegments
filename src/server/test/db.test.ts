@@ -50,6 +50,8 @@ describe('db migrations', () => {
     expect(columns(db, 'spend_cap_overrides')).toContain('extended_at');
     expect(columns(db, 'spend_cap_overrides')).toContain('extension_count');
     expect(columns(db, 'spend_cap_overrides')).toContain('expiry_handled_at');
+    expect(columns(db, 'request_segment_visits')).toContain('model');
+    expect(columns(db, 'request_segment_turns')).toContain('model');
     const tables = (
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
         name: string;
@@ -101,11 +103,37 @@ describe('db migrations', () => {
       name TEXT NOT NULL,
       created_at INTEGER NOT NULL
     )`);
+    legacy.exec(`CREATE TABLE request_segment_visits (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      cell_id TEXT,
+      segment TEXT NOT NULL,
+      entered_at INTEGER NOT NULL,
+      exited_at INTEGER
+    )`);
+    legacy.exec(`CREATE TABLE request_segment_turns (
+      turn_id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      cell_id TEXT,
+      segment TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER NOT NULL
+    )`);
     legacy
       .prepare("INSERT INTO requests (id, title, state, created_at, updated_at) VALUES ('r1', 'old', 'clarify', 1, 1)")
       .run();
     legacy
       .prepare("INSERT INTO cells (id, name, created_at) VALUES ('c1', 'old cell', 1)")
+      .run();
+    legacy
+      .prepare(
+        "INSERT INTO request_segment_visits (id, request_id, cell_id, segment, entered_at) VALUES ('v1', 'r1', 'c1', 'implement', 1)",
+      )
+      .run();
+    legacy
+      .prepare(
+        "INSERT INTO request_segment_turns (turn_id, request_id, cell_id, segment, started_at, ended_at) VALUES ('t1', 'r1', 'c1', 'implement', 1, 2)",
+      )
       .run();
     legacy.close();
 
@@ -122,6 +150,16 @@ describe('db migrations', () => {
     expect(columns(db, 'cells')).toContain('pause_on_exceeded');
     expect(columns(db, 'cells')).toContain('pause_on_unknown_cost');
     expect(columns(db, 'cells')).toContain('autocompact_percent');
+    expect(columns(db, 'request_segment_visits')).toContain('model');
+    expect(columns(db, 'request_segment_turns')).toContain('model');
+    const legacyVisit = db
+      .prepare('SELECT model FROM request_segment_visits WHERE id = ?')
+      .get('v1') as { model: string };
+    expect(legacyVisit.model).toBe('');
+    const legacyTurn = db
+      .prepare('SELECT model FROM request_segment_turns WHERE turn_id = ?')
+      .get('t1') as { model: string };
+    expect(legacyTurn.model).toBe('');
     const migrated = db
       .prepare(
         'SELECT autocompact_percent, pause_on_exceeded, pause_on_unknown_cost FROM cells WHERE id = ?',

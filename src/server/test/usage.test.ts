@@ -340,6 +340,7 @@ describe('usage repository', () => {
       requestId: request.id,
       cellId: cell.id,
       segment: 'implement',
+      model: 'model-a',
       startedAt: start + 30 * MIN,
       endedAt: start + 90 * MIN,
     });
@@ -402,6 +403,7 @@ describe('usage repository', () => {
       requestId: request.id,
       cellId: cell.id,
       segment: 'implement',
+      model: 'model-a',
       startedAt: start + 30 * MIN,
       endedAt: start + 90 * MIN,
     });
@@ -480,6 +482,295 @@ describe('usage repository', () => {
       wallMs: 0,
       activeMs: 0,
     });
+  });
+
+  it('attributes wall and active time to the model in effect', () => {
+    const h = setup();
+    const cell = h.cells.create('Alpha');
+    const request = h.requests.create({ title: 'Model cycle', cellId: cell.id });
+    const start = BASE + DAY;
+
+    h.usage.segments.enter(request.id, cell.id, 'implement', start);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      at: start + 30 * MIN,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'turn-a',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      startedAt: start + 30 * MIN,
+      endedAt: start + 90 * MIN,
+    });
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-b',
+      at: start + 2 * HOUR,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'turn-b',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-b',
+      startedAt: start + 2 * HOUR,
+      endedAt: start + 3 * HOUR,
+    });
+
+    const to = start + 4 * HOUR;
+    const durationFor = (model: string) =>
+      h.usage.segments
+        .durations({ requestId: request.id, model, to })
+        .find((row) => row.segment === 'implement');
+
+    expect(durationFor('')).toMatchObject({ wallMs: 30 * MIN, activeMs: 0 });
+    expect(durationFor('model-a')).toMatchObject({
+      wallMs: 90 * MIN,
+      activeMs: HOUR,
+    });
+    expect(durationFor('model-b')).toMatchObject({
+      wallMs: 2 * HOUR,
+      activeMs: HOUR,
+    });
+    expect(
+      h.usage.segments
+        .durations({ requestId: request.id, to })
+        .find((row) => row.segment === 'implement'),
+    ).toMatchObject({ wallMs: 4 * HOUR, activeMs: 2 * HOUR });
+  });
+
+  it('seeds a new segment visit from the last turn model and splits on a change', () => {
+    const h = setup();
+    const cell = h.cells.create('Alpha');
+    const request = h.requests.create({ title: 'Carry model', cellId: cell.id });
+    const start = BASE + DAY;
+
+    h.usage.segments.enter(request.id, cell.id, 'implement', start);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      at: start + 10 * MIN,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'turn-a',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      startedAt: start + 10 * MIN,
+      endedAt: start + 20 * MIN,
+    });
+
+    h.usage.segments.enter(request.id, cell.id, 'review', start + HOUR);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'review',
+      model: 'model-b',
+      at: start + 90 * MIN,
+    });
+
+    const to = start + 3 * HOUR;
+    expect(
+      h.usage.segments.durations({
+        requestId: request.id,
+        segment: 'review',
+        model: 'model-a',
+        to,
+      }),
+    ).toMatchObject([{ wallMs: 30 * MIN, activeMs: 0 }]);
+    expect(
+      h.usage.segments.durations({
+        requestId: request.id,
+        segment: 'review',
+        model: 'model-b',
+        to,
+      }),
+    ).toMatchObject([{ wallMs: 90 * MIN, activeMs: 0 }]);
+  });
+
+  it('adopts the turn model in place when the turn starts at or before the visit', () => {
+    const h = setup();
+    const cell = h.cells.create('Alpha');
+    const request = h.requests.create({ title: 'Adopt model', cellId: cell.id });
+    const start = BASE + DAY;
+
+    h.usage.segments.enter(request.id, cell.id, 'implement', start);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      at: start - MIN,
+    });
+
+    expect(
+      h.usage.segments.durations({
+        requestId: request.id,
+        model: 'model-a',
+        to: start + HOUR,
+      }),
+    ).toMatchObject([{ wallMs: HOUR, activeMs: 0 }]);
+    expect(
+      h.usage.segments.durations({
+        requestId: request.id,
+        model: '',
+        to: start + HOUR,
+      }),
+    ).toEqual([]);
+  });
+
+  it('does not attribute a turn to a different cell or segment', () => {
+    const h = setup();
+    const cell = h.cells.create('Alpha');
+    const other = h.cells.create('Beta');
+    const request = h.requests.create({ title: 'Mismatch', cellId: cell.id });
+    const start = BASE + DAY;
+
+    h.usage.segments.enter(request.id, cell.id, 'implement', start);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: other.id,
+      segment: 'implement',
+      model: 'model-a',
+      at: start + 10 * MIN,
+    });
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'review',
+      model: 'model-a',
+      at: start + 10 * MIN,
+    });
+
+    expect(
+      h.usage.segments.durations({
+        requestId: request.id,
+        model: '',
+        to: start + HOUR,
+      }),
+    ).toMatchObject([{ wallMs: HOUR }]);
+  });
+
+  it('filters cell and segment cycle time by model', () => {
+    const h = setup();
+    const cell = h.cells.create('Alpha');
+    const request = h.requests.create({ title: 'Model query', cellId: cell.id });
+    const start = BASE + DAY;
+
+    h.usage.segments.enter(request.id, cell.id, 'implement', start);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      at: start + 10 * MIN,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'turn-a',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      startedAt: start + 10 * MIN,
+      endedAt: start + 40 * MIN,
+    });
+    h.usage.record(
+      event({
+        turnId: 'turn-a',
+        sessionId: request.id,
+        requestId: request.id,
+        cellId: cell.id,
+        segment: 'implement',
+        model: 'model-a',
+        costUsd: 0.5,
+        createdAt: start + 40 * MIN,
+      }),
+    );
+
+    h.usage.segments.enter(request.id, cell.id, 'review', start + HOUR);
+    h.usage.segments.attributeTurn({
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'review',
+      model: 'model-b',
+      at: start + 70 * MIN,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'turn-b',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'review',
+      model: 'model-b',
+      startedAt: start + 70 * MIN,
+      endedAt: start + 100 * MIN,
+    });
+    h.usage.record(
+      event({
+        turnId: 'turn-b',
+        sessionId: request.id,
+        requestId: request.id,
+        cellId: cell.id,
+        segment: 'review',
+        model: 'model-b',
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        costUsd: 0.25,
+        createdAt: start + 100 * MIN,
+      }),
+    );
+
+    const to = start + 3 * HOUR;
+    const a = h.usage.query({ model: 'model-a', from: start, to });
+    expect(a.totals.turns).toBe(1);
+    expect(a.byCellSegment.find((row) => row.segment === 'implement')).toMatchObject({
+      turns: 1,
+      wallMs: 50 * MIN,
+      activeMs: 30 * MIN,
+    });
+    expect(a.byCellSegment.find((row) => row.segment === 'review')).toMatchObject({
+      turns: 0,
+      wallMs: 10 * MIN,
+      activeMs: 0,
+    });
+
+    const b = h.usage.query({ model: 'model-b', from: start, to });
+    expect(b.byCellSegment.find((row) => row.segment === 'review')).toMatchObject({
+      turns: 1,
+      wallMs: 110 * MIN,
+      activeMs: 30 * MIN,
+    });
+    expect(b.byCellSegment.some((row) => row.segment === 'implement')).toBe(false);
+
+    const unknown = h.usage.query({ model: '', from: start, to });
+    expect(unknown.totals.turns).toBe(0);
+    expect(unknown.byCellSegment.find((row) => row.segment === 'implement')).toMatchObject({
+      turns: 0,
+      wallMs: 10 * MIN,
+      activeMs: 0,
+    });
+
+    const clipped = h.usage.query({
+      model: 'model-a',
+      segment: 'implement',
+      from: start + 20 * MIN,
+      to: start + 30 * MIN,
+    });
+    expect(clipped.byCellSegment).toMatchObject([
+      { wallMs: 10 * MIN, activeMs: 10 * MIN },
+    ]);
   });
 
   it('records a visit for every process segment the request passes through', () => {

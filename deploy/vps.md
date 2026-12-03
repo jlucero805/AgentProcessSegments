@@ -3,9 +3,10 @@
 The brain is one Node process. It serves the SPA, the API, and the websocket on a single
 loopback port (`127.0.0.1:7391` by default). The tunnel in front of that port is the
 audience gate; do not widen the bind. A non-loopback `APS_HOST` is refused at startup
-unless `APS_ALLOW_REMOTE_BIND=1`, which adds no authentication. The in-process operator
-auth and Host-allowlist design is `docs/15-security-model.md` (D151); it is not built
-yet, so the tunnel remains the only gate.
+unless `APS_ALLOW_REMOTE_BIND=1`. Operator auth is on by default: the first start creates
+`<dataDir>/auth-token` with mode `0600`, and API/WebSocket clients need the session cookie
+or bearer token. The exact Host allowlist is still the separate slice in
+`docs/15-security-model.md` (D151).
 
 This runbook assumes a single-user VPS with:
 
@@ -348,21 +349,25 @@ and exact commands are in [Tailscale](#tailscale).
   `sudo tailscale serve --bg 7391` is equivalent.
 - Any reverse proxy or SSO tunnel: proxy to `http://127.0.0.1:7391`.
 
-Before sharing a tunnel, check that anonymous requests to `/` and `/api` hit the SSO
-redirect. The brain has no in-process auth today; the app-wide auth and Host-allowlist
-design is `docs/15-security-model.md` (D151), not built. The tunnel/SSO is the only gate
-until it lands.
+Before sharing a tunnel, check that anonymous requests to `/` still load the public login
+shell but `/api` is default-deny. On the first start, read the token from
+`<dataDir>/auth-token` on the host (the brain prints only the path), paste it into the SPA
+login once, and keep the 30-day session. The token is never put in the unit file. Rotate it
+by replacing the file or `APS_AUTH_TOKEN` and restarting; every existing session becomes
+invalid. `APS_AUTH=off` is a loopback-only escape hatch and refuses
+`APS_ALLOW_REMOTE_BIND=1`. The exact Host allowlist is still the separate slice in
+`docs/15-security-model.md` (D151), not built yet.
 
 The brain rejects API and WebSocket requests whose browser `Origin` does not match its
 `Host`. Tailscale Serve preserves `Host`, so no extra configuration is needed. A reverse
 proxy that rewrites `Host` must set `APS_ALLOWED_ORIGINS=https://<public-origin>` (comma
 separate multiple origins). Do not set `APS_ALLOW_REMOTE_BIND=1` unless the tunnel is
-already the gate; it only lets the process bind beyond loopback and adds no auth.
+already the gate and operator auth is on; it only lets the process bind beyond loopback.
 
-When the Host allowlist and operator auth land, a Tailscale Serve deployment will add its
-MagicDNS name to `APS_ALLOWED_HOSTS` and log in once; the design has the migration. A
-proxy that rewrites `Host` to `127.0.0.1:7391` will pass the Host check through the
-rewritten name and still need `APS_ALLOWED_ORIGINS` for the public origin.
+When the Host allowlist lands, a Tailscale Serve deployment will also add its MagicDNS
+name to `APS_ALLOWED_HOSTS`; the design has the migration. A proxy that rewrites `Host` to
+`127.0.0.1:7391` will pass the Host check through the rewritten name and still need
+`APS_ALLOWED_ORIGINS` for the public origin.
 
 Tunnel the one port. The SPA, API, and websocket must share an origin, so do not serve
 `src/web/dist` from a separate web server.

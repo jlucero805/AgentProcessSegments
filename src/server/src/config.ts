@@ -28,6 +28,23 @@ function parseEnabledFlag(raw: string | undefined): boolean {
   return value === '1' || value === 'true';
 }
 
+/** `APS_AUTH` is on by default and rejects anything outside the documented vocabulary. */
+function parseAuthEnabled(raw: string | undefined): boolean {
+  if (raw === undefined) return true;
+  switch (raw.trim().toLowerCase()) {
+    case 'on':
+    case '1':
+    case 'true':
+      return true;
+    case 'off':
+    case '0':
+    case 'false':
+      return false;
+    default:
+      throw new Error('invalid APS_AUTH: expected on, 1, true, off, 0, or false');
+  }
+}
+
 /**
  * Exact browser origins that may call the API and WebSocket routes. Entries are
  * canonicalized through `URL` so matching is a simple string compare; a path,
@@ -77,16 +94,41 @@ export function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase().replace(/^\[|\]$/g, ''));
 }
 
+const LOOPBACK_ADDRESSES = new Set([
+  '127.0.0.1',
+  '::1',
+  '0:0:0:0:0:0:0:1',
+  '::ffff:127.0.0.1',
+]);
+
+/** True for a loopback socket peer, including an IPv4-mapped IPv6 address. */
+export function isLoopbackAddress(address: string): boolean {
+  return LOOPBACK_ADDRESSES.has(address.trim().toLowerCase());
+}
+
 /**
- * The brain has no in-process authentication, so a non-loopback bind is only
- * allowed when the operator opts in and puts an authenticated tunnel in front.
+ * Refuse a bind that would expose the brain without the credential it expects.
+ * With auth on, a non-loopback bind needs the explicit remote-bind opt-in. With
+ * auth off, only a loopback bind is allowed and the remote-bind opt-in is itself
+ * refused, even when the configured host is loopback.
  */
-export function assertLoopbackBind(host: string, allowRemoteBind: boolean): void {
+export function assertLoopbackBind(
+  host: string,
+  allowRemoteBind: boolean,
+  authEnabled = true,
+): void {
+  if (!authEnabled) {
+    if (isLoopbackHost(host) && !allowRemoteBind) return;
+    throw new Error(
+      'refusing to start with APS_AUTH=off: authenticated mode is disabled, so the ' +
+        'brain may only bind to loopback. Keep APS_HOST=127.0.0.1 and unset ' +
+        'APS_ALLOW_REMOTE_BIND, or turn APS_AUTH back on.',
+    );
+  }
   if (allowRemoteBind || isLoopbackHost(host)) return;
   throw new Error(
-    `refusing to bind ${host}: the brain has no in-process authentication. ` +
-      'Keep APS_HOST=127.0.0.1, or set APS_ALLOW_REMOTE_BIND=1 only when an ' +
-      'authenticated tunnel or SSO fronts the port.',
+    `refusing to bind ${host}: keep APS_HOST=127.0.0.1, or set ` +
+      'APS_ALLOW_REMOTE_BIND=1 only when an authenticated tunnel or SSO fronts the port.',
   );
 }
 
@@ -95,8 +137,14 @@ export interface Config {
   port: number;
   /** Extra browser origins allowed to call the API and WebSocket routes. */
   allowedOrigins: string[];
-  /** Opt-in escape hatch for a non-loopback bind; there is no in-process auth. */
+  /** Opt-in escape hatch for a non-loopback bind; auth is the in-process gate. */
   allowRemoteBind: boolean;
+  /** Default on. `APS_AUTH=off` is a loopback-only escape hatch. */
+  authEnabled: boolean;
+  /** Non-blank `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`; never log this value. */
+  authToken: string | null;
+  /** `<dataDir>/auth-token`; the generated operator token lives here. */
+  authTokenPath: string;
   dbPath: string;
   webDir: string;
   docsDir: string;
@@ -285,6 +333,9 @@ export function loadConfig(
     port,
     allowedOrigins: parseAllowedOrigins(readEnv(env, 'ALLOWED_ORIGINS')),
     allowRemoteBind: parseEnabledFlag(readEnv(env, 'ALLOW_REMOTE_BIND')),
+    authEnabled: parseAuthEnabled(readEnv(env, 'AUTH')),
+    authToken: readNonEmptyEnv(env, 'AUTH_TOKEN') ?? null,
+    authTokenPath: path.join(data.path, 'auth-token'),
     dbPath: db.path,
     webDir: readNonEmptyEnv(env, 'WEB_DIR') ?? path.join(cwd, 'src', 'web', 'dist'),
     // The in-app Help surface reads the repo's Markdown and screenshots.

@@ -223,8 +223,10 @@ unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix soc
 - Both units must use the same `APS_DATA_DIR` (or the same explicit socket path), `PATH`,
   and `HOME`; otherwise the brain cannot find the daemon or shells start with the wrong
   environment.
-- The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade are
-  same-origin-checked like the rest of the API. There is no in-process user auth yet; the
-  app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151), not
-  built. Until it lands, keep the brain loopback-only or behind an authenticated tunnel.
+- The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade use
+  the operator-auth guard. The HTTP calls require the `aps_session` cookie or a bearer
+  token; the WebSocket handshake requires the cookie and gets `401` before attach when it
+  is missing. `/health` stays public. Keep the brain loopback-only or behind an
+  authenticated tunnel; `APS_AUTH=off` is loopback-only. See
+  `docs/15-security-model.md` (D151).
 - The terminal is independent of every harness/agent session and transcript.

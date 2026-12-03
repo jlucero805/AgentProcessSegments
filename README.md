@@ -216,12 +216,15 @@ workspace `test`/`typecheck`/`build`/`dev`/`preview` invocations, root `dev`, an
 environment-facts bullet for the sibling failures and the `npm config get omit` check.
 
 The brain binds `127.0.0.1:7391` unless `APS_HOST` / `APS_PORT` say otherwise. A
-non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`, which adds no auth. A
-tunnel is the audience gate, not the process. API and WebSocket requests with a foreign
-browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that rewrites
-`Host` (Tailscale Serve preserves it). The in-process operator auth and exact Host
-allowlist are designed in `docs/15-security-model.md` (D151), not built yet; until they
-land, the tunnel remains the only gate.
+non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`; operator auth is on by
+default and the tunnel remains the audience gate. API and WebSocket requests with a
+foreign browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that
+rewrites `Host` (Tailscale Serve preserves it). The first start creates
+`<dataDir>/auth-token` (mode `0600`, path only printed), a browser logs in once for a
+30-day `aps_session` cookie, and non-browser HTTP clients may send
+`Authorization: Bearer`. `APS_AUTH=off` is loopback-only. The exact Host allowlist is the
+separate implementation slice in `docs/15-security-model.md` (D151); the SPA login and
+MCP/script credentials are also separate follow-ups.
 
 The sidebar **Help** row renders the operator docs in-app from the same origin, including
 the screenshots, with grouped navigation and `?help=<slug>` deep links. Served pages may
@@ -675,7 +678,7 @@ internal-only notes below stay out of Help.
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
 - `docs/15-security-model.md` operator auth, the Host allowlist, and the threat model
-  (designed, not built)
+  (server auth core built; Host allowlist and client follow-ups separate)
 - `deploy/vps.md` VPS, systemd, and Tailscale runbook
 - `AGENTS.md` handoff: environment traps, invariants, extension recipes, next units
 
@@ -774,7 +777,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1862 vitest cases: 1272 server cases across 65 files (state machine,
+`npm test` runs 1896 vitest cases: 1306 server cases across 66 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

@@ -125,6 +125,9 @@ The script starts its own brain and terminal daemon on a throwaway Unix socket, 
 server or terminal service needs to be running first; it never attaches to the host's.
 The daemon keeps the terminal capture on the default persistent backend.
 
+The script refuses to run when `src/web/dist` or `src/server/dist` is missing or
+older than its sources; rerun `npm run build` rather than capturing from a stale build.
+
 The script exits non-zero when Puppeteer is missing, because a skipped capture is not a
 refresh of the committed images. Rerun with `--allow-missing-puppeteer` only when you
 mean to skip: it prints each image's timestamp so a stale capture stays visible.
@@ -987,7 +990,8 @@ It locates the staged board through `data-testid` hooks and Help `data-slug`s ra
 app copy; the only text it matches is seeded fixture data, the brand identity, and the
 terminal backend status line that proves the capture is daemon-backed.
 `scripts/screenshots.test.mjs` enforces the hook and slug contract without Puppeteer.
-It needs `npm run build` first and exits non-zero when Puppeteer is absent; pass
+It needs a current `npm run build` (it refuses a missing or stale `src/web/dist` or
+`src/server/dist`) and exits non-zero when Puppeteer is absent; pass
 `--allow-missing-puppeteer` to skip the capture deliberately (it prints the current
 image timestamps). The spawned brain, its terminal daemon, and the capture browser all
 get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*`

@@ -113,7 +113,8 @@ contains merged global user settings) applies.
   creates the operator token, opens the database, constructs `AuthService` and the
   repositories/engine, builds the server, and listens. Loopback only by default; auth is
   on by default. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off`
-  refuses both a non-loopback host and the remote-bind opt-in.
+  refuses both a non-loopback host and the remote-bind opt-in. The SPA gates the shell on
+  `GET /api/auth/status` and logs in through `POST /api/auth/login`.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)

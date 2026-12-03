@@ -220,11 +220,12 @@ non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`; operator auth is 
 default and the tunnel remains the audience gate. API and WebSocket requests with a
 foreign browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that
 rewrites `Host` (Tailscale Serve preserves it). The first start creates
-`<dataDir>/auth-token` (mode `0600`, path only printed), a browser logs in once for a
-30-day `aps_session` cookie, and non-browser HTTP clients may send
-`Authorization: Bearer`. `APS_AUTH=off` is loopback-only. The exact Host allowlist is the
-separate implementation slice in `docs/15-security-model.md` (D151); the SPA login and
-MCP/script credentials are also separate follow-ups.
+`<dataDir>/auth-token` (mode `0600`, path only printed); open the SPA, paste the token
+into the login screen once, and the `aps_session` cookie lasts up to 30 days until
+**Log out**. The token is never stored in the browser or put in a URL. Non-browser HTTP
+clients may send `Authorization: Bearer`. `APS_AUTH=off` is loopback-only. The exact Host
+allowlist and MCP/script credentials remain separate follow-ups in
+`docs/15-security-model.md` (D151).
 
 The sidebar **Help** row renders the operator docs in-app from the same origin, including
 the screenshots, with grouped navigation and `?help=<slug>` deep links. Served pages may
@@ -677,8 +678,9 @@ internal-only notes below stay out of Help.
 - `docs/12-terminals.md` daemon-owned PTY sessions, reattach, restart survival, and close
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
-- `docs/15-security-model.md` operator auth, the Host allowlist, and the threat model
-  (server auth core built; Host allowlist and client follow-ups separate)
+- `docs/15-security-model.md` operator auth, the SPA login flow, the Host allowlist, and
+  the threat model (server auth core and SPA built; Host allowlist and client follow-ups
+  separate)
 - `deploy/vps.md` VPS, systemd, and Tailscale runbook
 - `AGENTS.md` handoff: environment traps, invariants, extension recipes, next units
 

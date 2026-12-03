@@ -297,6 +297,7 @@ function installFetch(
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url === '/api/auth/status') return jsonResponse({ authenticated: true });
     if (url === '/api/cells') return jsonResponse(cells);
     if (url === '/api/terminal') {
       return jsonResponse({
@@ -458,6 +459,13 @@ function appliedRangeLabel(since: number, until: number): string {
   return `Applied: ${format(since)} – ${format(until)} (local; the end minute is included)`;
 }
 
+/** The shell mounts only after the startup status probe answers. */
+async function renderApp(): Promise<ReturnType<typeof render>> {
+  const view = render(<App />);
+  await screen.findByTestId('brand-title');
+  return view;
+}
+
 describe('App', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/');
@@ -467,7 +475,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?page=kb');
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByPlaceholderText('Search entries...')).toBeInTheDocument();
     expect(window.location.search).toContain('page=kb');
@@ -478,7 +486,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?request=a');
     installFetch(request, [{ role: 'you', kind: 'text', text: 'hello', ts: 1 }]);
 
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByText('Finalize digest')).toBeInTheDocument();
     expect(window.location.search).toContain('request=a');
@@ -487,7 +495,7 @@ describe('App', () => {
   it('writes the current page to the URL', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Skills'));
 
     await waitFor(() => expect(window.location.search).toContain('page=skills'));
@@ -496,13 +504,13 @@ describe('App', () => {
   it('restores an open terminal panel after a reload', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
-    const first = render(<App />);
+    const first = await renderApp();
     fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
     expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
     await waitFor(() => expect(readTerminalLayout().open).toBe(true));
 
     first.unmount();
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
   });
@@ -510,14 +518,14 @@ describe('App', () => {
   it('keeps a hidden terminal panel hidden after a reload', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
-    const first = render(<App />);
+    const first = await renderApp();
     fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Hide terminal' }));
     await waitFor(() => expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument());
     await waitFor(() => expect(readTerminalLayout().open).toBe(false));
 
     first.unmount();
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByRole('button', { name: 'Terminal: no sessions' })).toBeInTheDocument();
     expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument();
@@ -539,7 +547,7 @@ describe('App', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByTestId('terminal-unavailable')).toBeInTheDocument();
     expect(screen.queryByTestId('terminal-panel')).not.toBeInTheDocument();
@@ -571,7 +579,7 @@ describe('App', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByText('Terminal card')).toBeInTheDocument();
     await waitFor(() =>
@@ -584,7 +592,7 @@ describe('App', () => {
   it('keeps the terminal mounted through a failed status poll', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
     expect(await screen.findByTestId('terminal-panel')).toHaveAttribute('data-persistent', 'true');
 
@@ -612,7 +620,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     const button = await screen.findByTestId('nav-terminal');
     await waitFor(() => expect(button).toHaveTextContent('Terminal (2 live, 1 exited)'));
     expect(button).toHaveAttribute('aria-label', 'Terminal: 2 live, 1 exited');
@@ -629,7 +637,7 @@ describe('App', () => {
   it('hides the terminal action when the status reports unavailable', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(await screen.findByRole('button', { name: 'Terminal: no sessions' }));
     expect(await screen.findByTestId('terminal-panel')).toBeInTheDocument();
 
@@ -666,7 +674,7 @@ describe('App', () => {
     const request = makeRequest({ id: 'req-cell', title: 'Cell card', cellId: cell.id });
     const fetchMock = installFetch(request, [], [cell]);
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(await screen.findByText('Cell card'));
 
     expect(await screen.findByText('harness: OpenCode (cell Open cell)')).toBeInTheDocument();
@@ -686,7 +694,7 @@ describe('App', () => {
     });
     installFetch(request);
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(await screen.findByText('Dispatch card', undefined, { timeout: ASYNC_TIMEOUT_MS }));
 
     expect(await screen.findByText('Finalize digest', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
@@ -697,7 +705,7 @@ describe('App', () => {
     const request = makeRequest({ id: 'a', title: 'Metered card', clarifyStarted: true });
     installFetch(request);
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(await screen.findByText('Metered card', undefined, { timeout: ASYNC_TIMEOUT_MS }));
 
     expect(await screen.findByText('Unpriced', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
@@ -712,7 +720,7 @@ describe('App', () => {
   it('opens the cell master detail from the sidebar', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Url card' }), [], [makeCell()]);
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(await screen.findByRole('button', { name: 'Alpha' }, { timeout: ASYNC_TIMEOUT_MS }));
     fireEvent.click(await screen.findByRole('button', { name: 'Cell master' }, { timeout: ASYNC_TIMEOUT_MS }));
 
@@ -726,7 +734,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?master=1');
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByText('All cells')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cell master' })).not.toBeInTheDocument();
@@ -760,7 +768,7 @@ describe('App', () => {
     };
     installFetch(makeRequest({ id: 'a', title: 'Url card' }), [], [cell]);
 
-    render(<App />);
+    await renderApp();
     expect(await screen.findByText('Alpha · process automation', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Configure' }));
 
@@ -772,7 +780,7 @@ describe('App', () => {
   it('opens the usage page and records it in the URL', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Usage'));
 
     expect(await screen.findByText('Cost over time')).toBeInTheDocument();
@@ -793,7 +801,7 @@ describe('App', () => {
     );
     window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
 
-    render(<App />);
+    await renderApp();
 
     const segmentSelect = await screen.findByLabelText(
       'Filter usage by process segment',
@@ -835,7 +843,7 @@ describe('App', () => {
     const usageUrls = installScopedUsage(cells);
     window.history.replaceState(null, '', '/?page=usage');
 
-    render(<App />);
+    await renderApp();
 
     fireEvent.click(
       await screen.findByRole(
@@ -863,7 +871,7 @@ describe('App', () => {
     const usageUrls = installScopedUsage(cells);
     window.history.replaceState(null, '', '/?page=usage');
 
-    render(<App />);
+    await renderApp();
 
     fireEvent.click(
       await screen.findByRole(
@@ -896,7 +904,7 @@ describe('App', () => {
     const usageUrls = installScopedUsage(cells);
     window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
 
-    render(<App />);
+    await renderApp();
 
     await screen.findByLabelText('Filter usage by process segment', undefined, {
       timeout: ASYNC_TIMEOUT_MS,
@@ -926,7 +934,7 @@ describe('App', () => {
     installFetch(makeRequest({ id: 'a', title: 'Bad segment' }), [], cells);
     window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=bogus');
 
-    render(<App />);
+    await renderApp();
 
     expect(
       await screen.findByText('Tokens over time', undefined, { timeout: ASYNC_TIMEOUT_MS }),
@@ -940,7 +948,7 @@ describe('App', () => {
   it('opens the scorecards page and records it in the URL', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Scorecards'));
 
     expect(
@@ -956,7 +964,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?page=scorecards&period=7d');
     const fetchMock = installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
@@ -983,7 +991,7 @@ describe('App', () => {
     );
     const fetchMock = installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByLabelText('Start date')).toHaveValue('2026-11-01');
     expect(screen.getByLabelText('Start time')).toHaveValue('08:00');
@@ -1007,7 +1015,7 @@ describe('App', () => {
       window.history.replaceState(null, '', '/?page=scorecards');
       installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-      render(<App />);
+      await renderApp();
       expect(
         await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
       ).toBeInTheDocument();
@@ -1066,7 +1074,7 @@ describe('App', () => {
     window.history.replaceState(null, '', route);
     const fetchMock = installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
 
     expect(
       await screen.findByText('No scorecards in the last 72 hours'),
@@ -1088,7 +1096,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?page=scorecards&period=7d');
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
     ).toBeInTheDocument();
@@ -1117,7 +1125,7 @@ describe('App', () => {
     );
     const fetchMock = installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    const first = render(<App />);
+    const first = await renderApp();
     expect(
       await screen.findByRole('button', { name: 'Flat' }),
     ).toHaveAttribute('aria-pressed', 'true');
@@ -1132,7 +1140,7 @@ describe('App', () => {
     expect(params.get('utm')).toBe('keep');
 
     first.unmount();
-    render(<App />);
+    await renderApp();
     expect(
       await screen.findByRole('button', { name: 'Flat' }),
     ).toHaveAttribute('aria-pressed', 'true');
@@ -1151,7 +1159,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?page=scorecards');
     const fetchMock = installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
     expect(
       await screen.findByText('No scorecards in the last 72 hours', undefined, {
         timeout: ASYNC_TIMEOUT_MS,
@@ -1228,7 +1236,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?page=scorecards&utm=keep');
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
     expect(
       await screen.findByText('No scorecards in the last 72 hours', undefined, {
         timeout: ASYNC_TIMEOUT_MS,
@@ -1270,7 +1278,7 @@ describe('App', () => {
       [report],
     );
 
-    render(<App />);
+    await renderApp();
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Scorecards' }),
@@ -1308,7 +1316,7 @@ describe('App', () => {
   it('shares budget alert acknowledgement between the banner and the usage page', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Url card' }), [], [], [makeBudgetAlert()]);
 
-    render(<App />);
+    await renderApp();
     expect(
       await screen.findByRole('button', {
         name: 'Dismiss budget alert for overall spend',
@@ -1358,7 +1366,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     expect(await screen.findByText(/Overall spend hard cap reached/, undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Config'));
@@ -1404,7 +1412,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     expect(await screen.findByText(/Alpha hard cap reached/, undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Alpha' }, { timeout: ASYNC_TIMEOUT_MS }));
@@ -1450,7 +1458,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     await waitFor(() =>
       expect(screen.queryByText(/Alpha hard cap reached/)).not.toBeInTheDocument(), { timeout: ASYNC_TIMEOUT_MS },
     );
@@ -1504,7 +1512,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     expect(
       await screen.findByText(/Alpha hard cap reached/, undefined, { timeout: ASYNC_TIMEOUT_MS }),
     ).toBeInTheDocument();
@@ -1554,7 +1562,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Config'));
 
     expect(
@@ -1609,7 +1617,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Config'));
 
     const toggle = await screen.findByRole(
@@ -1651,7 +1659,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Config'));
     expect(
       await screen.findByRole(
@@ -1698,7 +1706,7 @@ describe('App', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<App />);
+    await renderApp();
     expect(await screen.findByText(/Overall spend hard cap reached/, undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
 
     const budgetGets = fetchMock.mock.calls.filter(
@@ -1732,7 +1740,7 @@ describe('App', () => {
   it('opens the config page and records it in the URL', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Url card' }));
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Config'));
 
     expect(await screen.findByText('Cell master', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
@@ -1741,7 +1749,7 @@ describe('App', () => {
 
   it('opens and closes the mobile menu', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Nav card' }));
-    render(<App />);
+    await renderApp();
 
     const toggle = screen.getByRole('button', { name: 'Open menu' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -1759,7 +1767,7 @@ describe('App', () => {
   it('mounts the shell, nav, cells, and board', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Mounted card' }));
 
-    render(<App />);
+    await renderApp();
 
     expect(screen.getAllByText('Agent Process Segments').length).toBeGreaterThan(0);
     expect(screen.getByText('headless agent orchestration')).toBeInTheDocument();
@@ -1773,7 +1781,7 @@ describe('App', () => {
   it('links to the GitHub repository beside Help', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Repo card' }));
 
-    render(<App />);
+    await renderApp();
 
     const link = screen.getByRole('link', { name: 'GitHub repository' });
     expect(link).toHaveAttribute('href', 'https://github.com/jlucero805/AgentProcessSegments');
@@ -1786,7 +1794,7 @@ describe('App', () => {
   it('opens the repo link without opening Help', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Repo card' }));
 
-    render(<App />);
+    await renderApp();
 
     const link = screen.getByRole('link', { name: 'GitHub repository' });
     // jsdom cannot open a new tab; block the default navigation we are not testing.
@@ -1799,7 +1807,7 @@ describe('App', () => {
 
   it('closes the mobile menu from the repo link', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Nav card' }));
-    render(<App />);
+    await renderApp();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
     expect(screen.getByTestId('sidebar')).toHaveAttribute('data-open', 'true');
@@ -1814,7 +1822,7 @@ describe('App', () => {
   it('opens the docs from the sidebar and restores focus on close', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Docs card' }));
 
-    render(<App />);
+    await renderApp();
     const help = await screen.findByRole('button', { name: 'Help' });
     fireEvent.click(help);
 
@@ -1832,7 +1840,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?help=07-process-segments');
     installFetch(makeRequest({ id: 'a', title: 'Docs card' }));
 
-    render(<App />);
+    await renderApp();
     expect(await screen.findByRole('dialog', { name: 'Documentation' })).toBeInTheDocument();
     expect(await screen.findByText('Process segments article.')).toBeInTheDocument();
     expect(window.location.search).toContain('help=07-process-segments');
@@ -1847,7 +1855,7 @@ describe('App', () => {
   it('deep-links from Alert delivery to the webhook signature section', async () => {
     installFetch(makeRequest({ id: 'a', title: 'Docs card' }));
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Config'));
 
     const link = await screen.findByRole('link', { name: 'Verify webhook signatures' }, { timeout: ASYNC_TIMEOUT_MS });
@@ -1874,7 +1882,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?help=08-user-workflows#verify-webhook-signatures');
     installFetch(makeRequest({ id: 'a', title: 'Docs card' }));
 
-    render(<App />);
+    await renderApp();
 
     expect(await screen.findByRole('dialog', { name: 'Documentation' })).toBeInTheDocument();
     expect(
@@ -1888,7 +1896,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?help=getting-started');
     installFetch(makeRequest({ id: 'a', title: 'Docs card' }));
 
-    render(<App />);
+    await renderApp();
     expect(await screen.findByRole('dialog', { name: 'Documentation' }, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
     expect(await screen.findByText('Help article body.', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
 
@@ -1925,7 +1933,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Usage'));
 
     const filter = await screen.findByLabelText(
@@ -1982,7 +1990,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     fireEvent.click(screen.getByText('Usage'));
     await screen.findByLabelText('Filter usage by cell', undefined, {
       timeout: ASYNC_TIMEOUT_MS,
@@ -2022,7 +2030,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     await waitFor(() => expect(cellGets).toBe(1), { timeout: ASYNC_TIMEOUT_MS });
 
     fireEvent.click(screen.getByText('Usage'));
@@ -2064,7 +2072,7 @@ describe('App', () => {
       }),
     );
 
-    render(<App />);
+    await renderApp();
     expect(
       await screen.findByRole('heading', { name: 'Scorecards' }, { timeout: ASYNC_TIMEOUT_MS }),
     ).toBeInTheDocument();

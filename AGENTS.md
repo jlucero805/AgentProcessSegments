@@ -481,7 +481,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
     the local in-process escape hatch. The terminal API and socket use the operator-auth
     guard: the HTTP routes accept the `aps_session` cookie or a bearer token, and the
-    WebSocket handshake requires the cookie. A non-loopback bind requires
+    WebSocket handshake requires the cookie. The SPA probes `/api/auth/status` before
+    mounting, logs in once with the pasted token, and returns to login on a `401`; the
+    panel stops reconnecting after an auth failure. A non-loopback bind requires
     `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only. The exact Host allowlist
     is still the separate `docs/15-security-model.md` (D151) slice.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
@@ -893,7 +895,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     A new repair uses the same scanner; the guard in
     `src/server/test/repair-permissions.test.ts` fails if another maintenance module
     mentions `chmodSync` or a CLI bypasses the shared runner.
-50. **The top-level shell owns the single deploy rollback.** `deploy/upgrade-vps.sh` and
+50. **The SPA never fetches data before auth.** `App` probes `GET /api/auth/status`
+    before mounting the operator shell; the login screen, the shell, and every API call
+    are separate lifetimes. Paste the token only into the login form's POST body: never
+    store it in `localStorage`/`sessionStorage`, put it in a URL, or log it. Any `401`
+    from the shared `api.ts` request/stream path publishes one auth-failure event and
+    returns to login; the login route and the status probe opt out of that event. The
+    terminal WebSocket uses the `aps_session` cookie only and probes auth status before
+    reconnecting, so a rejected upgrade never loops. Keep `/api/auth/*` the only public
+    API surface and leave the Host allowlist to its own slice.
+51. **The top-level shell owns the single deploy rollback.** `deploy/upgrade-vps.sh` and
     `deploy/cutover-vps.sh` keep `set -E` so a failure inside a shell function reaches the
     `ERR` trap, but the trap is inherited by the redirected `npm`/build/migration
     subshells. Both `on_error()` bodies therefore exit immediately with the failing status
@@ -973,9 +984,9 @@ by mutating the global file.
    its idle window; add a `chain` flag only if operators want same-cycle handoff.
 2. **KB embeddings.** Search is now ranked literal terms (`GET /api/kb?q=`); semantic
    recall still needs an embedding provider.
-3. **Operator auth follow-ups.** The server auth core is built. Implement the remaining
-   `docs/15-security-model.md` slices in order: exact Host allowlist, SPA login, then
-   MCP/script credentials. Keep the tunnel/SSO as the audience gate.
+3. **Remaining auth slices.** The server auth core and SPA login are built. Add the exact
+   Host allowlist (`APS_ALLOWED_HOSTS`) and the `aps`/script bearer credentials from
+   `docs/15-security-model.md`, in that order. Keep the tunnel/SSO as the audience gate.
 
 ## Conventions
 

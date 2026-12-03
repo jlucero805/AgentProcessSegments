@@ -107,8 +107,13 @@ built and vended by the brain; real-CLI verification is still pending.
   work. The UI hides the action below
   `md`. The session API and socket are behind the operator-auth guard: the browser uses
   the `aps_session` cookie, the WebSocket handshake requires it, and `/health` stays
-  public. A non-loopback bind still needs `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is
-  loopback-only. See `docs/15-security-model.md` (D151).
+  public. The SPA probes `/api/auth/status` before mounting the shell, exchanges the
+  pasted token once at `/api/auth/login`, shows a visible **Log out** action, and returns
+  to login on any API or stream `401`; the terminal panel stops reconnecting after an
+  auth failure. The token is never stored in browser storage or a URL. A non-loopback
+  bind still needs `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only. The exact
+  Host allowlist and the MCP/script credential slice remain separate; see
+  `docs/15-security-model.md` (D151).
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -727,11 +732,11 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ## Not built yet
 
-- The exact Host allowlist, the SPA login/logout screen, and the `aps`/script
-  credentials: the server auth core is built in `docs/15-security-model.md` (D151), and
-  the remaining slices are separate requests. Today `/api` and `/ws/terminal` are
-  authenticated, but DNS rebinding is still open until the exact Host allowlist lands,
-  and the SPA/client credential plumbing is not shipped yet.
+- The exact Host allowlist and the MCP/script credential clients: the operator token,
+  session guard, and SPA login are built, but `APS_ALLOWED_HOSTS` and bearer credentials
+  for `aps`/scripts remain separate requests. Until the Host allowlist lands, DNS
+  rebinding is still answered by the session cookie (a rebound page has none), not by an
+  exact name check.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic
@@ -752,6 +757,9 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ```text
 GET    /health
+POST   /api/auth/login                    {token}; public, sets aps_session
+GET    /api/auth/status                   {authenticated}; public
+POST   /api/auth/logout                   public, idempotent, clears aps_session
 GET    /api/docs
 GET    /api/docs/:slug
 GET    /api/docs/assets/*                 docs/screenshots only
@@ -830,10 +838,11 @@ GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
 
 Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with
 `403`; a missing `Origin` (non-browser client) is allowed. `/health`, `/`, `/assets/*`,
-and the SPA fallback are public. Every other `/api/*` request requires the `aps_session`
-cookie or `Authorization: Bearer <token>`; every `/ws*` upgrade requires the cookie, and a
-missing session gets `401` before PTY attach. The exact Host allowlist is still the
-separate slice in `docs/15-security-model.md` (D151).
+the SPA fallback, and the three `/api/auth/*` routes are public. Every other `/api/*`
+request requires the `aps_session` cookie or `Authorization: Bearer <token>`; every
+`/ws*` upgrade requires the cookie, and a missing session gets `401` before PTY attach.
+The exact Host allowlist remains a separate request; see
+`docs/15-security-model.md` (D151).
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

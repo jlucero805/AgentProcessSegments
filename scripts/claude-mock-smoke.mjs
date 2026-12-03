@@ -30,6 +30,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { bearerHeaders, generateAuthToken } from './e2e/auth.mjs';
 import { identifiesAsClaude } from './e2e/claude-bin.mjs';
 import { buildClaudeSmokePins, buildPinnedEnv, resolveClaudeBin } from './e2e/env.mjs';
 
@@ -92,6 +93,7 @@ mkdirSync(path.join(tmp, 'xdg-state'), { recursive: true });
 const mockPort = await freePort();
 const brainPort = await freePort();
 const brainUrl = `http://127.0.0.1:${brainPort}`;
+const authToken = generateAuthToken();
 const mockUrl = `http://127.0.0.1:${mockPort}`;
 
 const mcpServer = path.join(root, 'src/server/dist/mcp/server.js');
@@ -277,6 +279,7 @@ function startBrain() {
         dataDir,
         port: brainPort,
         mockUrl,
+        authToken,
       }),
     ),
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -298,7 +301,10 @@ async function waitFor(predicate, label, timeoutMs = 60_000) {
 async function api(method, pathname, body) {
   const response = await fetch(`${brainUrl}${pathname}`, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: {
+      ...bearerHeaders(authToken),
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) throw new Error(`${method} ${pathname} -> ${response.status} ${await response.text()}`);
@@ -308,7 +314,10 @@ async function api(method, pathname, body) {
 async function stream(pathname, body) {
   const response = await fetch(`${brainUrl}${pathname}`, {
     method: 'POST',
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: {
+      ...bearerHeaders(authToken),
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) throw new Error(`POST ${pathname} -> ${response.status} ${await response.text()}`);

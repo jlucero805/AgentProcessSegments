@@ -1,11 +1,13 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { scrubAuthTokenEnv } from '../../auth/client-token.js';
 import type { TranscriptMsg } from '../../domain/request.js';
 import type { ErrorSink } from '../../logging/errors.js';
 import { MCP_SERVER_KEY } from '../../mcp/identity.js';
+import { writePrivateFile } from '../../util/files.js';
 import { isRecord } from '../../util/json.js';
 import { warnOnce } from '../../util/warn-once.js';
 import {
@@ -80,7 +82,11 @@ export async function probeClaudeModels(bin: string): Promise<ModelOption[] | nu
         '--json-schema',
         PROBE_SCHEMA,
       ],
-      { timeout: 20_000, maxBuffer: 4 * 1024 * 1024 },
+      {
+        timeout: 20_000,
+        maxBuffer: 4 * 1024 * 1024,
+        env: scrubAuthTokenEnv(process.env),
+      },
     );
     return parseProbeOutput(stdout);
   } catch {
@@ -220,6 +226,8 @@ export class ClaudeHarness implements AgentHarness {
     private readonly brainUrl = 'http://127.0.0.1:7391',
     private readonly home = os.homedir(),
     private readonly errors?: ErrorSink,
+    private readonly authToken: string | null = null,
+    private readonly dataDir: string | null = null,
   ) {}
 
   async prepare(session: HarnessSession): Promise<HarnessCommand> {
@@ -259,13 +267,15 @@ export class ClaudeHarness implements AgentHarness {
           APS_REQUEST_ID: session.requestId,
           APS_SESSION_SCOPE: session.scope,
           ...(session.draftId ? { APS_SETUP_DRAFT_ID: session.draftId } : {}),
+          ...(this.authToken !== null ? { APS_AUTH_TOKEN: this.authToken } : {}),
+          ...(this.dataDir !== null ? { APS_DATA_DIR: this.dataDir } : {}),
         },
       },
     };
 
     mkdirSync(session.dir, { recursive: true });
     const configPath = path.join(session.dir, 'mcp-config.json');
-    writeFileSync(configPath, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
+    writePrivateFile(configPath, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
 
     // Claude Code owns provider prompt caching. The CLI exposes no
     // cache_control switch, so the harness only keeps the shared prompt prefix
@@ -334,8 +344,9 @@ class ClaudeProcess extends LineProcess {
     this.child = spawn(command.cmd, command.args, {
       cwd: command.cwd,
       // Pin PWD: OpenCode resolves the project root from it, and an inherited
-      // value would point the child at the brain's own cwd.
-      env: { ...process.env, ...command.env, PWD: command.cwd },
+      // value would point the child at the brain's own cwd. The operator token
+      // belongs in the generated MCP config, never in the agent's environment.
+      env: scrubAuthTokenEnv({ ...process.env, ...command.env, PWD: command.cwd }),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     // A child that exits or closes stdin while a write is in flight emits EPIPE

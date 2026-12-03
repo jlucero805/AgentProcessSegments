@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpDir, tmpRoot } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -671,6 +671,56 @@ describe('ClaudeHarness', () => {
     expect(config.mcpServers.user).toBeUndefined();
   });
 
+  it('puts the token only in the bundled MCP child and writes the config 0600', async () => {
+    const { home, cwd, dir } = workspace();
+    const harness = new ClaudeHarness('claude', 'http://brain:7391', home, undefined, 'secret-token', '/tmp/data');
+    await harness.prepare({
+      scope: 'request',
+      requestId: 'req-1',
+      dir,
+      cwd,
+      sessionId: null,
+      model: null,
+      effort: null,
+      pluginDirs: [],
+    });
+
+    const configPath = path.join(dir, 'mcp-config.json');
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    expect(config.mcpServers.aps.env).toMatchObject({
+      APS_AUTH_TOKEN: 'secret-token',
+      APS_DATA_DIR: '/tmp/data',
+    });
+    expect(statSync(configPath).mode & 0o777).toBe(0o600);
+  });
+
+  it('does not leak the operator token into the agent child environment', async () => {
+    const { cwd } = workspace();
+    const previous = process.env.APS_AUTH_TOKEN;
+    process.env.APS_AUTH_TOKEN = 'secret-token';
+    try {
+      const proc = new ClaudeHarness(process.execPath).spawn({
+        cmd: process.execPath,
+        args: ['-e', "console.log(JSON.stringify({ token: process.env.APS_AUTH_TOKEN ?? null }))"],
+        env: {},
+        cwd,
+        sessionId: null,
+      });
+      const line = await new Promise<string>((resolve, reject) => {
+        // eslint-disable-next-line no-restricted-syntax -- bounded fail-fast guard, not a synchronization wait
+        const timer = setTimeout(() => reject(new Error('timed out waiting for child env')), 2_000);
+        proc.onLine((value) => {
+          clearTimeout(timer);
+          resolve(value);
+        });
+      });
+      expect(JSON.parse(line)).toEqual({ token: null });
+    } finally {
+      if (previous === undefined) delete process.env.APS_AUTH_TOKEN;
+      else process.env.APS_AUTH_TOKEN = previous;
+    }
+  });
+
   it('fails the turn instead of crashing when the child exits before the first write', async () => {
     const { cwd } = workspace();
     const proc = new ClaudeHarness(process.execPath).spawn({
@@ -813,6 +863,37 @@ describe('OpencodeHarness', () => {
     });
     expect(input.OPENCODE_CONFIG).toBe('/tmp/custom.json');
     expect(input.OPENCODE_CONFIG_CONTENT).toBe('{"model":"x"}');
+  });
+
+  it('injects the token into the bundled MCP environment and writes 0600', async () => {
+    const { home, cwd, dir } = workspace();
+    const harness = new OpencodeHarness(
+      'opencode',
+      'http://brain:7391',
+      home,
+      {},
+      undefined,
+      'secret-token',
+      '/tmp/data',
+    );
+    await harness.prepare({
+      scope: 'request',
+      requestId: 'req-1',
+      dir,
+      cwd,
+      sessionId: null,
+      model: null,
+      effort: null,
+      pluginDirs: [],
+    });
+
+    const configPath = path.join(dir, 'opencode', 'opencode.json');
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    expect(config.mcp.aps.environment).toMatchObject({
+      APS_AUTH_TOKEN: 'secret-token',
+      APS_DATA_DIR: '/tmp/data',
+    });
+    expect(statSync(configPath).mode & 0o777).toBe(0o600);
   });
 
   it('disables project config without mutating the input', () => {

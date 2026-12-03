@@ -104,8 +104,11 @@ built and vended by the brain; real-CLI verification is still pending.
   in-process escape hatch. A missing daemon returns `available:false` and `503` for session
   work. The UI hides the action below
   `md`, but the session API is live and same-origin-checked, so the brain must stay
-  behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`. There
-  is no in-process auth yet; the design is `docs/15-security-model.md` (D151).
+  behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`. The
+  in-process server auth core is not built yet; the design is
+  `docs/15-security-model.md` (D151). The MCP proxy and operator scripts are already
+  prepared to send the bearer header, so auth can be enabled without another client
+  change.
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -220,7 +223,13 @@ built and vended by the brain; real-CLI verification is still pending.
   `update_request`, `get_request`, `list_requests`, `spawn_request`, `index_to_kb`; the
   KB session gets `search_kb` and `list_kb`. `GET /api/kb?q=…&limit=…` backs the search
   tool. Brain calls have an `APS_MCP_TIMEOUT_MS` ceiling (default 15 s) and return an MCP
-  `isError` result, so a stalled loopback call cannot hold the agent forever.
+  `isError` result, so a stalled loopback call cannot hold the agent forever. The proxy
+  resolves `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token`, sends
+  `Authorization: Bearer`, re-reads the file once on `401`, and reports a missing or
+  rejected credential as an actionable `isError`. The harness injects the token into the
+  bundled MCP child only and scrubs it from the agent shell; generated MCP configs are
+  `0600`. Proof scripts pin a per-run token, browser scripts log in for `aps_session`,
+  and `migrate-paths` remains `/health`-only.
 - Harness seam (`clarify/harness.ts`): per-session config prep, spawn, parser, and model
   probe behind one interface, with a cached registry of `claude` and `opencode` adapters.
   `APS_HARNESS` (legacy `SBOX_HARNESS`) sets the process default; each cell can store
@@ -565,7 +574,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1867 vitest cases (one environmental root-skip): 1272 server across 65 files and 595 web across 41 files,
+- 1879 vitest cases (one environmental root-skip): 1284 server across 66 files and 595 web across 41 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -727,8 +736,9 @@ built and vended by the brain; real-CLI verification is still pending.
 - In-process operator auth and the exact Host allowlist: designed in
   `docs/15-security-model.md` (D151), not built. Today the `/api` and `/ws/terminal`
   routes are same-origin-checked but unauthenticated, DNS rebinding remains open, and the
-  tunnel/SSO is the only gate. The implementation is split into the Host allowlist,
-  server auth core, SPA login, and MCP/script credential requests.
+  tunnel/SSO is the only gate. The client half is built: the MCP proxy and operator
+  scripts already send the bearer token, and browser proof scripts log in for the cookie.
+  The remaining implementation is the Host allowlist, server auth core, and SPA login.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic
@@ -824,8 +834,10 @@ GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
 
 Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with
 `403`; a missing `Origin` (non-browser client) is allowed. `/health` and the SPA are
-exempt. There is no in-process auth or Host allowlist yet; see
+exempt. There is no in-process auth guard or Host allowlist yet; see
 `docs/15-security-model.md` (D151) for the design and the split implementation requests.
+The MCP proxy, proof scripts, and browser proof scripts already carry the token/cookie
+the guard will require once the server core lands.
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

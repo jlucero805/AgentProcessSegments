@@ -349,9 +349,17 @@ and exact commands are in [Tailscale](#tailscale).
 - Any reverse proxy or SSO tunnel: proxy to `http://127.0.0.1:7391`.
 
 Before sharing a tunnel, check that anonymous requests to `/` and `/api` hit the SSO
-redirect. The brain has no in-process auth today; the app-wide auth and Host-allowlist
-design is `docs/15-security-model.md` (D151), not built. The tunnel/SSO is the only gate
-until it lands.
+redirect. The brain has no in-process auth guard today; the app-wide auth and
+Host-allowlist design is `docs/15-security-model.md` (D151), not built. The tunnel/SSO is
+the only enforced gate until it lands.
+
+The client half is ready: the `aps` MCP proxy and the repo's proof/operator scripts
+resolve `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token` and send
+`Authorization: Bearer`; browser proof scripts log in through `/api/auth/login` for the
+host-only `aps_session` cookie. Until the server auth core lands these headers are
+ignored. Never put the token in a unit file, URL, query string, or `curl` argv; use a
+`0600` header file (`curl -H @file`) or the token file on the host. The deploy
+upgrade/cutover scripts' own API probes are the remaining client follow-up.
 
 The brain rejects API and WebSocket requests whose browser `Origin` does not match its
 `Host`. Tailscale Serve preserves `Host`, so no extra configuration is needed. A reverse

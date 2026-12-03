@@ -3914,8 +3914,8 @@ and 60 seconds for the mode matrix in `src/server/test/dev-preflight.test.ts`. A
 
 **Cost.** Those six tests now carry explicit timeouts, and a real hang there takes 30 to
 60 seconds to fail. npm may keep a separate Vitest copy per workspace instead of hoisting
-one; that is accepted rather than hand-editing the lockfile. D156 converts the long
-integration tests to async child processes so Vitest can cancel them.
+one; that is accepted rather than hand-editing the lockfile. D156 converts the
+script-running integration tests to async child processes so Vitest can cancel them.
 
 ## D151. The brain authenticates one operator and enforces an exact Host allowlist
 
@@ -4052,11 +4052,12 @@ process group on POSIX (`detached`), so aborting the test sends `SIGKILL` across
 instead of just the direct child. The helper resolves with `status: null, aborted: true`
 after an abort because a timed-out test is no longer awaited; rejecting there would risk an
 unhandled rejection. It uses no wall-clock timer, so the Vitest budget is the single
-timeout. `upgrade.test.ts`, `cutover.test.ts`, and `dev-preflight.test.ts` use the helper;
-their explicit budgets remain. Short synchronous `git` fixture calls are unchanged.
+timeout. `upgrade.test.ts`, `cutover.test.ts`, `dev-preflight.test.ts`,
+`prune-cutover-runs.test.ts`, `migrate-paths.test.ts`, and `tmp.test.ts` use the helper.
+Long cases keep their explicit budgets and short cases run under the five-second default.
+Short synchronous `git` fixture calls are unchanged.
 
 **Cost.** Test callbacks are async and await every script run, and the abort path must keep
-the process-group kill and listener cleanup correct. The remaining short script tests
-(`prune-cutover-runs`, `migrate-paths`, `tmp`) still use `spawnSync` under the five-second
-default and are left for a follow-up. Converting them would remove the last sync script
-calls in server tests but is not needed for the observed timeouts.
+the process-group kill and listener cleanup correct. Every server test that runs a repo
+script is now async and cancellable, so no synchronous script calls remain. Short `git`
+fixture setup stays synchronous because it is bounded.

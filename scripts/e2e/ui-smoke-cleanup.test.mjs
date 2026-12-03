@@ -15,7 +15,7 @@ function response(status, body = null) {
 function createFetch(handler) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
-    const call = { url, method: init.method ?? 'GET' };
+    const call = { url, method: init.method ?? 'GET', headers: init.headers ?? {} };
     calls.push(call);
     return handler(call);
   };
@@ -245,6 +245,28 @@ test('missing ids without a baseline are reported instead of matched by name', a
 
   assert.equal(failures.length, 2);
   assert.deepEqual(calls, []);
+});
+
+test('auth headers reach every cleanup request and never appear in the URL', async () => {
+  const { calls, fetchImpl } = createFetch(({ method, url }) => {
+    if (url === 'http://brain.example/api/requests' && method === 'GET') return response(200, []);
+    if (url === 'http://brain.example/api/cells' && method === 'GET') return response(200, []);
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+
+  const { failures } = await cleanupUiSmokeArtifacts({
+    base: 'http://brain.example',
+    request: { title: 'Browser smoke' },
+    cell: { name: 'Smoke cell' },
+    baselineRequestIds: new Set(),
+    baselineCellIds: new Set(),
+    headers: { cookie: 'aps_session=session-id' },
+    fetchImpl,
+  });
+
+  assert.deepEqual(failures, []);
+  assert.ok(calls.every((call) => call.headers.cookie === 'aps_session=session-id'));
+  assert.ok(calls.every((call) => !call.url.includes('session-id')));
 });
 
 test('an empty cleanup makes no requests', async () => {

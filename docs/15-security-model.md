@@ -1,8 +1,11 @@
 # Security model
 
-**Status:** designed, not built. Today the brain enforces the same-origin check and the
-loopback/bind guard. The operator token, session cookie, and exact `Host` allowlist
-described here are tracked by separate implementation requests; this page is the
+**Status:** client half built; server half designed. The `aps` MCP proxy and the repo's
+proof/operator scripts resolve the operator token, send `Authorization: Bearer`, refresh
+the file on a `401`, and log browser contexts in for the host-only session cookie. The
+server auth core, SPA login, and exact `Host` allowlist are still tracked by separate
+implementation requests; until they land the brain enforces only the same-origin check
+and the loopback/bind guard, and the client header is harmless. This page remains the
 decision record and the contract they implement. `docs/02-status.md` is the built versus
 not-built authority.
 
@@ -369,6 +372,9 @@ derived defaults; a deployment that needs the old behaviour must revert the code
 | `scripts/e2e.mjs`, smoke probes | the header for HTTP; a login request for browser contexts | A clear failure naming the missing credential |
 | `migrate-paths`, health checks | none for `/health`; the header for any API | `/health` stays public |
 
+The MCP proxy and script rows are built. The SPA and terminal rows describe the design
+until the SPA login slice lands; the browser proof scripts already log in through the API.
+
 The agent child does not receive the operator token in its own environment. The bundled
 `aps` MCP server needs it, so the harness config injects it into that child only. An agent
 that can read its own MCP config can read the token; the agent is semi-trusted and already
@@ -381,6 +387,9 @@ request, clears the in-memory view and returns to login. The login page itself i
 so it can load before a session exists; it does not fetch board data.
 
 ## Rollout
+
+The MCP proxy and proof/operator scripts are already prepared for this rollout; the
+server core, SPA login, and Host-allowlist steps below take effect as those slices land.
 
 ### First upgrade
 
@@ -430,6 +439,9 @@ The implementation requests add:
 - **Host:** default and configured hosts pass; a foreign/missing Host gets `403
   forbidden_host`; the rebinding shape gets `forbidden_host`; `/ws/terminal` rejects at
   the handshake; `/health` and the SPA are covered; lookalikes and port mismatches fail.
+- **Clients:** token env/file precedence, missing-token errors, the MCP `401` file
+  refresh, MCP-child injection and agent-env scrub, HTTP bearer headers, browser login
+  cookies, and the cookie-bearing terminal WebSocket.
 - **Regression:** the existing origin tests, terminal attach/close/replay tests, and the
   full suite stay green.
 - **Docs:** the Help page, manifest, and doc-link gates.

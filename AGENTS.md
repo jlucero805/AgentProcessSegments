@@ -39,13 +39,13 @@ digests.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
 15. `docs/15-security-model.md` is the app-wide operator auth and Host-allowlist design
-    (D151). It is designed, not built; `docs/02-status.md` is the built/not-built
-    authority.
+    (D151). Its MCP/script client half is built; the server auth core, SPA login, and
+    Host allowlist are not. `docs/02-status.md` is the built/not-built authority.
 
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1886 vitest cases: 1272 server across 65 files (one environmental root-skip) and 614 web across 42 files, all green.
+- 1898 vitest cases: 1284 server across 66 files (one environmental root-skip) and 614 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -126,7 +126,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1272 server + 614 web, the umask re-runs, and the e2e env guard
+npm test                       # 1284 server + 614 web, the umask re-runs, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -223,9 +223,20 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical
   `APS_*` paths. Both pin `XDG_CONFIG_HOME`/`XDG_STATE_HOME`, and the MCP smoke also pins
   `OPENCODE_CONFIG_DIR`, because `loadConfig()` and `SkillCatalog` read those directories
-  directly, outside `readEnv`. `scripts/e2e/env.test.mjs` guards the builders and
-  each script's call site (`npm run test:e2e-env`); the pin builders reject missing or
-  relative paths so a dropped mock or port cannot fall back to a real CLI on `PATH`.
+  directly, outside `readEnv`. Every proof builder now also requires a per-run
+  `authToken`: the E2E, screenshot, and probe pins carry `APS_AUTH_TOKEN`, the Claude
+  smoke carries the legacy `SBOX_AUTH_TOKEN`, and the MCP client pins use the legacy
+  alias while the MCP brain uses the canonical name. `scripts/e2e/auth.mjs` owns the
+  script-side token lookup, bearer header, login, and cookie helpers; `scripts/e2e/env.test.mjs`
+  guards the builders and each script's call site (`npm run test:e2e-env`); the pin
+  builders reject missing or relative paths so a dropped mock or port cannot fall back to
+  a real CLI on `PATH`.
+  The operator token is never passed in argv, a URL, or a log. The harness injects it
+  only into the bundled MCP child config and scrubs `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`
+  from the agent environment; generated `mcp-config.json` and `opencode.json` are `0600`.
+  Browser proof scripts log in through `POST /api/auth/login` and inject the host-only
+  `aps_session` cookie; Node terminal clients use `ws` to carry that cookie. The shell
+  smoke writes the header to a `0600` curl header file, never `curl -H` in argv.
   CI's E2E, MCP stdio, and Claude mock smoke steps export the same hostile sentinels
   (`SBOX_HARNESS_BIN=/bin/false`, `APS_HARNESS=opencode`,
   `APS_BRAIN_URL=http://127.0.0.1:1`, `APS_REQUEST_ID=hostile-request`, ...);
@@ -481,8 +492,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
     the local in-process escape hatch. The terminal API and socket are same-origin-checked
     with the rest of `/api` and `/ws`, and a non-loopback bind requires
-    `APS_ALLOW_REMOTE_BIND=1` because there is no in-process auth today. The app-wide
-    auth and Host-allowlist design is `docs/15-security-model.md` (D151), not built.
+    `APS_ALLOW_REMOTE_BIND=1` because there is no implemented server auth guard yet. The
+    app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151); its
+    MCP/script client half is built, while the server core, SPA login, and Host allowlist
+    are not.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and
@@ -964,9 +977,10 @@ by mutating the global file.
    its idle window; add a `chain` flag only if operators want same-cycle handoff.
 2. **KB embeddings.** Search is now ranked literal terms (`GET /api/kb?q=`); semantic
    recall still needs an embedding provider.
-3. **Operator auth and Host allowlist.** Implement `docs/15-security-model.md` in the
-   order it lists: exact Host allowlist, server auth core, SPA login, then MCP/script
-   credentials. Keep the tunnel/SSO as the audience gate.
+3. **Operator auth and Host allowlist.** The MCP proxy and proof/operator scripts now
+   send the bearer token or log in for the cookie. Implement the remaining
+   `docs/15-security-model.md` slices: exact Host allowlist, server auth core, SPA login.
+   Keep the tunnel/SSO as the audience gate.
 
 ## Conventions
 

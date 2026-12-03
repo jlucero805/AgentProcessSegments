@@ -160,6 +160,7 @@ export function buildE2ePins({
   port,
   base,
   pluginsDir,
+  authToken,
 }) {
   requireAbsolutePath('root', root);
   requireAbsolutePath('mock', mock);
@@ -168,6 +169,7 @@ export function buildE2ePins({
   requireAbsolutePath('dbPath', dbPath);
   requireAbsolutePath('pluginsDir', pluginsDir);
   requireString('base', base);
+  requireString('authToken', authToken);
   requirePort(port);
 
   return {
@@ -184,6 +186,7 @@ export function buildE2ePins({
     APS_DOCS_DIR: path.join(root, 'docs'),
     APS_PLUGINS_DIR: pluginsDir,
     APS_BRAIN_URL: base,
+    APS_AUTH_TOKEN: authToken,
     APS_HARNESS: 'claude',
     APS_HARNESS_BIN: mock,
     APS_CLAUDE_BIN: mock,
@@ -206,6 +209,7 @@ export function buildClaudeSmokePins({
   dataDir,
   port,
   mockUrl,
+  authToken,
 }) {
   const builder = 'buildClaudeSmokePins';
   requireAbsolutePath('root', root, builder);
@@ -216,6 +220,7 @@ export function buildClaudeSmokePins({
   requireAbsolutePath('dbPath', dbPath, builder);
   requireAbsolutePath('dataDir', dataDir, builder);
   requireString('mockUrl', mockUrl, builder);
+  requireString('authToken', authToken, builder);
   requirePort(port, builder);
 
   return {
@@ -227,6 +232,7 @@ export function buildClaudeSmokePins({
     SBOX_PORT: String(port),
     SBOX_DB: dbPath,
     SBOX_DATA_DIR: dataDir,
+    SBOX_AUTH_TOKEN: authToken,
     SBOX_CONFIG: path.join(temp, 'config.json'),
     SBOX_PROCESS: path.join(temp, 'process.json'),
     SBOX_ERROR_LOG: path.join(temp, 'errors.log'),
@@ -248,11 +254,12 @@ export function buildClaudeSmokePins({
  * Pins for the MCP smoke's brain: a temp DB/data/config plus temp XDG and
  * opencode config dirs under `work`, no real agent CLI, and the loopback host.
  */
-export function buildMcpSmokePins({ root, work, home, port }) {
+export function buildMcpSmokePins({ root, work, home, port, authToken }) {
   const builder = 'buildMcpSmokePins';
   requireAbsolutePath('root', root, builder);
   requireAbsolutePath('work', work, builder);
   requireAbsolutePath('home', home, builder);
+  requireString('authToken', authToken, builder);
   requirePort(port, builder);
 
   return {
@@ -268,6 +275,7 @@ export function buildMcpSmokePins({ root, work, home, port }) {
     APS_WEB_DIR: path.join(root, 'src', 'web', 'dist'),
     APS_DOCS_DIR: path.join(root, 'docs'),
     APS_PLUGINS_DIR: path.join(work, 'plugins'),
+    APS_AUTH_TOKEN: authToken,
     APS_HARNESS: 'claude',
     APS_HARNESS_BIN: '/bin/false',
     APS_CLAUDE_BIN: '/bin/false',
@@ -283,17 +291,19 @@ export function buildMcpSmokePins({ root, work, home, port }) {
  * Pins for the MCP smoke's stdio client. Deliberately legacy SBOX_* names:
  * scrubbing inherited APS_* names is what proves the alias path.
  */
-export function buildMcpSmokeClientPins({ home, base, requestId }) {
+export function buildMcpSmokeClientPins({ home, base, requestId, authToken }) {
   const builder = 'buildMcpSmokeClientPins';
   requireAbsolutePath('home', home, builder);
   requireString('base', base, builder);
   requireString('requestId', requestId, builder);
+  requireString('authToken', authToken, builder);
 
   return {
     HOME: home,
     NODE_ENV: 'production',
     SBOX_BRAIN_URL: base,
     SBOX_REQUEST_ID: requestId,
+    SBOX_AUTH_TOKEN: authToken,
   };
 }
 
@@ -324,6 +334,7 @@ export function buildScreenshotPins({
   xdgConfig,
   xdgState,
   port,
+  authToken,
 }) {
   const builder = 'buildScreenshotPins';
   requireAbsolutePath('root', root, builder);
@@ -335,6 +346,7 @@ export function buildScreenshotPins({
   requireAbsolutePath('errorLogPath', errorLogPath, builder);
   requireAbsolutePath('xdgConfig', xdgConfig, builder);
   requireAbsolutePath('xdgState', xdgState, builder);
+  requireString('authToken', authToken, builder);
   requirePort(port, builder);
 
   return {
@@ -349,6 +361,7 @@ export function buildScreenshotPins({
     APS_ERROR_LOG: errorLogPath,
     APS_WEB_DIR: path.join(root, 'src', 'web', 'dist'),
     APS_DOCS_DIR: path.join(root, 'docs'),
+    APS_AUTH_TOKEN: authToken,
     APS_HARNESS: 'claude',
     APS_CLAUDE_BIN: '/bin/false',
     APS_OPENCODE_BIN: '/bin/false',
@@ -444,6 +457,7 @@ export function buildProbePins({
   opencodeBin = null,
   turnTimeoutMs = 180_000,
   pathValue = process.env.PATH,
+  authToken,
 }) {
   const builder = 'buildProbePins';
   const layout = probeLayout(root);
@@ -458,6 +472,7 @@ export function buildProbePins({
     throw new TypeError(`${builder}: turnTimeoutMs must be an integer >= 1000`);
   }
   requireString('pathValue', pathValue, builder);
+  requireString('authToken', authToken, builder);
   if (claudeBin !== null) requireAbsolutePath('claudeBin', claudeBin, builder);
   if (opencodeBin !== null) requireAbsolutePath('opencodeBin', opencodeBin, builder);
 
@@ -468,6 +483,7 @@ export function buildProbePins({
     APS_HOST: '127.0.0.1',
     APS_PORT: String(port),
     APS_BRAIN_URL: base,
+    APS_AUTH_TOKEN: authToken,
     APS_DB: layout.dbPath,
     APS_DATA_DIR: layout.dataDir,
     APS_CONFIG: layout.configPath,

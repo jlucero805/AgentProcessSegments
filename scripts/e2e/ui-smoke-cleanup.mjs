@@ -20,6 +20,7 @@ function describe(error) {
  * @param {{ id?: string, name: string }} [options.cell]
  * @param {Set<string> | string[] | null} [options.baselineRequestIds]
  * @param {Set<string> | string[] | null} [options.baselineCellIds]
+ * @param {Record<string, string>} [options.headers] Auth headers for every request.
  * @param {typeof fetch} [options.fetchImpl]
  * @param {(message: string) => void} [options.log]
  * @returns {Promise<{ failures: Array<{ kind: string, id: string | null, message: string }> }>}
@@ -30,6 +31,7 @@ export async function cleanupUiSmokeArtifacts({
   cell,
   baselineRequestIds = null,
   baselineCellIds = null,
+  headers = {},
   fetchImpl = fetch,
   log = () => {},
 } = {}) {
@@ -46,6 +48,7 @@ export async function cleanupUiSmokeArtifacts({
 
   async function requestJson(path) {
     const response = await fetchImpl(`${root}${path}`, {
+      headers,
       signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`GET ${path} -> ${response.status}`);
@@ -55,6 +58,7 @@ export async function cleanupUiSmokeArtifacts({
   async function send(method, path) {
     const response = await fetchImpl(`${root}${path}`, {
       method,
+      headers,
       signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
     });
     if (!response.ok && response.status !== 404) {

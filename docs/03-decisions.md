@@ -3933,11 +3933,12 @@ bearer token from `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (mode `0600`), an o
 `aps_session` cookie (`HttpOnly`, `SameSite=Strict`, `Secure` on https) backed by an
 `auth_sessions` table, login/logout/status endpoints, and a default-deny auth guard for
 `/api/*` and `/ws*`. Browsers use the host-only cookie; non-browser HTTP clients may send
-`Authorization: Bearer <token>`, while WebSockets use the cookie only. Add an exact,
+`Authorization: Bearer <token>`, while WebSockets use the cookie only. The SPA login
+screen, logout action, and 401-to-login flow are built on that contract. Add an exact,
 additive `APS_ALLOWED_HOSTS` allowlist with the Host check before the origin check and
 before routing. Keep the tunnel/SSO as the audience gate; add no multi-user accounts or
-in-process SSO. Status: the server auth core is built; the Host allowlist, SPA login, and
-MCP/script credentials remain separate requests.
+in-process SSO. Status: the server auth core and SPA login are built; the exact Host
+allowlist and the MCP/script credentials remain separate requests.
 
 **Cost.** A login step and a 30-day session; a token file to create and rotate; a session
 table and migration; login/logout UI and client credential plumbing; test churn; and a

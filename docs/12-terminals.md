@@ -265,7 +265,9 @@ unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix soc
 - The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade use
   the operator-auth guard. The HTTP calls require the `aps_session` cookie or a bearer
   token; the WebSocket handshake requires the cookie and gets `401` before attach when it
-  is missing. `/health` stays public. Keep the brain loopback-only or behind an
+  is missing. The panel probes `GET /api/auth/status` on a retryable close and returns to
+  login instead of reconnecting forever; the WebSocket uses the cookie only, never a token
+  in the URL. `/health` stays public. Keep the brain loopback-only or behind an
   authenticated tunnel; `APS_AUTH=off` is loopback-only. See
   `docs/15-security-model.md` (D151).
 - The terminal is independent of every harness/agent session and transcript.

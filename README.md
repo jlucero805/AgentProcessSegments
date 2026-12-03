@@ -220,11 +220,11 @@ non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`; operator auth is 
 default and the tunnel remains the audience gate. API and WebSocket requests with a
 foreign browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that
 rewrites `Host` (Tailscale Serve preserves it). The first start creates
-`<dataDir>/auth-token` (mode `0600`, path only printed), a browser logs in once for a
-30-day `aps_session` cookie, and non-browser HTTP clients may send
-`Authorization: Bearer`. `APS_AUTH=off` is loopback-only. The exact Host allowlist is the
-separate implementation slice in `docs/15-security-model.md` (D151); the SPA login and
-MCP/script credentials are also separate follow-ups.
+`<dataDir>/auth-token` (mode `0600`, path only printed). A browser logs in once through
+the SPA for a 30-day `aps_session` cookie and **Log out** ends it; non-browser HTTP clients
+may send `Authorization: Bearer`. The token is never stored in the browser or put in a
+URL. `APS_AUTH=off` is loopback-only. The exact Host allowlist and MCP/script credentials
+remain separate slices in `docs/15-security-model.md` (D151).
 
 The sidebar **Help** row renders the operator docs in-app from the same origin, including
 the screenshots, with grouped navigation and `?help=<slug>` deep links. Served pages may
@@ -678,8 +678,8 @@ internal-only notes below stay out of Help.
 - `docs/12-terminals.md` daemon-owned PTY sessions, reattach, restart survival, and close
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
-- `docs/15-security-model.md` operator auth, the Host allowlist, and the threat model
-  (server auth core built; Host allowlist and client follow-ups separate)
+- `docs/15-security-model.md` operator auth, the SPA login flow, the Host allowlist, and
+  the threat model
 - `deploy/vps.md` VPS, systemd, and Tailscale runbook
 - `AGENTS.md` handoff: environment traps, invariants, extension recipes, next units
 
@@ -778,7 +778,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1966 vitest cases: 1334 server cases across 67 files (state machine,
+`npm test` runs 1985 vitest cases: 1334 server cases across 67 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -794,7 +794,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 632 web cases across 42 files (shared contract re-exports, NDJSON
+real socket) and 651 web cases across 43 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,

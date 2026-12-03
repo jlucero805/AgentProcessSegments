@@ -45,7 +45,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1966 vitest cases: 1334 server across 67 files (one environmental root-skip) and 632 web across 42 files, all green.
+- 1985 vitest cases: 1334 server across 67 files (one environmental root-skip) and 651 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -127,7 +127,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1334 server + 632 web, the umask re-runs, and the e2e env guard
+npm test                       # 1334 server + 651 web, the umask re-runs, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -486,9 +486,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
     the local in-process escape hatch. The terminal API and socket use the operator-auth
     guard: the HTTP routes accept the `aps_session` cookie or a bearer token, and the
-    WebSocket handshake requires the cookie. A non-loopback bind requires
-    `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only. The exact Host allowlist
-    is still the separate `docs/15-security-model.md` (D151) slice.
+    WebSocket handshake requires the cookie. The panel probes `GET /api/auth/status` on a
+    retryable close and returns to login after an auth failure. A non-loopback bind
+    requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only. The exact Host
+    allowlist and the MCP/script credential clients are separate slices; see
+    `docs/15-security-model.md` (D151).
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and
@@ -898,7 +900,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     A new repair uses the same scanner; the guard in
     `src/server/test/repair-permissions.test.ts` fails if another maintenance module
     mentions `chmodSync` or a CLI bypasses the shared runner.
-50. **The top-level shell owns the single deploy rollback.** `deploy/upgrade-vps.sh` and
+50. **The SPA never fetches data before auth.** `App` probes `GET /api/auth/status`
+    before mounting the operator shell; the login screen, the shell, and every API call
+    are separate lifetimes. Paste the token only into the login form's POST body: never
+    store it in `localStorage`/`sessionStorage`, put it in a URL, or log it. Any `401`
+    from the shared `api.ts` request/stream path publishes one auth-failure event and
+    returns to login; the login route and the status probe opt out of that event. The
+    terminal WebSocket uses the `aps_session` cookie only and probes auth status before
+    reconnecting, so a rejected upgrade never loops. Keep `/api/auth/*` the only public
+    API surface and leave the Host allowlist to its own slice.
+51. **The top-level shell owns the single deploy rollback.** `deploy/upgrade-vps.sh` and
     `deploy/cutover-vps.sh` keep `set -E` so a failure inside a shell function reaches the
     `ERR` trap, but the trap is inherited by the redirected `npm`/build/migration
     subshells. Both `on_error()` bodies therefore exit immediately with the failing status
@@ -909,7 +920,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     build-failure cases in `src/server/test/upgrade.test.ts` and
     `src/server/test/cutover.test.ts` pin exactly one failure line, rollback, restore, and
     prune.
-51. **Operator auth is default-deny and one credential.** `APS_AUTH` defaults on; every
+52. **Operator auth is default-deny and one credential.** `APS_AUTH` defaults on; every
     `/api/*` and `/ws*` request is denied except `POST /api/auth/login`,
     `GET /api/auth/status`, and `POST /api/auth/logout`, plus the public health/SPA
     surfaces. Browsers use the host-only `aps_session` cookie; `/api/*` also accepts
@@ -978,9 +989,9 @@ by mutating the global file.
    its idle window; add a `chain` flag only if operators want same-cycle handoff.
 2. **KB embeddings.** Search is now ranked literal terms (`GET /api/kb?q=`); semantic
    recall still needs an embedding provider.
-3. **Operator auth follow-ups.** The server auth core is built. Implement the remaining
-   `docs/15-security-model.md` slices in order: exact Host allowlist, SPA login, then
-   MCP/script credentials. Keep the tunnel/SSO as the audience gate.
+3. **Remaining auth slices.** The server auth core and SPA login are built. Add the exact
+   Host allowlist (`APS_ALLOWED_HOSTS`) and the `aps`/script bearer credentials from
+   `docs/15-security-model.md`, in that order. Keep the tunnel/SSO as the audience gate.
 
 ## Conventions
 

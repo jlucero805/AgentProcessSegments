@@ -5,8 +5,10 @@ loopback port (`127.0.0.1:7391` by default). The tunnel in front of that port is
 audience gate; do not widen the bind. A non-loopback `APS_HOST` is refused at startup
 unless `APS_ALLOW_REMOTE_BIND=1`. Operator auth is on by default: the first start creates
 `<dataDir>/auth-token` with mode `0600`, and API/WebSocket clients need the session cookie
-or bearer token. The exact Host allowlist is still the separate slice in
-`docs/15-security-model.md` (D151).
+or bearer token. Read the token on the host, open the SPA, and paste it into the login
+screen once; the session then lasts up to 30 days and **Log out** ends it. The exact Host
+allowlist and the MCP/script credential clients remain separate slices of
+`docs/15-security-model.md` (D151); the tunnel is still the audience gate.
 
 This runbook assumes a single-user VPS with:
 
@@ -365,9 +367,9 @@ separate multiple origins). Do not set `APS_ALLOW_REMOTE_BIND=1` unless the tunn
 already the gate and operator auth is on; it only lets the process bind beyond loopback.
 
 When the Host allowlist lands, a Tailscale Serve deployment will also add its MagicDNS
-name to `APS_ALLOWED_HOSTS`; the design has the migration. A proxy that rewrites `Host` to
-`127.0.0.1:7391` will pass the Host check through the rewritten name and still need
-`APS_ALLOWED_ORIGINS` for the public origin.
+name to `APS_ALLOWED_HOSTS`; operator login is already required. A proxy that rewrites
+`Host` to `127.0.0.1:7391` will pass the Host check through the rewritten name and still
+need `APS_ALLOWED_ORIGINS` for the public origin.
 
 Tunnel the one port. The SPA, API, and websocket must share an origin, so do not serve
 `src/web/dist` from a separate web server.

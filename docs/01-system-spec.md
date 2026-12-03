@@ -71,7 +71,9 @@ separate exact `APS_ALLOWED_HOSTS` allowlist, still a separate implementation sl
 Every `/api/*` request and `/ws*` upgrade is default-deny except
 `POST /api/auth/login`, `GET /api/auth/status`, and `POST /api/auth/logout`. `/health`,
 `/`, `/assets/*`, and the SPA fallback stay public. The token file is created as
-`<dataDir>/auth-token` with mode `0600` and only its path is printed.
+`<dataDir>/auth-token` with mode `0600` and only its path is printed. The SPA login,
+logout, and 401-to-login flow sit on top of that guard; the exact Host allowlist and the
+MCP/script credential clients remain separate slices.
 
 The agent child is non-interactive and auto-approves exactly the tools in its
 `--allowedTools` allowlist,
@@ -114,7 +116,8 @@ contains merged global user settings) applies.
   creates the operator token, opens the database, constructs `AuthService` and the
   repositories/engine, builds the server, and listens. Loopback only by default; auth is
   on by default. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off`
-  refuses both a non-loopback host and the remote-bind opt-in.
+  refuses both a non-loopback host and the remote-bind opt-in. The exact Host allowlist
+  remains a separate slice of `docs/15-security-model.md` (D151).
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)

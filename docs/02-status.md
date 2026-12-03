@@ -110,8 +110,12 @@ built and vended by the brain; real-CLI verification is still pending.
   `available:false` and `503` for session work. The UI hides the action below
   `md`. The session API and socket are behind the operator-auth guard: the browser uses
   the `aps_session` cookie, the WebSocket handshake requires it, and `/health` stays
-  public. A non-loopback bind still needs `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is
-  loopback-only. See `docs/15-security-model.md` (D151).
+  public. The SPA probes `/api/auth/status` before mounting the shell, exchanges the
+  pasted token once at `/api/auth/login`, shows a visible **Log out** action, and returns
+  to login on any API or stream `401`; a terminal auth failure stops the reconnect loop.
+  The token is never stored in browser storage or a URL. A non-loopback bind still needs
+  `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only. See
+  `docs/15-security-model.md` (D151).
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -575,7 +579,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1966 vitest cases (one environmental root-skip): 1334 server across 67 files and 632 web across 42 files,
+- 1985 vitest cases (one environmental root-skip): 1334 server across 67 files and 651 web across 43 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -740,11 +744,10 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ## Not built yet
 
-- The exact Host allowlist, the SPA login/logout screen, and the `aps`/script
-  credentials: the server auth core is built in `docs/15-security-model.md` (D151), and
-  the remaining slices are separate requests. Today `/api` and `/ws/terminal` are
-  authenticated, but DNS rebinding is still open until the exact Host allowlist lands,
-  and the SPA/client credential plumbing is not shipped yet.
+- The exact Host allowlist and the `aps`/script credentials: the server auth core and
+  SPA login are built in `docs/15-security-model.md` (D151). Today `/api` and
+  `/ws/terminal` are authenticated, but DNS rebinding is still open until the exact Host
+  allowlist lands, and the client credential plumbing is a separate request.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic
@@ -765,6 +768,9 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ```text
 GET    /health
+POST   /api/auth/login                    {token}; public, sets aps_session
+GET    /api/auth/status                   {authenticated}; public
+POST   /api/auth/logout                   public, idempotent, clears aps_session
 GET    /api/docs
 GET    /api/docs/:slug
 GET    /api/docs/assets/*                 docs/screenshots only
@@ -845,8 +851,9 @@ Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rej
 `403`; a missing `Origin` (non-browser client) is allowed. `/health`, `/`, `/assets/*`,
 and the SPA fallback are public. Every other `/api/*` request requires the `aps_session`
 cookie or `Authorization: Bearer <token>`; every `/ws*` upgrade requires the cookie, and a
-missing session gets `401` before PTY attach. The exact Host allowlist is still the
-separate slice in `docs/15-security-model.md` (D151).
+missing session gets `401` before PTY attach. The SPA shows the login screen for a missing
+session and returns to it on a `401`. The exact Host allowlist is still the separate slice
+in `docs/15-security-model.md` (D151).
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

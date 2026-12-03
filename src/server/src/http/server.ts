@@ -59,6 +59,7 @@ import {
 import {
   MAX_TERMINAL_FRAME_BYTES,
   MAX_TERMINAL_INPUT_CHARS,
+  MAX_TERMINAL_PREATTACH_BYTES,
   createJsonSocketSender,
   startHeartbeat,
   type Heartbeat,
@@ -95,6 +96,11 @@ export interface ServerDeps {
   terminal?: TerminalBackend;
   logger?: boolean;
 }
+
+type TerminalSocketAction =
+  | { kind: 'write'; data: string }
+  | { kind: 'resize'; cols: number; rows: number }
+  | { kind: 'focus'; cols?: number; rows?: number };
 
 const createSchema = z.object({
   title: z.string().min(1),
@@ -1443,10 +1449,18 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     let sender: JsonSocketSender | null = null;
     let heartbeat: Heartbeat | null = null;
     let finished = false;
+    const pendingActions: TerminalSocketAction[] = [];
+    let pendingBytes = 0;
+
+    const clearPending = (): void => {
+      pendingActions.length = 0;
+      pendingBytes = 0;
+    };
 
     const finish = (): void => {
       if (finished) return;
       finished = true;
+      clearPending();
       attachment?.detach();
       heartbeat?.dispose();
       sender?.dispose();
@@ -1459,6 +1473,80 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     // handshake must not leave the backend listener or heartbeat attached.
     socket.on('close', finish);
     socket.on('error', finish);
+
+    const applyAction = (action: TerminalSocketAction): void => {
+      if (!attachment) return;
+      try {
+        if (action.kind === 'write') {
+          attachment.write(action.data);
+        } else if (action.kind === 'resize') {
+          attachment.resize(action.cols, action.rows);
+        } else if (action.cols !== undefined && action.rows !== undefined) {
+          attachment.focus(action.cols, action.rows);
+        } else {
+          attachment.focus();
+        }
+      } catch {
+        // A daemon write can race a detach; keep the rest of the queue usable.
+      }
+    };
+
+    const acceptAction = (action: TerminalSocketAction, bytes: number): void => {
+      if (finished) return;
+      if (attachment) {
+        applyAction(action);
+        return;
+      }
+      if (pendingBytes + bytes > MAX_TERMINAL_PREATTACH_BYTES) {
+        if (socket.readyState === 1) {
+          socket.close(1009, 'terminal pre-attach backlog exceeded');
+        }
+        finish();
+        return;
+      }
+      pendingActions.push(action);
+      pendingBytes += bytes;
+    };
+
+    // Accept frames from the upgrade onward. Before attach resolves they are held
+    // in a bounded FIFO, then replayed in order once the attachment exists.
+    socket.on('message', (raw: Buffer) => {
+      if (finished) return;
+      try {
+        const message = JSON.parse(raw.toString()) as {
+          type?: string;
+          data?: string;
+          cols?: number;
+          rows?: number;
+        };
+        if (message.type === 'input' && typeof message.data === 'string') {
+          if (message.data.length > MAX_TERMINAL_INPUT_CHARS) {
+            if (socket.readyState === 1) {
+              socket.close(1009, 'terminal input too large');
+            }
+            finish();
+            return;
+          }
+          acceptAction({ kind: 'write', data: message.data }, raw.length);
+        } else if (message.type === 'resize') {
+          const cols = Number(message.cols);
+          const rows = Number(message.rows);
+          if (Number.isFinite(cols) && Number.isFinite(rows)) {
+            acceptAction({ kind: 'resize', cols, rows }, raw.length);
+          }
+        } else if (message.type === 'focus') {
+          const cols = Number(message.cols);
+          const rows = Number(message.rows);
+          if (Number.isFinite(cols) && Number.isFinite(rows)) {
+            acceptAction({ kind: 'focus', cols, rows }, raw.length);
+          } else {
+            acceptAction({ kind: 'focus' }, raw.length);
+          }
+        }
+      } catch {
+        // Malformed frame; ignore it rather than tearing down the shell.
+      }
+    });
 
     if (sessionId === '') {
       outbound.send({ t: 'error', message: 'terminal session not found' });
@@ -1525,43 +1613,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
     heartbeat = startHeartbeat(socket, { onDead: finish });
 
-    socket.on('message', (raw: Buffer) => {
-      if (finished) return;
-      try {
-        const message = JSON.parse(raw.toString()) as {
-          type?: string;
-          data?: string;
-          cols?: number;
-          rows?: number;
-        };
-        if (message.type === 'input' && typeof message.data === 'string') {
-          if (message.data.length > MAX_TERMINAL_INPUT_CHARS) {
-            if (socket.readyState === 1) {
-              socket.close(1009, 'terminal input too large');
-            }
-            finish();
-            return;
-          }
-          attachment.write(message.data);
-        } else if (message.type === 'resize') {
-          const cols = Number(message.cols);
-          const rows = Number(message.rows);
-          if (Number.isFinite(cols) && Number.isFinite(rows)) {
-            attachment.resize(cols, rows);
-          }
-        } else if (message.type === 'focus') {
-          const cols = Number(message.cols);
-          const rows = Number(message.rows);
-          if (Number.isFinite(cols) && Number.isFinite(rows)) {
-            attachment.focus(cols, rows);
-          } else {
-            attachment.focus();
-          }
-        }
-      } catch {
-        // Malformed frame; ignore it rather than tearing down the shell.
-      }
-    });
+    const queued = pendingActions.splice(0);
+    pendingBytes = 0;
+    for (const action of queued) {
+      if (finished) break;
+      applyAction(action);
+    }
   });
 
   const hasWebDir = existsSync(config.webDir);

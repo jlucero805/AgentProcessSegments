@@ -125,7 +125,7 @@ const signalCleanup = createSignalCleanup({ cleanup, force: forceCleanup });
 
 try {
   const status = await authStatus({ base });
-  if (status.available && !status.authenticated) {
+  if (!status.authenticated) {
     // A remote target must be given an explicit token; the local token file
     // belongs to this host's brain and may name a different operator.
     const envToken =

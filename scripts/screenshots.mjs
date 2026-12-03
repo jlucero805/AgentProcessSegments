@@ -1133,7 +1133,7 @@ async function capture() {
   markWorking();
 
   // Log in once and reuse the host-only cookie for the staged terminal and the
-  // capture browser. A pre-auth brain returns null and keeps the old public flow.
+  // capture browser. The auth routes are required; a missing route fails here.
   const authCookie = await loginForCookie({ base, token: authToken });
 
   // The terminal screenshot needs a live session with fixed output. Staging it

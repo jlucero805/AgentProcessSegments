@@ -174,36 +174,53 @@ test('loginForCookie explains wrong tokens and throttling without echoing the to
   );
 });
 
-test('loginForCookie permits a pre-auth brain without inventing a credential', async () => {
+test('loginForCookie fails loudly when the auth route is missing', async () => {
+  for (const status of [404, 405]) {
+    await assert.rejects(
+      loginForCookie({
+        base: 'http://brain.example',
+        token: 'operator-token',
+        fetchImpl: async () => response(status),
+      }),
+      (error) =>
+        error.message.includes(`POST /api/auth/login -> ${status}`) &&
+        !error.message.includes('operator-token'),
+    );
+  }
+});
+
+test('loginForCookie keeps the auth-disabled 204 without a cookie as null', async () => {
   assert.equal(
     await loginForCookie({
       base: 'http://brain.example',
       token: 'operator-token',
-      fetchImpl: async () => response(404),
+      fetchImpl: async () => response(204),
     }),
     null,
   );
 });
 
-test('authStatus distinguishes unavailable, signed-out, and signed-in', async () => {
-  assert.deepEqual(
-    await authStatus({ base: 'http://brain.example', fetchImpl: async () => response(404) }),
-    { available: false, authenticated: true },
-  );
+test('authStatus reports signed-out and signed-in and fails on a missing route', async () => {
   assert.deepEqual(
     await authStatus({
       base: 'http://brain.example',
       fetchImpl: async () => response(200, { body: { authenticated: false } }),
     }),
-    { available: true, authenticated: false },
+    { authenticated: false },
   );
   assert.deepEqual(
     await authStatus({
       base: 'http://brain.example',
       fetchImpl: async () => response(200, { body: { authenticated: true } }),
     }),
-    { available: true, authenticated: true },
+    { authenticated: true },
   );
+  for (const status of [404, 405]) {
+    await assert.rejects(
+      authStatus({ base: 'http://brain.example', fetchImpl: async () => response(status) }),
+      (error) => error.message.includes(`GET /api/auth/status -> ${status}`),
+    );
+  }
 });
 
 test('setBrowserCookie injects a host-only cookie without a URL token', async () => {
@@ -237,6 +254,12 @@ test('loopback detection accepts the local names and rejects everything else', (
   assert.equal(isLoopbackBase('https://[::1]:8443'), true);
   assert.equal(isLoopbackBase('https://brain.example'), false);
   assert.equal(isLoopbackBase('not a url'), false);
+});
+
+test('the proof-script auth helper keeps no pre-auth fallback', () => {
+  const source = readFileSync(path.join(repoRoot, 'scripts', 'e2e', 'auth.mjs'), 'utf8');
+  assert.doesNotMatch(source, /allowUnavailable/);
+  assert.doesNotMatch(source, /available:\s*false/);
 });
 
 test('migrate-paths remains health-only', () => {

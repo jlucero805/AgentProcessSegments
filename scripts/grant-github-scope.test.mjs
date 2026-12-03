@@ -131,6 +131,21 @@ function killQuietly(pid) {
   }
 }
 
+const FIXED_NOW = new Date('2026-12-03T12:00:00.000Z');
+
+function liveHandoff(target, overrides = {}) {
+  return {
+    host: 'github.com',
+    url: 'https://github.com/login/device',
+    code: 'WXYZ-9876',
+    scopes: ['workflow'],
+    pid: 4321,
+    log: `${target}.log`,
+    startedAt: '2026-12-03T11:55:00.000Z',
+    ...overrides,
+  };
+}
+
 test('decide separates ok, refresh, manual, and blocked', async () => {
   assert.equal(decide(classic('gist, read:org, repo, workflow'), false), 'ok');
   assert.equal(decide(classic('gist, read:org, repo'), false), 'manual');
@@ -603,6 +618,194 @@ test('startHandoff reuses a live pending handoff without spawning', async () => 
   assert.equal(result.ok, true);
   assert.equal(result.reused, true);
   assert.deepEqual(result.handoff, pending);
+  assert.deepEqual(readFileSync(target), before);
+});
+
+test('startHandoff reuses a live handoff with extra stored scopes', async () => {
+  const work = handoffDir('handoff-extra-scope');
+  const target = path.join(work, 'device.json');
+  const pending = liveHandoff(target, { scopes: ['workflow', 'gist'] });
+  writeFileSync(target, `${JSON.stringify(pending)}\n`);
+  const before = readFileSync(target);
+
+  const result = await startHandoff('github.com', ['workflow'], target, {
+    spawn: neverRefresh,
+    isPidAlive: () => true,
+    now: () => FIXED_NOW,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.reused, true);
+  assert.deepEqual(readFileSync(target), before);
+});
+
+test('startHandoff compares scopes without regard to order', async () => {
+  const work = handoffDir('handoff-scope-order');
+  const target = path.join(work, 'device.json');
+  const pending = liveHandoff(target, { scopes: ['repo', 'workflow'] });
+  writeFileSync(target, `${JSON.stringify(pending)}\n`);
+
+  const result = await startHandoff('github.com', ['workflow', 'repo'], target, {
+    spawn: neverRefresh,
+    isPidAlive: () => true,
+    now: () => FIXED_NOW,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.reused, true);
+});
+
+test('startHandoff refuses a live handoff for another host without touching it', async () => {
+  const work = handoffDir('handoff-other-host');
+  const target = path.join(work, 'device.json');
+  const pending = liveHandoff(target, { host: 'ghe.example.com' });
+  writeFileSync(target, `${JSON.stringify(pending)}\n`);
+  writeFileSync(`${target}.log`, 'keep this log\n');
+  const before = readFileSync(target);
+
+  const result = await startHandoff('github.com', ['workflow'], target, {
+    spawn: neverRefresh,
+    isPidAlive: () => true,
+    now: () => FIXED_NOW,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.log, null);
+  assert.ok(result.reason.includes(target));
+  assert.match(result.reason, /ghe\.example\.com/);
+  assert.match(result.reason, /github\.com/);
+  assert.match(result.reason, /workflow/);
+  assert.deepEqual(readFileSync(target), before);
+  assert.equal(readFileSync(`${target}.log`, 'utf8'), 'keep this log\n');
+});
+
+test('startHandoff refuses a live handoff that misses a requested scope', async () => {
+  const work = handoffDir('handoff-missing-scope');
+  const target = path.join(work, 'device.json');
+  const pending = liveHandoff(target, { scopes: ['workflow'] });
+  writeFileSync(target, `${JSON.stringify(pending)}\n`);
+  const before = readFileSync(target);
+
+  const result = await startHandoff('github.com', ['workflow', 'repo'], target, {
+    spawn: neverRefresh,
+    isPidAlive: () => true,
+    now: () => FIXED_NOW,
+  });
+
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes(target));
+  assert.match(result.reason, /scope\(s\) workflow; this run needs .*repo/);
+  assert.deepEqual(readFileSync(target), before);
+});
+
+test('startHandoff refuses a live handoff whose scopes cannot prove coverage', async () => {
+  const cases = [
+    ['absent', undefined, '(missing)'],
+    ['string', 'workflow', '(invalid)'],
+    ['null', null, '(invalid)'],
+    ['object', { workflow: true }, '(invalid)'],
+  ];
+
+  for (const [name, scopes, label] of cases) {
+    const work = handoffDir(`handoff-scopes-${name}`);
+    const target = path.join(work, 'device.json');
+    const pending = liveHandoff(target, { scopes });
+    writeFileSync(target, `${JSON.stringify(pending)}\n`);
+    const before = readFileSync(target);
+
+    const result = await startHandoff('github.com', ['workflow'], target, {
+      spawn: neverRefresh,
+      isPidAlive: () => true,
+      now: () => FIXED_NOW,
+    });
+
+    assert.equal(result.ok, false, name);
+    assert.ok(result.reason.includes(label), name);
+    assert.deepEqual(readFileSync(target), before, name);
+  }
+});
+
+test('startHandoff replaces a dead handoff even when its host differs', posixOnly, async () => {
+  const work = handoffDir('handoff-dead-mismatch');
+  const target = path.join(work, 'device.json');
+  const pending = liveHandoff(target, {
+    host: 'ghe.example.com',
+    scopes: ['repo'],
+    pid: 999999,
+    startedAt: '2026-11-20T18:00:00.000Z',
+  });
+  writeFileSync(target, `${JSON.stringify(pending)}\n`);
+  let handoff;
+  try {
+    const result = await startHandoff('github.com', ['workflow'], target, {
+      bin: successScript(),
+      isPidAlive: () => false,
+      now: () => FIXED_NOW,
+      timeoutMs: 5000,
+      pollMs: 20,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.reused, false);
+    handoff = result.handoff;
+    assert.equal(handoff.code, 'ABCD-1234');
+    assert.equal(handoff.host, 'github.com');
+    assert.deepEqual(handoff.scopes, ['workflow']);
+  } finally {
+    killQuietly(handoff?.pid);
+  }
+});
+
+test('startHandoff replaces a stale handoff even when its host differs', posixOnly, async () => {
+  const work = handoffDir('handoff-stale-mismatch');
+  const target = path.join(work, 'device.json');
+  const pending = liveHandoff(target, {
+    host: 'ghe.example.com',
+    scopes: ['repo'],
+    startedAt: '2026-12-03T11:00:00.000Z',
+  });
+  writeFileSync(target, `${JSON.stringify(pending)}\n`);
+  let handoff;
+  try {
+    const result = await startHandoff('github.com', ['workflow'], target, {
+      bin: successScript(),
+      isPidAlive: () => true,
+      now: () => FIXED_NOW,
+      timeoutMs: 5000,
+      pollMs: 20,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.reused, false);
+    handoff = result.handoff;
+    assert.equal(handoff.code, 'ABCD-1234');
+  } finally {
+    killQuietly(handoff?.pid);
+  }
+});
+
+test('main refuses a live handoff for another host and prints nothing reusable', async () => {
+  const work = handoffDir('handoff-main-mismatch');
+  const target = path.join(work, 'device.json');
+  const pending = liveHandoff(target, { host: 'ghe.example.com' });
+  writeFileSync(target, `${JSON.stringify(pending)}\n`);
+  const before = readFileSync(target);
+
+  const result = await runMain(['--device-code-file', target], {
+    probe: sequence([classic('gist, read:org, repo')]),
+    refresh: neverRefresh,
+    handoffOptions: {
+      spawn: neverRefresh,
+      isPidAlive: () => true,
+      now: () => FIXED_NOW,
+    },
+    interactive: false,
+  });
+
+  assert.equal(result.code, 2);
+  assert.ok(result.stderr.includes(target));
+  assert.match(result.stderr, /ghe\.example\.com/);
+  assert.match(result.stderr, /github\.com/);
+  assert.doesNotMatch(result.stdout, /code:/);
+  assert.doesNotMatch(result.stdout, /url:/);
   assert.deepEqual(readFileSync(target), before);
 });
 

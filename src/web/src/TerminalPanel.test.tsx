@@ -1320,11 +1320,12 @@ describe('TerminalPanel polling fallback', () => {
 
     list = [one, session('two', 2, { cwd: '/tmp/two', alive: false })];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
-    await flush();
 
-    const tab = screen.getByTitle('/bin/bash · /tmp/two · pid 2');
-    expect(tab.querySelector('span')?.className).toContain('bg-zinc-600');
-    expect(onSessionsChanged).toHaveBeenCalledTimes(2);
+    await waitForTerminal(() => {
+      const tab = screen.getByTitle('/bin/bash · /tmp/two · pid 2');
+      expect(tab.querySelector('span')?.className).toContain('bg-zinc-600');
+      expect(onSessionsChanged).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('falls back when the active session is removed outside the storage signal', async () => {

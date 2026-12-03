@@ -9,15 +9,17 @@
 //
 // Exit codes: 0 means the credential can push workflow files; 1 means a required
 // classic scope is still missing (the refresh was declined, failed, or cannot run
-// here); 2 means the credential could not be classified or the command could not
-// run; 3 means an async handoff was written and the approval is still pending.
-// Only 0 is a green light.
+// here); 2 means the credential could not be classified, the command could not
+// run, or a live handoff targets another host/scope set; 3 means an async handoff
+// was written and the approval is still pending. Only 0 is a green light.
 //
 // With `--device-code-file`, the refresh runs as a detached child so it can
 // outlive this turn. The child prints a one-time code and a verification URL;
 // this command copies them to the file (JSON, mode 0600) plus a sibling log and
-// exits 3. The account owner approves the code on any device; the caller later
-// verifies with `check-github-scope`.
+// exits 3. A live handoff is reused only for the same host and a scope set that
+// covers the missing scopes; a live handoff for another target is refused with
+// exit 2 and left in place. The account owner approves the code on any device;
+// the caller later verifies with `check-github-scope`.
 //
 // The preflight classification and the token redaction live in
 // `check-github-scope.mjs`; this command reuses them and never reads a token.
@@ -53,12 +55,14 @@ const USAGE = [
   '',
   'With --device-code-file, starts the refresh as a detached child, writes the',
   'one-time code and verification URL to <path> (mode 0600; gh output goes to',
-  '<path>.log), and exits 3 while the approval is pending. The account owner',
-  'approves the code, then `npm run check:github-scope` (exit 0) verifies it.',
+  '<path>.log), and exits 3 while the approval is pending. A live handoff is',
+  'reused only when its host and scopes match this run; otherwise the command',
+  'refuses and leaves it in place. The account owner approves the code, then',
+  '`npm run check:github-scope` (exit 0) verifies it.',
   '',
   'Exit codes: 0 = safe to push .github/workflows/**;',
   '1 = a required classic scope is still missing;',
-  '2 = could not classify or run (no gh, unauthenticated, fine-grained, no TTY);',
+  '2 = could not classify/run, or the pending handoff is for another host/scopes;',
   '3 = device-flow handoff written; approval pending.',
 ].join('\n');
 
@@ -172,30 +176,59 @@ function pidAlive(pid) {
   }
 }
 
+function formatScopeList(scopes) {
+  return scopes.length === 0 ? 'none' : scopes.join(', ');
+}
+
 /**
- * Reuse a handoff whose detached `gh` is still polling and whose device code is
- * still young enough to approve; otherwise return null.
+ * Decide whether the handoff at `file` can be reused for this invocation.
+ * Returns `{status: 'pending', handoff}` only when the detached `gh` is alive,
+ * the device code is young enough, the host matches, and every missing scope is
+ * recorded. A live handoff for another target is `{status: 'mismatch'}` with an
+ * actionable reason so the caller can refuse without disturbing it; anything
+ * unreadable or no longer live is `{status: 'none'}` so the caller starts fresh.
  */
-function readPendingHandoff(file, isPidAlive, nowMs, maxAgeMs) {
+function readPendingHandoff(file, { isPidAlive, nowMs, maxAgeMs, host, missing }) {
+  let value;
   try {
-    const value = JSON.parse(readFileSync(file, 'utf8'));
-    const startedMs = typeof value?.startedAt === 'string' ? Date.parse(value.startedAt) : NaN;
-    if (
-      value !== null &&
-      typeof value === 'object' &&
-      typeof value.host === 'string' &&
-      typeof value.code === 'string' &&
-      typeof value.url === 'string' &&
-      Number.isFinite(startedMs) &&
-      Math.abs(nowMs - startedMs) <= maxAgeMs &&
-      isPidAlive(value.pid)
-    ) {
-      return value;
-    }
+    value = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     // Missing, unreadable, or not JSON: start a fresh flow.
+    return { status: 'none' };
   }
-  return null;
+
+  const startedMs = typeof value?.startedAt === 'string' ? Date.parse(value.startedAt) : NaN;
+  const live =
+    value !== null &&
+    typeof value === 'object' &&
+    typeof value.host === 'string' &&
+    typeof value.code === 'string' &&
+    typeof value.url === 'string' &&
+    Number.isFinite(startedMs) &&
+    Math.abs(nowMs - startedMs) <= maxAgeMs &&
+    isPidAlive(value.pid);
+  if (!live) return { status: 'none' };
+
+  const storedScopes = Array.isArray(value.scopes) ? value.scopes : null;
+  const covered = storedScopes !== null && missing.every((scope) => storedScopes.includes(scope));
+  if (value.host !== host || !covered) {
+    const storedLabel =
+      value.scopes === undefined
+        ? '(missing)'
+        : storedScopes === null
+          ? '(invalid)'
+          : formatScopeList(storedScopes);
+    return {
+      status: 'mismatch',
+      reason:
+        `refusing to reuse ${file}: handoff is for host ${value.host} with ` +
+        `scope(s) ${storedLabel}; this run needs host ${host} with scope(s) ` +
+        `${formatScopeList(missing)}; remove that file or pass a different ` +
+        '--device-code-file (its device code may still be usable)',
+    };
+  }
+
+  return { status: 'pending', handoff: value };
 }
 
 /**
@@ -223,8 +256,10 @@ function logTail(file) {
 
 /**
  * Start `gh auth refresh` detached, capture the printed code and URL, and write
- * the handoff. Only the handoff must happen here; the approval keeps polling
- * in the child after this process exits.
+ * the handoff. A live handoff is reused only when it matches `host` and covers
+ * `missing`; a mismatch is refused without spawning or touching the file. Only
+ * the handoff must happen here; the approval keeps polling in the child after
+ * this process exits.
  */
 export async function startHandoff(host, missing, file, options = {}) {
   const spawnFn = options.spawn ?? spawn;
@@ -242,8 +277,17 @@ export async function startHandoff(host, missing, file, options = {}) {
     return { ok: false, reason: `parent directory does not exist: ${dir}`, log: null };
   }
 
-  const pending = readPendingHandoff(target, isPidAlive, now().getTime(), maxAgeMs);
-  if (pending !== null) return { ok: true, handoff: pending, reused: true };
+  const pending = readPendingHandoff(target, {
+    isPidAlive,
+    nowMs: now().getTime(),
+    maxAgeMs,
+    host,
+    missing,
+  });
+  if (pending.status === 'mismatch') return { ok: false, reason: pending.reason, log: null };
+  if (pending.status === 'pending') {
+    return { ok: true, handoff: pending.handoff, reused: true };
+  }
 
   const logPath = `${target}.log`;
   let fd;

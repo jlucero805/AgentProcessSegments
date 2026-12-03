@@ -125,6 +125,11 @@ The script exits non-zero when Puppeteer is missing, because a skipped capture i
 refresh of the committed images. Rerun with `--allow-missing-puppeteer` only when you
 mean to skip: it prints each image's timestamp so a stale capture stays visible.
 
+Every capture is written to a hidden staging directory under `docs/screenshots/`, then
+checked for the expected dimensions. Only after all eleven images pass does the script
+replace the committed files; a failure or interrupt before that point leaves the old
+images untouched, and a failure during the replace restores the previous set.
+
 ![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
 
 *Floor: six process columns, cell filters, agent status, and unchecked-work markers.*
@@ -967,11 +972,12 @@ disappears from the SPA or the Help manifest. `UI_MOBILE=1` runs the same flow a
 not a pass).
 
 `node scripts/screenshots.mjs` uses the same optional Puppeteer install to rebuild
-`docs/screenshots/board.png`, `docs/screenshots/master.png`, and
-`docs/screenshots/help-getting-started.png` from a staged temp board. The Help capture
+every image in `docs/screenshots/` from a staged temp board. The Help capture
 is the visual baseline for the three rendered Getting started Mermaid diagrams. It
 locates the staged board through `data-testid` hooks and Help `data-slug`s rather than
 app copy; the only text it matches is seeded fixture data and the brand identity.
+Captures are staged and size-checked before the committed PNGs are replaced, so a late
+failure or interrupt cannot leave a partial refresh.
 `scripts/screenshots.test.mjs` enforces the hook and slug contract without Puppeteer.
 It needs `npm run build` first and exits non-zero when Puppeteer is absent; pass
 `--allow-missing-puppeteer` to skip the capture deliberately (it prints the current

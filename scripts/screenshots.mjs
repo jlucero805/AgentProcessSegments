@@ -12,6 +12,10 @@
 // committed images. --allow-missing-puppeteer is the deliberate opt-out and
 // prints the current image timestamps instead.
 //
+// Captures go to a throwaway .staging-* directory under docs/screenshots. The
+// committed PNGs are replaced only after every image is captured and its size
+// is validated; a failure before or during that publish leaves the old set intact.
+//
 // Everything runs against a throwaway database, data dir, and config. The
 // spawned server and the capture browser both get a pinned env from
 // scripts/e2e/env.mjs, so host app settings, credentials, and locale cannot
@@ -27,7 +31,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,6 +49,12 @@ import {
   SCREENSHOT_BROWSER_PINS,
 } from './e2e/env.mjs';
 import { resolvePuppeteer } from './e2e/puppeteer.mjs';
+import {
+  assertPngSize,
+  commitScreenshots,
+  createScreenshotStage,
+  removeScreenshotStage,
+} from './e2e/screenshot-output.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -69,19 +79,6 @@ const shots = Object.freeze({
   terminal: path.join(shotsDir, 'terminal.png'),
   help: path.join(shotsDir, 'help-getting-started.png'),
 });
-const {
-  board: boardShot,
-  master: masterShot,
-  request: requestShot,
-  usage: usageShot,
-  scorecards: scorecardsShot,
-  kb: kbShot,
-  skills: skillsShot,
-  config: configShot,
-  wizard: wizardShot,
-  terminal: terminalShot,
-  help: helpShot,
-} = shots;
 const COMMITTED_SHOTS = Object.freeze(
   Object.entries(shots).map(([name, file]) => ({
     label: `docs/screenshots/${path.basename(file)}`,
@@ -164,6 +161,7 @@ const masterConfig = {
 
 let server = null;
 let browser = null;
+let stage = null;
 let helpCaptureHeight = 0;
 const serverLogs = [];
 const CLEANUP_TIMEOUT_MS = 3000;
@@ -235,11 +233,22 @@ function removeTemp() {
   rmSync(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
 
+function removeStage() {
+  const current = stage;
+  if (!current) return;
+  try {
+    removeScreenshotStage(current.dir);
+  } finally {
+    if (stage === current) stage = null;
+  }
+}
+
 async function cleanup() {
   const steps = [
     ['browser', closeBrowser],
     ['server', stopServer],
     ['temp dir', removeTemp],
+    ['staging dir', removeStage],
   ];
   for (const [label, step] of steps) {
     try {
@@ -275,6 +284,12 @@ function forceCleanup() {
   try {
     rmSync(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   } catch {
+    // Best effort on the forced path; the coordinator exits anyway.
+  }
+  try {
+    removeStage();
+  } catch {
+    stage = null;
     // Best effort on the forced path; the coordinator exits anyway.
   }
 }
@@ -1098,13 +1113,6 @@ async function fitHelpViewport(page) {
   throw new Error(`Help diagrams did not fit within ${HELP_MAX_HEIGHT}px after resizing`);
 }
 
-function pngSize(file) {
-  const bytes = readFileSync(file);
-  assert(bytes.length > 24, `${file} is not a PNG`);
-  assert.equal(bytes.subarray(1, 4).toString(), 'PNG', `${file} is not a PNG`);
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-}
-
 async function capture() {
   rmSync(demoRoot, { recursive: true, force: true });
   mkdirSync(terminalCwd, { recursive: true });
@@ -1112,6 +1120,8 @@ async function capture() {
   const seeded = seed();
   writeConfig();
   mkdirSync(shotsDir, { recursive: true });
+  stage = createScreenshotStage({ shotsDir, targets: COMMITTED_SHOTS });
+  const staged = Object.fromEntries(stage.targets.map((target) => [target.name, target.staged]));
 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -1199,7 +1209,7 @@ async function capture() {
   }
 
   await settle(300);
-  await page.screenshot({ path: boardShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.board, captureBeyondViewport: false });
 
   await openRoute(
     page,
@@ -1230,7 +1240,7 @@ async function capture() {
 
   // Let the drawer's first layout/paint settle before capturing the viewport.
   await settle(750);
-  await page.screenshot({ path: masterShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.master, captureBeyondViewport: false });
 
   await openRoute(
     page,
@@ -1252,7 +1262,7 @@ async function capture() {
     document.querySelector('[data-testid="chat-panel"]')?.scrollIntoView({ block: 'center' });
   });
   await settle(500);
-  await page.screenshot({ path: requestShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.request, captureBeyondViewport: false });
 
   await openRoute(page, `${base}/?page=usage`, 'Usage');
   await page.waitForSelector('[data-testid="usage-page"]', { visible: true, timeout: 15_000 });
@@ -1261,7 +1271,7 @@ async function capture() {
   // holds every staged turn.
   await page.click('[data-testid="usage-range"] [data-range="7d"]');
   await settle(900);
-  await page.screenshot({ path: usageShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.usage, captureBeyondViewport: false });
 
   await openRoute(page, `${base}/?page=scorecards`, 'Scorecards');
   await page.waitForSelector('[data-testid="scorecards-page"]', {
@@ -1276,7 +1286,7 @@ async function capture() {
     'the staged scorecards',
   );
   await settle(500);
-  await page.screenshot({ path: scorecardsShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.scorecards, captureBeyondViewport: false });
 
   await openRoute(page, `${base}/?page=kb`, 'Knowledge base');
   await page.waitForSelector('[data-testid="kb-page"]', { visible: true, timeout: 15_000 });
@@ -1288,7 +1298,7 @@ async function capture() {
   await page.click('[data-testid="kb-entry"]');
   await page.waitForSelector('[data-testid="kb-article"]', { visible: true, timeout: 10_000 });
   await settle(300);
-  await page.screenshot({ path: kbShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.kb, captureBeyondViewport: false });
 
   await openRoute(page, `${base}/?page=skills`, 'Skills');
   await page.waitForSelector('[data-testid="skills-page"]', { visible: true, timeout: 15_000 });
@@ -1298,7 +1308,7 @@ async function capture() {
     'the two staged plugins',
   );
   await settle(300);
-  await page.screenshot({ path: skillsShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.skills, captureBeyondViewport: false });
 
   await openRoute(page, `${base}/?page=config`, 'Config');
   await page.waitForSelector('[data-testid="config-heading"]', { visible: true, timeout: 15_000 });
@@ -1309,7 +1319,7 @@ async function capture() {
       ?.scrollIntoView({ block: 'start' });
   });
   await settle(300);
-  await page.screenshot({ path: configShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.config, captureBeyondViewport: false });
 
   await openRoute(page, base, 'cell wizard');
   await page.waitForSelector('[data-testid="new-cell"]', { visible: true, timeout: 10_000 });
@@ -1323,7 +1333,7 @@ async function capture() {
     timeout: 30_000,
   });
   await settle(500);
-  await page.screenshot({ path: wizardShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.wizard, captureBeyondViewport: false });
 
   await openRoute(page, base, 'terminal');
   await page.waitForSelector('[data-testid="nav-terminal"]', { visible: true, timeout: 10_000 });
@@ -1341,7 +1351,7 @@ async function capture() {
     TERMINAL_MARKER,
   );
   await settle(500);
-  await page.screenshot({ path: terminalShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.terminal, captureBeyondViewport: false });
 
   await openRoute(page, `${base}/?help=${encodeURIComponent(HELP_SLUG)}`, 'Help');
   await page.waitForSelector(HELP_DIALOG, { visible: true, timeout: 10_000 });
@@ -1354,7 +1364,7 @@ async function capture() {
 
   // Let the resized Help layout paint before capturing.
   await settle(250);
-  await page.screenshot({ path: helpShot, captureBeyondViewport: false });
+  await page.screenshot({ path: staged.help, captureBeyondViewport: false });
 
   if (pageErrors.length > 0) throw new Error(`browser errors:\n${pageErrors.join('\n')}`);
 }
@@ -1369,11 +1379,24 @@ const deadline = new Promise((_, reject) => {
 
 try {
   await Promise.race([capture(), deadline]);
-  for (const shot of COMMITTED_SHOTS) {
-    if (shot.name === 'help') continue;
-    assert.deepEqual(pngSize(shot.file), DESKTOP_SHOT_SIZE, `${shot.label} has the wrong size`);
-  }
-  assert.deepEqual(pngSize(helpShot), { width: 2880, height: helpCaptureHeight * 2 });
+  assert(stage, 'capture did not create a staging directory');
+  const targets = stage.targets;
+  const helpTarget = targets.find((target) => target.name === 'help');
+  assert(helpTarget, 'the Help capture target is missing');
+  commitScreenshots({
+    stageDir: stage.dir,
+    targets,
+    validate: () => {
+      for (const target of targets) {
+        if (target === helpTarget) continue;
+        assertPngSize(target, DESKTOP_SHOT_SIZE);
+      }
+      assertPngSize(helpTarget, {
+        width: DESKTOP_SHOT_SIZE.width,
+        height: helpCaptureHeight * 2,
+      });
+    },
+  });
   for (const shot of COMMITTED_SHOTS) {
     console.log(`wrote ${path.relative(root, shot.file)}`);
   }

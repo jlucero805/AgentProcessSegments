@@ -127,6 +127,43 @@ test('an unknown argument fails before Puppeteer is loaded', (t) => {
   assert.deepEqual(snapshotImages(), before);
 });
 
+test('a skipped run leaves no staging directory under docs/screenshots', (t) => {
+  const result = runScreenshots(t, MISSING_MODULE_HOOK, ['--allow-missing-puppeteer']);
+
+  assert.equal(result.status, 0);
+  const entries = readdirSync(path.join(repoRoot, 'docs', 'screenshots'));
+  assert.deepEqual(
+    entries.filter((entry) => entry.startsWith('.staging-')),
+    [],
+  );
+});
+
+test('screenshots capture writes only staged paths, then validates and publishes', () => {
+  const source = readFileSync(script, 'utf8');
+  const capturePaths = [...source.matchAll(/page\.screenshot\(\{ path: ([^,]+),/g)].map((match) =>
+    match[1].trim(),
+  );
+
+  assert.equal(capturePaths.length, images.length, 'every committed image needs one capture');
+  for (const capturePath of capturePaths) {
+    assert.match(
+      capturePath,
+      /^staged\.[a-z]+$/,
+      `screenshot path ${capturePath} must be a staged capture, not a committed image`,
+    );
+  }
+
+  const createIndex = source.indexOf('createScreenshotStage({ shotsDir, targets: COMMITTED_SHOTS })');
+  const commitIndex = source.indexOf('commitScreenshots({');
+  assert.ok(createIndex >= 0, 'the script must create a staging directory');
+  assert.ok(commitIndex > createIndex, 'the script must publish through commitScreenshots');
+  assert.match(source, /\['staging dir', removeStage\]/, 'cleanup must remove the staging dir');
+  assert.ok(
+    (source.match(/removeStage\(\)/g) ?? []).length >= 2,
+    'both cleanup paths must remove the staging dir',
+  );
+});
+
 function productionWebSource() {
   const webRoot = path.join(repoRoot, 'src', 'web', 'src');
   const files = readdirSync(webRoot, { recursive: true }).filter(

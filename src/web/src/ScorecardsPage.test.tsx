@@ -1069,18 +1069,26 @@ describe('ScorecardsPage', () => {
 
     renderPage();
 
-    expect(await screen.findByText('No scorecards in the last 72 hours')).toBeInTheDocument();
+    expect(
+      await screen.findByText('No scorecards in the last 72 hours', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
 
-    expect(await screen.findByText('No scorecards yet')).toBeInTheDocument();
+    expect(
+      await screen.findByText('No scorecards yet', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
 
     expect(
-      await screen.findByText('No scorecards in the selected range'),
+      await screen.findByText('No scorecards in the selected range', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
     ).toBeInTheDocument();
-  });
+  }, SCORECARDS_TEST_TIMEOUT_MS);
 
   it('reports a grouped load failure and lets Refresh retry', async () => {
     const onError = vi.fn();

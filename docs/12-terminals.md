@@ -38,7 +38,15 @@ including after the brain restarts.
   (or the newest exited one when none are live). The signal carries no session data,
   never closes a session, and a failed background refresh is silent.
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
-  removes it from the list. This is the only UI action that ends a shell.
+  removes it from the list. This ends one shell; **Close exited** below ends every dead
+  shell at once.
+- **Close exited (`Close exited (n)` in the session strip):** appears only when at least
+  one session has exited, and closes every exited session in one batch through one
+  `DELETE /api/terminals/:id` per dead session. It never sends a close for a live shell,
+  and treats a 404 as another tab having closed it first. When the batch contains the
+  active tab, the panel falls back to the newest live session (or the newest remaining
+  one, or the empty state). A real failure is surfaced once and the silent reconcile
+  restores any tab the server still lists.
 - **Closed while opening:** if the panel unmounts before the `ensure` response is applied,
   it deletes the shell it created with `DELETE /api/terminals/:id?onlyIfUnattached=1`.
   That guard returns 409 instead of killing a session another tab has already attached
@@ -100,6 +108,8 @@ The terminal panel has:
 - a session strip with `#1 cwd`, `#2 cwd`, status dot, and a per-session close button
 - `+` for a new session, labelled with the four-session limit and automatic exited-tab
   eviction; when all four are running it says to close one first
+- **Close exited (n)** next to `+` when any tab has exited; it closes every exited
+  session in one batch and never touches a running shell
 - automatic reconnect after a dropped socket, with a `reconnecting…` status while it waits
 - **Reconnect** to force an immediate retry and reset the backoff
 - **Maximize/Restore**
@@ -155,6 +165,10 @@ DELETE /api/terminals/:id?onlyIfUnattached=1
                               204 closed / 409 attached / 404 missing
 GET    /ws/terminal?sessionId=…&cols=…&rows=…
 ```
+
+There is no bulk-close route. **Close exited** fans out to `DELETE /api/terminals/:id`
+once per exited session and treats a 404 as already closed, which also covers a session
+another tab swept first.
 
 The attach `cols`/`rows` are optional and ownership-aware: they size the PTY only when no
 tab owns it. A panel in the focused browser window sends them; a hidden or unfocused panel

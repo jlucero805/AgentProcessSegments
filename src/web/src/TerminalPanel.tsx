@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { api, describeError } from './api';
+import { ApiError, api, describeError } from './api';
 import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
 import {
   pickTerminalSession,
@@ -120,6 +120,8 @@ export function TerminalPanel({
   const [connection, setConnection] = useState<Connection>('connecting');
   const [reconnectKey, setReconnectKey] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [sweeping, setSweeping] = useState(false);
+  const sweepingRef = useRef(false);
   const reconnectAttempts = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -360,6 +362,7 @@ export function TerminalPanel({
 
   const active = sessions.find((session) => session.id === activeId) ?? null;
   const persistent = status?.persistent === true;
+  const exitedCount = sessions.filter((session) => !session.alive).length;
   const allLive =
     sessions.length >= TERMINAL_SESSION_LIMIT &&
     sessions.every((session) => session.alive);
@@ -596,6 +599,56 @@ export function TerminalPanel({
     };
   }, [activeId, recoverMissingSession, reconnectKey, refreshSessions]);
 
+  async function closeExitedSessions(): Promise<void> {
+    if (sweepingRef.current) return;
+    const ids = sessionsRef.current
+      .filter((session) => !session.alive)
+      .map((session) => session.id);
+    if (ids.length === 0) return;
+
+    sweepingRef.current = true;
+    setSweeping(true);
+    try {
+      const results = await Promise.allSettled(ids.map((id) => api.closeTerminal(id)));
+      // Another tab may have swept a session first; a missing id is the same outcome
+      // this action wanted, so only real failures are reported.
+      const failures = results
+        .flatMap((result) => (result.status === 'rejected' ? [result.reason] : []))
+        .filter(
+          (reason) =>
+            !(
+              reason instanceof ApiError &&
+              (reason.status === 404 || reason.code === 'not_found')
+            ),
+        );
+
+      // An older list response must not bring back the tabs this batch removed.
+      listSeq.current += 1;
+      const swept = new Set(ids);
+      const next = sessionsRef.current.filter(
+        (session) => session.alive || !swept.has(session.id),
+      );
+      sessionsRef.current = next;
+      setSessions(next);
+      setActiveId(pickTerminalSession(next, activeIdRef.current));
+      if (next.length === 0) setConnection('closed');
+      onSessionsChanged?.();
+      announceTerminalSessionsChanged();
+      // Re-read once without a second error toast: a close that failed is still
+      // listed on the server, so this reconcile puts its tab back.
+      void syncSessions();
+      if (failures.length > 0) {
+        const count = failures.length;
+        onError(
+          `Could not close ${count} exited terminal${count === 1 ? '' : 's'}: ${describeError(failures[0])}`,
+        );
+      }
+    } finally {
+      sweepingRef.current = false;
+      setSweeping(false);
+    }
+  }
+
   async function closeSession(id: string) {
     try {
       await api.closeTerminal(id);
@@ -668,6 +721,20 @@ export function TerminalPanel({
         >
           +
         </button>
+        {exitedCount > 0 ? (
+          <Button
+            data-testid="terminal-close-exited"
+            variant="ghost"
+            size="sm"
+            className="shrink-0 text-[11px] text-zinc-400"
+            disabled={sweeping}
+            aria-label={`Close ${exitedCount} exited terminal${exitedCount === 1 ? '' : 's'}`}
+            title="Close exited terminal tabs without ending running shells"
+            onClick={() => void closeExitedSessions()}
+          >
+            Close exited ({exitedCount})
+          </Button>
+        ) : null}
       </div>
 
       <header className="flex items-center gap-2 border-b border-zinc-800 px-3 py-1.5">

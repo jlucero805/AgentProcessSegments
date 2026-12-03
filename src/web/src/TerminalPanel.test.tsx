@@ -127,7 +127,7 @@ interface FakeFetch {
 function stubFetch(handlers: {
   ensure?: () => Response | Promise<Response>;
   create?: () => Response | Promise<Response>;
-  remove?: () => Response | Promise<Response>;
+  remove?: (id: string) => Response | Promise<Response>;
   list?: () => Response | Promise<Response>;
 }): FakeFetch {
   const calls: FakeFetch['calls'] = [];
@@ -149,7 +149,10 @@ function stubFetch(handlers: {
         return handlers.create ? handlers.create() : jsonResponse(session('created', 10));
       }
       if (url.startsWith('/api/terminals/') && method === 'DELETE') {
-        return handlers.remove ? handlers.remove() : new Response(null, { status: 204 });
+        const id = decodeURIComponent(
+          url.slice('/api/terminals/'.length).split('?')[0] ?? '',
+        );
+        return handlers.remove ? handlers.remove(id) : new Response(null, { status: 204 });
       }
       return jsonResponse([]);
     }),
@@ -414,6 +417,237 @@ describe('TerminalPanel', () => {
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalled());
     fireEvent.click(await screen.findByRole('button', { name: 'Close terminal 1' }));
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+  });
+
+  it('hides the close-exited control when every session is alive', async () => {
+    stubFetch({ ensure: () => ensureResponse([session('live', 1)]) });
+
+    renderPanel();
+
+    await screen.findByTitle('/bin/bash · /tmp · pid 1');
+    expect(screen.queryByTestId('terminal-close-exited')).toBeNull();
+  });
+
+  it('labels the close-exited control with the exited count', async () => {
+    stubFetch({
+      ensure: () =>
+        ensureResponse([
+          session('live', 1, { cwd: '/tmp/live' }),
+          session('dead', 2, { alive: false, cwd: '/tmp/dead' }),
+        ]),
+    });
+
+    renderPanel();
+
+    const button = await screen.findByRole('button', { name: 'Close 1 exited terminal' });
+    expect(button).toHaveTextContent('Close exited (1)');
+    expect(button).toHaveAttribute(
+      'title',
+      'Close exited terminal tabs without ending running shells',
+    );
+  });
+
+  it('closes every exited session in one batch and keeps the live tab', async () => {
+    const onSessionsChanged = vi.fn();
+    const live = session('live', 1, { cwd: '/tmp/live' });
+    let list = [
+      live,
+      session('dead-1', 2, { alive: false, cwd: '/tmp/one' }),
+      session('dead-2', 3, { alive: false, cwd: '/tmp/two' }),
+    ];
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse(list),
+      list: () => jsonResponse(list),
+      remove: (id) => {
+        list = list.filter((item) => item.id !== id);
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    renderPanel({ onSessionsChanged });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live'))).toBe(true),
+    );
+    const socketsBefore = FakeWebSocket.instances.length;
+    const changesBefore = onSessionsChanged.mock.calls.length;
+    const nonce = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close 2 exited terminals' }));
+
+    await waitFor(() =>
+      expect(screen.queryByTitle('/bin/bash · /tmp/one · pid 2')).toBeNull(),
+    );
+    expect(screen.queryByTitle('/bin/bash · /tmp/two · pid 3')).toBeNull();
+    expect(screen.getByTitle('/bin/bash · /tmp/live · pid 1')).toBeInTheDocument();
+    expect(screen.queryByTestId('terminal-close-exited')).toBeNull();
+    expect(FakeWebSocket.instances).toHaveLength(socketsBefore);
+    expect(
+      calls
+        .filter((call) => call.method === 'DELETE')
+        .map((call) => call.url)
+        .sort(),
+    ).toEqual(['/api/terminals/dead-1', '/api/terminals/dead-2']);
+    expect(calls.some((call) => call.url === '/api/terminals' && call.method === 'POST')).toBe(
+      false,
+    );
+    await waitFor(() => expect(onSessionsChanged.mock.calls.length).toBe(changesBefore + 1));
+    expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).not.toBe(nonce);
+  });
+
+  it('falls back to the newest live tab when the active exited tab is swept', async () => {
+    updateTerminalLayout({ activeId: 'dead' });
+    const live = session('live', 1, { cwd: '/tmp/live' });
+    let list = [live, session('dead', 2, { alive: false, cwd: '/tmp/dead' })];
+    stubFetch({
+      ensure: () => ensureResponse(list),
+      list: () => jsonResponse(list),
+      remove: (id) => {
+        list = list.filter((item) => item.id !== id);
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=dead'))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close 1 exited terminal' }));
+
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live'))).toBe(true),
+    );
+    expect(readTerminalLayout().activeId).toBe('live');
+  });
+
+  it('shows the empty state when the last exited tab is swept', async () => {
+    updateTerminalLayout({ activeId: 'dead' });
+    let list = [session('dead', 2, { alive: false })];
+    stubFetch({
+      ensure: () => ensureResponse(list),
+      list: () => jsonResponse(list),
+      remove: () => {
+        list = [];
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=dead'))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close 1 exited terminal' }));
+
+    await waitFor(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    expect(readTerminalLayout().activeId).toBeNull();
+    expect(screen.getByText('closed')).toBeInTheDocument();
+    expect(screen.queryByTestId('terminal-close-exited')).toBeNull();
+  });
+
+  it('treats a 404 as already closed and still sweeps the rest', async () => {
+    const onError = vi.fn();
+    let list = [
+      session('live', 1, { cwd: '/tmp/live' }),
+      session('dead-1', 2, { alive: false, cwd: '/tmp/one' }),
+      session('dead-2', 3, { alive: false, cwd: '/tmp/two' }),
+    ];
+    stubFetch({
+      ensure: () => ensureResponse(list),
+      list: () => jsonResponse(list),
+      remove: (id) => {
+        list = list.filter((item) => item.id !== id);
+        if (id === 'dead-1') {
+          return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
+        }
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live'))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close 2 exited terminals' }));
+
+    await waitFor(() => expect(screen.queryByTestId('terminal-close-exited')).toBeNull());
+    expect(screen.queryByTitle('/bin/bash · /tmp/one · pid 2')).toBeNull();
+    expect(screen.queryByTitle('/bin/bash · /tmp/two · pid 3')).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reports one failure and restores the tab when a close really fails', async () => {
+    const onError = vi.fn();
+    let list = [
+      session('live', 1, { cwd: '/tmp/live' }),
+      session('stuck', 2, { alive: false, cwd: '/tmp/stuck' }),
+      session('dead', 3, { alive: false, cwd: '/tmp/dead' }),
+    ];
+    stubFetch({
+      ensure: () => ensureResponse(list),
+      list: () => jsonResponse(list),
+      remove: (id) => {
+        if (id === 'stuck') {
+          return new Response(JSON.stringify({ error: 'terminal', message: 'close failed' }), {
+            status: 500,
+          });
+        }
+        list = list.filter((item) => item.id !== id);
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live'))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close 2 exited terminals' }));
+
+    await waitFor(() =>
+      expect(screen.getByTitle('/bin/bash · /tmp/stuck · pid 2')).toBeInTheDocument(),
+    );
+    expect(screen.queryByTitle('/bin/bash · /tmp/dead · pid 3')).toBeNull();
+    expect(screen.getByTitle('/bin/bash · /tmp/live · pid 1')).toBeInTheDocument();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]?.[0]).toContain('Could not close 1 exited terminal');
+  });
+
+  it('runs only one batch when the control is clicked twice', async () => {
+    let resolveRemove!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      resolveRemove = resolve;
+    });
+    const live = session('live', 1);
+    let list = [
+      live,
+      session('dead-1', 2, { alive: false }),
+      session('dead-2', 3, { alive: false }),
+    ];
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse(list),
+      list: () => jsonResponse(list),
+      remove: () => {
+        list = [live];
+        return pending;
+      },
+    });
+
+    renderPanel();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live'))).toBe(true),
+    );
+
+    const button = screen.getByRole('button', { name: 'Close 2 exited terminals' });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2);
+
+    await act(async () => resolveRemove(new Response(null, { status: 204 })));
+    await waitFor(() => expect(screen.queryByTestId('terminal-close-exited')).toBeNull());
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2);
   });
 
   it('creates an explicit terminal through the create route', async () => {

@@ -1406,7 +1406,10 @@ describe('TerminalPanel polling fallback', () => {
     const one = session('one', 1, { cwd: '/tmp/one' });
     const two = session('two', 2, { cwd: '/tmp/two' });
     let list = [one, two];
-    stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse(list),
+      list: () => jsonResponse(list),
+    });
 
     renderPanel();
     await waitForTerminal(() =>
@@ -1417,6 +1420,8 @@ describe('TerminalPanel polling fallback', () => {
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await flush();
 
+    // Prove the fallback came from the poll, not from an unrelated refresh.
+    expect(listCalls(calls)).toBe(1);
     await waitForTerminal(() => expect(readTerminalLayout().activeId).toBe('one'));
     expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true);
     expect(FakeWebSocket.instances).toHaveLength(2);

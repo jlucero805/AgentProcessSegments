@@ -216,12 +216,14 @@ workspace `test`/`typecheck`/`build`/`dev`/`preview` invocations, root `dev`, an
 environment-facts bullet for the sibling failures and the `npm config get omit` check.
 
 The brain binds `127.0.0.1:7391` unless `APS_HOST` / `APS_PORT` say otherwise. A
-non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`, which adds no auth. A
-tunnel is the audience gate, not the process. API and WebSocket requests with a foreign
-browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that rewrites
-`Host` (Tailscale Serve preserves it). The in-process operator auth and exact Host
-allowlist are designed in `docs/15-security-model.md` (D151), not built yet; until they
-land, the tunnel remains the only gate.
+non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`. A tunnel is the audience
+gate, not the process. API and WebSocket requests with a foreign browser `Origin` are
+rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that rewrites `Host` (Tailscale
+Serve preserves it). The brain also requires the operator token: read
+`<dataDir>/auth-token` on the host, open the SPA, and paste it into the login screen once;
+the `aps_session` cookie then lasts up to 30 days and **Log out** ends it. The token is
+never stored in the browser or put in a URL. The exact Host allowlist and the MCP/script
+credential clients remain separate; see `docs/15-security-model.md` (D151).
 
 The sidebar **Help** row renders the operator docs in-app from the same origin, including
 the screenshots, with grouped navigation and `?help=<slug>` deep links. Served pages may
@@ -674,8 +676,8 @@ internal-only notes below stay out of Help.
 - `docs/12-terminals.md` daemon-owned PTY sessions, reattach, restart survival, and close
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
-- `docs/15-security-model.md` operator auth, the Host allowlist, and the threat model
-  (designed, not built)
+- `docs/15-security-model.md` operator auth, the SPA login flow, the Host allowlist, and
+  the threat model
 - `deploy/vps.md` VPS, systemd, and Tailscale runbook
 - `AGENTS.md` handoff: environment traps, invariants, extension recipes, next units
 
@@ -774,7 +776,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1862 vitest cases: 1272 server cases across 65 files (state machine,
+`npm test` runs 1881 vitest cases: 1272 server cases across 65 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -790,7 +792,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 590 web cases across 41 files (shared contract re-exports, NDJSON
+real socket) and 609 web cases across 42 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,

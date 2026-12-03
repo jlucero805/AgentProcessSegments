@@ -64,12 +64,10 @@ carries a foreign browser `Origin` is rejected with `403` before the route runs.
 for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a reverse proxy
 that rewrites `Host` (Tailscale Serve preserves it). This is an origin check, not
 authentication: DNS rebinding that makes `Origin` and `Host` agree is not stopped by it.
-The app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151); it is
-designed, not built. Today the tunnel remains the only gate and that gap is open.
-
-The design adds one operator bearer token, a host-only `aps_session` cookie, a
-default-deny `/api`/`/ws*` guard, and an exact additive `APS_ALLOWED_HOSTS` allowlist.
-Until it lands, do not expose the port without an authenticated tunnel or SSO.
+The brain now adds one operator bearer token, a host-only `aps_session` cookie, and a
+default-deny `/api`/`/ws*` guard (SPA login and logout included). The exact additive
+`APS_ALLOWED_HOSTS` allowlist remains a separate slice of `docs/15-security-model.md`
+(D151). Keep the tunnel/SSO as the audience gate and do not expose the port without it.
 
 The agent child is non-interactive and auto-approves exactly the tools in its
 `--allowedTools` allowlist,
@@ -109,9 +107,9 @@ contains merged global user settings) applies.
 
 - **Entry:** `src/server/app.ts` opens the database, constructs `RequestRepository`,
   `KbRepository`, `CellRepository`, `PluginManager`, and the engine, builds the server,
-  and listens. Loopback only by default; no in-process auth today, because the tunnel is
-  the gate. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. The app-wide auth and
-  Host-allowlist design is `docs/15-security-model.md` (D151), not built.
+  and listens. Loopback only by default. A non-loopback bind requires
+  `APS_ALLOW_REMOTE_BIND=1`. The token/session guard and SPA login are built; the exact
+  Host allowlist remains a separate slice of `docs/15-security-model.md` (D151).
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)

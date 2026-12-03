@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { subscribeAuthFailure } from './api';
 import {
   TERMINAL_SESSIONS_SYNC_KEY,
   TerminalPanel,
@@ -128,6 +129,7 @@ function stubFetch(handlers: {
   create?: () => Response | Promise<Response>;
   remove?: () => Response | Promise<Response>;
   list?: () => Response | Promise<Response>;
+  authStatus?: () => Response | Promise<Response>;
 }): FakeFetch {
   const calls: FakeFetch['calls'] = [];
   vi.stubGlobal(
@@ -136,6 +138,9 @@ function stubFetch(handlers: {
       const url = String(input);
       const method = init?.method ?? 'GET';
       calls.push({ url, method });
+      if (url === '/api/auth/status') {
+        return handlers.authStatus ? handlers.authStatus() : jsonResponse({ authenticated: true });
+      }
       if (url === '/api/terminals/ensure' && method === 'POST') {
         return handlers.ensure
           ? handlers.ensure()
@@ -238,6 +243,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url === '/api/auth/status') return jsonResponse({ authenticated: true });
       if (url === '/api/terminals/ensure') return ensureResponse([session()], true);
       return jsonResponse([session()]);
     }),
@@ -1109,6 +1115,53 @@ describe('TerminalPanel reconnect', () => {
     await flush();
 
     expect(xtermMock.terminals[0]?.writes.join('')).not.toContain('terminal connection failed');
+  });
+
+  it('stops retrying when the session is gone', async () => {
+    const { calls } = stubFetch({
+      authStatus: () => jsonResponse({ authenticated: false }),
+    });
+    const listener = vi.fn();
+    const unsubscribe = subscribeAuthFailure(listener);
+    try {
+      renderPanel();
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      await flush();
+
+      const listCalls = calls.filter(
+        (call) => call.url === '/api/terminals' && call.method === 'GET',
+      ).length;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      current().drop(1006);
+      await flush();
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('error')).toBeInTheDocument();
+      await advance(60_000);
+
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(
+        calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET'),
+      ).toHaveLength(listCalls);
+      expect(FakeWebSocket.urls[0]).not.toContain('token');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps retrying when the auth probe itself fails during a restart', async () => {
+    stubFetch({
+      authStatus: () => jsonResponse({ error: 'unavailable' }, 503),
+    });
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    await advance(1_000);
+    await flush();
+
+    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 });
 

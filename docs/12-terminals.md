@@ -224,7 +224,10 @@ unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix soc
   and `HOME`; otherwise the brain cannot find the daemon or shells start with the wrong
   environment.
 - The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade are
-  same-origin-checked like the rest of the API. There is no in-process user auth yet; the
-  app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151), not
-  built. Until it lands, keep the brain loopback-only or behind an authenticated tunnel.
+  same-origin-checked and require the operator session like the rest of `/api` and `/ws`.
+  A missing or expired cookie gets `401` before attach; the panel probes
+  `GET /api/auth/status` on a retryable close and returns to login instead of reconnecting
+  forever. The WebSocket uses the cookie only, never a token in the URL. Keep the brain
+  loopback-only or behind an authenticated tunnel; the exact Host allowlist is a separate
+  slice of `docs/15-security-model.md` (D151).
 - The terminal is independent of every harness/agent session and transcript.

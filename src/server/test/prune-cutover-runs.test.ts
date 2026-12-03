@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
@@ -13,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpDir } from './tmp.js';
 import { describe, expect, it } from 'vitest';
+import { runProcess } from './run-process.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const script = fileURLToPath(new URL('../../../scripts/prune-cutover-runs.mjs', import.meta.url));
@@ -53,10 +53,16 @@ function list(dir: string): string[] {
   return readdirSync(dir).sort();
 }
 
-function run(root: string, args: string[] = [], kind: 'cutover' | 'upgrade' = 'cutover') {
+interface RunOptions {
+  kind?: 'cutover' | 'upgrade';
+  signal: AbortSignal;
+}
+
+function run(root: string, args: string[] = [], options: RunOptions) {
+  const kind = options.kind ?? 'cutover';
   const kindArgs = kind === 'upgrade' ? ['--kind', 'upgrade'] : [];
-  return spawnSync(process.execPath, [script, '--root', root, ...kindArgs, ...args], {
-    encoding: 'utf8',
+  return runProcess(process.execPath, [script, '--root', root, ...kindArgs, ...args], {
+    signal: options.signal,
   });
 }
 
@@ -79,35 +85,35 @@ describe('prune-cutover-runs script', () => {
     expect(manifest.scripts?.['prune:cutover']).toBe('node scripts/prune-cutover-runs.mjs');
   });
 
-  it('keeps the newest runs and removes the rest', () => {
+  it('keeps the newest runs and removes the rest', async ({ signal }) => {
     const { root, runs } = workspace();
     const dirs = names(12);
     for (const name of dirs) makeRun(runs, name, { state: 'success', ageDays: 40 });
 
-    const result = run(root, ['--keep-runs', '10', '--keep-days', '0']);
+    const result = await run(root, ['--keep-runs', '10', '--keep-days', '0'], { signal });
 
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual(dirs.slice(2));
     expect(result.stdout).toContain('2 run directories pruned');
   });
 
-  it('keeps every run modified inside the age window', () => {
+  it('keeps every run modified inside the age window', async ({ signal }) => {
     const { root, runs } = workspace();
     const dirs = names(12);
     for (const name of dirs) makeRun(runs, name, { state: 'success' });
 
-    let result = run(root, ['--keep-runs', '2', '--keep-days', '30']);
+    let result = await run(root, ['--keep-runs', '2', '--keep-days', '30'], { signal });
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual(dirs);
 
     for (const name of dirs.slice(0, 9)) setAge(path.join(runs, name), 40);
-    result = run(root, ['--keep-runs', '2', '--keep-days', '30']);
+    result = await run(root, ['--keep-runs', '2', '--keep-days', '30'], { signal });
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual(dirs.slice(9));
     expect(result.stdout).toContain('9 run directories pruned');
   });
 
-  it('never removes the latest target or the only successful run', () => {
+  it('never removes the latest target or the only successful run', async ({ signal }) => {
     const { root, runs } = workspace();
     const dirs = names(6);
     const [first, second, , , , sixth] = dirs;
@@ -118,7 +124,7 @@ describe('prune-cutover-runs script', () => {
     for (const name of dirs.slice(1)) makeRun(runs, name, { state: 'failed', ageDays: 40 });
     symlinkSync(path.join(runs, second), path.join(root, 'latest'), 'dir');
 
-    const result = run(root, ['--keep-runs', '1', '--keep-days', '0']);
+    const result = await run(root, ['--keep-runs', '1', '--keep-days', '0'], { signal });
 
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual([first, second, sixth]);
@@ -126,7 +132,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.stdout).toContain('(rollback point)');
   });
 
-  it('keeps upgrade runs by the upgrade layout and terminal states', () => {
+  it('keeps upgrade runs by the upgrade layout and terminal states', async ({ signal }) => {
     const { root, runs } = workspace('upgrade');
     const dirs = names(6);
     const [first, second, third, fourth, fifth, sixth] = dirs;
@@ -149,10 +155,10 @@ describe('prune-cutover-runs script', () => {
     makeRun(runs, sixth, { state: 'failed', ageDays: 40 });
     symlinkSync(path.join(runs, second), path.join(runs, 'latest'), 'dir');
 
-    const result = run(
+    const result = await run(
       root,
       ['--keep-runs', '1', '--keep-days', '0', '--incomplete-grace-days', '7'],
-      'upgrade',
+      { kind: 'upgrade', signal },
     );
 
     expect(result.status).toBe(0);
@@ -162,16 +168,16 @@ describe('prune-cutover-runs script', () => {
     expect(result.stdout).toContain('incomplete within 7d');
   });
 
-  it('protects upgrades/latest and does not report it as a foreign entry', () => {
+  it('protects upgrades/latest and does not report it as a foreign entry', async ({ signal }) => {
     const { root, runs } = workspace('upgrade');
     makeRun(runs, '20260101T000000Z', { state: 'success', ageDays: 40 });
     makeRun(runs, '20260102T000000Z', { state: 'failed', ageDays: 40 });
     symlinkSync(path.join(runs, '20260102T000000Z'), path.join(runs, 'latest'), 'dir');
 
-    const result = run(
+    const result = await run(
       root,
       ['--keep-runs', '0', '--keep-days', '0', '--incomplete-grace-days', '0'],
-      'upgrade',
+      { kind: 'upgrade', signal },
     );
 
     expect(result.status).toBe(0);
@@ -181,7 +187,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.stdout).not.toContain('skip   latest');
   });
 
-  it('scans only the upgrade directory for --kind upgrade', () => {
+  it('scans only the upgrade directory for --kind upgrade', async ({ signal }) => {
     const root = tmpDir('prune-upgrade-layout');
     const cutoverRuns = path.join(root, 'runs');
     const upgradeRuns = path.join(root, 'upgrades');
@@ -190,10 +196,10 @@ describe('prune-cutover-runs script', () => {
     makeRun(cutoverRuns, '20260101T000000Z', { state: 'failed', ageDays: 40 });
     makeRun(upgradeRuns, '20260102T000000Z', { state: 'failed', ageDays: 40 });
 
-    const result = run(
+    const result = await run(
       root,
       ['--keep-runs', '0', '--keep-days', '0', '--incomplete-grace-days', '0'],
-      'upgrade',
+      { kind: 'upgrade', signal },
     );
 
     expect(result.status).toBe(0);
@@ -201,7 +207,7 @@ describe('prune-cutover-runs script', () => {
     expect(list(upgradeRuns)).toEqual([]);
   });
 
-  it('gives incomplete runs a grace window and then removes them', () => {
+  it('gives incomplete runs a grace window and then removes them', async ({ signal }) => {
     const { root, runs } = workspace();
     const older = ['20250101T000000Z', '20250102T000000Z', '20250103T000000Z'];
     const [firstOlder, secondOlder, thirdOlder] = older;
@@ -214,32 +220,32 @@ describe('prune-cutover-runs script', () => {
     const recent = ['20260110T000000Z', '20260111T000000Z', '20260112T000000Z'];
     for (const name of recent) makeRun(runs, name, { state: 'success' });
 
-    let result = run(root, [
+    let result = await run(root, [
       '--keep-runs',
       '1',
       '--keep-days',
       '0',
       '--incomplete-grace-days',
       '7',
-    ]);
+    ], { signal });
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual([...older, recent[2]]);
     expect(result.stdout).toContain('incomplete within 7d');
 
     for (const name of older) setAge(path.join(runs, name), 8);
-    result = run(root, [
+    result = await run(root, [
       '--keep-runs',
       '1',
       '--keep-days',
       '0',
       '--incomplete-grace-days',
       '7',
-    ]);
+    ], { signal });
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual([recent[2]]);
   });
 
-  it('ignores foreign entries and a dangling latest link', () => {
+  it('ignores foreign entries and a dangling latest link', async ({ signal }) => {
     const { root, runs } = workspace();
     makeRun(runs, '20260101T000000Z', { state: 'failed', ageDays: 40 });
     makeRun(runs, '20260102T000000Z', { state: 'failed', ageDays: 40 });
@@ -251,7 +257,7 @@ describe('prune-cutover-runs script', () => {
     symlinkSync(outside, path.join(runs, '20260201T000000Z'), 'dir');
     symlinkSync(path.join(runs, '20269999T999999Z'), path.join(root, 'latest'), 'dir');
 
-    const result = run(root, ['--keep-runs', '0', '--keep-days', '0', '--incomplete-grace-days', '0']);
+    const result = await run(root, ['--keep-runs', '0', '--keep-days', '0', '--incomplete-grace-days', '0'], { signal });
 
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual(['20260201T000000Z', 'README.txt', 'not-a-timestamp']);
@@ -262,14 +268,14 @@ describe('prune-cutover-runs script', () => {
     expect(result.stderr).toContain('missing run directory');
   });
 
-  it('changes nothing in dry-run mode', () => {
+  it('changes nothing in dry-run mode', async ({ signal }) => {
     const { root, runs } = workspace();
     const dirs = names(5);
     for (const name of dirs) makeRun(runs, name, { state: 'failed', ageDays: 40 });
     const beforeRuns = list(runs);
     const beforeRoot = list(root);
 
-    const result = run(root, ['--keep-runs', '1', '--keep-days', '0', '--dry-run']);
+    const result = await run(root, ['--keep-runs', '1', '--keep-days', '0', '--dry-run'], { signal });
 
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual(beforeRuns);
@@ -279,10 +285,10 @@ describe('prune-cutover-runs script', () => {
     expect(result.stdout).toContain('(dry run: nothing removed)');
   });
 
-  it('reports usage errors and treats a missing root as empty', () => {
+  it('reports usage errors and treats a missing root as empty', async ({ signal }) => {
     const { root } = workspace();
 
-    const help = run(root, ['--help']);
+    const help = await run(root, ['--help'], { signal });
     expect(help.status).toBe(0);
     for (const flag of [
       '--dry-run',
@@ -301,27 +307,27 @@ describe('prune-cutover-runs script', () => {
       ['--kind', 'bogus'],
       ['--bogus'],
     ]) {
-      const result = run(root, args);
+      const result = await run(root, args, { signal });
       expect(result.status).toBe(2);
       expect(result.stderr).toContain('Usage: node scripts/prune-cutover-runs.mjs');
     }
 
     const missing = path.join(tmpDir('prune-missing'), 'absent');
-    const result = spawnSync(process.execPath, [script, '--root', missing], { encoding: 'utf8' });
+    const result = await runProcess(process.execPath, [script, '--root', missing], { signal });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('nothing to prune');
   });
 
-  it('is idempotent across runs', () => {
+  it('is idempotent across runs', async ({ signal }) => {
     const { root, runs } = workspace();
     for (const name of names(8)) makeRun(runs, name, { state: 'failed', ageDays: 40 });
 
-    const first = run(root, ['--keep-runs', '3', '--keep-days', '0']);
+    const first = await run(root, ['--keep-runs', '3', '--keep-days', '0'], { signal });
     expect(first.status).toBe(0);
     expect(first.stdout).toContain('5 run directories pruned');
     const remaining = list(runs);
 
-    const second = run(root, ['--keep-runs', '3', '--keep-days', '0']);
+    const second = await run(root, ['--keep-runs', '3', '--keep-days', '0'], { signal });
     expect(second.status).toBe(0);
     expect(list(runs)).toEqual(remaining);
     expect(second.stdout).toContain('0 run directories pruned');

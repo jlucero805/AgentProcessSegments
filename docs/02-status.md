@@ -723,10 +723,11 @@ built and vended by the brain; real-CLI verification is still pending.
   clears the transitive `nanoid` advisories. Tailwind stays v3, with PostCSS and
   autoprefixer wired through `postcss.config.js`. Vite 8 runs in the web workspace;
   both workspaces run Vitest 5.
-- Long server integration tests run repo scripts through an async `runProcess` helper
+- Server tests that run repo scripts use an async `runProcess` helper
   (`src/server/test/run-process.ts`). They forward Vitest's per-test abort signal, which
-  kills the child process group on timeout, so the explicit 30–60 s budgets stay
-  enforceable without blocking the worker or orphaning children.
+  kills the child process group on timeout, so the five-second default and the explicit
+  30–60 s budgets for long cases stay enforceable without blocking the worker or
+  orphaning children.
 - Help diagrams use mermaid v12.3.0; its transitive KaTeX 0.18.10 clears the last low
   advisory (`GHSA-238p-pmpm-9mq7`). Mermaid 12 targets ES2024/Safari 17.4+, and
   `MermaidDiagram` falls back to the source code block when the lazy chunk or a render

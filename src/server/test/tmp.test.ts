@@ -1,19 +1,24 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { runProcess } from './run-process.js';
 import { tmpDir, tmpRoot } from './tmp.js';
 
 const repo = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 const testDir = path.join(repo, 'src', 'server', 'test');
 const sweeper = path.join(repo, 'scripts', 'clean-test-tmp.mjs');
 
-function runSweeper(tmpDirPath: string, ...args: string[]): string {
-  return execFileSync(process.execPath, [sweeper, ...args], {
-    encoding: 'utf8',
+async function runSweeper(
+  tmpDirPath: string,
+  args: string[],
+  signal: AbortSignal,
+): Promise<string> {
+  const result = await runProcess(process.execPath, [sweeper, ...args], {
     env: { ...process.env, TMPDIR: tmpDirPath },
+    signal,
   });
+  return result.stdout;
 }
 
 describe('test temp dirs', () => {
@@ -44,7 +49,7 @@ describe('test temp dirs', () => {
     }
   });
 
-  it('sweeps stale mkdtemp dirs only, and only with --apply', () => {
+  it('sweeps stale mkdtemp dirs only, and only with --apply', async ({ signal }) => {
     const fixture = tmpDir('sweeper');
     const candidate = path.join(fixture, 'aps-test-AAAAAA');
     mkdirSync(candidate);
@@ -66,12 +71,12 @@ describe('test temp dirs', () => {
       // Some filesystems do not allow symlinks for the test user.
     }
 
-    const dryRun = runSweeper(fixture, '--older-than', '0');
+    const dryRun = await runSweeper(fixture, ['--older-than', '0'], signal);
     expect(dryRun).toContain(candidate);
     expect(dryRun).toContain('would remove 1');
     expect(existsSync(candidate)).toBe(true);
 
-    const applied = runSweeper(fixture, '--older-than', '0', '--apply');
+    const applied = await runSweeper(fixture, ['--older-than', '0', '--apply'], signal);
     expect(applied).toContain('removed 1');
     expect(existsSync(candidate)).toBe(false);
     expect(existsSync(file)).toBe(true);
@@ -81,6 +86,8 @@ describe('test temp dirs', () => {
       expect(existsSync(target)).toBe(true);
     }
 
-    expect(runSweeper(fixture, '--older-than', '0')).toContain('nothing to prune');
+    expect(await runSweeper(fixture, ['--older-than', '0'], signal)).toContain(
+      'nothing to prune',
+    );
   });
 });

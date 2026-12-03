@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import {
   chmodSync,
@@ -15,6 +15,7 @@ import { tmpDir } from './tmp.js';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { legacyPathWarning, loadConfig } from '../src/config.js';
+import { runProcess, type ProcessResult } from './run-process.js';
 
 const script = fileURLToPath(new URL('../../../scripts/migrate-paths.mjs', import.meta.url));
 const HOLDER_READY_TIMEOUT_MS = 5000;
@@ -25,6 +26,8 @@ interface RunOptions {
   brainPort?: string;
   dataDir?: string;
   legacyDataDir?: string;
+  /** Vitest's per-test cancellation signal; forwarded to the child, not the env. */
+  signal: AbortSignal;
 }
 
 function workspace() {
@@ -83,39 +86,13 @@ function runEnv(
 function run(
   paths: ReturnType<typeof workspace>,
   args: string[] = [],
-  options: RunOptions = {},
-): ReturnType<typeof spawnSync> {
-  return spawnSync(process.execPath, [script, '--home', paths.home, '--cwd', paths.cwd, ...args], {
+  options: RunOptions,
+): Promise<ProcessResult> {
+  return runProcess(process.execPath, [script, '--home', paths.home, '--cwd', paths.cwd, ...args], {
     cwd: paths.root,
     env: runEnv(paths, options),
-    encoding: 'utf8',
+    signal: options.signal,
   });
-}
-
-async function runAsync(
-  paths: ReturnType<typeof workspace>,
-  args: string[] = [],
-  options: RunOptions = {},
-): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const child = spawn(process.execPath, [script, '--home', paths.home, '--cwd', paths.cwd, ...args], {
-    cwd: paths.root,
-    env: runEnv(paths, options),
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stdout?.on('data', (chunk) => {
-    stdout += String(chunk);
-  });
-  child.stderr?.on('data', (chunk) => {
-    stderr += String(chunk);
-  });
-  const status = await new Promise<number | null>((resolve, reject) => {
-    child.once('error', reject);
-    // `close` fires after stdio is drained; `exit` can lose the final chunks.
-    child.once('close', (code) => resolve(code));
-  });
-  return { status, stdout, stderr };
 }
 
 interface BrainServer {
@@ -274,11 +251,11 @@ function seedLegacy(paths: ReturnType<typeof workspace>) {
 }
 
 describe('migrate-paths script', () => {
-  it('reports planned moves without changing anything in dry-run mode', () => {
+  it('reports planned moves without changing anything in dry-run mode', async ({ signal }) => {
     const paths = workspace();
     const legacy = seedLegacy(paths);
 
-    const result = run(paths, ['--dry-run']);
+    const result = await run(paths, ['--dry-run'], { signal });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('would move data directory');
@@ -292,11 +269,11 @@ describe('migrate-paths script', () => {
     expect(existsSync(path.join(paths.home, '.agent-process-segments'))).toBe(false);
   });
 
-  it('moves every default location, including SQLite sidecars', () => {
+  it('moves every default location, including SQLite sidecars', async ({ signal }) => {
     const paths = workspace();
     const legacy = seedLegacy(paths);
 
-    const result = run(paths);
+    const result = await run(paths, [], { signal });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('migration complete');
@@ -325,12 +302,12 @@ describe('migrate-paths script', () => {
     );
   });
 
-  it('never overwrites an existing destination', () => {
+  it('never overwrites an existing destination', async ({ signal }) => {
     const paths = workspace();
     const legacy = seedLegacy(paths);
     write(path.join(paths.home, '.agent-process-segments', 'keep.txt'), 'new');
 
-    const result = run(paths);
+    const result = await run(paths, [], { signal });
 
     expect(result.status).toBe(0);
     expect(result.stderr).toContain('skip data directory');
@@ -340,22 +317,22 @@ describe('migrate-paths script', () => {
     ).toBe('new');
   });
 
-  it('is a no-op on a second run', () => {
+  it('is a no-op on a second run', async ({ signal }) => {
     const paths = workspace();
     seedLegacy(paths);
-    expect(run(paths).status).toBe(0);
+    expect((await run(paths, [], { signal })).status).toBe(0);
 
-    const result = run(paths);
+    const result = await run(paths, [], { signal });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('nothing to migrate');
   });
 
-  it('refuses to move while the renamed brain unit is active', () => {
+  it('refuses to move while the renamed brain unit is active', async ({ signal }) => {
     const paths = workspace();
     const legacy = seedLegacy(paths);
 
-    const result = run(paths, [], { active: ['user:agent-process-segments.service'] });
+    const result = await run(paths, [], { active: ['user:agent-process-segments.service'], signal });
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('agent-process-segments.service');
@@ -371,23 +348,24 @@ describe('migrate-paths script', () => {
     expect(existsSync(path.join(paths.cwd, 'agent-process-segments.sqlite'))).toBe(false);
   });
 
-  it('refuses to move while the legacy system unit is active', () => {
+  it('refuses to move while the legacy system unit is active', async ({ signal }) => {
     const paths = workspace();
     seedLegacy(paths);
 
-    const result = run(paths, [], { active: ['system:sandbox-harness.service'] });
+    const result = await run(paths, [], { active: ['system:sandbox-harness.service'], signal });
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('sandbox-harness.service (system)');
     expect(result.stderr).toContain('sudo systemctl stop sandbox-harness.service');
   });
 
-  it('names both units when both are active', () => {
+  it('names both units when both are active', async ({ signal }) => {
     const paths = workspace();
     seedLegacy(paths);
 
-    const result = run(paths, [], {
+    const result = await run(paths, [], {
       active: ['user:agent-process-segments.service', 'user:sandbox-harness.service'],
+      signal,
     });
 
     expect(result.status).toBe(1);
@@ -395,12 +373,13 @@ describe('migrate-paths script', () => {
     expect(result.stderr).toContain('sandbox-harness.service (user)');
   });
 
-  it('warns but still previews in dry-run mode while a unit is active', () => {
+  it('warns but still previews in dry-run mode while a unit is active', async ({ signal }) => {
     const paths = workspace();
     const legacy = seedLegacy(paths);
 
-    const result = run(paths, ['--dry-run'], {
+    const result = await run(paths, ['--dry-run'], {
       active: ['user:agent-process-segments.service'],
+      signal,
     });
 
     expect(result.status).toBe(0);
@@ -411,12 +390,13 @@ describe('migrate-paths script', () => {
     expect(existsSync(path.join(paths.home, '.agent-process-segments'))).toBe(false);
   });
 
-  it('warns and previews with --allow-running in dry-run mode', () => {
+  it('warns and previews with --allow-running in dry-run mode', async ({ signal }) => {
     const paths = workspace();
     const legacy = seedLegacy(paths);
 
-    const result = run(paths, ['--dry-run', '--allow-running'], {
+    const result = await run(paths, ['--dry-run', '--allow-running'], {
       active: ['user:agent-process-segments.service'],
+      signal,
     });
 
     expect(result.status).toBe(0);
@@ -426,12 +406,13 @@ describe('migrate-paths script', () => {
     expect(existsSync(legacy.data)).toBe(true);
   });
 
-  it('moves with --allow-running and warns about corruption', () => {
+  it('moves with --allow-running and warns about corruption', async ({ signal }) => {
     const paths = workspace();
     const legacy = seedLegacy(paths);
 
-    const result = run(paths, ['--allow-running'], {
+    const result = await run(paths, ['--allow-running'], {
       active: ['user:agent-process-segments.service'],
+      signal,
     });
 
     expect(result.status).toBe(0);
@@ -449,13 +430,13 @@ describe('migrate-paths script', () => {
 
   it.skipIf(process.platform !== 'linux')(
     'refuses while a process holds the legacy database open',
-    async () => {
+    async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const holder = await holdFile(legacy.db);
 
       try {
-        const result = run(paths);
+        const result = await run(paths, [], { signal });
 
         expect(result.status).toBe(1);
         expect(result.stderr).toMatch(/pid \d+ \(.+\)/);
@@ -477,13 +458,13 @@ describe('migrate-paths script', () => {
 
   it.skipIf(process.platform !== 'linux')(
     'refuses while a process cwd is inside the legacy data directory',
-    async () => {
+    async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const holder = await holdCwd(legacy.data);
 
       try {
-        const result = run(paths);
+        const result = await run(paths, [], { signal });
 
         expect(result.status).toBe(1);
         expect(result.stderr).toMatch(/pid \d+ \(.+\)/);
@@ -499,13 +480,13 @@ describe('migrate-paths script', () => {
 
   it.skipIf(process.platform !== 'linux')(
     'refuses while a process holds a file inside the legacy config directory open',
-    async () => {
+    async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const holder = await holdFile(path.join(legacy.config, 'config.json'));
 
       try {
-        const result = run(paths);
+        const result = await run(paths, [], { signal });
 
         expect(result.status).toBe(1);
         expect(result.stderr).toMatch(/pid \d+ \(.+\)/);
@@ -520,13 +501,13 @@ describe('migrate-paths script', () => {
 
   it.skipIf(process.platform !== 'linux')(
     'warns but previews in dry-run mode while a process holds a path',
-    async () => {
+    async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const holder = await holdFile(legacy.db);
 
       try {
-        const result = run(paths, ['--dry-run']);
+        const result = await run(paths, ['--dry-run'], { signal });
 
         expect(result.status).toBe(0);
         expect(result.stderr).toContain('a real run would refuse');
@@ -543,13 +524,13 @@ describe('migrate-paths script', () => {
 
   it.skipIf(process.platform !== 'linux')(
     'moves with --allow-running and warns while a process holds a path',
-    async () => {
+    async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const holder = await holdFile(legacy.db);
 
       try {
-        const result = run(paths, ['--allow-running']);
+        const result = await run(paths, ['--allow-running'], { signal });
 
         expect(result.status).toBe(0);
         expect(result.stderr).toContain('can corrupt the database');
@@ -571,13 +552,13 @@ describe('migrate-paths script', () => {
   );
 
   describe('brain health probe', () => {
-    it('refuses to move while a brain answers its health endpoint', async () => {
+    it('refuses to move while a brain answers its health endpoint', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const brain = await startBrain();
 
       try {
-        const result = await runAsync(paths, ['--brain-url', brain.url]);
+        const result = await run(paths, ['--brain-url', brain.url], { signal });
 
         expect(result.status).toBe(1);
         expect(result.stderr).toContain(`${brain.url}/health`);
@@ -597,13 +578,13 @@ describe('migrate-paths script', () => {
       }
     });
 
-    it('probes the APS_PORT port when --brain-url is absent', async () => {
+    it('probes the APS_PORT port when --brain-url is absent', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const brain = await startBrain();
 
       try {
-        const result = await runAsync(paths, [], { brainPort: String(brain.port) });
+        const result = await run(paths, [], { brainPort: String(brain.port), signal });
 
         expect(result.status).toBe(1);
         expect(result.stderr).toContain(`http://127.0.0.1:${brain.port}/health`);
@@ -616,13 +597,13 @@ describe('migrate-paths script', () => {
       }
     });
 
-    it('continues with a note when the health endpoint is not an APS brain', async () => {
+    it('continues with a note when the health endpoint is not an APS brain', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const brain = await startBrain({ body: { ok: false } });
 
       try {
-        const result = await runAsync(paths, ['--brain-url', brain.url]);
+        const result = await run(paths, ['--brain-url', brain.url], { signal });
 
         expect(result.status).toBe(0);
         expect(result.stderr).toContain('is not an APS health endpoint');
@@ -635,13 +616,13 @@ describe('migrate-paths script', () => {
       }
     });
 
-    it('warns but previews in dry-run mode while a brain answers', async () => {
+    it('warns but previews in dry-run mode while a brain answers', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const brain = await startBrain();
 
       try {
-        const result = await runAsync(paths, ['--dry-run', '--brain-url', brain.url]);
+        const result = await run(paths, ['--dry-run', '--brain-url', brain.url], { signal });
 
         expect(result.status).toBe(0);
         expect(result.stderr).toContain('a real run would refuse');
@@ -655,13 +636,13 @@ describe('migrate-paths script', () => {
       }
     });
 
-    it('warns and moves with --allow-running while a brain answers', async () => {
+    it('warns and moves with --allow-running while a brain answers', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const brain = await startBrain();
 
       try {
-        const result = await runAsync(paths, ['--allow-running', '--brain-url', brain.url]);
+        const result = await run(paths, ['--allow-running', '--brain-url', brain.url], { signal });
 
         expect(result.status).toBe(0);
         expect(result.stderr).toContain('can corrupt the database');
@@ -681,12 +662,12 @@ describe('migrate-paths script', () => {
       }
     });
 
-    it('does not probe when there is nothing to migrate', async () => {
+    it('does not probe when there is nothing to migrate', async ({ signal }) => {
       const paths = workspace();
       const brain = await startBrain();
 
       try {
-        const result = await runAsync(paths, ['--brain-url', brain.url]);
+        const result = await run(paths, ['--brain-url', brain.url], { signal });
 
         expect(result.status).toBe(0);
         expect(result.stdout).toContain('nothing to migrate');
@@ -696,14 +677,15 @@ describe('migrate-paths script', () => {
       }
     });
 
-    it('reports the active unit and the answering brain together', async () => {
+    it('reports the active unit and the answering brain together', async ({ signal }) => {
       const paths = workspace();
       seedLegacy(paths);
       const brain = await startBrain();
 
       try {
-        const result = await runAsync(paths, ['--brain-url', brain.url], {
+        const result = await run(paths, ['--brain-url', brain.url], {
           active: ['user:agent-process-segments.service'],
+          signal,
         });
 
         expect(result.status).toBe(1);
@@ -715,11 +697,11 @@ describe('migrate-paths script', () => {
       }
     });
 
-    it('continues with a note when an explicit brain URL is unreachable', async () => {
+    it('continues with a note when an explicit brain URL is unreachable', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
 
-      const result = await runAsync(paths, ['--brain-url', 'http://127.0.0.1:1']);
+      const result = await run(paths, ['--brain-url', 'http://127.0.0.1:1'], { signal });
 
       expect(result.status).toBe(0);
       expect(result.stderr).toContain('could not reach the brain at http://127.0.0.1:1/health');
@@ -727,11 +709,11 @@ describe('migrate-paths script', () => {
       expect(existsSync(legacy.data)).toBe(false);
     });
 
-    it('rejects a non-http --brain-url before planning', () => {
+    it('rejects a non-http --brain-url before planning', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
 
-      const result = run(paths, ['--brain-url', 'ftp://example']);
+      const result = await run(paths, ['--brain-url', 'ftp://example'], { signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('--brain-url needs an http(s) URL');
@@ -740,11 +722,11 @@ describe('migrate-paths script', () => {
       expect(existsSync(path.join(paths.home, '.agent-process-segments'))).toBe(false);
     });
 
-    it('continues with a note when APS_PORT is not a usable port', async () => {
+    it('continues with a note when APS_PORT is not a usable port', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
 
-      const result = await runAsync(paths, [], { brainPort: 'not-a-port' });
+      const result = await run(paths, [], { brainPort: 'not-a-port', signal });
 
       expect(result.status).toBe(0);
       expect(result.stderr).toContain('cannot derive the brain port');
@@ -755,12 +737,12 @@ describe('migrate-paths script', () => {
   });
 
   describe('brain lock guard', () => {
-    it('refuses to move while an opt-in brain lock is fresh', () => {
+    it('refuses to move while an opt-in brain lock is fresh', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const lock = writeBrainLock(legacy.data);
 
-      const result = run(paths);
+      const result = await run(paths, [], { signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`a brain lock is fresh at ${lock}`);
@@ -771,24 +753,24 @@ describe('migrate-paths script', () => {
       expect(existsSync(path.join(paths.home, '.agent-process-segments'))).toBe(false);
     });
 
-    it('checks an explicit --brain-lock outside the migration tree', () => {
+    it('checks an explicit --brain-lock outside the migration tree', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const lock = writeBrainLock(path.join(paths.root, 'elsewhere'));
 
-      const result = run(paths, ['--brain-lock', lock]);
+      const result = await run(paths, ['--brain-lock', lock], { signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`a brain lock is fresh at ${lock}`);
       expect(existsSync(legacy.data)).toBe(true);
     });
 
-    it('ignores a stale lock and completes the move', () => {
+    it('ignores a stale lock and completes the move', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       writeBrainLock(legacy.data, {}, 120_000);
 
-      const result = run(paths);
+      const result = await run(paths, [], { signal });
 
       expect(result.status).toBe(0);
       expect(result.stderr).toContain('ignoring stale brain lock');
@@ -797,12 +779,12 @@ describe('migrate-paths script', () => {
       expect(existsSync(path.join(paths.home, '.agent-process-segments'))).toBe(true);
     });
 
-    it('still blocks a fresh lock with unparseable content', () => {
+    it('still blocks a fresh lock with unparseable content', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const lock = writeBrainLock(legacy.data, 'not json');
 
-      const result = run(paths);
+      const result = await run(paths, [], { signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`a brain lock is fresh at ${lock}`);
@@ -810,12 +792,12 @@ describe('migrate-paths script', () => {
       expect(existsSync(legacy.data)).toBe(true);
     });
 
-    it('warns but previews in dry-run mode while a lock is fresh', () => {
+    it('warns but previews in dry-run mode while a lock is fresh', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const lock = writeBrainLock(legacy.data);
 
-      const result = run(paths, ['--dry-run']);
+      const result = await run(paths, ['--dry-run'], { signal });
 
       expect(result.status).toBe(0);
       expect(result.stderr).toContain(`a brain lock is fresh at ${lock}`);
@@ -826,12 +808,12 @@ describe('migrate-paths script', () => {
       expect(existsSync(path.join(paths.home, '.agent-process-segments'))).toBe(false);
     });
 
-    it('warns and moves with --allow-running while a lock is fresh', () => {
+    it('warns and moves with --allow-running while a lock is fresh', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const lock = writeBrainLock(legacy.data);
 
-      const result = run(paths, ['--allow-running']);
+      const result = await run(paths, ['--allow-running'], { signal });
 
       expect(result.status).toBe(0);
       expect(result.stderr).toContain(`a brain lock is fresh at ${lock}`);
@@ -850,12 +832,12 @@ describe('migrate-paths script', () => {
       ).toBe('shm');
     });
 
-    it('reports an active unit and a fresh lock together', () => {
+    it('reports an active unit and a fresh lock together', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const lock = writeBrainLock(legacy.data);
 
-      const result = run(paths, [], { active: ['user:agent-process-segments.service'] });
+      const result = await run(paths, [], { active: ['user:agent-process-segments.service'], signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('agent-process-segments.service (user) active');
@@ -863,12 +845,12 @@ describe('migrate-paths script', () => {
       expect(existsSync(legacy.data)).toBe(true);
     });
 
-    it('continues with a note when an explicit lock file is missing', () => {
+    it('continues with a note when an explicit lock file is missing', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const missing = path.join(paths.root, 'missing', 'brain.lock');
 
-      const result = run(paths, ['--brain-lock', missing]);
+      const result = await run(paths, ['--brain-lock', missing], { signal });
 
       expect(result.status).toBe(0);
       expect(result.stderr).toContain(`no brain lock at ${missing}`);
@@ -876,23 +858,23 @@ describe('migrate-paths script', () => {
       expect(existsSync(legacy.data)).toBe(false);
     });
 
-    it('does not read a lock when there is nothing to migrate', () => {
+    it('does not read a lock when there is nothing to migrate', async ({ signal }) => {
       const paths = workspace();
       const lock = writeBrainLock(path.join(paths.root, 'explicit'));
 
-      const result = run(paths, ['--brain-lock', lock]);
+      const result = await run(paths, ['--brain-lock', lock], { signal });
 
       expect(result.status).toBe(0);
       expect(result.stdout).toContain('nothing to migrate');
       expect(result.stderr).not.toContain('brain lock');
     });
 
-    it('finds a fresh lock in the canonical data dir while only the legacy DB is planned', () => {
+    it('finds a fresh lock in the canonical data dir while only the legacy DB is planned', async ({ signal }) => {
       const paths = workspace();
       write(path.join(paths.cwd, 'sandbox-harness.sqlite'), 'db');
       const lock = writeBrainLock(path.join(paths.home, '.agent-process-segments'));
 
-      const result = run(paths);
+      const result = await run(paths, [], { signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`a brain lock is fresh at ${lock}`);
@@ -900,37 +882,37 @@ describe('migrate-paths script', () => {
       expect(existsSync(path.join(paths.cwd, 'agent-process-segments.sqlite'))).toBe(false);
     });
 
-    it('finds a fresh lock in the active APS_DATA_DIR', () => {
+    it('finds a fresh lock in the active APS_DATA_DIR', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const active = path.join(paths.root, 'active-data');
       const lock = writeBrainLock(active);
 
-      const result = run(paths, [], { dataDir: active });
+      const result = await run(paths, [], { dataDir: active, signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`a brain lock is fresh at ${lock}`);
       expect(existsSync(legacy.data)).toBe(true);
     });
 
-    it('falls back to SBOX_DATA_DIR when APS_DATA_DIR is blank', () => {
+    it('falls back to SBOX_DATA_DIR when APS_DATA_DIR is blank', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       const active = path.join(paths.root, 'active-data');
       const lock = writeBrainLock(active);
 
-      const result = run(paths, [], { dataDir: '', legacyDataDir: active });
+      const result = await run(paths, [], { dataDir: '', legacyDataDir: active, signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`a brain lock is fresh at ${lock}`);
       expect(existsSync(legacy.data)).toBe(true);
     });
 
-    it('rejects --brain-lock without a value before planning', () => {
+    it('rejects --brain-lock without a value before planning', async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
 
-      const result = run(paths, ['--brain-lock']);
+      const result = await run(paths, ['--brain-lock'], { signal });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('--brain-lock needs a file');
@@ -941,7 +923,7 @@ describe('migrate-paths script', () => {
 
   it.skipIf(process.platform !== 'linux')(
     'reports nothing to migrate when a process holds a path but every move is skipped',
-    async () => {
+    async ({ signal }) => {
       const paths = workspace();
       const legacy = seedLegacy(paths);
       write(path.join(paths.home, '.agent-process-segments', 'keep.txt'), 'new');
@@ -951,7 +933,7 @@ describe('migrate-paths script', () => {
       const holder = await holdFile(legacy.db);
 
       try {
-        const result = run(paths);
+        const result = await run(paths, [], { signal });
 
         expect(result.status).toBe(0);
         expect(result.stdout).toContain('nothing to migrate');
@@ -962,21 +944,21 @@ describe('migrate-paths script', () => {
     },
   );
 
-  it('still reports nothing to migrate when a unit is active but there is no legacy data', () => {
+  it('still reports nothing to migrate when a unit is active but there is no legacy data', async ({ signal }) => {
     const paths = workspace();
 
-    const result = run(paths, [], { active: ['user:agent-process-segments.service'] });
+    const result = await run(paths, [], { active: ['user:agent-process-segments.service'], signal });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('nothing to migrate');
     expect(result.stderr).not.toContain('refusing to migrate');
   });
 
-  it('proceeds with a note when systemctl is unavailable', () => {
+  it('proceeds with a note when systemctl is unavailable', async ({ signal }) => {
     const paths = workspace();
     const legacy = seedLegacy(paths);
 
-    const result = run(paths, [], { systemctl: false });
+    const result = await run(paths, [], { systemctl: false, signal });
 
     expect(result.status).toBe(0);
     expect(result.stderr).toContain('could not query systemd');
@@ -984,10 +966,10 @@ describe('migrate-paths script', () => {
     expect(existsSync(legacy.data)).toBe(false);
   });
 
-  it('documents --allow-running in --help', () => {
+  it('documents --allow-running in --help', async ({ signal }) => {
     const paths = workspace();
 
-    const result = run(paths, ['--help']);
+    const result = await run(paths, ['--help'], { signal });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('--allow-running');
@@ -996,7 +978,7 @@ describe('migrate-paths script', () => {
     expect(result.stdout).toContain('unsafe');
   });
 
-  it('moves a complete legacy install so the next load uses canonical paths', () => {
+  it('moves a complete legacy install so the next load uses canonical paths', async ({ signal }) => {
     const paths = workspace();
     const legacyData = path.join(paths.home, '.sandbox-harness');
     const legacyConfigDir = path.join(paths.configHome, 'sandbox-harness');
@@ -1034,7 +1016,7 @@ describe('migrate-paths script', () => {
     expect(warning).not.toBeNull();
     for (const legacyPath of before.legacyPaths) expect(warning).toContain(legacyPath);
 
-    const result = run(paths);
+    const result = await run(paths, [], { signal });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('migration complete');
@@ -1060,7 +1042,7 @@ describe('migrate-paths script', () => {
       migrated.close();
     }
 
-    const second = run(paths);
+    const second = await run(paths, [], { signal });
     expect(second.status).toBe(0);
     expect(second.stdout).toContain('nothing to migrate');
   });

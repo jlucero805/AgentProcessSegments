@@ -1236,18 +1236,28 @@ describe('TerminalPanel polling fallback', () => {
     const one = session('one', 1, { cwd: '/tmp/one' });
     const two = session('two', 2, { cwd: '/tmp/two' });
     let list = [one, two];
-    stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse(list),
+      list: () => jsonResponse(list),
+    });
 
     renderPanel();
-    await waitFor(() =>
-      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=two'))).toBe(true),
+    // vi.waitFor advances the fake interval clock itself, so its retries are not
+    // scheduled on the same faked queue as the panel's poll (unlike RTL waitFor).
+    await vi.waitFor(
+      () => expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=two'))).toBe(true),
+      { timeout: 10_000 },
     );
 
     list = [one];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await flush();
 
-    await waitFor(() => expect(readTerminalLayout().activeId).toBe('one'));
+    // Prove the fallback came from the poll, not from an unrelated refresh.
+    expect(listCalls(calls)).toBe(1);
+    await vi.waitFor(() => expect(readTerminalLayout().activeId).toBe('one'), {
+      timeout: 10_000,
+    });
     expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true);
     expect(FakeWebSocket.instances).toHaveLength(2);
   });

@@ -38,7 +38,13 @@ including after the brain restarts.
   (or the newest exited one when none are live). The signal carries no session data,
   never closes a session, and a failed background refresh is silent.
 - **Close tab (`×` in the session strip):** `DELETE /api/terminals/:id` kills the PTY and
-  removes it from the list. This is the only UI action that ends a shell.
+  removes it from the list. This and **Close exited** are the only UI actions that end a
+  shell.
+- **Close exited:** the header's **Close exited** button closes every session with
+  `alive: false`, oldest-first, through the same `DELETE /api/terminals/:id` route. It
+  never touches a live shell, treats a 404 for an already-gone session as success,
+  continues past other failures, and reports the first one. After the run it refreshes
+  this panel, the sidebar badge, and sibling tabs.
 - **Closed while opening:** if the panel unmounts before the `ensure` response is applied,
   it deletes the shell it created with `DELETE /api/terminals/:id?onlyIfUnattached=1`.
   That guard returns 409 instead of killing a session another tab has already attached
@@ -61,10 +67,12 @@ including after the brain restarts.
 - **Daemon restart / host reboot:** the shell process dies with the daemon; the list
   starts empty. Use `systemctl --user restart agent-process-segments-terminal` only when
   you accept losing the shells.
-- **Brain upgrade:** `deploy/upgrade-vps.sh` installs or replaces a missing/changed
-  `agent-process-segments-terminal.service` but never restarts or stops an active daemon.
-  A changed unit or protocol needs the explicit daemon restart above; it applies on the
-  next daemon start otherwise.
+- **Brain upgrade / cutover:** `deploy/upgrade-vps.sh` installs or replaces a missing/changed
+  `agent-process-segments-terminal.service` and its managed `zz-aps-upgrade-paths.conf`
+  drop-in for non-default paths. `deploy/cutover-vps.sh` reconciles the unit on the default
+  layout. Neither restarts or stops an active daemon. A changed unit, drop-in, or protocol
+  needs the explicit daemon restart above; it applies on the next daemon start otherwise.
+  The cutover warns without failing when the unit cannot be installed.
 - **Brain shutdown:** in daemon mode the brain only disposes client sockets, so the
   shells keep running; the explicit in-process fallback still calls `closeAll()`.
 - **Two tabs on one shell:** both attach to the same session, but only the tab in the
@@ -94,9 +102,10 @@ including after the brain restarts.
   stale, or version-mismatched daemon reports `available: false`; create/close/attach
   return `503 terminal_unavailable` rather than waiting or silently degrading.
   `unavailableReason` is `'disabled'` when `APS_TERMINAL=0` deliberately turns the
-  terminal off, and `'daemon-unavailable'` when an enabled brain cannot get a status
-  answer from the daemon. It is absent when `available: true` and from older servers;
-  clients that ignore it keep working.
+  terminal off (including a reachable daemon whose own store is disabled), and
+  `'daemon-unavailable'` when an enabled brain cannot get a status answer from the
+  daemon. It is absent when `available: true` and from older servers; clients that ignore
+  it keep working.
 
 ## UI
 
@@ -105,6 +114,8 @@ The terminal panel has:
 - a session strip with `#1 cwd`, `#2 cwd`, status dot, and a per-session close button
 - `+` for a new session, labelled with the four-session limit and automatic exited-tab
   eviction; when all four are running it says to close one first
+- **Close exited** only while an exited tab exists; closes only dead tabs and leaves
+  running shells alone
 - automatic reconnect after a dropped socket, with a `reconnecting…` status while it waits
 - **Reconnect** to force an immediate retry and reset the backoff
 - **Maximize/Restore**
@@ -259,8 +270,13 @@ unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix soc
 - Both units must use the same `APS_DATA_DIR` (or the same explicit socket path), `PATH`,
   and `HOME`; otherwise the brain cannot find the daemon or shells start with the wrong
   environment.
-- The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade are
-  same-origin-checked like the rest of the API. There is no in-process user auth yet; the
-  app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151), not
-  built. Until it lands, keep the brain loopback-only or behind an authenticated tunnel.
+- The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade use
+  the exact Host allowlist and the operator-auth guard. The HTTP calls require the
+  `aps_session` cookie or a bearer token; the WebSocket handshake requires the cookie and
+  gets `401` before attach when it is missing, and an unknown `Host` is rejected with
+  `403 forbidden_host` before attach. The panel probes `GET /api/auth/status` on a
+  retryable close and returns to login instead of reconnecting forever; the WebSocket uses
+  the cookie only, never a token in the URL. `/health` stays public. Keep the brain
+  loopback-only or behind an authenticated tunnel; `APS_AUTH=off` is loopback-only. See
+  `docs/15-security-model.md` (D151).
 - The terminal is independent of every harness/agent session and transcript.

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HARNESS_IDS, isHarnessId, type HarnessId } from './domain/harness.js';
 import { readEnv, readNonBlankEnv, readNonEmptyEnv } from './env.js';
+import { normalizeHostEntry } from './http/host.js';
 
 export type { HarnessId };
 
@@ -26,6 +27,23 @@ function parseHarness(raw: string | undefined): HarnessId {
 function parseEnabledFlag(raw: string | undefined): boolean {
   const value = raw?.trim().toLowerCase();
   return value === '1' || value === 'true';
+}
+
+/** `APS_AUTH` is on by default and rejects anything outside the documented vocabulary. */
+function parseAuthEnabled(raw: string | undefined): boolean {
+  if (raw === undefined) return true;
+  switch (raw.trim().toLowerCase()) {
+    case 'on':
+    case '1':
+    case 'true':
+      return true;
+    case 'off':
+    case '0':
+    case 'false':
+      return false;
+    default:
+      throw new Error('invalid APS_AUTH: expected on, 1, true, off, 0, or false');
+  }
 }
 
 /**
@@ -65,6 +83,66 @@ export function parseAllowedOrigins(raw: string | undefined): string[] {
   return origins;
 }
 
+/**
+ * Explicit exact `Host` names from `APS_ALLOWED_HOSTS`. A bare host matches any
+ * port; a `host:port` entry matches that port exactly. Malformed input is a
+ * startup error so a typo cannot silently narrow the allowlist.
+ */
+export function parseAllowedHosts(raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  const hosts: string[] = [];
+  for (const entry of raw.split(',')) {
+    const value = entry.trim();
+    if (value === '') continue;
+    const normalized = normalizeHostEntry(value);
+    if (normalized === null) {
+      throw new Error(
+        `invalid APS_ALLOWED_HOSTS entry "${value}": expected an exact host or host:port`,
+      );
+    }
+    if (!hosts.includes(normalized)) hosts.push(normalized);
+  }
+  return hosts;
+}
+
+/**
+ * The Host entries every deployment trusts: loopback, the concrete bind host,
+ * hostnames already configured as browser origins, and the explicit
+ * `APS_ALLOWED_HOSTS` entries. The set is additive and deduplicated; wildcard
+ * binds are skipped because clients never use `0.0.0.0` or `::` as a name.
+ */
+export function defaultAllowedHosts(
+  host: string,
+  allowedOrigins: readonly string[],
+  extra: readonly string[] = [],
+): string[] {
+  const hosts: string[] = [];
+  const add = (value: string | undefined): void => {
+    if (value === undefined) return;
+    const normalized = normalizeHostEntry(value);
+    if (normalized !== null && !hosts.includes(normalized)) hosts.push(normalized);
+  };
+
+  add('localhost');
+  add('127.0.0.1');
+  add('::1');
+
+  const bind = normalizeHostEntry(host);
+  if (bind !== null && bind !== '0.0.0.0' && bind !== '::') add(bind);
+
+  for (const origin of allowedOrigins) {
+    try {
+      add(new URL(origin).hostname);
+    } catch {
+      // parseAllowedOrigins already validated the list; a stray value cannot
+      // create a Host entry.
+    }
+  }
+
+  for (const entry of extra) add(entry);
+  return hosts;
+}
+
 const LOOPBACK_HOSTS = new Set([
   'localhost',
   '127.0.0.1',
@@ -77,16 +155,41 @@ export function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase().replace(/^\[|\]$/g, ''));
 }
 
+const LOOPBACK_ADDRESSES = new Set([
+  '127.0.0.1',
+  '::1',
+  '0:0:0:0:0:0:0:1',
+  '::ffff:127.0.0.1',
+]);
+
+/** True for a loopback socket peer, including an IPv4-mapped IPv6 address. */
+export function isLoopbackAddress(address: string): boolean {
+  return LOOPBACK_ADDRESSES.has(address.trim().toLowerCase());
+}
+
 /**
- * The brain has no in-process authentication, so a non-loopback bind is only
- * allowed when the operator opts in and puts an authenticated tunnel in front.
+ * Refuse a bind that would expose the brain without the credential it expects.
+ * With auth on, a non-loopback bind needs the explicit remote-bind opt-in. With
+ * auth off, only a loopback bind is allowed and the remote-bind opt-in is itself
+ * refused, even when the configured host is loopback.
  */
-export function assertLoopbackBind(host: string, allowRemoteBind: boolean): void {
+export function assertLoopbackBind(
+  host: string,
+  allowRemoteBind: boolean,
+  authEnabled = true,
+): void {
+  if (!authEnabled) {
+    if (isLoopbackHost(host) && !allowRemoteBind) return;
+    throw new Error(
+      'refusing to start with APS_AUTH=off: authenticated mode is disabled, so the ' +
+        'brain may only bind to loopback. Keep APS_HOST=127.0.0.1 and unset ' +
+        'APS_ALLOW_REMOTE_BIND, or turn APS_AUTH back on.',
+    );
+  }
   if (allowRemoteBind || isLoopbackHost(host)) return;
   throw new Error(
-    `refusing to bind ${host}: the brain has no in-process authentication. ` +
-      'Keep APS_HOST=127.0.0.1, or set APS_ALLOW_REMOTE_BIND=1 only when an ' +
-      'authenticated tunnel or SSO fronts the port.',
+    `refusing to bind ${host}: keep APS_HOST=127.0.0.1, or set ` +
+      'APS_ALLOW_REMOTE_BIND=1 only when an authenticated tunnel or SSO fronts the port.',
   );
 }
 
@@ -95,8 +198,16 @@ export interface Config {
   port: number;
   /** Extra browser origins allowed to call the API and WebSocket routes. */
   allowedOrigins: string[];
-  /** Opt-in escape hatch for a non-loopback bind; there is no in-process auth. */
+  /** Exact `Host` names accepted before routing; every request is checked. */
+  allowedHosts: string[];
+  /** Opt-in escape hatch for a non-loopback bind; auth is the in-process gate. */
   allowRemoteBind: boolean;
+  /** Default on. `APS_AUTH=off` is a loopback-only escape hatch. */
+  authEnabled: boolean;
+  /** Non-blank `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`; never log this value. */
+  authToken: string | null;
+  /** `<dataDir>/auth-token`; the generated operator token lives here. */
+  authTokenPath: string;
   dbPath: string;
   webDir: string;
   docsDir: string;
@@ -245,6 +356,13 @@ export function loadConfig(
     .map((choice) => choice.path);
 
   const port = Number(readEnv(env, 'PORT') ?? 7391);
+  const host = readEnv(env, 'HOST') ?? '127.0.0.1';
+  const allowedOrigins = parseAllowedOrigins(readEnv(env, 'ALLOWED_ORIGINS'));
+  const allowedHosts = defaultAllowedHosts(
+    host,
+    allowedOrigins,
+    parseAllowedHosts(readEnv(env, 'ALLOWED_HOSTS')),
+  );
   const harness = parseHarness(readEnv(env, 'HARNESS'));
   // Adapter-specific binaries win. APS_HARNESS_BIN (and its SBOX_* alias) is the
   // legacy fallback for the default adapter only, never for the other adapter.
@@ -281,10 +399,14 @@ export function loadConfig(
   };
 
   return {
-    host: readEnv(env, 'HOST') ?? '127.0.0.1',
+    host,
     port,
-    allowedOrigins: parseAllowedOrigins(readEnv(env, 'ALLOWED_ORIGINS')),
+    allowedOrigins,
+    allowedHosts,
     allowRemoteBind: parseEnabledFlag(readEnv(env, 'ALLOW_REMOTE_BIND')),
+    authEnabled: parseAuthEnabled(readEnv(env, 'AUTH')),
+    authToken: readNonEmptyEnv(env, 'AUTH_TOKEN') ?? null,
+    authTokenPath: path.join(data.path, 'auth-token'),
     dbPath: db.path,
     webDir: readNonEmptyEnv(env, 'WEB_DIR') ?? path.join(cwd, 'src', 'web', 'dist'),
     // The in-app Help surface reads the repo's Markdown and screenshots.

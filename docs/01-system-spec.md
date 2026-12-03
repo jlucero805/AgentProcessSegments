@@ -53,23 +53,30 @@ A new client is just another consumer of this one loopback origin.
 ### Security defaults
 
 Bind defaults to `127.0.0.1`. `APS_HOST` can override it, but a non-loopback bind is
-refused at startup unless `APS_ALLOW_REMOTE_BIND=1` is set; there is no in-process user
-auth, so opt in only behind an authenticated tunnel or SSO. The audience gate is the
-tunnel, not the process. Before sharing a tunnel, verify that anonymous requests to `/`
-and `/api` hit the SSO redirect.
+refused at startup unless `APS_ALLOW_REMOTE_BIND=1` is set. `APS_AUTH` defaults to on:
+one operator token is exchanged for a host-only `aps_session` cookie, and non-browser
+HTTP clients may send the token as `Authorization: Bearer`. `APS_AUTH=off` is a
+loopback-only escape hatch and refuses `APS_ALLOW_REMOTE_BIND=1`; production stays behind
+an authenticated tunnel or SSO as the audience gate. Before sharing a tunnel, verify that
+anonymous requests to `/` and `/api` are gated.
 
-The SPA, API, and sockets are one origin. Every `/api/*` request and `/ws*` upgrade that
-carries a foreign browser `Origin` is rejected with `403` before the route runs. A missing
-`Origin` is a non-browser client and is allowed; loopback-to-loopback origins are allowed
-for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a reverse proxy
-that rewrites `Host` (Tailscale Serve preserves it). This is an origin check, not
-authentication: DNS rebinding that makes `Origin` and `Host` agree is not stopped by it.
-The app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151); it is
-designed, not built. Today the tunnel remains the only gate and that gap is open.
+The SPA, API, and sockets are one origin. Every request's raw `Host` must match an exact
+allowlist, checked before routing (including `/health` and the SPA). Unknown names get
+`403 forbidden_host`; loopback, the concrete bind host, and `APS_ALLOWED_ORIGINS`
+hostnames are trusted by default, and `APS_ALLOWED_HOSTS` adds more. This closes the DNS
+rebinding shape that the Origin check alone cannot: a rebound page whose `Origin` and
+`Host` agree still fails `forbidden_host`. Every `/api/*` request and `/ws*` upgrade that
+carries a foreign browser `Origin` is also rejected with `403` before the route runs. A
+missing `Origin` is a non-browser client and is allowed; loopback-to-loopback origins are
+allowed for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a
+reverse proxy that rewrites `Host` (Tailscale Serve preserves it).
 
-The design adds one operator bearer token, a host-only `aps_session` cookie, a
-default-deny `/api`/`/ws*` guard, and an exact additive `APS_ALLOWED_HOSTS` allowlist.
-Until it lands, do not expose the port without an authenticated tunnel or SSO.
+Every `/api/*` request and `/ws*` upgrade is default-deny except
+`POST /api/auth/login`, `GET /api/auth/status`, and `POST /api/auth/logout`. `/health`,
+`/`, `/assets/*`, and the SPA fallback stay public. The token file is created as
+`<dataDir>/auth-token` with mode `0600` and only its path is printed. The SPA login,
+logout, and 401-to-login flow and the MCP/script credential clients sit on top of that
+guard.
 
 The agent child is non-interactive and auto-approves exactly the tools in its
 `--allowedTools` allowlist,
@@ -94,7 +101,7 @@ contains merged global user settings) applies.
   plus a hand-rolled shadcn-style kit (`ui.tsx`).
 - **Monorepo:** npm workspaces (`src/server`, `src/web`). Root scripts: `build` (web
   then server), `typecheck`, `test` (server + web + the e2e env guard, plus the full
-  server suite again under `umask 077` and the targeted repair/permission rerun), `check:docs`
+  server suite again under `umask 077`), `check:docs`
   (documentation links, images, Help anchors, manifest pages, and served screenshots),
   `check:docs:external` (manual external-link fetch; never a gate), `lint` (eslint
   over `src`, the JS tooling, and `.opencode` plugin sources, plus `bash -n` and
@@ -108,17 +115,22 @@ contains merged global user settings) applies.
 
 ## 3. Process layout and config
 
-- **Entry:** `src/server/app.ts` opens the database, constructs `RequestRepository`,
-  `KbRepository`, `CellRepository`, `PluginManager`, and the engine, builds the server,
-  and listens. Loopback only by default; no in-process auth today, because the tunnel is
-  the gate. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. The app-wide auth and
-  Host-allowlist design is `docs/15-security-model.md` (D151), not built.
+- **Entry:** `src/server/app.ts` loads config and checks the bind/auth safety, resolves or
+  creates the operator token, opens the database, constructs `AuthService` and the
+  repositories/engine, builds the server, and listens. Loopback only by default; auth is
+  on by default. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off`
+  refuses both a non-loopback host and the remote-bind opt-in. The exact Host allowlist
+  is part of this guard.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)
-  - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off; adds no auth)
-  - **Planned, not read today:** `APS_AUTH` (default on), `APS_AUTH_TOKEN` or
-    `<dataDir>/auth-token`, and `APS_ALLOWED_HOSTS`; see `docs/15-security-model.md`.
+  - `allowedHosts` = loopback, the concrete `APS_HOST` (unless a wildcard bind), and
+    `APS_ALLOWED_ORIGINS` hostnames, plus `APS_ALLOWED_HOSTS` (comma-separated exact
+    `host`/`host:port`; a malformed entry fails startup)
+  - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off)
+  - `authEnabled` = `APS_AUTH` (default on; `off` is loopback-only)
+  - `authToken` = non-blank `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`; when unset, the token is
+    read from `authTokenPath` = `<dataDir>/auth-token` (created `0600` if missing)
   - `dbPath` = `APS_DB` ?? `agent-process-segments.sqlite`
   - `webDir` = `APS_WEB_DIR` ?? `<cwd>/src/web/dist`
   - `dataDir` = `APS_DATA_DIR` ?? `~/.agent-process-segments` (per-request workdirs)
@@ -1263,7 +1275,7 @@ npm ci --include=dev        # workspaces; survives inherited NODE_ENV=production
 npm run build               # web (vite) then server (tsc) into src/*/dist
 npm run typecheck           # tsc --noEmit for server src + tests + vitest config and both web projects
 npm test                    # vitest: server + web, plus the e2e env guard and the
-                            # full server suite again under umask 077 + repair rerun
+                            # full server suite again under umask 077
 npm run check:docs          # local Markdown links, images, Help anchors, manifest pages,
                             # served screenshots, and SPA Help targets
 npm run check:docs:external # manual: fetch external Markdown links (never a gate)

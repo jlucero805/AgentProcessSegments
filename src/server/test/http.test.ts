@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpDir } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CellDraftStore } from '../src/cells/drafts.js';
+import { createAuthService } from '../src/auth/service.js';
 import {
   HarnessModelCatalog,
   HARDCODED_MODELS,
@@ -39,6 +40,7 @@ import { SpendCapEnforcer } from '../src/usage/spend-cap-enforcer.js';
 import { recordUsagePruneState } from '../src/usage/prune-state.js';
 import {
   createHarness,
+  disabledAuth,
   initLine,
   resultLine,
   settle,
@@ -69,6 +71,7 @@ async function makeApp(
   errors?: ErrorSink,
   settingsText?: string,
   terminal?: TerminalBackend,
+  authToken?: string,
 ): Promise<Open> {
   let admission: ((cellId: string | null) => SpendPause | null) | null = null;
   let enforcement: SpendCapEnforcer | null = null;
@@ -137,6 +140,10 @@ async function makeApp(
     admission: (cellId) => admission?.(cellId) ?? null,
     ...(errors ? { errors } : {}),
   });
+  const auth =
+    authToken === undefined
+      ? disabledAuth()
+      : createAuthService({ enabled: true, token: authToken, db: h.db });
   const app = await buildServer({
     repo: h.repo,
     cells: h.cells,
@@ -160,6 +167,7 @@ async function makeApp(
     process,
     skills,
     config: h.config,
+    auth,
     ...(errors ? { errorLog: errors } : {}),
     ...(terminal ? { terminal } : {}),
   });
@@ -179,6 +187,7 @@ async function makeApp(
 
 interface FakeTerminal {
   backend: TerminalBackend;
+  attach: ReturnType<typeof vi.fn>;
   write: ReturnType<typeof vi.fn>;
   detach: ReturnType<typeof vi.fn>;
 }
@@ -197,6 +206,16 @@ function fakeTerminal(): FakeTerminal {
   };
   const write = vi.fn();
   const detach = vi.fn();
+  const attach = vi.fn(
+    async (
+      _id: string,
+      listener: Parameters<TerminalBackend['attach']>[1],
+      _options?: Parameters<TerminalBackend['attach']>[2],
+    ) => {
+      listener({ t: 'ready', session });
+      return { write, focus: () => {}, resize: () => {}, detach };
+    },
+  );
   const backend: TerminalBackend = {
     status: async () => ({
       available: true,
@@ -209,15 +228,12 @@ function fakeTerminal(): FakeTerminal {
     list: async () => [session],
     create: async () => session,
     ensure: async () => ({ session, created: false, sessions: [session] }),
-    attach: async (_id, listener) => {
-      listener({ t: 'ready', session });
-      return { write, focus: () => {}, resize: () => {}, detach };
-    },
+    attach,
     close: async () => true,
     closeIfUnattached: async () => 'closed',
     dispose: async () => {},
   };
-  return { backend, write, detach };
+  return { backend, attach, write, detach };
 }
 
 async function openFakeTerminal(fake: FakeTerminal): Promise<{
@@ -236,7 +252,7 @@ async function openFakeTerminal(fake: FakeTerminal): Promise<{
   const frames: Array<Record<string, unknown>> = [];
   const ws = await current.app.injectWS(
     '/ws/terminal?sessionId=fake-session&cols=80&rows=24',
-    {},
+    { headers: { host: '127.0.0.1' } },
     {
       onInit: (client) => {
         client.on('error', () => {
@@ -261,7 +277,7 @@ async function call(
   url: string,
   body?: unknown,
   headers?: Record<string, string>,
-): Promise<{ status: number; json: () => JsonBody; text: string }> {
+): Promise<{ status: number; headers: Headers; json: () => JsonBody; text: string }> {
   if (!open) throw new Error('no server');
   const requestHeaders: Record<string, string> = { ...(headers ?? {}) };
   if (body !== undefined) requestHeaders['content-type'] = 'application/json';
@@ -273,6 +289,48 @@ async function call(
   const text = await response.text();
   return {
     status: response.status,
+    headers: response.headers,
+    text,
+    json: () => (text === '' ? null : JSON.parse(text)),
+  };
+}
+
+const TEST_AUTH_TOKEN = 'test-operator-token-1234567890';
+
+function sessionCookieFrom(response: { headers: Headers }): string {
+  const header = response.headers.get('set-cookie');
+  if (header === null) throw new Error('missing Set-Cookie');
+  return header.split(';')[0]!;
+}
+
+async function makeAuthApp(token = TEST_AUTH_TOKEN): Promise<Open> {
+  return makeApp({}, undefined, undefined, undefined, undefined, undefined, undefined, token);
+}
+
+async function loginCookie(token = TEST_AUTH_TOKEN): Promise<string> {
+  const response = await call('POST', '/api/auth/login', { token });
+  if (response.status !== 204) throw new Error(`login failed: ${response.status}`);
+  return sessionCookieFrom(response);
+}
+
+// Undici's `fetch` ignores an explicit Host header, so Host-specific cases go
+// through Fastify inject. It runs the same onRequest hook and accepts a raw Host.
+async function injectCall(
+  method: string,
+  url: string,
+  options: { body?: unknown; headers?: Record<string, string> } = {},
+): Promise<{ status: number; json: () => JsonBody; text: string }> {
+  if (!open) throw new Error('no server');
+  const headers: Record<string, string> = { ...(options.headers ?? {}) };
+  let payload: string | undefined;
+  if (options.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    payload = JSON.stringify(options.body);
+  }
+  const response = await open.app.inject({ method, url, headers, payload });
+  const text = response.body;
+  return {
+    status: response.statusCode,
     text,
     json: () => (text === '' ? null : JSON.parse(text)),
   };
@@ -379,6 +437,193 @@ afterEach(async () => {
     open.h.db.close();
     open = null;
   }
+});
+
+describe('auth guard', () => {
+  it('default-denies the API and accepts a login cookie', async () => {
+    await makeAuthApp();
+
+    const denied = await call('GET', '/api/requests');
+    expect(denied.status).toBe(401);
+    expect(denied.json()).toEqual({
+      error: 'unauthorized',
+      message: 'authentication required',
+    });
+    expect(denied.headers.get('cache-control')).toBe('no-store');
+
+    const cookie = await loginCookie();
+    const allowed = await call('GET', '/api/requests', undefined, { cookie });
+    expect(allowed.status).toBe(200);
+  });
+
+  it('logs in and out, reports status, and is idempotent when logged out', async () => {
+    await makeAuthApp();
+
+    const initial = await call('GET', '/api/auth/status');
+    expect(initial.status).toBe(200);
+    expect(initial.json()).toEqual({ authenticated: false });
+    expect(initial.headers.get('cache-control')).toBe('no-store');
+
+    const login = await call('POST', '/api/auth/login', { token: TEST_AUTH_TOKEN });
+    expect(login.status).toBe(204);
+    expect(login.headers.get('cache-control')).toBe('no-store');
+    expect(login.headers.get('set-cookie')).toContain('aps_session=');
+    const cookie = sessionCookieFrom(login);
+    const secondCookie = await loginCookie();
+    expect(secondCookie).not.toBe(cookie);
+
+    const authedStatus = await call('GET', '/api/auth/status', undefined, { cookie });
+    expect(authedStatus.json()).toEqual({ authenticated: true });
+
+    const logout = await call('POST', '/api/auth/logout', undefined, { cookie });
+    expect(logout.status).toBe(204);
+    expect(logout.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect(
+      (await call('GET', '/api/auth/status', undefined, { cookie })).json(),
+    ).toEqual({ authenticated: false });
+    expect((await call('POST', '/api/auth/logout')).status).toBe(204);
+  });
+
+  it('returns 400, 401, and 429 with Retry-After', async () => {
+    await makeAuthApp();
+
+    expect((await call('POST', '/api/auth/login', {})).status).toBe(400);
+    expect((await call('POST', '/api/auth/login', { token: '' })).json()).toEqual({
+      error: 'invalid_request',
+    });
+    expect((await call('POST', '/api/auth/login', { token: 'x'.repeat(513) })).status).toBe(
+      400,
+    );
+    expect((await call('POST', '/api/auth/login', { token: 'wrong-token-value' })).json()).toEqual({
+      error: 'invalid_token',
+    });
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      expect((await call('POST', '/api/auth/login', { token: 'wrong-token-value' })).status).toBe(
+        401,
+      );
+    }
+    const throttled = await call('POST', '/api/auth/login', { token: TEST_AUTH_TOKEN });
+    expect(throttled.status).toBe(429);
+    expect(throttled.json()).toEqual({ error: 'too_many_attempts' });
+    expect(throttled.headers.get('retry-after')).toBe('60');
+  });
+
+  it('accepts a bearer token on /api/* but not a query token', async () => {
+    await makeAuthApp();
+
+    const bearer = await call('GET', '/api/requests', undefined, {
+      authorization: `Bearer ${TEST_AUTH_TOKEN}`,
+    });
+    expect(bearer.status).toBe(200);
+    expect(
+      (
+        await call('GET', '/api/auth/status', undefined, {
+          authorization: `Bearer ${TEST_AUTH_TOKEN}`,
+        })
+      ).json(),
+    ).toEqual({ authenticated: true });
+
+    expect(
+      (
+        await call('GET', '/api/requests', undefined, {
+          authorization: 'Bearer wrong-token-value',
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call('GET', `/api/requests?token=${encodeURIComponent(TEST_AUTH_TOKEN)}`)
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call('POST', '/api/auth/logout', undefined, {
+          authorization: `Bearer ${TEST_AUTH_TOKEN}`,
+        })
+      ).status,
+    ).toBe(204);
+  });
+
+  it('keeps health and the SPA public and protects the rest of the API', async () => {
+    await makeAuthApp();
+
+    expect((await call('GET', '/health')).status).toBe(200);
+    expect((await call('GET', '/')).status).not.toBe(401);
+    expect((await call('GET', '/assets/not-there.js')).status).not.toBe(401);
+    expect((await call('GET', '/api/docs')).status).toBe(401);
+    expect((await call('GET', '/api/auth/status')).status).toBe(200);
+    expect((await call('GET', '/api/auth/login')).status).toBe(401);
+    expect((await call('POST', '/api/auth/status')).status).toBe(401);
+    expect((await call('GET', '/api/auth/login/')).status).toBe(401);
+  });
+
+  it('keeps the auth routes usable when auth is disabled', async () => {
+    await makeApp();
+
+    expect((await call('GET', '/api/auth/status')).json()).toEqual({ authenticated: true });
+    expect((await call('POST', '/api/auth/login', { token: 'anything' })).status).toBe(204);
+    expect((await call('POST', '/api/auth/logout')).status).toBe(204);
+    expect((await call('GET', '/api/requests')).status).toBe(200);
+  });
+
+  it('rejects a terminal WebSocket before attach when the cookie is missing', async () => {
+    const fake = fakeTerminal();
+    await makeApp(
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      fake.backend,
+      TEST_AUTH_TOKEN,
+    );
+    const cookie = await loginCookie();
+    const created = await call('POST', '/api/terminals', {}, { cookie });
+    const id = created.json().id as string;
+
+    await expect(
+      open!.app.injectWS(`/ws/terminal?sessionId=${id}&cols=80&rows=24`, {
+        headers: { host: '127.0.0.1' },
+      }),
+    ).rejects.toThrow(/401/);
+    await expect(
+      open!.app.injectWS(`/ws/terminal?sessionId=${id}&cols=80&rows=24`, {
+        headers: { host: '127.0.0.1', authorization: `Bearer ${TEST_AUTH_TOKEN}` },
+      }),
+    ).rejects.toThrow(/401/);
+    expect(fake.attach).not.toHaveBeenCalled();
+
+    const socket = await open!.app.injectWS(
+      `/ws/terminal?sessionId=${id}&cols=80&rows=24`,
+      { headers: { host: '127.0.0.1', cookie } },
+    );
+    expect(fake.attach).toHaveBeenCalledTimes(1);
+    socket.terminate();
+  });
+
+  it('sets Secure only when a loopback proxy supplies https', async () => {
+    const current = await makeAuthApp();
+
+    const secure = await current.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { token: TEST_AUTH_TOKEN },
+      headers: { 'x-forwarded-proto': 'https' },
+      remoteAddress: '127.0.0.1',
+    });
+    expect(String(secure.headers['set-cookie'])).toContain('; Secure');
+
+    const plain = await current.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { token: TEST_AUTH_TOKEN },
+      headers: { 'x-forwarded-proto': 'https' },
+      remoteAddress: '203.0.113.5',
+    });
+    expect(String(plain.headers['set-cookie'])).not.toContain('; Secure');
+  });
 });
 
 describe('http api', () => {
@@ -619,6 +864,110 @@ describe('http api', () => {
     ).toBe(403);
   });
 
+  it('rejects a foreign Host on every route before routing', async () => {
+    await makeApp({ allowedHosts: ['brain.example'] });
+    const foreign = { host: 'evil.example' };
+
+    for (const [method, url] of [
+      ['GET', '/api/requests'],
+      ['GET', '/health'],
+      ['GET', '/'],
+      ['GET', '/assets/app.js'],
+      ['GET', '/some/spa/route'],
+    ] as const) {
+      const response = await injectCall(method, url, { headers: foreign });
+      expect({ method, url, status: response.status }).toEqual({ method, url, status: 403 });
+      expect(response.json()).toEqual({
+        error: 'forbidden_host',
+        message: 'host not allowed',
+      });
+    }
+
+    expect(
+      (await injectCall('GET', '/api/requests', { headers: { host: 'brain.example' } })).status,
+    ).toBe(200);
+    expect(
+      (await injectCall('GET', '/api/requests', { headers: { host: 'brain.example:7391' } }))
+        .status,
+    ).toBe(200);
+  });
+
+  it('rejects a foreign Host on mutations without side effects', async () => {
+    await makeApp();
+    const foreign = { host: 'evil.example' };
+    const before = (await call('GET', '/api/requests')).json().length;
+
+    expect(
+      (await injectCall('POST', '/api/requests', { body: { title: 'x' }, headers: foreign }))
+        .status,
+    ).toBe(403);
+    expect((await call('GET', '/api/requests')).json()).toHaveLength(before);
+
+    expect(
+      (await injectCall('POST', '/api/terminals', { body: {}, headers: foreign })).status,
+    ).toBe(403);
+    expect((await call('GET', '/api/terminals')).json()).toEqual([]);
+
+    const created = await call('POST', '/api/terminals', {});
+    const id = created.json().id as string;
+    expect((await injectCall('DELETE', `/api/terminals/${id}`, { headers: foreign })).status).toBe(
+      403,
+    );
+    expect((await call('GET', '/api/terminals')).json()).toHaveLength(1);
+    await call('DELETE', `/api/terminals/${id}`);
+  });
+
+  it('ignores forwarded Host headers', async () => {
+    await makeApp();
+
+    expect(
+      (
+        await injectCall('GET', '/api/requests', {
+          headers: { host: '127.0.0.1:7391', 'x-forwarded-host': 'evil.example' },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await injectCall('GET', '/api/requests', {
+          headers: {
+            host: 'evil.example',
+            'x-forwarded-host': '127.0.0.1:7391',
+            forwarded: 'host=127.0.0.1:7391',
+          },
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it('rejects the DNS-rebinding shape before the Origin check', async () => {
+    await makeApp();
+
+    const rebound = await injectCall('GET', '/api/requests', {
+      headers: { origin: 'http://evil.example', host: 'evil.example' },
+    });
+    expect(rebound.status).toBe(403);
+    expect(rebound.json()).toEqual({ error: 'forbidden_host', message: 'host not allowed' });
+
+    expect(
+      (await call('GET', '/api/requests', undefined, { origin: 'http://127.0.0.1:5173' })).status,
+    ).toBe(200);
+  });
+
+  it('rejects a foreign-Host WebSocket upgrade before it attaches', async () => {
+    const current = await makeApp();
+    const created = await call('POST', '/api/terminals', {});
+    const id = created.json().id as string;
+
+    await expect(
+      current.app.injectWS(`/ws/terminal?sessionId=${id}`, {
+        headers: { host: 'evil.example' },
+      }),
+    ).rejects.toThrow(/403/);
+    expect((await call('GET', '/api/terminals')).json()[0].attached).toBe(0);
+    await call('DELETE', `/api/terminals/${id}`);
+  });
+
   it('rejects a foreign-origin WebSocket upgrade before it attaches', async () => {
     const current = await makeApp();
     const host = new URL(current.base).host;
@@ -680,7 +1029,7 @@ describe('http api', () => {
     const frames: Array<Record<string, unknown>> = [];
     const ws = await open.app.injectWS(
       `/ws/terminal?sessionId=${sessionId}&cols=80&rows=24`,
-      {},
+      { headers: { host: '127.0.0.1' } },
       {
         onInit: (client) => {
           client.on('message', (raw: Buffer) => {
@@ -790,7 +1139,7 @@ describe('http api', () => {
     let marker = 0;
 
     const openTerminal = async (url: string, frames: Array<Record<string, unknown>>) =>
-      server.app.injectWS(url, {}, {
+      server.app.injectWS(url, { headers: { host: '127.0.0.1' } }, {
         onInit: (client) => {
           client.on('message', (raw: Buffer) => {
             frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);

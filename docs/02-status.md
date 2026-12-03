@@ -108,9 +108,16 @@ built and vended by the brain; real-CLI verification is still pending.
   open layout; an older server that omits the reason keeps the combined notice.
   `APS_TERMINAL_DAEMON=0` is the explicit in-process escape hatch. A missing daemon returns
   `available:false` and `503` for session work. The UI hides the action below
-  `md`, but the session API is live and same-origin-checked, so the brain must stay
-  behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`. There
-  is no in-process auth yet; the design is `docs/15-security-model.md` (D151).
+  `md`. The session API and socket are behind the operator-auth guard: the browser uses
+  the `aps_session` cookie, the WebSocket handshake requires it, and `/health` stays
+  public. The SPA probes `/api/auth/status` before mounting the shell, exchanges the
+  pasted token once at `/api/auth/login`, shows a visible **Log out** action, and returns
+  to login on any API or stream `401`; a terminal auth failure stops the reconnect loop.
+  The token is never stored in browser storage or a URL. The bundled `aps` MCP proxy and
+  proof/operator scripts send the bearer token; browser proof scripts log in through the
+  API. A non-loopback bind still needs `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is
+  loopback-only. The raw `Host` is checked against the exact allowlist before the Origin
+  and auth guards, including this route and its WebSocket handshake.
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -122,6 +129,11 @@ built and vended by the brain; real-CLI verification is still pending.
   cells, config, budgets, docs, websocket echo, and optional SPA vend with an `index.html`
   fallback. Clarify start/send, dispatch, and finalize accept `?detach=1` to start a turn
   and return immediately.
+- Exact `Host` allowlist: every route, including `/health`, the SPA, and `/assets/*`,
+  checks the raw `Host` before routing and returns `403 forbidden_host` for an unknown
+  name. `APS_ALLOWED_HOSTS` adds exact `host`/`host:port` entries to the derived loopback,
+  bind-host, and `APS_ALLOWED_ORIGINS` hostnames; a malformed entry fails startup. The
+  terminal WebSocket is rejected at the handshake before attach.
 - In-app Help: a sidebar **Help** row opens a full-height documentation overlay, grouped
   by manifest order from `GET /api/docs`, with an article, sticky “On this page” anchors,
   “Copy as Markdown”, in-app doc links, external links in a new tab, and screenshots via
@@ -229,7 +241,14 @@ built and vended by the brain; real-CLI verification is still pending.
   `update_request`, `get_request`, `list_requests`, `spawn_request`, `index_to_kb`; the
   KB session gets `search_kb` and `list_kb`. `GET /api/kb?q=…&limit=…` backs the search
   tool. Brain calls have an `APS_MCP_TIMEOUT_MS` ceiling (default 15 s) and return an MCP
-  `isError` result, so a stalled loopback call cannot hold the agent forever.
+  `isError` result, so a stalled loopback call cannot hold the agent forever. The proxy
+  resolves `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token`, sends
+  `Authorization: Bearer`, re-reads the file once on `401`, and reports a missing or
+  rejected credential as an actionable `isError`. With no token it makes one
+  unauthenticated attempt so a pre-auth brain keeps working. The harness injects the
+  token into the bundled MCP child only and scrubs it from the agent shell; generated
+  MCP configs are `0600`. Proof scripts pin a per-run token, browser scripts log in for
+  `aps_session`, and `migrate-paths` remains `/health`-only.
 - Harness seam (`clarify/harness.ts`): per-session config prep, spawn, parser, and model
   probe behind one interface, with a cached registry of `claude` and `opencode` adapters.
   `APS_HARNESS` (legacy `SBOX_HARNESS`) sets the process default; each cell can store
@@ -574,7 +593,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1910 vitest cases (one environmental root-skip): 1278 server across 66 files and 632 web across 42 files,
+- 2017 vitest cases (one environmental root-skip): 1366 server across 69 files and 651 web across 43 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -614,7 +633,9 @@ built and vended by the brain; real-CLI verification is still pending.
   `StructuredOutput` probe tool.
 - Deployment: the systemd user unit in `deploy/agent-process-segments.service`, the VPS
   runbook in `deploy/vps.md`, the reviewed `deploy/cutover-vps.sh` (`npm run
-  cutover:vps`) for a live self-hosted migration that must survive its own service stop,
+  cutover:vps`) for a live self-hosted migration that must survive its own service stop
+  and that reconciles the terminal daemon unit on the default layout without restarting an
+  active daemon,
   with automatic bounded retention of `~/.aps-cutover/runs/` in `0700` run directories
   and `--keep-runs`/`--keep-days`/`--no-prune`, and `deploy/upgrade-vps.sh` (`npm run
   upgrade:vps`) for upgrading an already migrated host. The upgrade detaches, drains
@@ -668,9 +689,10 @@ built and vended by the brain; real-CLI verification is still pending.
   server suite under `umask 077` via the root `test:server-umask` script), the build, the
   E2E workflow, `scripts/smoke.sh`, and `scripts/mcp-smoke.mjs` on pushes to `main` and
   on pull requests. It also re-runs the web suite with `NODE_ENV=production` to exercise
-  the inherited-production React resolution. The `npm test` chain additionally re-runs the
-  fixture and four permission-repair suites under `umask 0077` so fixture modes cannot
-  regress on a hardened host. Edit the template, copy it over the published file, and let
+  the inherited-production React resolution. The narrower `npm run test:umask` remains
+  available for targeted local runs of the fixture and four permission-repair suites under
+  `umask 0077`, but it is not part of the `npm test` chain. Edit the template, copy it over
+  the published file, and let
   `src/server/test/ci-workflow.test.ts` fail if the two diverge; it also fails if the
   workflow drops the `npm test` step that carries the umask pass.
   A push that adds or edits a file under `.github/workflows/` also needs a
@@ -737,11 +759,6 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ## Not built yet
 
-- In-process operator auth and the exact Host allowlist: designed in
-  `docs/15-security-model.md` (D151), not built. Today the `/api` and `/ws/terminal`
-  routes are same-origin-checked but unauthenticated, DNS rebinding remains open, and the
-  tunnel/SSO is the only gate. The implementation is split into the Host allowlist,
-  server auth core, SPA login, and MCP/script credential requests.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic
@@ -762,9 +779,15 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ```text
 GET    /health
+POST   /api/auth/login                    {token}; public, sets aps_session
+GET    /api/auth/status                   {authenticated}; public
+POST   /api/auth/logout                   public, idempotent, clears aps_session
 GET    /api/docs
 GET    /api/docs/:slug
 GET    /api/docs/assets/*                 docs/screenshots only
+POST   /api/auth/login                    {token} -> 204 + aps_session cookie
+GET    /api/auth/status                   {authenticated} (public, no-store)
+POST   /api/auth/logout                   204, revokes the cookie session
 GET    /api/requests?view=intake|state=…[&cellId=…]
 GET    /api/requests/:id
 POST   /api/requests
@@ -835,10 +858,15 @@ DELETE /api/terminals/:id[?onlyIfUnattached=1]
 GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
 ```
 
-Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with
-`403`; a missing `Origin` (non-browser client) is allowed. `/health` and the SPA are
-exempt. There is no in-process auth or Host allowlist yet; see
-`docs/15-security-model.md` (D151) for the design and the split implementation requests.
+Every request's raw `Host` must match the exact allowlist, so unknown names get
+`403 forbidden_host` even on `/health`, the SPA, and `/assets/*`. Every `/api/*` request
+and `/ws*` upgrade with a foreign browser `Origin` is also rejected with `403`; a missing
+`Origin` (non-browser client) is allowed. `/health`, `/`, `/assets/*`, and the SPA
+fallback are public. Every other `/api/*` request requires the `aps_session` cookie or
+`Authorization: Bearer <token>`; every `/ws*` upgrade requires the cookie, and a missing
+session gets `401` before PTY attach. The SPA shows the login screen for a missing session
+and returns to it on a `401`. The bundled `aps` MCP proxy and proof/operator scripts send
+the bearer token, and browser proof scripts log in for the cookie.
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

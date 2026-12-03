@@ -33,6 +33,7 @@ function validPins(overrides = {}) {
     port: 7391,
     base: 'http://127.0.0.1:7391',
     pluginsDir: '/tmp/e2e/plugins',
+    authToken: 'test-auth-token-0123456789',
     ...overrides,
   };
 }
@@ -61,8 +62,10 @@ const hostile = {
   APS_OPENCODE_BIN: '/bin/false',
   APS_PLUGINS_DIR: '/host/plugins',
   APS_BRAIN_URL: 'http://example.test',
+  APS_AUTH_TOKEN: 'host-token-must-not-survive',
   APS_TURN_TIMEOUT_MS: '1',
   APS_DEFAULT_MODEL: 'host/model',
+  SBOX_AUTH_TOKEN: 'legacy-host-token-must-not-survive',
   SBOX_HARNESS: 'opencode',
   // The exact value from the report: a host exporting the OpenCode binary used
   // to make the suite launch it with Claude flags.
@@ -160,6 +163,7 @@ test('buildE2ePins returns the full pin set for the real repo', () => {
   assert.deepEqual(
     Object.keys(pinned).sort(),
     [
+      'APS_AUTH_TOKEN',
       'APS_BRAIN_URL',
       'APS_CLAUDE_BIN',
       'APS_CONFIG',
@@ -289,6 +293,7 @@ const claudePinsArgs = {
   dataDir: '/tmp/claude-smoke/data',
   port: 7391,
   mockUrl: 'http://127.0.0.1:8888',
+  authToken: 'test-auth-token-0123456789',
 };
 
 const mcpPinsArgs = {
@@ -296,12 +301,15 @@ const mcpPinsArgs = {
   work: '/tmp/mcp-smoke',
   home: '/tmp/mcp-smoke/home',
   port: 7392,
+  authToken: 'test-auth-token-0123456789',
 };
 
 const mcpClientPinsArgs = {
   home: '/tmp/mcp-smoke/home',
   base: 'http://127.0.0.1:7392',
   requestId: 'request-1',
+  authToken: 'test-auth-token-0123456789',
+  dataDir: '/tmp/mcp-smoke/data',
 };
 
 const screenshotPinsArgs = {
@@ -315,6 +323,7 @@ const screenshotPinsArgs = {
   xdgConfig: '/tmp/screenshots/xdg-config',
   xdgState: '/tmp/screenshots/xdg-state',
   port: 7393,
+  authToken: 'test-auth-token-0123456789',
 };
 
 const proofBuilders = {
@@ -562,8 +571,11 @@ test('buildMcpSmokeClientPins uses legacy names without inherited APS_* names', 
   const env = buildPinnedEnv(proofHostile, pinned);
   assert.equal(env.SBOX_BRAIN_URL, 'http://127.0.0.1:7392');
   assert.equal(env.SBOX_REQUEST_ID, 'request-1');
+  assert.equal(env.SBOX_AUTH_TOKEN, 'test-auth-token-0123456789');
+  assert.equal(env.SBOX_DATA_DIR, '/tmp/mcp-smoke/data');
   assert.equal(Object.hasOwn(env, 'APS_BRAIN_URL'), false);
   assert.equal(Object.hasOwn(env, 'APS_REQUEST_ID'), false);
+  assert.equal(Object.hasOwn(env, 'APS_AUTH_TOKEN'), false);
   assert.equal(env.PATH, '/usr/bin:/bin');
 });
 
@@ -654,6 +666,26 @@ test('proof pin builders reject missing, empty, and relative paths', () => {
 
 test('proof pin builders reject missing strings and invalid ports', () => {
   assert.throws(
+    () => buildE2ePins({ ...validPins(), authToken: '' }),
+    (error) => error instanceof TypeError && error.message.includes('authToken'),
+  );
+  assert.throws(
+    () => buildMcpSmokePins({ ...mcpPinsArgs, authToken: '' }),
+    (error) => error instanceof TypeError && error.message.includes('authToken'),
+  );
+  assert.throws(
+    () => buildClaudeSmokePins({ ...claudePinsArgs, authToken: '' }),
+    (error) => error instanceof TypeError && error.message.includes('authToken'),
+  );
+  assert.throws(
+    () => buildScreenshotPins({ ...screenshotPinsArgs, authToken: '' }),
+    (error) => error instanceof TypeError && error.message.includes('authToken'),
+  );
+  assert.throws(
+    () => buildProbePins({ root: probeRoot, repo: '/repo', port: 7399, base: 'http://127.0.0.1:7399', authToken: '' }),
+    (error) => error instanceof TypeError && error.message.includes('authToken'),
+  );
+  assert.throws(
     () => buildClaudeSmokePins({ ...claudePinsArgs, claude: '' }),
     (error) => error instanceof TypeError && error.message.includes('claude'),
   );
@@ -668,6 +700,10 @@ test('proof pin builders reject missing strings and invalid ports', () => {
   assert.throws(
     () => buildMcpSmokeClientPins({ ...mcpClientPinsArgs, requestId: '' }),
     (error) => error instanceof TypeError && error.message.includes('requestId'),
+  );
+  assert.throws(
+    () => buildMcpSmokeClientPins({ ...mcpClientPinsArgs, dataDir: '' }),
+    (error) => error instanceof TypeError && error.message.includes('dataDir'),
   );
 
   for (const [builder, args] of [
@@ -741,6 +777,7 @@ function probePins(overrides = {}) {
     repo: '/srv/agent-process-segments',
     port: 7399,
     base: 'http://127.0.0.1:7399',
+    authToken: 'test-auth-token-0123456789',
     ...overrides,
   });
 }

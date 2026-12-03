@@ -6,9 +6,12 @@ import {
   assertLoopbackBind,
   blankPathEnvNames,
   blankPathWarning,
+  defaultAllowedHosts,
+  isLoopbackAddress,
   isLoopbackHost,
   legacyPathWarning,
   loadConfig,
+  parseAllowedHosts,
   parseAllowedOrigins,
   requestDir,
 } from '../src/config.js';
@@ -591,6 +594,55 @@ describe('origin and bind config', () => {
     expect(config.allowRemoteBind).toBe(false);
   });
 
+  it('defaults auth on with a token file under the data directory', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({}, base, home);
+
+    expect(config.authEnabled).toBe(true);
+    expect(config.authToken).toBeNull();
+    expect(config.authTokenPath).toBe(path.join(config.dataDir, 'auth-token'));
+  });
+
+  it('parses APS_AUTH strictly and accepts the SBOX alias', () => {
+    const { base, home } = workspace();
+    for (const value of ['on', '1', 'true', ' ON ']) {
+      expect(loadConfig({ APS_AUTH: value }, base, home).authEnabled).toBe(true);
+    }
+    for (const value of ['off', '0', 'false', ' FALSE ']) {
+      expect(loadConfig({ APS_AUTH: value }, base, home).authEnabled).toBe(false);
+    }
+    expect(loadConfig({ SBOX_AUTH: 'off' }, base, home).authEnabled).toBe(false);
+    expect(loadConfig({ APS_AUTH: 'on', SBOX_AUTH: 'off' }, base, home).authEnabled).toBe(true);
+    for (const value of ['', 'yes', 'enabled', '2']) {
+      expect(() => loadConfig({ APS_AUTH: value }, base, home)).toThrow(/APS_AUTH/);
+    }
+  });
+
+  it('reads the operator token from APS_AUTH_TOKEN and its alias', () => {
+    const { base, home } = workspace();
+    const token = 'abcdefghijklmnop';
+    expect(loadConfig({ APS_AUTH_TOKEN: token }, base, home).authToken).toBe(token);
+    expect(loadConfig({ SBOX_AUTH_TOKEN: token }, base, home).authToken).toBe(token);
+    expect(
+      loadConfig({ APS_AUTH_TOKEN: '', SBOX_AUTH_TOKEN: token }, base, home).authToken,
+    ).toBe(token);
+  });
+
+  it('recognizes loopback socket peers, including IPv4-mapped IPv6', () => {
+    for (const address of ['127.0.0.1', '::1', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.1']) {
+      expect({ address, loopback: isLoopbackAddress(address) }).toEqual({
+        address,
+        loopback: true,
+      });
+    }
+    for (const address of ['192.168.1.10', '203.0.113.5', '::2', '']) {
+      expect({ address, loopback: isLoopbackAddress(address) }).toEqual({
+        address,
+        loopback: false,
+      });
+    }
+  });
+
   it('parses, canonicalizes, and dedupes APS_ALLOWED_ORIGINS', () => {
     expect(parseAllowedOrigins(undefined)).toEqual([]);
     expect(parseAllowedOrigins('')).toEqual([]);
@@ -660,9 +712,122 @@ describe('origin and bind config', () => {
     expect(() => assertLoopbackBind('localhost', false)).not.toThrow();
     expect(() => assertLoopbackBind('[::1]', false)).not.toThrow();
     expect(() => assertLoopbackBind('0.0.0.0', false)).toThrow(/APS_ALLOW_REMOTE_BIND/);
-    expect(() => assertLoopbackBind('::', false)).toThrow(/no in-process authentication/);
+    expect(() => assertLoopbackBind('::', false)).toThrow(/APS_ALLOW_REMOTE_BIND/);
     expect(() => assertLoopbackBind('0.0.0.0', true)).not.toThrow();
     expect(() => assertLoopbackBind('brain.example', true)).not.toThrow();
+  });
+
+  it('restricts auth-off to a loopback bind without the remote-bind opt-in', () => {
+    expect(() => assertLoopbackBind('127.0.0.1', false, false)).not.toThrow();
+    expect(() => assertLoopbackBind('localhost', false, false)).not.toThrow();
+    expect(() => assertLoopbackBind('0.0.0.0', false, false)).toThrow(/APS_AUTH=off/);
+    expect(() => assertLoopbackBind('brain.example', false, false)).toThrow(/APS_AUTH=off/);
+    expect(() => assertLoopbackBind('127.0.0.1', true, false)).toThrow(/APS_AUTH=off/);
+    expect(() => assertLoopbackBind('0.0.0.0', true, false)).toThrow(/APS_AUTH=off/);
+  });
+});
+
+describe('host allowlist config', () => {
+  it('parses, normalizes, and dedupes APS_ALLOWED_HOSTS', () => {
+    expect(parseAllowedHosts(undefined)).toEqual([]);
+    expect(parseAllowedHosts('')).toEqual([]);
+    expect(parseAllowedHosts(' , ')).toEqual([]);
+    expect(
+      parseAllowedHosts(
+        'EXAMPLE.com., brain.example, brain.example:443, [0:0:0:0:0:0:0:1]:7391, ::1',
+      ),
+    ).toEqual(['example.com', 'brain.example', 'brain.example:443', '[::1]:7391', '::1']);
+  });
+
+  it('rejects malformed APS_ALLOWED_HOSTS entries', () => {
+    for (const value of [
+      '*',
+      '*.example.com',
+      'https://example.com',
+      'example.com/path',
+      'example.com?q=1',
+      'example.com#frag',
+      'user@example.com',
+      'exa mple.com',
+      'example.com:0',
+      'example.com:65536',
+      'example.com:abc',
+      'example.com:',
+      '[::1',
+      '[fe80::1%25eth0]',
+    ]) {
+      expect(() => parseAllowedHosts(value)).toThrow(/APS_ALLOWED_HOSTS/);
+      expect(() => parseAllowedHosts(value)).toThrow(value);
+    }
+  });
+
+  it('derives loopback, bind, origin, and explicit hosts in order', () => {
+    expect(
+      defaultAllowedHosts(
+        'brain.example',
+        ['https://public.example:8443', 'http://[::2]:5173'],
+        ['alt.example'],
+      ),
+    ).toEqual([
+      'localhost',
+      '127.0.0.1',
+      '::1',
+      'brain.example',
+      'public.example',
+      '::2',
+      'alt.example',
+    ]);
+  });
+
+  it('skips wildcard binds and dedupes overlaps', () => {
+    expect(defaultAllowedHosts('0.0.0.0', [])).toEqual(['localhost', '127.0.0.1', '::1']);
+    expect(defaultAllowedHosts('::', [])).toEqual(['localhost', '127.0.0.1', '::1']);
+    expect(
+      defaultAllowedHosts('127.0.0.1', ['https://127.0.0.1:7391', 'https://example.com']),
+    ).toEqual(['localhost', '127.0.0.1', '::1', 'example.com']);
+  });
+
+  it('loads the merged set and prefers APS over SBOX', () => {
+    const { base, home } = workspace();
+    const config = loadConfig(
+      {
+        APS_HOST: 'brain.example',
+        APS_ALLOWED_ORIGINS: 'https://public.example',
+        APS_ALLOWED_HOSTS: 'alt.example, secure.example:443',
+        SBOX_ALLOWED_HOSTS: 'legacy.example',
+      },
+      base,
+      home,
+    );
+
+    expect(config.allowedHosts).toEqual([
+      'localhost',
+      '127.0.0.1',
+      '::1',
+      'brain.example',
+      'public.example',
+      'alt.example',
+      'secure.example:443',
+    ]);
+  });
+
+  it('treats a blank APS value as no explicit entries', () => {
+    const { base, home } = workspace();
+    const config = loadConfig(
+      { APS_ALLOWED_HOSTS: '', SBOX_ALLOWED_HOSTS: 'legacy.example' },
+      base,
+      home,
+    );
+
+    expect(config.allowedHosts).toEqual(['localhost', '127.0.0.1', '::1']);
+  });
+
+  it('fails startup on a malformed explicit entry', () => {
+    const { base, home } = workspace();
+
+    expect(() =>
+      loadConfig({ APS_ALLOWED_HOSTS: 'https://evil.example' }, base, home),
+    ).toThrow(/APS_ALLOWED_HOSTS.*https:\/\/evil\.example/);
   });
 });
 

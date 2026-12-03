@@ -40,7 +40,48 @@ interface FixtureOptions {
   failBuild?: boolean;
   failMv?: boolean;
   failNewEnable?: boolean;
+  terminalActive?: boolean;
+  failTerminalEnable?: boolean;
+  failTerminalReload?: boolean;
+  terminalUnit?: 'include' | 'omit';
+  layout?: 'custom' | 'default';
   pruner?: 'real' | 'stub' | 'none';
+}
+
+const TERMINAL_UNIT_NAME = 'agent-process-segments-terminal.service';
+
+function terminalUnitFile(fixture: Fixture): string {
+  return path.join(fixture.home, '.config/systemd/user', TERMINAL_UNIT_NAME);
+}
+
+function terminalUnitText(): string {
+  return readFileSync(path.join(repoRoot, 'deploy', TERMINAL_UNIT_NAME), 'utf8');
+}
+
+function writeInstalledTerminalUnit(fixture: Fixture, content: string): void {
+  const file = terminalUnitFile(fixture);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content);
+}
+
+function terminalIsActive(fixture: Fixture): boolean {
+  return existsSync(path.join(fixture.state, 'terminal.active'));
+}
+
+function terminalIsEnabled(fixture: Fixture): boolean {
+  return existsSync(path.join(fixture.state, 'terminal.enabled'));
+}
+
+function stopFakeBrain(fixture: Fixture): void {
+  const file = path.join(fixture.state, 'brain-pid');
+  if (!existsSync(file)) return;
+  const pid = Number(readFileSync(file, 'utf8').trim());
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // The process may already have exited or never started.
+  }
 }
 
 function writeExecutable(file: string, body: string): void {
@@ -69,7 +110,7 @@ function createEnv(home: string, bin: string): NodeJS.ProcessEnv {
   return env;
 }
 
-function markUnits(state: string, units: Array<'old' | 'new'>): void {
+function markUnits(state: string, units: Array<'old' | 'new' | 'terminal'>): void {
   for (const unit of units) {
     writeFileSync(path.join(state, `${unit}.active`), '');
     writeFileSync(path.join(state, `${unit}.enabled`), '');
@@ -87,6 +128,7 @@ function writeSystemctlMock(bin: string, state: string): void {
       'unit=""',
       'for arg in "$@"; do',
       '  case "$arg" in',
+      '    agent-process-segments-terminal|agent-process-segments-terminal.service) unit=terminal ;;',
       '    sandbox-harness|sandbox-harness.service) unit=old ;;',
       '    agent-process-segments|agent-process-segments.service) unit=new ;;',
       '  esac',
@@ -94,35 +136,50 @@ function writeSystemctlMock(bin: string, state: string): void {
       'case "$*" in',
       '  *show-environment*) exit 0 ;;',
       '  *" stop "*)',
-      '    case "$unit" in old) rm -f "$state/old.active" ;; new) rm -f "$state/new.active" ;; esac',
+      '    if [ -n "$unit" ]; then rm -f "$state/$unit.active"; fi',
       '    exit 0 ;;',
       '  *"disable "*)',
-      '    case "$unit" in old) rm -f "$state/old.enabled" ;; new) rm -f "$state/new.enabled" ;; esac',
+      '    if [ -n "$unit" ]; then rm -f "$state/$unit.enabled"; fi',
       '    exit 0 ;;',
       '  *" enable --now "*)',
       '    if [ "$unit" = new ] && [ -f "$state/fail-new-enable" ]; then exit 1; fi',
-      '    touch "$state/$unit.active" "$state/$unit.enabled"',
+      '    if [ "$unit" = terminal ] && [ -f "$state/fail-terminal-enable" ]; then exit 1; fi',
+      '    if [ -n "$unit" ]; then touch "$state/$unit.active" "$state/$unit.enabled"; fi',
       '    exit 0 ;;',
-      '  *daemon-reload*) exit 0 ;;',
+      '  *daemon-reload*)',
+      '    if [ -f "$state/fail-terminal-reload" ] && [ ! -f "$state/reload-failed" ]; then',
+      '      touch "$state/reload-failed"',
+      '      exit 1',
+      '    fi',
+      '    exit 0 ;;',
       '  *is-active*)',
       '    quiet=0',
       '    [[ "$*" == *--quiet* ]] && quiet=1',
-      '    if [ "$unit" = old ] && [ -f "$state/old.active" ]; then',
-      '      [ "$quiet" -eq 1 ] || echo active',
-      '      exit 0',
-      '    fi',
-      '    if [ "$unit" = new ] && [ -f "$state/new.active" ]; then',
+      '    if [ -n "$unit" ] && [ -f "$state/$unit.active" ]; then',
       '      [ "$quiet" -eq 1 ] || echo active',
       '      exit 0',
       '    fi',
       '    exit 3 ;;',
       '  *is-enabled*)',
-      '    if [ "$unit" = old ] && [ -f "$state/old.enabled" ]; then exit 0; fi',
-      '    if [ "$unit" = new ] && [ -f "$state/new.enabled" ]; then exit 0; fi',
+      '    if [ -n "$unit" ] && [ -f "$state/$unit.enabled" ]; then exit 0; fi',
       '    exit 1 ;;',
       '  *show*)',
       '    if [[ "$*" == *LoadState* ]]; then echo loaded; exit 0; fi',
-      '    if [[ "$*" == *MainPID* ]]; then echo 0; exit 0; fi',
+      '    if [[ "$*" == *MainPID* ]]; then',
+      '      if [ -f "$state/brain-pid" ] && [ -d "/proc/$(cat "$state/brain-pid")" ]; then',
+      '        cat "$state/brain-pid"',
+      '        exit 0',
+      '      fi',
+      '      new_clone="$(cat "$state/new-clone")"',
+      '      ( cd "$new_clone" && exec env -i APS_HARNESS=opencode /bin/sleep 60 ) >/dev/null 2>&1 &',
+      '      echo $! > "$state/brain-pid"',
+      '      cat "$state/brain-pid"',
+      '      exit 0',
+      '    fi',
+      '    if [[ "$*" == *" -p Environment"* ]] && [ "$unit" = new ]; then',
+      '      printf \'NODE_ENV=production APS_DB=%s/agent-process-segments.sqlite APS_DATA_DIR=%s\\n\' "$(cat "$state/new-clone")" "$(cat "$state/new-data")"',
+      '      exit 0',
+      '    fi',
       '    exit 0 ;;',
       '  *) exit 0 ;;',
       'esac',
@@ -164,11 +221,12 @@ function writeCurlMock(bin: string, state: string): void {
       '    if [ -f "$state/requests-working" ]; then',
       '      printf \'%s\' \'[{"agentStatus":"working"}]\'',
       '    else',
-      '      printf \'%s\' \'[]\'',
+      '      printf \'%s\' \'[{"id":"req-1","agentStatus":"idle"}]\'',
       '    fi',
       '    exit 0',
       '    ;;',
       '  */api/requests/*) printf \'%s\' \'{}\'; exit 0 ;;',
+      '  */api/models) printf \'%s\' \'{"harness":"opencode","source":"probe"}\'; exit 0 ;;',
       '  */health)',
       '    if [ -f "$state/old.active" ] || [ -f "$state/new.active" ]; then',
       '      printf \'%s\' \'{"ok":true}\'',
@@ -176,6 +234,7 @@ function writeCurlMock(bin: string, state: string): void {
       '    fi',
       '    exit 7',
       '    ;;',
+      '  *"://"*"/") printf \'%s\' \'<html><head><title>Agent Process Segments</title></head></html>\'; exit 0 ;;',
       '  *) exit 22 ;;',
       'esac',
       '',
@@ -269,8 +328,13 @@ function gitHead(dir: string): string {
 function createFixture(options: FixtureOptions = {}): Fixture {
   const root = tmpDir('cutover-test');
   const home = path.join(root, 'home');
-  const oldClone = path.join(root, 'oldclone');
-  const newClone = path.join(root, 'newclone');
+  const defaultLayout = options.layout === 'default';
+  const oldClone = defaultLayout
+    ? path.join(home, 'sandbox-harness')
+    : path.join(root, 'oldclone');
+  const newClone = defaultLayout
+    ? path.join(home, 'agent-process-segments')
+    : path.join(root, 'newclone');
   const bin = path.join(root, 'bin');
   const state = path.join(root, 'mock-state');
 
@@ -306,6 +370,12 @@ function createFixture(options: FixtureOptions = {}): Fixture {
     path.join(repoRoot, 'deploy/agent-process-segments.service'),
     path.join(oldClone, 'deploy/agent-process-segments.service'),
   );
+  if (options.terminalUnit !== 'omit') {
+    cpSync(
+      path.join(repoRoot, `deploy/${TERMINAL_UNIT_NAME}`),
+      path.join(oldClone, 'deploy', TERMINAL_UNIT_NAME),
+    );
+  }
   cpSync(
     path.join(repoRoot, 'scripts/migrate-paths.mjs'),
     path.join(oldClone, 'scripts/migrate-paths.mjs'),
@@ -365,6 +435,11 @@ function createFixture(options: FixtureOptions = {}): Fixture {
   if (options.failBuild) writeFileSync(path.join(state, 'fail-build'), '');
   if (options.failMv) writeFileSync(path.join(state, 'fail-mv'), '');
   if (options.failNewEnable) writeFileSync(path.join(state, 'fail-new-enable'), '');
+  if (options.terminalActive) markUnits(state, ['terminal']);
+  if (options.failTerminalEnable) writeFileSync(path.join(state, 'fail-terminal-enable'), '');
+  if (options.failTerminalReload) writeFileSync(path.join(state, 'fail-terminal-reload'), '');
+  writeFileSync(path.join(state, 'new-clone'), `${newClone}\n`);
+  writeFileSync(path.join(state, 'new-data'), `${path.join(home, '.agent-process-segments')}\n`);
 
   return {
     root,
@@ -380,8 +455,13 @@ function createFixture(options: FixtureOptions = {}): Fixture {
 function createMigratedFixture(options: FixtureOptions = {}): Fixture {
   const root = tmpDir('cutover-test');
   const home = path.join(root, 'home');
-  const oldClone = path.join(root, 'oldclone');
-  const newClone = path.join(root, 'newclone');
+  const defaultLayout = options.layout === 'default';
+  const oldClone = defaultLayout
+    ? path.join(home, 'sandbox-harness')
+    : path.join(root, 'oldclone');
+  const newClone = defaultLayout
+    ? path.join(home, 'agent-process-segments')
+    : path.join(root, 'newclone');
   const bin = path.join(root, 'bin');
   const state = path.join(root, 'mock-state');
 
@@ -417,6 +497,12 @@ function createMigratedFixture(options: FixtureOptions = {}): Fixture {
     path.join(repoRoot, 'deploy/agent-process-segments.service'),
     path.join(newClone, 'deploy/agent-process-segments.service'),
   );
+  if (options.terminalUnit !== 'omit') {
+    cpSync(
+      path.join(repoRoot, `deploy/${TERMINAL_UNIT_NAME}`),
+      path.join(newClone, 'deploy', TERMINAL_UNIT_NAME),
+    );
+  }
   cpSync(
     path.join(repoRoot, 'scripts/migrate-paths.mjs'),
     path.join(newClone, 'scripts/migrate-paths.mjs'),
@@ -434,6 +520,11 @@ function createMigratedFixture(options: FixtureOptions = {}): Fixture {
   writeCurlMock(bin, state);
   writeSystemdRunMock(bin, state);
   markUnits(state, ['new']);
+  if (options.terminalActive) markUnits(state, ['terminal']);
+  if (options.failTerminalEnable) writeFileSync(path.join(state, 'fail-terminal-enable'), '');
+  if (options.failTerminalReload) writeFileSync(path.join(state, 'fail-terminal-reload'), '');
+  writeFileSync(path.join(state, 'new-clone'), `${newClone}\n`);
+  writeFileSync(path.join(state, 'new-data'), `${path.join(home, '.agent-process-segments')}\n`);
 
   return {
     root,
@@ -456,6 +547,29 @@ function runCutover(fixture: Fixture, args: string[], signal?: AbortSignal, umas
 
 function modeOf(target: string): number {
   return statSync(target).mode & 0o777;
+}
+
+function topLevelArgs(fixture: Fixture, extra: string[] = []): string[] {
+  return [
+    '--home',
+    fixture.home,
+    '--old-clone',
+    fixture.oldClone,
+    '--new-clone',
+    fixture.newClone,
+    ...extra,
+  ];
+}
+
+function runTopLevel(
+  fixture: Fixture,
+  extra: string[] = [],
+  signal?: AbortSignal,
+) {
+  return runProcess('bash', [script, ...topLevelArgs(fixture, extra)], {
+    env: fixture.env,
+    signal,
+  });
 }
 
 function liveArgs(fixture: Fixture, runDir: string, extra: string[] = []): string[] {
@@ -1263,6 +1377,374 @@ describe('deploy/cutover-vps.sh', () => {
       ).toBe(true);
       expect(existsSync(path.join(fixture.state, 'old.active'))).toBe(true);
       expect(existsSync(path.join(fixture.state, 'new.active'))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'plans a missing terminal unit without writing it on --dry-run',
+    async ({ signal }) => {
+      const fixture = createFixture({ layout: 'default' });
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'plan: terminal unit agent-process-segments-terminal.service: install and enable (missing)',
+      );
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+      const calls = systemctlCalls(fixture);
+      expect(calls).not.toContain('daemon-reload');
+      expect(calls).not.toContain('enable');
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'plans an already-migrated terminal repair without writing it on --dry-run',
+    async ({ signal }) => {
+      const fixture = createMigratedFixture({ layout: 'default' });
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain('already migrated');
+      expect(output).toContain(
+        'plan: terminal unit agent-process-segments-terminal.service: install and enable (missing)',
+      );
+      expect(output).toContain('dry run complete; nothing was changed');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+      const calls = systemctlCalls(fixture);
+      expect(calls).not.toContain('daemon-reload');
+      expect(calls).not.toContain('enable');
+      expect(calls).not.toContain(' restart ');
+      expect(calls).not.toContain(' stop agent-process-segments-terminal');
+      expect(terminalIsActive(fixture)).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'plans no terminal action when the target tree omits the unit',
+    async ({ signal }) => {
+      const fixture = createFixture({ layout: 'default', terminalUnit: 'omit' });
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'plan: terminal unit agent-process-segments-terminal.service: not in target; no action',
+      );
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'skips the terminal unit on a non-default layout',
+    async ({ signal }) => {
+      const fixture = createFixture();
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'plan: terminal unit agent-process-segments-terminal.service: skipped (the new clone is',
+      );
+      expect(output).toContain('install the terminal unit manually with a drop-in');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'skips the terminal unit when the old unit disables it',
+    async ({ signal }) => {
+      const fixture = createFixture({ layout: 'default' });
+      writeFileSync(
+        path.join(
+          fixture.home,
+          '.config/systemd/user/sandbox-harness.service.d/terminal.conf',
+        ),
+        '[Service]\nEnvironment=APS_TERMINAL=0\n',
+      );
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'plan: terminal unit agent-process-segments-terminal.service: skipped (the brain sets APS_TERMINAL=0)',
+      );
+      expect(output).toContain('install the terminal unit manually with a drop-in');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'skips the terminal unit when the old unit disables the daemon backend',
+    async ({ signal }) => {
+      const fixture = createFixture({ layout: 'default' });
+      writeFileSync(
+        path.join(
+          fixture.home,
+          '.config/systemd/user/sandbox-harness.service.d/terminal.conf',
+        ),
+        '[Service]\nEnvironment=APS_TERMINAL_DAEMON=0\n',
+      );
+      const result = await runTopLevel(fixture, ['--dry-run', '--no-prune'], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'plan: terminal unit agent-process-segments-terminal.service: skipped (the brain sets APS_TERMINAL_DAEMON=0)',
+      );
+      expect(output).toContain('install the terminal unit manually with a drop-in');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'prints the manual hint when a custom layout skips the terminal unit',
+    async ({ signal }) => {
+      const fixture = createMigratedFixture();
+
+      const result = await runTopLevel(fixture, [], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'WARNING: terminal unit agent-process-segments-terminal.service skipped (the new clone is',
+      );
+      expect(output).toContain('install the terminal unit manually with a drop-in');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'installs and starts a missing terminal unit during a pre-daemon cutover',
+    async ({ signal }) => {
+      const fixture = createFixture({ layout: 'default' });
+      const runDir = path.join(fixture.root, 'run');
+      try {
+        const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
+        const output = `${result.stdout}${result.stderr}`;
+
+        expect(result.status).toBe(0);
+        expect(readState(runDir)).toBe('success');
+        expect(readFileSync(terminalUnitFile(fixture), 'utf8')).toBe(terminalUnitText());
+        expect(modeOf(terminalUnitFile(fixture))).toBe(0o644);
+        expect(terminalIsActive(fixture)).toBe(true);
+        expect(terminalIsEnabled(fixture)).toBe(true);
+        expect(output).toContain('terminal unit installed:');
+        expect(output).toContain(
+          'terminal unit agent-process-segments-terminal.service enabled and started',
+        );
+        const calls = systemctlCalls(fixture);
+        expect(calls).toContain('--user daemon-reload');
+        expect(calls).toContain('--user enable --now agent-process-segments-terminal');
+        expect(calls).not.toContain(' restart ');
+        expect(calls).not.toContain(' stop agent-process-segments-terminal');
+      } finally {
+        stopFakeBrain(fixture);
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'warns and keeps the cutover successful when the terminal unit cannot be enabled',
+    async ({ signal }) => {
+      const fixture = createFixture({ layout: 'default', failTerminalEnable: true });
+      const runDir = path.join(fixture.root, 'run');
+      try {
+        const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
+        const output = `${result.stdout}${result.stderr}`;
+
+        expect(result.status).toBe(0);
+        expect(readState(runDir)).toBe('success');
+        expect(output).toContain(
+          'WARNING: systemctl --user enable --now agent-process-segments-terminal failed',
+        );
+        expect(output).toContain('install the terminal unit manually');
+        expect(existsSync(terminalUnitFile(fixture))).toBe(true);
+        expect(terminalIsActive(fixture)).toBe(false);
+      } finally {
+        stopFakeBrain(fixture);
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'warns with the manual hint when daemon-reload fails after installing the unit',
+    async ({ signal }) => {
+      const fixture = createMigratedFixture({
+        layout: 'default',
+        failTerminalReload: true,
+      });
+
+      const result = await runTopLevel(fixture, [], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'WARNING: systemctl --user daemon-reload failed after installing agent-process-segments-terminal.service',
+      );
+      expect(output).toContain('install the terminal unit manually');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(true);
+      expect(terminalIsActive(fixture)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'leaves a current active terminal unit alone on an already-migrated rerun',
+    async ({ signal }) => {
+      const fixture = createMigratedFixture({ layout: 'default', terminalActive: true });
+      writeInstalledTerminalUnit(fixture, terminalUnitText());
+
+      const result = await runTopLevel(fixture, [], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain(
+        'terminal unit agent-process-segments-terminal.service already current; leaving the active daemon running',
+      );
+      expect(readFileSync(terminalUnitFile(fixture), 'utf8')).toBe(terminalUnitText());
+      expect(terminalIsActive(fixture)).toBe(true);
+      const calls = systemctlCalls(fixture);
+      expect(calls).not.toContain('daemon-reload');
+      expect(calls).not.toContain('enable');
+      expect(calls).not.toContain(' restart ');
+      expect(calls).not.toContain(' stop agent-process-segments-terminal');
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'replaces a changed terminal unit without restarting an active daemon',
+    async ({ signal }) => {
+      const fixture = createMigratedFixture({ layout: 'default', terminalActive: true });
+      writeInstalledTerminalUnit(fixture, '[Service]\nExecStart=/bin/false\n');
+
+      const result = await runTopLevel(fixture, [], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(readFileSync(terminalUnitFile(fixture), 'utf8')).toBe(terminalUnitText());
+      expect(terminalIsActive(fixture)).toBe(true);
+      expect(output).toContain(
+        'the active daemon was left running and uses the previous unit until its next start',
+      );
+      const calls = systemctlCalls(fixture);
+      expect(calls).toContain('--user enable --now agent-process-segments-terminal');
+      expect(calls).not.toContain(' restart ');
+      expect(calls).not.toContain(' stop agent-process-segments-terminal');
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'starts a changed terminal unit when the daemon was inactive',
+    async ({ signal }) => {
+      const fixture = createMigratedFixture({ layout: 'default' });
+      writeInstalledTerminalUnit(fixture, '[Service]\nExecStart=/bin/false\n');
+
+      const result = await runTopLevel(fixture, [], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(readFileSync(terminalUnitFile(fixture), 'utf8')).toBe(terminalUnitText());
+      expect(terminalIsActive(fixture)).toBe(true);
+      expect(terminalIsEnabled(fixture)).toBe(true);
+      expect(output).toContain(
+        'terminal unit agent-process-segments-terminal.service enabled and started',
+      );
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'installs a missing terminal unit on the top-level already-migrated rerun',
+    async ({ signal }) => {
+      const fixture = createMigratedFixture({ layout: 'default' });
+
+      const result = await runTopLevel(fixture, [], signal);
+      const output = `${result.stdout}${result.stderr}`;
+
+      expect(result.status).toBe(0);
+      expect(output).toContain('already migrated');
+      expect(readFileSync(terminalUnitFile(fixture), 'utf8')).toBe(terminalUnitText());
+      expect(terminalIsActive(fixture)).toBe(true);
+      expect(terminalIsEnabled(fixture)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'installs a missing terminal unit on the internal already-migrated rerun',
+    async ({ signal }) => {
+      const fixture = createMigratedFixture({ layout: 'default' });
+      const runDir = path.join(fixture.root, 'run');
+
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
+
+      expect(result.status).toBe(0);
+      expect(readState(runDir)).toBe('success');
+      expect(readFileSync(terminalUnitFile(fixture), 'utf8')).toBe(terminalUnitText());
+      expect(terminalIsActive(fixture)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'removes a terminal unit installed by a cutover that rolls back',
+    async ({ signal }) => {
+      const fixture = createFixture({ layout: 'default', failNewEnable: true });
+      const runDir = path.join(fixture.root, 'run');
+
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
+
+      expect(result.status).not.toBe(0);
+      expect(readState(runDir)).toBe('rolled-back');
+      expect(existsSync(terminalUnitFile(fixture))).toBe(false);
+      expect(terminalIsActive(fixture)).toBe(false);
+      const log = readRunLog(runDir);
+      expect(log).toContain('stopped agent-process-segments-terminal.service (started by this cutover)');
+      expect(log).toContain(
+        'removed agent-process-segments-terminal.service because this cutover installed it',
+      );
+      expect(systemctlCalls(fixture)).not.toContain(' restart ');
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    'restores a replaced terminal unit on rollback without stopping an active daemon',
+    async ({ signal }) => {
+      const fixture = createFixture({
+        layout: 'default',
+        failNewEnable: true,
+        terminalActive: true,
+      });
+      const previous = '[Service]\nExecStart=/bin/false\n';
+      writeInstalledTerminalUnit(fixture, previous);
+      const runDir = path.join(fixture.root, 'run');
+
+      const result = await runCutover(fixture, liveArgs(fixture, runDir, ['--no-prune']), signal);
+
+      expect(result.status).not.toBe(0);
+      expect(readState(runDir)).toBe('rolled-back');
+      expect(readFileSync(terminalUnitFile(fixture), 'utf8')).toBe(previous);
+      expect(terminalIsActive(fixture)).toBe(true);
+      const log = readRunLog(runDir);
+      expect(log).toContain('restored the previous agent-process-segments-terminal.service');
+      const calls = systemctlCalls(fixture);
+      expect(calls).not.toContain(' stop agent-process-segments-terminal');
+      expect(calls).not.toContain(' restart ');
     },
     TEST_TIMEOUT,
   );

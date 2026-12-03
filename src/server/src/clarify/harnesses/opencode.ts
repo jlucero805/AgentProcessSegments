@@ -1,11 +1,13 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { scrubAuthTokenEnv } from '../../auth/client-token.js';
 import type { ClarifyEvent, TranscriptMsg } from '../../domain/request.js';
 import type { ErrorSink } from '../../logging/errors.js';
 import { MCP_SERVER_KEY } from '../../mcp/identity.js';
+import { writePrivateFile } from '../../util/files.js';
 import { isRecord } from '../../util/json.js';
 import { parseJsonc } from '../../util/jsonc.js';
 import { warnOnce } from '../../util/warn-once.js';
@@ -62,11 +64,13 @@ export function scrubOpencodeConfigEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEn
 
 /**
  * Build a harness child environment: scrub process-level config overrides and
- * disable project/ancestor config discovery. The canonical switch is written
- * last, so a host `0`/empty value cannot turn project discovery back on.
+ * the operator token, then disable project/ancestor config discovery. The
+ * canonical switch is written last, so a host `0`/empty value cannot turn
+ * project discovery back on. Keeping the token scrub here covers both the
+ * spawn path and the model probe.
  */
 export function opencodeHarnessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...scrubOpencodeConfigEnv(env), [PROJECT_DISABLE_ENV]: '1' };
+  return { ...scrubAuthTokenEnv(scrubOpencodeConfigEnv(env)), [PROJECT_DISABLE_ENV]: '1' };
 }
 
 /** Warn once per set override without naming its value; inline config may hold secrets. */
@@ -88,6 +92,8 @@ export function opencodeHarnessServer(
   brainUrl: string,
   scope: string,
   draftId?: string,
+  authToken: string | null = null,
+  dataDir: string | null = null,
 ): Record<string, unknown> {
   return {
     type: 'local',
@@ -97,6 +103,8 @@ export function opencodeHarnessServer(
       APS_REQUEST_ID: requestId,
       APS_SESSION_SCOPE: scope,
       ...(draftId ? { APS_SETUP_DRAFT_ID: draftId } : {}),
+      ...(authToken !== null ? { APS_AUTH_TOKEN: authToken } : {}),
+      ...(dataDir !== null ? { APS_DATA_DIR: dataDir } : {}),
     },
     // Keep harness tools native so each call is visible and small models do not
     // have to generate Code Mode JavaScript between steps.
@@ -265,6 +273,8 @@ export class OpencodeHarness implements AgentHarness {
     private readonly home = os.homedir(),
     private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly errors?: ErrorSink,
+    private readonly authToken: string | null = null,
+    private readonly dataDir: string | null = null,
   ) {}
 
   async prepare(session: HarnessSession): Promise<HarnessCommand> {
@@ -291,6 +301,8 @@ export class OpencodeHarness implements AgentHarness {
           this.brainUrl,
           session.scope,
           session.draftId,
+          this.authToken,
+          this.dataDir,
         ),
       },
     };
@@ -346,7 +358,7 @@ export class OpencodeHarness implements AgentHarness {
     // deliberately carries no cache option the CLI does not document.
     const configDir = path.join(session.dir, 'opencode');
     mkdirSync(configDir, { recursive: true });
-    writeFileSync(path.join(configDir, 'opencode.json'), `${JSON.stringify(config, null, 2)}\n`);
+    writePrivateFile(path.join(configDir, 'opencode.json'), `${JSON.stringify(config, null, 2)}\n`);
 
     // --standalone keeps each turn's server private so the generated
     // OPENCODE_CONFIG_DIR config is the only file source.

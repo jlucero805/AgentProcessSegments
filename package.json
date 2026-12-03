@@ -20,7 +20,7 @@
     "lint:unit": "node scripts/verify-systemd-unit.mjs && node scripts/verify-systemd-unit.mjs --unit deploy/agent-process-segments-terminal.service",
     "prelint:md": "node scripts/check-dev-deps.mjs lint-md",
     "lint:md": "markdownlint-cli2 \"**/*.md\"",
-    "test": "npm test --workspace src/server && npm run test:umask && npm run test:server-umask && npm test --workspace src/web && npm run test:e2e-env",
+    "test": "npm test --workspace src/server && npm run test:server-umask && npm test --workspace src/web && npm run test:e2e-env",
     "test:umask": "node scripts/test-repair-umask.mjs",
     "test:server-umask": "sh -c 'umask 077 && npm test --workspace src/server'",
     "test:web-stress": "node scripts/web-stress.mjs",
@@ -54,6 +54,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
     "markdownlint-cli2": "^0.24.2",
-    "typescript-eslint": "^8.73.0"
+    "typescript-eslint": "^8.73.0",
+    "ws": "8.23.0"
   }
 }

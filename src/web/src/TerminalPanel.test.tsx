@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { subscribeAuthFailure } from './api';
 import {
   TERMINAL_SESSIONS_SYNC_KEY,
   TerminalPanel,
@@ -127,8 +128,9 @@ interface FakeFetch {
 function stubFetch(handlers: {
   ensure?: () => Response | Promise<Response>;
   create?: () => Response | Promise<Response>;
-  remove?: () => Response | Promise<Response>;
+  remove?: (url: string) => Response | Promise<Response>;
   list?: () => Response | Promise<Response>;
+  authStatus?: () => Response | Promise<Response>;
 }): FakeFetch {
   const calls: FakeFetch['calls'] = [];
   vi.stubGlobal(
@@ -137,6 +139,9 @@ function stubFetch(handlers: {
       const url = String(input);
       const method = init?.method ?? 'GET';
       calls.push({ url, method });
+      if (url === '/api/auth/status') {
+        return handlers.authStatus ? handlers.authStatus() : jsonResponse({ authenticated: true });
+      }
       if (url === '/api/terminals/ensure' && method === 'POST') {
         return handlers.ensure
           ? handlers.ensure()
@@ -149,7 +154,7 @@ function stubFetch(handlers: {
         return handlers.create ? handlers.create() : jsonResponse(session('created', 10));
       }
       if (url.startsWith('/api/terminals/') && method === 'DELETE') {
-        return handlers.remove ? handlers.remove() : new Response(null, { status: 204 });
+        return handlers.remove ? handlers.remove(url) : new Response(null, { status: 204 });
       }
       return jsonResponse([]);
     }),
@@ -248,6 +253,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url === '/api/auth/status') return jsonResponse({ authenticated: true });
       if (url === '/api/terminals/ensure') return ensureResponse([session()], true);
       return jsonResponse([session()]);
     }),
@@ -414,6 +420,224 @@ describe('TerminalPanel', () => {
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalled());
     fireEvent.click(await screen.findByRole('button', { name: 'Close terminal 1' }));
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+  });
+
+  it('hides Close exited when every session is alive', async () => {
+    stubFetch({
+      ensure: () => ensureResponse([session('live-a', 1), session('live-b', 2)]),
+    });
+
+    renderPanel();
+
+    await screen.findByRole('button', { name: 'Close terminal 1' });
+    expect(
+      screen.queryByRole('button', { name: 'Close all exited terminals' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('hides Close exited when the session list is empty', async () => {
+    stubFetch({
+      ensure: () => jsonResponse({ session: null, created: false, sessions: [] }),
+    });
+
+    renderPanel();
+
+    await screen.findByText(/No terminal sessions/);
+    expect(
+      screen.queryByRole('button', { name: 'Close all exited terminals' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('closes only exited sessions oldest first and announces once', async () => {
+    const liveOld = session('live-old', 1, { cwd: '/tmp/live-old' });
+    const liveNew = session('live-new', 2, { cwd: '/tmp/live-new' });
+    const deadNew = session('dead-new', 4, { alive: false, cwd: '/tmp/dead-new' });
+    const deadOld = session('dead-old', 3, { alive: false, cwd: '/tmp/dead-old' });
+    const onSessionsChanged = vi.fn();
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([liveOld, liveNew, deadNew, deadOld]),
+    });
+
+    renderPanel({ onSessionsChanged });
+
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live-new'))).toBe(true),
+    );
+    const beforeSignal = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
+    onSessionsChanged.mockClear();
+
+    const closeExited = await screen.findByRole('button', {
+      name: 'Close all exited terminals',
+    });
+    expect(closeExited).toHaveAttribute(
+      'title',
+      'Close every exited terminal tab; running shells are left alone.',
+    );
+    fireEvent.click(closeExited);
+
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2),
+    );
+    const deletes = calls.filter((call) => call.method === 'DELETE').map((call) => call.url);
+    expect(deletes).toEqual(['/api/terminals/dead-old', '/api/terminals/dead-new']);
+    expect(deletes.some((url) => url.includes('live'))).toBe(false);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Close all exited terminals' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2);
+    expect(onSessionsChanged).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).not.toBe(beforeSignal);
+  });
+
+  it('disables Close exited while the bulk close is running', async () => {
+    const deadOld = session('dead-old', 1, { alive: false, cwd: '/tmp/dead-old' });
+    const deadNew = session('dead-new', 2, { alive: false, cwd: '/tmp/dead-new' });
+    const deletes: string[] = [];
+    let releaseFirst!: (response: Response) => void;
+    const firstDelete = new Promise<Response>((resolve) => {
+      releaseFirst = resolve;
+    });
+    stubFetch({
+      ensure: () => ensureResponse([deadOld, deadNew]),
+      remove: (url) => {
+        deletes.push(url);
+        return url.includes('dead-old') ? firstDelete : new Response(null, { status: 204 });
+      },
+    });
+
+    renderPanel();
+
+    const closeExited = await screen.findByRole('button', {
+      name: 'Close all exited terminals',
+    });
+    fireEvent.click(closeExited);
+
+    await waitFor(() => expect(closeExited).toBeDisabled());
+    fireEvent.click(closeExited);
+    expect(deletes).toHaveLength(1);
+
+    await act(async () => {
+      releaseFirst(new Response(null, { status: 204 }));
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Close all exited terminals' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(deletes).toEqual(['/api/terminals/dead-old', '/api/terminals/dead-new']);
+  });
+
+  it('moves the active tab from an exited session to a live session', async () => {
+    updateTerminalLayout({ activeId: 'dead-active' });
+    const live = session('live', 1, { cwd: '/tmp/live' });
+    const dead = session('dead-active', 2, { alive: false, cwd: '/tmp/dead' });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([live, dead]),
+    });
+
+    renderPanel();
+
+    await waitFor(() =>
+      expect(
+        FakeWebSocket.urls.some((url) => url.includes('sessionId=dead-active')),
+      ).toBe(true),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
+
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live'))).toBe(true),
+    );
+    await waitFor(() => expect(readTerminalLayout().activeId).toBe('live'));
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+    expect(calls.filter((call) => call.method === 'DELETE')[0]?.url).toBe(
+      '/api/terminals/dead-active',
+    );
+  });
+
+  it('shows the empty state and clears the stored id when every session was exited', async () => {
+    const deadOld = session('dead-old', 1, { alive: false, cwd: '/tmp/dead-old' });
+    const deadNew = session('dead-new', 2, { alive: false, cwd: '/tmp/dead-new' });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([deadOld, deadNew]),
+    });
+
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
+
+    await waitFor(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'New terminal' })).toBeInTheDocument();
+    expect(readTerminalLayout().activeId).toBeNull();
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2);
+  });
+
+  it('keeps closing after one exited delete fails and refreshes the list', async () => {
+    const live = session('live', 1, { cwd: '/tmp/live' });
+    const deadOld = session('dead-old', 2, { alive: false, cwd: '/tmp/dead-old' });
+    const deadNew = session('dead-new', 3, { alive: false, cwd: '/tmp/dead-new' });
+    const onError = vi.fn();
+    const onSessionsChanged = vi.fn();
+    const deletes: string[] = [];
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([live, deadOld, deadNew]),
+      remove: (url) => {
+        deletes.push(url);
+        return url.includes('dead-old')
+          ? jsonResponse({ error: 'boom' }, 500)
+          : new Response(null, { status: 204 });
+      },
+      list: () => jsonResponse([live, deadOld]),
+    });
+
+    renderPanel({ onError, onSessionsChanged });
+
+    await screen.findByRole('button', { name: 'Close all exited terminals' });
+    onSessionsChanged.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Close all exited terminals' }));
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith('boom'));
+    expect(deletes).toEqual(['/api/terminals/dead-old', '/api/terminals/dead-new']);
+    expect(
+      calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET'),
+    ).toHaveLength(1);
+    expect(onSessionsChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByTitle('/bin/bash · /tmp/dead-old · pid 2')).toBeInTheDocument();
+    expect(screen.queryByTitle('/bin/bash · /tmp/dead-new · pid 3')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Close all exited terminals' }),
+    ).toBeInTheDocument();
+  });
+
+  it('treats a 404 while closing exited sessions as success', async () => {
+    const live = session('live', 1, { cwd: '/tmp/live' });
+    const deadOld = session('dead-old', 2, { alive: false, cwd: '/tmp/dead-old' });
+    const deadNew = session('dead-new', 3, { alive: false, cwd: '/tmp/dead-new' });
+    const onError = vi.fn();
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([live, deadOld, deadNew]),
+      remove: (url) =>
+        url.includes('dead-old')
+          ? jsonResponse({ error: 'not_found' }, 404)
+          : new Response(null, { status: 204 }),
+    });
+
+    renderPanel({ onError });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Close all exited terminals' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2);
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.queryByTitle('/bin/bash · /tmp/dead-old · pid 2')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('/bin/bash · /tmp/dead-new · pid 3')).not.toBeInTheDocument();
   });
 
   it('creates an explicit terminal through the create route', async () => {
@@ -1680,6 +1904,53 @@ describe('TerminalPanel reconnect', () => {
     await flush();
 
     expect(xtermMock.terminals[0]?.writes.join('')).not.toContain('terminal connection failed');
+  });
+
+  it('stops retrying when the session is gone', async () => {
+    const { calls } = stubFetch({
+      authStatus: () => jsonResponse({ authenticated: false }),
+    });
+    const listener = vi.fn();
+    const unsubscribe = subscribeAuthFailure(listener);
+    try {
+      renderPanel();
+      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      await flush();
+
+      const listCalls = calls.filter(
+        (call) => call.url === '/api/terminals' && call.method === 'GET',
+      ).length;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      current().drop(1006);
+      await flush();
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('error')).toBeInTheDocument();
+      await advance(60_000);
+
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(
+        calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET'),
+      ).toHaveLength(listCalls);
+      expect(FakeWebSocket.urls[0]).not.toContain('token');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps retrying when the auth probe itself fails during a restart', async () => {
+    stubFetch({
+      authStatus: () => jsonResponse({ error: 'unavailable' }, 503),
+    });
+    renderPanel();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    await advance(1_000);
+    await flush();
+
+    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 });
 

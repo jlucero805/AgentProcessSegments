@@ -1,10 +1,11 @@
 # Security model
 
-**Status:** designed, not built. Today the brain enforces the same-origin check and the
-loopback/bind guard. The operator token, session cookie, and exact `Host` allowlist
-described here are tracked by separate implementation requests; this page is the
-decision record and the contract they implement. `docs/02-status.md` is the built versus
-not-built authority.
+**Status:** built. The server auth core, the SPA login/logout flow, the MCP/script client
+credentials, and the exact `Host` allowlist are implemented: the operator token,
+`auth_sessions`, the `aps_session` cookie, `/api/auth/*`, the default-deny API/WebSocket
+guard, the browser login/logout screen, the bundled `aps`/proof/operator clients, and the
+exact name boundary for every request. This page is the decision record and the contract
+they implement. `docs/02-status.md` is the built versus not-built authority.
 
 The brain is a single-operator service. It binds `127.0.0.1:7391` by default, and the
 tunnel or reverse proxy in front of that port is the audience gate. This model keeps
@@ -14,20 +15,26 @@ session, and an exact name boundary for every request.
 ## Today's boundary
 
 - `APS_HOST` defaults to `127.0.0.1`; a non-loopback bind is refused at startup unless
-  `APS_ALLOW_REMOTE_BIND=1`.
-- There is no in-process user authentication. A process that can reach the port, or a
-  tunnel that forwards without its own gate, gets full control, including the PTY shell.
+  `APS_ALLOW_REMOTE_BIND=1` is set. `APS_AUTH` defaults to on; `APS_AUTH=off` is a
+  loopback-only escape hatch and refuses `APS_ALLOW_REMOTE_BIND=1` entirely.
+- One operator token comes from `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (created with
+  mode `0600` on first start, path printed, value never logged). The SPA exchanges it once
+  for a host-only session cookie and offers a visible **Log out**; non-browser HTTP
+  clients send it as a bearer header.
+- Every request's raw `Host` must match an exact allowlist, checked before routing
+  (including `/health` and the SPA). Unknown names get `403 forbidden_host`. Loopback,
+  the concrete bind host, and `APS_ALLOWED_ORIGINS` hostnames are trusted by default;
+  `APS_ALLOWED_HOSTS` adds more.
+- Every `/api/*` request and `/ws*` upgrade is default-deny except the three
+  `/api/auth/*` routes. `/health`, `/`, `/assets/*`, and the SPA fallback stay public.
 - Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected
   with `403 forbidden_origin` before routing. A missing `Origin` is treated as a
   non-browser client and allowed. `APS_ALLOWED_ORIGINS` adds exact public origins for a
   reverse proxy that rewrites `Host`.
-- The origin check compares the request `Host` with the `Origin` hostname. It therefore
-  cannot tell a rebound page from the brain: a page at `evil.example` that resolves to
-  `127.0.0.1` presents `Origin: http://evil.example` and `Host: evil.example`, and the
-  two agree.
-
-The next two sections replace "no in-process auth by design" with a single operator
-credential and add the name boundary that makes the rebinding failure explicit.
+- The origin check compares the request `Host` with the `Origin` hostname. The exact
+  `Host` allowlist runs first, so a page at `evil.example` that resolves to `127.0.0.1`
+  and presents `Origin: http://evil.example` with `Host: evil.example` fails
+  `forbidden_host` instead of passing on the agreeing pair.
 
 ## Goals and non-goals
 
@@ -207,8 +214,10 @@ Public surfaces:
   probes work.
 - `POST /api/auth/login`, `GET /api/auth/status`, `POST /api/auth/logout`.
 
-Everything else under `/api/*` and every `/ws*` upgrade requires a live session.
-`/api/docs` and the documentation assets are protected like the rest of the API.
+Everything else under `/api/*` requires a live session **or** a valid
+`Authorization: Bearer <token>` from a non-browser client. Every `/ws*` upgrade requires
+the host-only cookie; a bearer header does not authenticate a WebSocket. `/api/docs` and
+the documentation assets are protected like the rest of the API.
 
 - API failure: `401 { "error": "unauthorized", "message": "authentication required" }`
   with `Cache-Control: no-store`.
@@ -290,8 +299,10 @@ Parsing rules:
 - IPv6 with a port must be bracketed; an unbracketed multi-colon value is a bare IPv6
   hostname.
 
-A bare entry matches any port. A `host:port` entry matches only that port. That is why
-the Tailscale recommendation is a bare MagicDNS name: it covers both `443` and `:8443`.
+A bare entry matches any port. A `host:port` entry matches only that port, and a request
+`Host` that carries no port matches only a bare entry; there is no scheme-based 80/443
+default in this check. That is why the Tailscale recommendation is a bare MagicDNS name:
+it covers both `443` and `:8443`.
 
 ### Matching
 
@@ -369,18 +380,31 @@ derived defaults; a deployment that needs the old behaviour must revert the code
 | `scripts/e2e.mjs`, smoke probes | the header for HTTP; a login request for browser contexts | A clear failure naming the missing credential |
 | `migrate-paths`, health checks | none for `/health`; the header for any API | `/health` stays public |
 
+The MCP proxy and script rows are built. When no token exists, the proxy makes one
+unauthenticated attempt so a pre-auth brain keeps working; a `401` from that attempt
+surfaces the actionable missing-token error. The SPA and terminal rows describe the
+design until the SPA login slice lands; the browser proof scripts already log in through
+the API.
+
 The agent child does not receive the operator token in its own environment. The bundled
 `aps` MCP server needs it, so the harness config injects it into that child only. An agent
 that can read its own MCP config can read the token; the agent is semi-trusted and already
 acts on the repository. A per-agent scoped token is a possible future refinement, not part
 of this design.
 
-The SPA login screen posts the token once, receives the cookie, and keeps nothing in
-`localStorage` or `sessionStorage`. A `401` from any API call, including a streaming
-request, clears the in-memory view and returns to login. The login page itself is public
-so it can load before a session exists; it does not fetch board data.
+The SPA probes `GET /api/auth/status` before rendering the operator shell. The login
+screen posts the token once, receives the cookie, and keeps nothing in `localStorage` or
+`sessionStorage`. A `401` from any API call, including a streaming request, clears the
+in-memory view and returns to login without retrying; the attempted route stays in the
+URL. The sidebar has a visible **Log out** action. The terminal WebSocket uses the same
+cookie (never a token in the URL), and a rejected upgrade stops the reconnect loop
+instead of backing off forever. The login page itself is public so it can load before a
+session exists; it does not fetch board data.
 
 ## Rollout
+
+The MCP proxy and proof/operator scripts are already prepared for this rollout; the
+server core, SPA login, and Host-allowlist steps below take effect as those slices land.
 
 ### First upgrade
 
@@ -430,6 +454,9 @@ The implementation requests add:
 - **Host:** default and configured hosts pass; a foreign/missing Host gets `403
   forbidden_host`; the rebinding shape gets `forbidden_host`; `/ws/terminal` rejects at
   the handshake; `/health` and the SPA are covered; lookalikes and port mismatches fail.
+- **Clients:** token env/file precedence, missing-token errors, the MCP `401` file
+  refresh, MCP-child injection and agent-env scrub, HTTP bearer headers, browser login
+  cookies, and the cookie-bearing terminal WebSocket.
 - **Regression:** the existing origin tests, terminal attach/close/replay tests, and the
   full suite stay green.
 - **Docs:** the Help page, manifest, and doc-link gates.
@@ -446,9 +473,10 @@ timers, as the repository conventions require.
 | 3 | SPA login (`432e1f72-e113-4829-89f8-470fc458aea7`) | login screen, logout, 401 handling, terminal reconnect | slice 2 |
 | 4 | Clients (`0ced2953-1edf-41f3-9612-ea3c6304a499`) | `aps` MCP and script credentials | slice 2 |
 
-Slice 1 is independent of auth and can land first. Slices 3 and 4 must wait for the
-server contract in slice 2. Each slice updates `docs/02-status.md`, this page's status
-line, and the deployment runbook for the behavior it turns on.
+Slices 2 and 3 are built; slice 4 and the Host allowlist remain. Slice 3 consumes the
+server contract in slice 2 and must merge after it. Each slice updates
+`docs/02-status.md`, this page's status line, and the deployment runbook for the behavior
+it turns on.
 
 ## Residual risks
 

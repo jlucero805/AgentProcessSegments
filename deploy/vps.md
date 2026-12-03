@@ -3,9 +3,12 @@
 The brain is one Node process. It serves the SPA, the API, and the websocket on a single
 loopback port (`127.0.0.1:7391` by default). The tunnel in front of that port is the
 audience gate; do not widen the bind. A non-loopback `APS_HOST` is refused at startup
-unless `APS_ALLOW_REMOTE_BIND=1`, which adds no authentication. The in-process operator
-auth and Host-allowlist design is `docs/15-security-model.md` (D151); it is not built
-yet, so the tunnel remains the only gate.
+unless `APS_ALLOW_REMOTE_BIND=1`. Operator auth is on by default: the first start creates
+`<dataDir>/auth-token` with mode `0600`, and API/WebSocket clients need the session cookie
+or bearer token. Read the token on the host, open the SPA, and paste it into the login
+screen once; the session then lasts up to 30 days and **Log out** ends it. The exact Host
+allowlist is also built; add public names to `APS_ALLOWED_HOSTS`. The tunnel is still the
+audience gate.
 
 This runbook assumes a single-user VPS with:
 
@@ -348,21 +351,37 @@ and exact commands are in [Tailscale](#tailscale).
   `sudo tailscale serve --bg 7391` is equivalent.
 - Any reverse proxy or SSO tunnel: proxy to `http://127.0.0.1:7391`.
 
-Before sharing a tunnel, check that anonymous requests to `/` and `/api` hit the SSO
-redirect. The brain has no in-process auth today; the app-wide auth and Host-allowlist
-design is `docs/15-security-model.md` (D151), not built. The tunnel/SSO is the only gate
-until it lands.
+Before sharing a tunnel, check that anonymous requests to `/` still load the public login
+shell but `/api` is default-deny. On the first start, read the token from
+`<dataDir>/auth-token` on the host (the brain prints only the path), paste it into the SPA
+login once, and keep the 30-day session. The token is never put in the unit file. Rotate it
+by replacing the file or `APS_AUTH_TOKEN` and restarting; every existing session becomes
+invalid. `APS_AUTH=off` is a loopback-only escape hatch and refuses
+`APS_ALLOW_REMOTE_BIND=1`.
 
-The brain rejects API and WebSocket requests whose browser `Origin` does not match its
-`Host`. Tailscale Serve preserves `Host`, so no extra configuration is needed. A reverse
-proxy that rewrites `Host` must set `APS_ALLOWED_ORIGINS=https://<public-origin>` (comma
-separate multiple origins). Do not set `APS_ALLOW_REMOTE_BIND=1` unless the tunnel is
-already the gate; it only lets the process bind beyond loopback and adds no auth.
+The bundled `aps` MCP proxy and the repo's proof/operator scripts resolve
+`APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token` and send
+`Authorization: Bearer`; browser proof scripts log in through `/api/auth/login` for the
+host-only `aps_session` cookie. Never put the token in a unit file, URL, query string, or
+`curl` argv; use a `0600` header file (`curl -H @file`) or the token file on the host. The
+deploy upgrade/cutover scripts' own API probes are the remaining client follow-up.
 
-When the Host allowlist and operator auth land, a Tailscale Serve deployment will add its
-MagicDNS name to `APS_ALLOWED_HOSTS` and log in once; the design has the migration. A
-proxy that rewrites `Host` to `127.0.0.1:7391` will pass the Host check through the
-rewritten name and still need `APS_ALLOWED_ORIGINS` for the public origin.
+The brain checks the raw `Host` against an exact allowlist and rejects API and WebSocket
+requests whose browser `Origin` does not match it. Tailscale Serve preserves `Host`, so
+add the public MagicDNS name to `APS_ALLOWED_HOSTS` (a bare entry covers both `443` and
+`:8443`); without it the public URL gets `403 forbidden_host`. A reverse proxy that
+rewrites `Host` to `127.0.0.1:7391` needs no Host entry but must set
+`APS_ALLOWED_ORIGINS=https://<public-origin>` (comma separate multiple origins). Do not
+set `APS_ALLOW_REMOTE_BIND=1` unless the tunnel is already the gate and operator auth is
+on; it only lets the process bind beyond loopback.
+
+After restart, verify the public URL loads and an unknown name fails closed:
+
+```bash
+curl -i -H 'Host: evil.example' http://127.0.0.1:7391/health
+# HTTP/1.1 403 Forbidden
+# {"error":"forbidden_host","message":"host not allowed"}
+```
 
 Tunnel the one port. The SPA, API, and websocket must share an origin, so do not serve
 `src/web/dist` from a separate web server.
@@ -401,26 +420,38 @@ dependencies only when the lockfile or a workspace `package.json` changed, rebui
 restarts the unit, and verifies the new build before restoring the master setting.
 
 The upgrade script restarts only the brain unit, so a running terminal daemon and its
-shells stay up. It also reconciles `agent-process-segments-terminal.service`: when the
-target tree adds or changes the unit, it installs the file into `~/.config/systemd/user/`,
-runs `daemon-reload`, and enables it. It never restarts or stops a daemon that was already
-running, so a changed unit applies on the next deliberate
+shells stay up. It also reconciles `agent-process-segments-terminal.service` and a
+managed path drop-in. When the target tree adds or changes the unit, it installs the
+file into `~/.config/systemd/user/`. When the live clone, `APS_DATA_DIR`,
+`APS_TERMINAL_CWD`, or `APS_TERMINAL_SOCKET` differs from the tracked unit's defaults, it
+writes `~/.config/systemd/user/agent-process-segments-terminal.service.d/zz-aps-upgrade-paths.conf`
+with those resolved values. It runs `daemon-reload` after either file changes and enables
+the unit. It never restarts or stops a daemon that was already running, so a changed unit
+or drop-in applies on the next deliberate
 `systemctl --user restart agent-process-segments-terminal`, which closes every live
-shell. When the daemon was inactive, the upgrade starts it. A daemon source or protocol
-change still needs that manual restart; the version handshake makes a protocol mismatch an
-explicit `available:false` instead of a broken attach.
+shell. When the daemon was inactive, the upgrade starts it. If the layout returns to the
+defaults, the next run removes the managed drop-in. Other drop-ins are left alone; if one
+also sets these paths, the upgrade warns that lexical ordering may make it win. A daemon
+source or protocol change still needs that manual restart; the version handshake makes a
+protocol mismatch an explicit `available:false` instead of a broken attach.
 
-An upgrade run also reconciles the unit when the clone is already at the target commit, so
-a host that pulled the daemon code before this step existed is repaired by the next
-`npm run upgrade:vps`. The tracked unit assumes the default `~/agent-process-segments`
-clone, `~/.agent-process-segments` data directory, and default socket. Other layouts are
-skipped with a warning and need the drop-in described above. If the unit cannot be
-installed, the brain upgrade continues and the terminal reports unavailable until the
-manual commands are run:
+An upgrade run also reconciles the unit and drop-in when the clone is already at the
+target commit, so a host that pulled the daemon code before this step existed is repaired
+by the next `npm run upgrade:vps`. If the unit or drop-in cannot be installed, the brain
+upgrade continues and the terminal reports unavailable until the manual commands are run.
+For a custom layout, write the same four values in the managed drop-in:
 
 ```bash
 mkdir -p ~/.config/systemd/user
 cp deploy/agent-process-segments-terminal.service ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user/agent-process-segments-terminal.service.d
+cat >~/.config/systemd/user/agent-process-segments-terminal.service.d/zz-aps-upgrade-paths.conf <<'EOF'
+[Service]
+WorkingDirectory=/srv/agent-process-segments
+Environment="APS_DATA_DIR=/srv/agent-process-segments-data"
+Environment="APS_TERMINAL_CWD=/srv/agent-process-segments"
+Environment="APS_TERMINAL_SOCKET=/srv/agent-process-segments-data/terminal.sock"
+EOF
 systemctl --user daemon-reload
 systemctl --user enable --now agent-process-segments-terminal
 ```
@@ -431,8 +462,9 @@ it.
 
 A failure before the restart restores the old commit, dependencies, and `dist` in place
 and never restarts. A failure after the restart puts them back, restarts the old build,
-and marks the run `rolled_back`. In both cases a terminal unit installed or replaced by
-this run is restored or removed; a daemon that was already running is left alone.
+and marks the run `rolled_back`. In both cases a terminal unit or managed drop-in
+installed or replaced by this run is restored or removed; a daemon that was already
+running is left alone.
 
 ```bash
 cd ~/agent-process-segments
@@ -617,11 +649,12 @@ npm run build
 npm run migrate:paths -- --dry-run
 npm run migrate:paths
 
-# 4. Install and start the renamed unit.
+# 4. Install and start the renamed units.
 cp deploy/agent-process-segments.service ~/.config/systemd/user/
+cp deploy/agent-process-segments-terminal.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now agent-process-segments
-systemctl --user status agent-process-segments --no-pager
+systemctl --user enable --now agent-process-segments agent-process-segments-terminal
+systemctl --user status agent-process-segments agent-process-segments-terminal --no-pager
 ```
 
 If you keep the old clone path, add a drop-in that sets `WorkingDirectory`,
@@ -650,8 +683,22 @@ transient user unit and survives the stop.
 The script pauses `master.enabled`, waits for every request with `agentStatus=working`
 to leave that state, fast-forwards and builds the clone, then stops the old unit, moves
 the clone and paths, repairs git worktrees, installs the renamed unit with the migrated
-harness drop-in, verifies the database and UI, and restores the master setting. If
-anything fails it restores the old unit in place — it never moves migrated data back.
+harness drop-in, reconciles `agent-process-segments-terminal.service` on the default
+layout, verifies the database and UI, and restores the master setting. If anything fails
+it restores the old unit in place — it never moves migrated data back.
+
+The terminal reconcile mirrors `upgrade-vps.sh`: it installs a missing or changed
+`agent-process-segments-terminal.service`, runs `daemon-reload`, and enables and starts it
+only when it was inactive. A daemon that was already running is never restarted or
+stopped, so a changed unit applies on the next deliberate
+`systemctl --user restart agent-process-segments-terminal`, which closes every live
+shell. A terminal-only failure warns and continues; the cutover does not fail or roll back
+for it. The tracked unit assumes `~/agent-process-segments` and
+`~/.agent-process-segments`; a custom `--new-clone`, custom socket or cwd, or
+`APS_TERMINAL=0` is skipped with a warning and keeps the manual drop-in path. The same
+reconcile runs on an already-migrated rerun, so a host that missed the unit is repaired by
+the next cutover. If the install fails, run the manual commands in the upgrade section
+above.
 
 The run directory's `state` file records how it ended. `failed` means the run stopped
 before moving the clone or paths: the clone and units are untouched, and `master.enabled`
@@ -726,6 +773,8 @@ After it finishes, verify the new unit and paths:
 ```bash
 systemctl --user is-active agent-process-segments
 systemctl --user show agent-process-segments -p FragmentPath -p WorkingDirectory -p Environment
+systemctl --user is-enabled agent-process-segments-terminal
+systemctl --user is-active agent-process-segments-terminal
 curl -s http://127.0.0.1:7391/health
 curl -s http://127.0.0.1:7391/api/models
 git -C ~/agent-process-segments worktree list
@@ -756,12 +805,20 @@ Notes for similar installs:
   request that launched the cutover before resuming it.
 - The new unit keeps the old port. If the old unit used a non-default port or host, the
   script writes `port.conf`/`host.conf` drop-ins to preserve it.
-- `~/.aps-cutover/latest/backup` holds the old unit file, drop-ins, and the pre-build
-  `dist` directories. Keep it until the new unit has run for a while.
+- The cutover also installs and enables the terminal unit on the default layout. A
+  failure there warns and continues, so check `systemctl --user is-active
+  agent-process-segments-terminal` when the terminal reports `available:false`. A
+  non-default layout needs the manual unit and drop-in described in the terminal section.
+- `~/.aps-cutover/latest/backup` holds the old unit file, drop-ins, the pre-build
+  `dist` directories, and any replaced terminal unit as
+  `agent-process-segments-terminal.service.previous`. Keep it until the new unit has run
+  for a while.
 - Re-running is safe. If the new unit is active and the new clone, data, config, state,
   and database already exist with no legacy counterparts, the script prints
-  `already migrated` and exits 0 without changing anything. If the new paths exist but
-  the unit is not active, it fails and asks you to inspect rather than claiming success.
+  `already migrated` and exits 0 without moving or restarting anything; it still
+  reconciles a missing or changed terminal unit on the default layout. If the new paths
+  exist but the unit is not active, it fails and asks you to inspect rather than claiming
+  success.
 
 ## Prune cutover run directories and backups
 
@@ -822,6 +879,8 @@ Environment=APS_DOCS_DIR=/srv/agent-process-segments/docs
 Environment=APS_DATA_DIR=/home/sandbox/.agent-process-segments
 Environment=PATH=/home/sandbox/.local/bin:/home/sandbox/.opencode/bin:/usr/local/bin:/usr/bin:/bin
 # Optional: Environment=APS_HARNESS=opencode
+# Tailscale Serve: Environment=APS_ALLOWED_HOSTS=myhost.tailnet-xxxx.ts.net
+# Host-rewriting proxy: Environment=APS_ALLOWED_ORIGINS=https://public.example
 # Same reviewed sandboxing set as the user unit; see D96 and D114 in docs/03-decisions.md.
 NoNewPrivileges=yes
 PrivateTmp=yes

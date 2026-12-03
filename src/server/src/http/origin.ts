@@ -1,4 +1,5 @@
 import { isLoopbackHost } from '../config.js';
+import { parseHostHeader } from './host.js';
 
 export interface OriginCheck {
   /** The request's `Origin` header, when present. */
@@ -15,11 +16,6 @@ interface ParsedOrigin {
   port: string;
   /** True when the URL did not spell out a port, so it uses 80 or 443. */
   defaultPort: boolean;
-}
-
-interface ParsedHost {
-  hostname: string;
-  port: string;
 }
 
 function normalizeHostname(hostname: string): string {
@@ -46,31 +42,6 @@ function parseOrigin(value: string): ParsedOrigin | null {
   };
 }
 
-/** Split a `Host` value without resolving it. Bare IPv6 literals have no port. */
-function parseHost(value: string): ParsedHost | null {
-  const trimmed = value.trim();
-  if (trimmed === '') return null;
-  if (trimmed.startsWith('[')) {
-    const end = trimmed.indexOf(']');
-    if (end === -1) return null;
-    const hostname = normalizeHostname(trimmed.slice(0, end + 1));
-    const rest = trimmed.slice(end + 1);
-    if (rest === '') return { hostname, port: '' };
-    if (!rest.startsWith(':')) return null;
-    const port = rest.slice(1);
-    return /^\d+$/.test(port) ? { hostname, port } : null;
-  }
-  const colon = trimmed.lastIndexOf(':');
-  if (colon === -1) return { hostname: normalizeHostname(trimmed), port: '' };
-  // A bare IPv6 Host has more than one colon and cannot carry a port here.
-  if (trimmed.indexOf(':') !== colon) {
-    return { hostname: normalizeHostname(trimmed), port: '' };
-  }
-  const port = trimmed.slice(colon + 1);
-  if (!/^\d+$/.test(port)) return null;
-  return { hostname: normalizeHostname(trimmed.slice(0, colon)), port };
-}
-
 /**
  * Decide whether a browser-originated request may reach the brain. A missing
  * `Origin` is a non-browser client; browsers always send it on a cross-origin
@@ -88,7 +59,7 @@ export function isAllowedOrigin({
   if (parsed === null) return false;
   if (allowedOrigins.includes(parsed.origin)) return true;
   if (host === undefined) return false;
-  const target = parseHost(host);
+  const target = parseHostHeader(host);
   if (target === null) return false;
   if (parsed.hostname === target.hostname) {
     // A Host without a port can only match an origin that uses its default port.

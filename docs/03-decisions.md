@@ -505,11 +505,12 @@ dot and an explicit close that kills it. Up to four sessions exist at once.
 `APS_TERMINAL=0` disables creation and `APS_TERMINAL_CWD` moves the start directory.
 
 **Cost.** A direct shell is more powerful than the agent tools. The route has no
-in-process user auth today; `/api` and `/ws/terminal` reject a foreign browser origin.
-The app-wide auth and Host-allowlist design in `docs/15-security-model.md` (D151) is the
-planned replacement; until it lands, the brain must stay loopback-only or behind an
-authenticated tunnel (a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`). The UI hides
-the action below `md`, but the session API remains reachable.
+in-process user auth today; `/api` and `/ws/terminal` check the raw `Host` against the
+exact allowlist and reject a foreign browser origin. Operator auth and SPA login in
+`docs/15-security-model.md` (D151) are the remaining slices; until they land, the brain
+must stay loopback-only or behind an authenticated tunnel (a non-loopback bind needs
+`APS_ALLOW_REMOTE_BIND=1`). The UI hides the action below `md`, but the session API
+remains reachable.
 
 ## D30. Per-cell concurrency and model defaults
 
@@ -3769,8 +3770,9 @@ separate systemd user unit that listens on a versioned NDJSON Unix socket
 daemon per operation and proxies the existing WebSocket frames; the daemon owns the four
 sessions, the 200 KB buffer, dead-session eviction, and attach counts. The brain never
 spawns the daemon because `KillMode=mixed` would kill a child with the brain cgroup.
-`GET /api/terminal` gains `persistent`; a missing or version-mismatched daemon reports
-`available:false` and terminal requests return `503`, rather than silently falling back.
+`GET /api/terminal` gains `persistent` and an optional `unavailableReason` (`'disabled'`
+for `APS_TERMINAL=0`, `'daemon-unavailable'` when an enabled brain cannot reach the
+daemon); terminal requests return `503` rather than silently falling back.
 `APS_TERMINAL_DAEMON=0` is an explicit in-process escape hatch for local work and tests.
 tmux was rejected because it adds a runtime dependency and its line-oriented scrollback
 would lose the current raw byte buffer and lifecycle metadata.
@@ -3780,10 +3782,12 @@ would lose the current raw byte buffer and lifecycle metadata.
 live shells; and daemon crashes or host reboots still lose the shells. Sessions survive
 brain restarts only, which is the scope of D29's direct-terminal design.
 
-`deploy/upgrade-vps.sh` reconciles the tracked terminal unit on an existing host: it
-installs a missing or changed file, reloads systemd, and enables an inactive daemon, but
-never restarts an active one. A changed unit or protocol therefore takes effect only on
-the next deliberate daemon restart.
+`deploy/upgrade-vps.sh` and `deploy/cutover-vps.sh` reconcile the tracked terminal unit on
+an existing host: they install a missing or changed file, reload systemd, and enable an
+inactive daemon, but never restart an active one. A changed unit or protocol therefore
+takes effect only on the next deliberate daemon restart. The cutover does this only for
+the default layout and treats a terminal-only failure as a warning, not a failed
+migration.
 
 ## D146. Terminal transport bounds memory and replays only from ANSI ground state
 
@@ -3932,11 +3936,13 @@ the tunnel was the only gate.
 bearer token from `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (mode `0600`), an opaque
 `aps_session` cookie (`HttpOnly`, `SameSite=Strict`, `Secure` on https) backed by an
 `auth_sessions` table, login/logout/status endpoints, and a default-deny auth guard for
-`/api/*` and `/ws*`. Add an exact, additive `APS_ALLOWED_HOSTS` allowlist with the Host
-check before the origin check and before routing. Keep the tunnel/SSO as the audience
-gate; add no multi-user accounts or in-process SSO. Status: designed here, not built. The
-Host allowlist, server auth core, SPA login, and MCP/script credentials are separate
-requests.
+`/api/*` and `/ws*`. Browsers use the host-only cookie; non-browser HTTP clients may send
+`Authorization: Bearer <token>`, while WebSockets use the cookie only. The SPA login
+screen, logout action, and 401-to-login flow are built on that contract. Add an exact,
+additive `APS_ALLOWED_HOSTS` allowlist with the Host check before the origin check and
+before routing. Keep the tunnel/SSO as the audience gate; add no multi-user accounts or
+in-process SSO. Status: the server auth core, SPA login, MCP/script credentials, and exact
+Host allowlist are built.
 
 **Cost.** A login step and a 30-day session; a token file to create and rotate; a session
 table and migration; login/logout UI and client credential plumbing; test churn; and a

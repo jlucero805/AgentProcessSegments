@@ -66,6 +66,15 @@ describe('db migrations', () => {
     expect(tables).toContain('notification_event_deliveries');
     expect(tables).toContain('spend_cap_overrides');
     expect(tables).toContain('model_pricing');
+    expect(tables).toContain('auth_sessions');
+    expect(columns(db, 'auth_sessions')).toEqual([
+      'id',
+      'token_fingerprint',
+      'created_at',
+      'expires_at',
+      'last_used_at',
+      'revoked_at',
+    ]);
     expect(
       db.prepare('SELECT rolled_through FROM usage_rollup_state WHERE id = 1').get(),
     ).toEqual({ rolled_through: 0 });
@@ -80,6 +89,7 @@ describe('db migrations', () => {
       }>
     ).map((row) => row.name);
     expect(indexes).toContain('idx_model_pricing_model_effective');
+    expect(indexes).toContain('idx_auth_sessions_expires');
     expect(indexes).toContain('idx_notification_event_deliveries_created');
     db.close();
   });

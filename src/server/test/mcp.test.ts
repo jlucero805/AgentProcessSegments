@@ -6,12 +6,22 @@ import {
   MCP_SERVER_KEY,
   MCP_SERVER_VERSION,
 } from '../src/mcp/identity.js';
+import type { AuthTokenProvider } from '../src/auth/client-token.js';
 import { buildMcpServer, readMcpEnv, type FetchLike } from '../src/mcp/server.js';
 
 interface Recorded {
   method: string;
   path: string;
   body: unknown;
+  headers: Headers;
+}
+
+function authProvider(token = 'test-token', refreshed: string | null = null): AuthTokenProvider {
+  return {
+    token: () => (token === '' ? null : { token, source: 'env' }),
+    refresh: () => (refreshed === null ? null : { token: refreshed, source: 'file' }),
+    tokenPath: () => '/tmp/test-data/auth-token',
+  };
 }
 
 function json(data: unknown, status = 200): Response {
@@ -45,6 +55,7 @@ function makeBrain(parent: Record<string, unknown> = PARENT): {
         typeof init?.body === 'string' && init.body !== ''
           ? (JSON.parse(init.body) as unknown)
           : undefined,
+      headers: new Headers(init?.headers),
     });
 
     if (method === 'PATCH' && parsed.pathname.startsWith('/api/requests/')) {
@@ -79,6 +90,7 @@ async function connect(
     fetchImpl?: FetchLike;
     timeoutMs?: number;
     parent?: Record<string, unknown>;
+    auth?: AuthTokenProvider;
   } = {},
 ): Promise<{
   client: Client;
@@ -92,6 +104,7 @@ async function connect(
     scope,
     draftId,
     fetchImpl: options.fetchImpl ?? fetchImpl,
+    auth: options.auth ?? authProvider(),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -369,7 +382,12 @@ describe('bundled aps mcp server', () => {
     const calls: Recorded[] = [];
     const failing: FetchLike = async (url, init) => {
       const method = init?.method ?? 'GET';
-      calls.push({ method, path: new URL(url).pathname, body: undefined });
+      calls.push({
+        method,
+        path: new URL(url).pathname,
+        body: undefined,
+        headers: new Headers(init?.headers),
+      });
       return method === 'GET' ? json({ error: 'not_found' }, 404) : json({ id: 'spawned' }, 201);
     };
     const { call } = await connect('req-1', undefined, undefined, { fetchImpl: failing });
@@ -404,6 +422,91 @@ describe('bundled aps mcp server', () => {
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain('404');
+  });
+
+  it('sends the bearer token on every request without dropping content-type', async () => {
+    const { call, calls } = await connect('req-1');
+
+    await call('get_request');
+    await call('update_request', { groomed: true });
+
+    expect(calls[0]?.headers.get('authorization')).toBe('Bearer test-token');
+    expect(calls[1]?.headers.get('authorization')).toBe('Bearer test-token');
+    expect(calls[1]?.headers.get('content-type')).toBe('application/json');
+  });
+
+  it('keeps working on a pre-auth brain with no token', async () => {
+    const seen: Array<{ url: string; auth: string | null }> = [];
+    const { call } = await connect('req-1', undefined, undefined, {
+      auth: authProvider(''),
+      fetchImpl: async (url, init) => {
+        seen.push({
+          url,
+          auth: new Headers(init?.headers).get('authorization'),
+        });
+        return json({ id: 'req-1' });
+      },
+    });
+
+    const result = await call('get_request');
+
+    expect(result.isError).toBeFalsy();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.auth).toBeNull();
+  });
+
+  it('fails an MCP call with an actionable error when no token exists and the brain returns 401', async () => {
+    const calls: string[] = [];
+    const { call } = await connect('req-1', undefined, undefined, {
+      auth: authProvider(''),
+      fetchImpl: async (url) => {
+        calls.push(url);
+        return json({ error: 'unauthorized' }, 401);
+      },
+    });
+
+    const result = await call('get_request');
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('APS_AUTH_TOKEN');
+    expect(textOf(result)).toContain('/tmp/test-data/auth-token');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('re-reads the token file once and retries after a rotation', async () => {
+    const seen: string[] = [];
+    const { call } = await connect('req-1', undefined, undefined, {
+      auth: authProvider('old-token', 'new-token'),
+      fetchImpl: async (_url, init) => {
+        const auth = new Headers(init?.headers).get('authorization');
+        seen.push(auth ?? '');
+        return auth === 'Bearer new-token' ? json({ id: 'req-1' }) : json({ error: 'unauthorized' }, 401);
+      },
+    });
+
+    const result = await call('get_request');
+
+    expect(result.isError).toBeFalsy();
+    expect(seen).toEqual(['Bearer old-token', 'Bearer new-token']);
+  });
+
+  it('surfaces an actionable error when the file token does not change', async () => {
+    let calls = 0;
+    const { call } = await connect('req-1', undefined, undefined, {
+      auth: authProvider('same-token', 'same-token'),
+      fetchImpl: async () => {
+        calls += 1;
+        return json({ error: 'unauthorized' }, 401);
+      },
+    });
+
+    const result = await call('get_request');
+
+    expect(calls).toBe(1);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('401');
+    expect(textOf(result)).toContain('APS_AUTH_TOKEN');
+    expect(textOf(result)).not.toContain('same-token');
   });
 });
 

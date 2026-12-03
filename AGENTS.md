@@ -39,13 +39,13 @@ digests.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
 15. `docs/15-security-model.md` is the app-wide operator auth and Host-allowlist design
-    (D151). It is designed, not built; `docs/02-status.md` is the built/not-built
-    authority.
+    (D151). The server auth core, SPA login, MCP/script client credentials, and the exact
+    Host allowlist are built. `docs/02-status.md` is the built/not-built authority.
 
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1910 vitest cases: 1278 server across 66 files (one environmental root-skip) and 632 web across 42 files, all green.
+- 2017 vitest cases: 1366 server across 69 files (one environmental root-skip) and 651 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -81,7 +81,8 @@ digests.
   `migrate-paths` reads when the HTTP port is unreachable, a reviewed live-VPS cutover
   script
   (`deploy/cutover-vps.sh`, `npm run cutover:vps`) that detaches, drains, moves, verifies,
-  prunes older `~/.aps-cutover/runs/` evidence, and rolls back, a self-hosted upgrade
+  reconciles the terminal daemon unit without restarting an active daemon, prunes older
+  `~/.aps-cutover/runs/` evidence, and rolls back, a self-hosted upgrade
   script (`deploy/upgrade-vps.sh`,
   `npm run upgrade:vps`) that detaches, drains, fast-forwards, rebuilds, reconciles the
   terminal daemon unit without restarting an active daemon, restarts, verifies, rolls
@@ -126,7 +127,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1278 server + 632 web, the umask re-runs, and the e2e env guard
+npm test                       # 1366 server + 651 web, the umask 077 re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -170,6 +171,7 @@ npm run prune:cutover -- --dry-run  # prune old cutover runs by hand; keeps
 npm run prune:upgrades -- --dry-run # prune old upgrade runs by hand; keeps
                                     # latest, newest success, newest 10, 30 days
 npm run cutover:vps -- --help   # live self-hosted migration; run --dry-run first
+                                # also installs the terminal daemon unit;
                                 # prunes older runs by default; --no-prune opts out
 npm run upgrade:vps -- --dry-run  # pull + rebuild + restart; --detach inside the brain
                                   # also installs the terminal daemon unit;
@@ -203,11 +205,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules.
   `npm test` runs the whole server suite at the inherited umask and again under `077`
   (root `test:server-umask`, guarded by `scripts/test-umask-gate.test.mjs`; the CI
-  `npm test` step is guarded by `src/server/test/ci-workflow.test.ts`), and also
-  re-runs the fixture and four permission-repair suites under `077` through
-  `scripts/test-repair-umask.mjs` (`npm run test:umask`, guarded by
-  `scripts/test-repair-umask.test.mjs`). From `src/server`, run the suites under both
-  umasks when touching fixture creation.
+  `npm test` step is guarded by `src/server/test/ci-workflow.test.ts`). The narrower
+  `npm run test:umask` remains available for targeted local runs through
+  `scripts/test-repair-umask.mjs` (guarded by `scripts/test-repair-umask.test.mjs`);
+  it is not part of `npm test`. From `src/server`, run the suites under both umasks
+  when touching fixture creation.
 - **Every JavaScript proof script's child env is hermetic.** `scripts/e2e/env.mjs` is the shared
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always
@@ -223,9 +225,22 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical
   `APS_*` paths. Both pin `XDG_CONFIG_HOME`/`XDG_STATE_HOME`, and the MCP smoke also pins
   `OPENCODE_CONFIG_DIR`, because `loadConfig()` and `SkillCatalog` read those directories
-  directly, outside `readEnv`. `scripts/e2e/env.test.mjs` guards the builders and
-  each script's call site (`npm run test:e2e-env`); the pin builders reject missing or
-  relative paths so a dropped mock or port cannot fall back to a real CLI on `PATH`.
+  directly, outside `readEnv`. Every proof builder now also requires a per-run
+  `authToken`: the E2E, screenshot, and probe pins carry `APS_AUTH_TOKEN`, the Claude
+  smoke carries the legacy `SBOX_AUTH_TOKEN`, and the MCP client pins use the legacy
+  alias while the MCP brain uses the canonical name. `scripts/e2e/auth.mjs` owns the
+  script-side token lookup, bearer header, login, and cookie helpers; `scripts/e2e/env.test.mjs`
+  guards the builders and each script's call site (`npm run test:e2e-env`); the pin
+  builders reject missing or relative paths so a dropped mock or port cannot fall back to
+  a real CLI on `PATH`.
+  The operator token is never passed in argv, a URL, or a log. The harness injects it
+  only into the bundled MCP child config and scrubs `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`
+  from the agent environment; generated `mcp-config.json` and `opencode.json` are `0600`.
+  With no token the MCP proxy makes one unauthenticated attempt so a pre-auth brain keeps
+  working; a `401` becomes the actionable missing-token error.
+  Browser proof scripts log in through `POST /api/auth/login` and inject the host-only
+  `aps_session` cookie; Node terminal clients use `ws` to carry that cookie. The shell
+  smoke writes the header to a `0600` curl header file, never `curl -H` in argv.
   CI's E2E, MCP stdio, and Claude mock smoke steps export the same hostile sentinels
   (`SBOX_HARNESS_BIN=/bin/false`, `APS_HARNESS=opencode`,
   `APS_BRAIN_URL=http://127.0.0.1:1`, `APS_REQUEST_ID=hostile-request`, ...);
@@ -318,6 +333,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **Errors are the only persisted logs.** `$XDG_STATE_HOME/agent-process-segments/errors.log`
   (`APS_ERROR_LOG`, `APS_ERROR_LOG_MAX_BYTES`) is NDJSON, size-rotated to `.1`, and
   written only by explicit error paths. Never add routine logging to it.
+- **Every request is Host-checked first.** The raw `Host` must match
+  `config.allowedHosts` before the Origin check and before routing; `/health`, the SPA,
+  and `/assets/*` are not exempt. Defaults are `localhost`, `127.0.0.1`, canonical
+  `::1`, the concrete `APS_HOST` (never the wildcard bind `0.0.0.0`/`::`), and
+  `APS_ALLOWED_ORIGINS` hostnames; `APS_ALLOWED_HOSTS` adds exact `host`/`host:port`
+  entries and a malformed entry fails startup. A miss is `403 forbidden_host`. Never
+  trust `X-Forwarded-Host`/`Forwarded` for identity, and never add a wildcard, suffix, or
+  DNS rule.
 - **The browser terminal is a real PTY.** `APS_TERMINAL=0` disables creation;
   `APS_TERMINAL_CWD` sets its starting directory. Sessions are owned by the detached
   `agent-process-segments-terminal.service` and listed in the UI; hiding the panel only
@@ -476,14 +499,18 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     immediate visible/focus refresh); the read-only poll pauses while hidden, is quiet on
     failure, and keeps the active session when it still exists.
     `GET /api/terminal` reports the total, live, and exited counts, and the sidebar badge
-    names exited sessions rather than hiding them. At the four-session cap, create evicts
-    exited sessions oldest-first and refuses with an actionable error only when all four
-    are live. Keep scrollback bounded and the UI
+    names exited sessions rather than hiding them. When unavailable it also reports
+    `unavailableReason` (`'disabled'` or `'daemon-unavailable'`), so the restored-panel
+    notice can distinguish a deliberately disabled install from a daemon outage. At the
+    four-session cap, create evicts exited sessions oldest-first and refuses with an
+    actionable error only when all four are live. Keep scrollback bounded and the UI
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
-    the local in-process escape hatch. The terminal API and socket are same-origin-checked
-    with the rest of `/api` and `/ws`, and a non-loopback bind requires
-    `APS_ALLOW_REMOTE_BIND=1` because there is no in-process auth today. The app-wide
-    auth and Host-allowlist design is `docs/15-security-model.md` (D151), not built.
+    the local in-process escape hatch. The terminal API and socket use the exact Host
+    allowlist and the operator-auth guard: the HTTP routes accept the `aps_session` cookie
+    or a bearer token, the WebSocket handshake requires the cookie, and an unknown `Host`
+    gets `403 forbidden_host` before attach. The panel probes `GET /api/auth/status` on a
+    retryable close and returns to login after an auth failure. A non-loopback bind
+    requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and
@@ -895,7 +922,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     A new repair uses the same scanner; the guard in
     `src/server/test/repair-permissions.test.ts` fails if another maintenance module
     mentions `chmodSync` or a CLI bypasses the shared runner.
-50. **The top-level shell owns the single deploy rollback.** `deploy/upgrade-vps.sh` and
+50. **The SPA never fetches data before auth.** `App` probes `GET /api/auth/status`
+    before mounting the operator shell; the login screen, the shell, and every API call
+    are separate lifetimes. Paste the token only into the login form's POST body: never
+    store it in `localStorage`/`sessionStorage`, put it in a URL, or log it. Any `401`
+    from the shared `api.ts` request/stream path publishes one auth-failure event and
+    returns to login; the login route and the status probe opt out of that event. The
+    terminal WebSocket uses the `aps_session` cookie only and probes auth status before
+    reconnecting, so a rejected upgrade never loops. Keep `/api/auth/*` the only public
+    API surface and leave the Host allowlist to its own slice.
+51. **The top-level shell owns the single deploy rollback.** `deploy/upgrade-vps.sh` and
     `deploy/cutover-vps.sh` keep `set -E` so a failure inside a shell function reaches the
     `ERR` trap, but the trap is inherited by the redirected `npm`/build/migration
     subshells. Both `on_error()` bodies therefore exit immediately with the failing status
@@ -906,6 +942,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     build-failure cases in `src/server/test/upgrade.test.ts` and
     `src/server/test/cutover.test.ts` pin exactly one failure line, rollback, restore, and
     prune.
+52. **Operator auth is default-deny and one credential.** `APS_AUTH` defaults on; every
+    `/api/*` and `/ws*` request is denied except `POST /api/auth/login`,
+    `GET /api/auth/status`, and `POST /api/auth/logout`, plus the public health/SPA
+    surfaces. Browsers use the host-only `aps_session` cookie; `/api/*` also accepts
+    `Authorization: Bearer <token>`, while WebSockets use the cookie only. Never log or
+    URL-encode the token, never add an authenticated surface without deciding its auth,
+    and never allow `APS_AUTH=off` on a non-loopback bind or with
+    `APS_ALLOW_REMOTE_BIND=1`.
 
 ## Extension recipes
 
@@ -967,9 +1011,6 @@ by mutating the global file.
    its idle window; add a `chain` flag only if operators want same-cycle handoff.
 2. **KB embeddings.** Search is now ranked literal terms (`GET /api/kb?q=`); semantic
    recall still needs an embedding provider.
-3. **Operator auth and Host allowlist.** Implement `docs/15-security-model.md` in the
-   order it lists: exact Host allowlist, server auth core, SPA login, then MCP/script
-   credentials. Keep the tunnel/SSO as the audience gate.
 
 ## Conventions
 

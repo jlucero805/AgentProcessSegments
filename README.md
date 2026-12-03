@@ -216,12 +216,19 @@ workspace `test`/`typecheck`/`build`/`dev`/`preview` invocations, root `dev`, an
 environment-facts bullet for the sibling failures and the `npm config get omit` check.
 
 The brain binds `127.0.0.1:7391` unless `APS_HOST` / `APS_PORT` say otherwise. A
-non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`, which adds no auth. A
-tunnel is the audience gate, not the process. API and WebSocket requests with a foreign
-browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that rewrites
-`Host` (Tailscale Serve preserves it). The in-process operator auth and exact Host
-allowlist are designed in `docs/15-security-model.md` (D151), not built yet; until they
-land, the tunnel remains the only gate.
+non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`; operator auth is on by
+default and the tunnel remains the audience gate. Every request's raw `Host` must match
+an exact allowlist; loopback, the concrete bind host, and `APS_ALLOWED_ORIGINS` hostnames
+are trusted, and `APS_ALLOWED_HOSTS` adds public names. Tailscale Serve deployments must
+add their MagicDNS name or the public URL gets `403 forbidden_host`. API and WebSocket
+requests with a foreign browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for
+a proxy that rewrites `Host` (Tailscale Serve preserves it). The first start creates
+`<dataDir>/auth-token` (mode `0600`, path only printed). A browser logs in once through
+the SPA for a 30-day `aps_session` cookie and **Log out** ends it; non-browser HTTP clients
+may send `Authorization: Bearer`, and the bundled `aps` MCP proxy plus the repo's
+proof/operator scripts do so. Browser proof scripts log in through `/api/auth/login` and
+reuse the session cookie. The token is never stored in the browser or put in a URL.
+`APS_AUTH=off` is loopback-only.
 
 The sidebar **Help** row renders the operator docs in-app from the same origin, including
 the screenshots, with grouped navigation and `?help=<slug>` deep links. Served pages may
@@ -482,9 +489,10 @@ migrated locations.
 
 On a running host, especially one whose brain is orchestrating its own cutover, use
 `npm run cutover:vps -- --dry-run` and then `--detach` instead of the manual sequence.
-The script drains active turns, moves the clone and paths, repairs worktrees, verifies
-the new unit, and rolls back in place on failure. See
-[`deploy/vps.md`](deploy/vps.md#cutting-over-a-live-self-hosted-brain).
+The script drains active turns, moves the clone and paths, repairs worktrees, installs the
+renamed units, reconciles the terminal daemon unit on the default layout without
+restarting an active daemon, verifies the new unit, and rolls back in place on failure.
+See [`deploy/vps.md`](deploy/vps.md#cutting-over-a-live-self-hosted-brain).
 
 Each cutover leaves evidence and a rollback backup under `~/.aps-cutover/runs/`. A real
 cutover prunes older runs before it starts and after it finishes; it keeps the newest 10
@@ -499,9 +507,9 @@ still permissive. You can still prune by hand with
 Once the host is on the Agent Process Segments names, upgrade it with
 `npm run upgrade:vps -- --dry-run` and then `--detach` instead of the manual pull/build.
 The script drains active turns, snapshots the database and `dist`, installs dependencies
-when the lockfile moved, rebuilds, reconciles the terminal daemon unit without restarting
-an active daemon, restarts, verifies the new build, and restores the previous commit and
-build in place when anything fails. See
+when the lockfile moved, rebuilds, reconciles the terminal daemon unit and its managed
+path drop-in without restarting an active daemon, restarts, verifies the new build, and
+restores the previous commit and build in place when anything fails. See
 [`deploy/vps.md`](deploy/vps.md#upgrade-a-live-self-hosted-brain).
 
 Each upgrade leaves evidence under `~/.aps-cutover/upgrades/` and prunes older runs
@@ -674,8 +682,8 @@ internal-only notes below stay out of Help.
 - `docs/12-terminals.md` daemon-owned PTY sessions, reattach, restart survival, and close
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
-- `docs/15-security-model.md` operator auth, the Host allowlist, and the threat model
-  (designed, not built)
+- `docs/15-security-model.md` operator auth, the SPA login flow, MCP/script credentials,
+  the exact Host allowlist, and the threat model
 - `deploy/vps.md` VPS, systemd, and Tailscale runbook
 - `AGENTS.md` handoff: environment traps, invariants, extension recipes, next units
 
@@ -774,7 +782,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1910 vitest cases: 1278 server cases across 66 files (state machine,
+`npm test` runs 2017 vitest cases: 1366 server cases across 69 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -790,7 +798,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 632 web cases across 42 files (shared contract re-exports, NDJSON
+real socket) and 651 web cases across 43 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -801,9 +809,9 @@ spend-cap overrides, budget banner, master detail and scorecard, the usage page 
 formatters, the scorecards page, and the app shell with the drawer and chat mounted
 under jsdom).
 
-`npm test` also re-runs the fixture and four permission-repair suites under `umask 0077`
-(`npm run test:umask`, `scripts/test-repair-umask.mjs`), so fixture modes cannot depend on
-the caller's umask; it skips on Windows, where those mode assertions do not run.
+`npm run test:umask` is an optional targeted runner that re-runs the fixture and four
+permission-repair suites under `umask 0077` (`scripts/test-repair-umask.mjs`); it is not
+part of `npm test` and skips on Windows, where those mode assertions do not run.
 
 Those totals are collected Vitest cases, so skipped cases still count toward them.
 When a case or test file is added or removed, refresh all five numbers from a clean
@@ -814,7 +822,7 @@ than the suite runs. The totals are quoted identically in this file, `AGENTS.md`
 `docs/02-status.md`, and `src/server/test/doc-counts.test.ts` fails when they drift
 apart.
 
-The root `npm test` script also re-runs the full server suite under `umask 077`
+The root `npm test` script re-runs the full server suite under `umask 077`
 (`test:server-umask`), so a fixture that inherits permissive creation defaults fails on
 every host instead of only on a hardened one. `scripts/test-umask-gate.test.mjs` guards
 that wiring, and `src/server/test/ci-workflow.test.ts` guards that CI still invokes

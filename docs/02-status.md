@@ -574,7 +574,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1932 vitest cases (one environmental root-skip): 1300 server across 66 files and 632 web across 42 files,
+- 1940 vitest cases (one environmental root-skip): 1308 server across 66 files and 632 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -630,7 +630,11 @@ built and vended by the brain; real-CLI verification is still pending.
   Runs and snapshots left by an older version are tightened with `npm run repair:upgrades`
   (dry run first), and cutover run directories and the shared `~/.aps-cutover` root with
   `npm run repair:runs` (dry run first). Both deploy scripts warn when an existing shared
-  root is not `0700` and leave it unchanged.
+  root is not `0700` and leave it unchanged. They authenticate every protected `/api`
+  probe with the operator token from `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or
+  `<dataDir>/auth-token`, send it through a mode-`0600` `curl` header file, and keep
+  `/health` public; a missing token fails before the protected call with the expected
+  path.
   This host runs `agent-process-segments.service` from `$HOME/agent-process-segments`
   with APS paths, bound to `127.0.0.1:7391`; SPA and API are served with `/api` winning
   over the SPA fallback, and unknown routes return `{ "error": "not_found" }`. The
@@ -742,8 +746,9 @@ built and vended by the brain; real-CLI verification is still pending.
 - In-process operator auth and the exact Host allowlist: designed in
   `docs/15-security-model.md` (D151), not built. Today the `/api` and `/ws/terminal`
   routes are same-origin-checked but unauthenticated, DNS rebinding remains open, and the
-  tunnel/SSO is the only gate. The implementation is split into the Host allowlist,
-  server auth core, SPA login, and MCP/script credential requests.
+  tunnel/SSO is the only gate. The deploy scripts already authenticate their probes; the
+  implementation is split into the Host allowlist, server auth core, SPA login, and
+  MCP/proof-client credentials.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic

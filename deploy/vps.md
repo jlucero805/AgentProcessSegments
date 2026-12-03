@@ -391,6 +391,37 @@ in-flight turns, and it cannot be run from inside the brain itself, because the
 `systemctl --user restart` stops the service cgroup that owns the shell. Use the
 self-hosted upgrade below for that case.
 
+## Deploy-script authentication
+
+`deploy/upgrade-vps.sh` and `deploy/cutover-vps.sh` call protected `/api` routes while
+checking and verifying a deploy. They resolve the same operator token as the brain: a
+non-blank `APS_AUTH_TOKEN` or `SBOX_AUTH_TOKEN` first, otherwise
+`<data dir>/auth-token`, trimmed. The token is written to a mode-`0600` `curl` header
+file under the private run/work directory and passed as `-H @file`; it is never placed in
+the `curl` argv, a URL, a log line, or a committed file, and the file is removed on every
+exit path. `/health` remains public.
+
+If the running build requires auth and no token is available, the script stops before
+the protected call and names `APS_AUTH_TOKEN` and the expected token path, never the
+value. A pre-auth build may answer the preflight probes without a token; after the
+restart the script re-reads the token the new brain writes. A detached run forwards an
+environment-supplied token through a mode-`0600` systemd `EnvironmentFile`, not
+`--setenv`. The scripts never create or rotate the token; see
+`docs/15-security-model.md` for first start and rotation.
+
+For manual checks, build the same owner-only header file instead of putting the token in
+a `curl` argument:
+
+```bash
+APS_AUTH_HEADER="$(mktemp)"
+chmod 600 "$APS_AUTH_HEADER"
+{ printf 'Authorization: Bearer '; cat ~/.agent-process-segments/auth-token; } >"$APS_AUTH_HEADER"
+```
+
+Then pass `-H @"$APS_AUTH_HEADER"` on each protected request and remove the file when
+finished. `~/.agent-process-segments` is the default data directory; use the unit's
+`APS_DATA_DIR` instead when it is overridden.
+
 ## Upgrade a live, self-hosted brain
 
 `deploy/upgrade-vps.sh` upgrades an install that is already on the Agent Process Segments
@@ -567,7 +598,7 @@ After a finished run, verify the service independently:
 systemctl --user is-active agent-process-segments
 systemctl --user show agent-process-segments -p WorkingDirectory -p ActiveEnterTimestamp
 curl -fsS http://127.0.0.1:7391/health
-curl -fsS http://127.0.0.1:7391/api/models
+curl -fsS -H @"$APS_AUTH_HEADER" http://127.0.0.1:7391/api/models
 git -C ~/agent-process-segments log --oneline -1
 ```
 
@@ -757,7 +788,7 @@ systemctl --user show agent-process-segments -p FragmentPath -p WorkingDirectory
 systemctl --user is-enabled agent-process-segments-terminal
 systemctl --user is-active agent-process-segments-terminal
 curl -s http://127.0.0.1:7391/health
-curl -s http://127.0.0.1:7391/api/models
+curl -s -H @"$APS_AUTH_HEADER" http://127.0.0.1:7391/api/models
 git -C ~/agent-process-segments worktree list
 ```
 

@@ -221,7 +221,9 @@ tunnel is the audience gate, not the process. API and WebSocket requests with a 
 browser `Origin` are rejected; set `APS_ALLOWED_ORIGINS` only for a proxy that rewrites
 `Host` (Tailscale Serve preserves it). The in-process operator auth and exact Host
 allowlist are designed in `docs/15-security-model.md` (D151), not built yet; until they
-land, the tunnel remains the only gate.
+land, the tunnel remains the only gate. The deploy upgrade/cutover scripts already send
+the operator token when one is available (from `APS_AUTH_TOKEN` or the token file) and
+keep `/health` public.
 
 The sidebar **Help** row renders the operator docs in-app from the same origin, including
 the screenshots, with grouped navigation and `?help=<slug>` deep links. Served pages may
@@ -775,7 +777,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1932 vitest cases: 1300 server cases across 66 files (state machine,
+`npm test` runs 1940 vitest cases: 1308 server cases across 66 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

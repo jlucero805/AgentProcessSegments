@@ -4093,3 +4093,26 @@ D154's **By model** sentence.
 route key, and one row control; no database migration, rollup, pricing, or dependency
 change. Model-attributed cycle time would need new data capture and remains separate
 work.
+
+## D158. Closing the request drawer refreshes the Usage breakdown in place
+
+**Context.** D154 made **Top requests** rows open the request drawer while preserving the
+Usage range and cell/segment scope. The page deliberately did not refetch when the drawer
+opened, so a request renamed or retitled inside the drawer left a stale label in the
+breakdown until a reload or another filter change.
+
+**Decision.** The shell watches the drawer's `detailId` transition from open to closed
+while the Usage page remains the active page and bumps a `usageRefreshToken`. `UsagePage`
+keeps that token in its existing loader effect's dependencies, so it refetches the same
+range, cell, and segment without remounting. The Close button and a browser Back that
+removes `?request=` both refresh; opening a request still does not. The current data
+stays rendered until the response replaces it, so there is no loading-state reset, and
+the local range, filters, and scroll position survive. A failed refresh keeps the last
+good data and uses the page's existing error banner. An incidental close such as opening
+Cell master may also refresh; one scoped GET is harmless. The drawer's own
+request-scoped usage card fetch is unchanged. A `key` remount was rejected because it
+would reset the page's range and scroll position, and no server change is needed because
+the usage response already joins the request title.
+
+**Cost.** One shell token and effect, one page prop, and one dependent loader effect; no
+API, SQL, schema, rollup, pricing, or dependency change.

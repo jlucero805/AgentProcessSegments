@@ -958,6 +958,124 @@ describe('App', () => {
     expect(screen.queryByTestId('request-detail')).not.toBeInTheDocument();
   }, APP_TEST_TIMEOUT_MS);
 
+  it('refreshes the Usage breakdown after the drawer closes without resetting the scope', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    const baseUsage = makeScopedUsageResponse();
+    const renamedUsage = {
+      ...baseUsage,
+      byRequest: baseUsage.byRequest.map((row) => ({ ...row, label: 'Renamed request' })),
+    };
+    const scopedUrls: string[] = [];
+    const baseFetch = installFetch(makeRequest(), [], cells);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/usage') && !url.includes('requestId=')) {
+          scopedUrls.push(url);
+          return jsonResponse(scopedUrls.length >= 3 ? renamedUsage : baseUsage);
+        }
+        return baseFetch(input, init);
+      }),
+    );
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Open request A request' },
+        { timeout: ASYNC_TIMEOUT_MS },
+      ),
+    );
+    expect(scopedUrls).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    await waitFor(() => expect(scopedUrls).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(scopedUrls[1]).toContain('cellId=c1');
+    expect(scopedUrls[1]).toContain('segment=review');
+    expect(scopedUrls[1]).toContain('bucket=hour');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open request A request' }));
+    expect(
+      await screen.findByTestId('request-detail', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(window.location.search).toContain('request=req-1'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(scopedUrls).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
+
+    expect(
+      await screen.findByRole(
+        'button',
+        { name: 'Open request Renamed request' },
+        { timeout: ASYNC_TIMEOUT_MS },
+      ),
+    ).toBeInTheDocument();
+    expect(scopedUrls).toHaveLength(3);
+    expect(scopedUrls[2]).toContain('cellId=c1');
+    expect(scopedUrls[2]).toContain('segment=review');
+    expect(scopedUrls[2]).toContain('bucket=hour');
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('page')).toBe('usage');
+    expect(params.get('cell')).toBe('c1');
+    expect(params.get('segment')).toBe('review');
+    expect(params.get('request')).toBeNull();
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('refreshes the Usage breakdown when browser back closes the drawer', async () => {
+    const cells = [makeCell('c1', 'Alpha')];
+    const scopedUrls: string[] = [];
+    const baseFetch = installFetch(makeRequest(), [], cells);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/usage') && !url.includes('requestId=')) {
+          scopedUrls.push(url);
+          return jsonResponse(makeScopedUsageResponse());
+        }
+        return baseFetch(input, init);
+      }),
+    );
+    window.history.replaceState(
+      null,
+      '',
+      '/?page=usage&cell=c1&segment=review&request=req-1',
+    );
+
+    render(<App />);
+
+    expect(
+      await screen.findByTestId('request-detail', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    await screen.findByRole(
+      'button',
+      { name: 'Open request A request' },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(scopedUrls).toHaveLength(1);
+
+    window.history.replaceState(null, '', '/?page=usage&cell=c1&segment=review');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+
+    await waitFor(
+      () => expect(screen.queryByTestId('request-detail')).not.toBeInTheDocument(),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    await waitFor(() => expect(scopedUrls).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(scopedUrls[1]).toContain('cellId=c1');
+    expect(scopedUrls[1]).toContain('segment=review');
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('page')).toBe('usage');
+    expect(params.get('cell')).toBe('c1');
+    expect(params.get('segment')).toBe('review');
+    expect(params.get('request')).toBeNull();
+  }, APP_TEST_TIMEOUT_MS);
+
   it('restores a scoped Usage page and the request drawer from one URL', async () => {
     installFetch(makeRequest(), [], [makeCell('c1', 'Alpha')]);
     window.history.replaceState(

@@ -178,7 +178,9 @@ built and vended by the brain; real-CLI verification is still pending.
   rows stay inert. The **Top requests** rows open the request drawer through `?request=`
   without changing the active cell or segment scope; the request label is a button and the
   row is clickable, an empty request id stays inert, and an unassigned request still
-  opens. The **By model** rows scope the page to that model; an empty key is the
+  opens. Closing the drawer reloads the current breakdown in place with the same range and
+  scope, so a renamed request shows its new label; opening still does not refetch.
+  The **By model** rows scope the page to that model; an empty key is the
   `Unknown model` bucket, and the scope line's **Clear model filter** control preserves the
   cell/segment scope. Cycle time stays segment-wide because segment visits carry no model,
   while cost, tokens, and turns follow the model; budgets stay overall/per-cell. Segment
@@ -600,7 +602,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2048 vitest cases (one environmental root-skip): 1374 server across 69 files and 674 web across 43 files,
+- 2051 vitest cases (one environmental root-skip): 1374 server across 69 files and 677 web across 43 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

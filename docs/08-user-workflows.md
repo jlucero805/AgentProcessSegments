@@ -461,7 +461,9 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
 - The **Top requests** rows open the request drawer instead of changing the Usage scope.
   Click the request name or the row; `?request=…` is added next to the current
   `?page=usage&cell=…&segment=…`, so the scoped summary, charts, tables, and filters stay
-  in place when the drawer opens and after it closes. A row with no recorded request id
+  in place when the drawer opens and after it closes. Closing the drawer reloads the
+  current breakdown in place, so a request renamed in the drawer shows its new label
+  without losing the range, scope, or scroll position. A row with no recorded request id
   is inert, while an unassigned request still opens.
 - The **By model** rows scope the whole page to that model, including the summary, both
   timelines, and every table. The scope line names the active model, and **Clear model

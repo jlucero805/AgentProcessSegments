@@ -118,6 +118,7 @@ function renderUsage(
     onSelectSegment?: (segment: UsageSegment | null) => void;
     onSelectModel?: (model: string | null) => void;
     onSelectRequest?: (requestId: string) => void;
+    refreshToken?: number;
   } = {},
 ) {
   const budgetFeed = makeFeed(overrides);
@@ -125,7 +126,8 @@ function renderUsage(
   const onSelectSegment = scope.onSelectSegment ?? vi.fn();
   const onSelectModel = scope.onSelectModel ?? vi.fn();
   const onSelectRequest = scope.onSelectRequest ?? vi.fn();
-  const view = render(
+  const refreshToken = scope.refreshToken ?? 0;
+  const element = (token: number) => (
     <UsagePage
       onError={onError}
       budgetFeed={budgetFeed}
@@ -137,8 +139,10 @@ function renderUsage(
       model={scope.model ?? null}
       onSelectModel={onSelectModel}
       onSelectRequest={onSelectRequest}
-    />,
+      refreshToken={token}
+    />
   );
+  const view = render(element(refreshToken));
   return {
     ...view,
     budgetFeed,
@@ -148,6 +152,8 @@ function renderUsage(
     onSelectSegment,
     onSelectModel,
     onSelectRequest,
+    refreshToken,
+    rerenderUsage: (token: number) => view.rerender(element(token)),
   };
 }
 
@@ -716,6 +722,60 @@ describe('UsagePage', () => {
       expect(hourly).toContain('to=');
     });
   });
+
+  it('reloads the scoped breakdown in place when the refresh token changes', async () => {
+    const base = makeUsageResponse();
+    const renamed = makeUsageResponse({
+      byRequest: [{ ...base.byRequest[0]!, label: 'Renamed request' }],
+    });
+    const usageUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/usage')) {
+          usageUrls.push(url);
+          return jsonResponse(usageUrls.length >= 3 ? renamed : base);
+        }
+        if (url === '/api/process') return jsonResponse(makeProcessResponse());
+        return jsonResponse([]);
+      }),
+    );
+
+    const view = renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+      segment: 'review',
+      refreshToken: 0,
+    });
+
+    expect(
+      await screen.findByRole('button', { name: 'Open request A request' }),
+    ).toBeInTheDocument();
+    expect(usageUrls).toHaveLength(1);
+    expect(usageUrls[0]).toContain('cellId=cell-1');
+    expect(usageUrls[0]).toContain('segment=review');
+    expect(usageUrls[0]).toContain('bucket=day');
+
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    await waitFor(() => expect(usageUrls).toHaveLength(2));
+    expect(usageUrls[1]).toContain('bucket=hour');
+    expect(
+      screen.getByRole('button', { name: 'Open request A request' }),
+    ).toBeInTheDocument();
+
+    view.rerenderUsage(1);
+
+    expect(
+      await screen.findByRole('button', { name: 'Open request Renamed request' }),
+    ).toBeInTheDocument();
+    expect(usageUrls).toHaveLength(3);
+    expect(usageUrls[2]).toContain('cellId=cell-1');
+    expect(usageUrls[2]).toContain('segment=review');
+    expect(usageUrls[2]).toContain('bucket=hour');
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
+    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
+    expect(screen.queryByText('Loading usage...')).not.toBeInTheDocument();
+  }, USAGE_TEST_TIMEOUT_MS);
 
   it('requests the shared focused cell and hands changes to the parent', async () => {
     const fetchMock = installFetch();

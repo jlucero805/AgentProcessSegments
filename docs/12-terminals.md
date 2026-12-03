@@ -61,11 +61,12 @@ including after the brain restarts.
 - **Daemon restart / host reboot:** the shell process dies with the daemon; the list
   starts empty. Use `systemctl --user restart agent-process-segments-terminal` only when
   you accept losing the shells.
-- **Brain upgrade:** `deploy/upgrade-vps.sh` installs or replaces a missing/changed
+- **Brain upgrade / cutover:** `deploy/upgrade-vps.sh` installs or replaces a missing/changed
   `agent-process-segments-terminal.service` and its managed `zz-aps-upgrade-paths.conf`
-  drop-in for non-default paths, but never restarts or stops an active daemon. A changed
-  unit, drop-in, or protocol needs the explicit daemon restart above; it applies on the
-  next daemon start otherwise.
+  drop-in for non-default paths. `deploy/cutover-vps.sh` reconciles the unit on the default
+  layout. Neither restarts or stops an active daemon. A changed unit, drop-in, or protocol
+  needs the explicit daemon restart above; it applies on the next daemon start otherwise.
+  The cutover warns without failing when the unit cannot be installed.
 - **Brain shutdown:** in daemon mode the brain only disposes client sockets, so the
   shells keep running; the explicit in-process fallback still calls `closeAll()`.
 - **Two tabs on one shell:** both attach to the same session, but only the tab in the

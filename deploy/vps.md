@@ -630,11 +630,12 @@ npm run build
 npm run migrate:paths -- --dry-run
 npm run migrate:paths
 
-# 4. Install and start the renamed unit.
+# 4. Install and start the renamed units.
 cp deploy/agent-process-segments.service ~/.config/systemd/user/
+cp deploy/agent-process-segments-terminal.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now agent-process-segments
-systemctl --user status agent-process-segments --no-pager
+systemctl --user enable --now agent-process-segments agent-process-segments-terminal
+systemctl --user status agent-process-segments agent-process-segments-terminal --no-pager
 ```
 
 If you keep the old clone path, add a drop-in that sets `WorkingDirectory`,
@@ -663,8 +664,22 @@ transient user unit and survives the stop.
 The script pauses `master.enabled`, waits for every request with `agentStatus=working`
 to leave that state, fast-forwards and builds the clone, then stops the old unit, moves
 the clone and paths, repairs git worktrees, installs the renamed unit with the migrated
-harness drop-in, verifies the database and UI, and restores the master setting. If
-anything fails it restores the old unit in place — it never moves migrated data back.
+harness drop-in, reconciles `agent-process-segments-terminal.service` on the default
+layout, verifies the database and UI, and restores the master setting. If anything fails
+it restores the old unit in place — it never moves migrated data back.
+
+The terminal reconcile mirrors `upgrade-vps.sh`: it installs a missing or changed
+`agent-process-segments-terminal.service`, runs `daemon-reload`, and enables and starts it
+only when it was inactive. A daemon that was already running is never restarted or
+stopped, so a changed unit applies on the next deliberate
+`systemctl --user restart agent-process-segments-terminal`, which closes every live
+shell. A terminal-only failure warns and continues; the cutover does not fail or roll back
+for it. The tracked unit assumes `~/agent-process-segments` and
+`~/.agent-process-segments`; a custom `--new-clone`, custom socket or cwd, or
+`APS_TERMINAL=0` is skipped with a warning and keeps the manual drop-in path. The same
+reconcile runs on an already-migrated rerun, so a host that missed the unit is repaired by
+the next cutover. If the install fails, run the manual commands in the upgrade section
+below.
 
 The run directory's `state` file records how it ended. `failed` means the run stopped
 before moving the clone or paths: the clone and units are untouched, and `master.enabled`
@@ -739,6 +754,8 @@ After it finishes, verify the new unit and paths:
 ```bash
 systemctl --user is-active agent-process-segments
 systemctl --user show agent-process-segments -p FragmentPath -p WorkingDirectory -p Environment
+systemctl --user is-enabled agent-process-segments-terminal
+systemctl --user is-active agent-process-segments-terminal
 curl -s http://127.0.0.1:7391/health
 curl -s http://127.0.0.1:7391/api/models
 git -C ~/agent-process-segments worktree list
@@ -769,12 +786,20 @@ Notes for similar installs:
   request that launched the cutover before resuming it.
 - The new unit keeps the old port. If the old unit used a non-default port or host, the
   script writes `port.conf`/`host.conf` drop-ins to preserve it.
-- `~/.aps-cutover/latest/backup` holds the old unit file, drop-ins, and the pre-build
-  `dist` directories. Keep it until the new unit has run for a while.
+- The cutover also installs and enables the terminal unit on the default layout. A
+  failure there warns and continues, so check `systemctl --user is-active
+  agent-process-segments-terminal` when the terminal reports `available:false`. A
+  non-default layout needs the manual unit and drop-in described in the terminal section.
+- `~/.aps-cutover/latest/backup` holds the old unit file, drop-ins, the pre-build
+  `dist` directories, and any replaced terminal unit as
+  `agent-process-segments-terminal.service.previous`. Keep it until the new unit has run
+  for a while.
 - Re-running is safe. If the new unit is active and the new clone, data, config, state,
   and database already exist with no legacy counterparts, the script prints
-  `already migrated` and exits 0 without changing anything. If the new paths exist but
-  the unit is not active, it fails and asks you to inspect rather than claiming success.
+  `already migrated` and exits 0 without moving or restarting anything; it still
+  reconciles a missing or changed terminal unit on the default layout. If the new paths
+  exist but the unit is not active, it fails and asks you to inspect rather than claiming
+  success.
 
 ## Prune cutover run directories and backups
 

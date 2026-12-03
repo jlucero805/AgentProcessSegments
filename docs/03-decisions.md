@@ -3569,12 +3569,14 @@ the helper exits, so the account owner can approve the code from any device; the
 verifies with `check:github-scope` (exit 0 only) and deletes the handoff and log. The
 handoff and log are written atomically with mode 0600 because they are generated state
 holding a live one-time code, and a pre-existing 0644 file is repaired. A handoff whose
-recorded pid is still alive and whose start time is within the helper's 14-minute TTL is
-reused instead of starting a second device flow. An older handoff is replaced even if the
-pid is still alive: GitHub device codes expire after about 15 minutes, and the pid may
-have been recycled by an unrelated process. The default non-TTY behavior is unchanged
-(exit 1 and the manual command), and exit 0 is still reserved for a credential that
-already passes.
+recorded pid is still alive, whose start time is within the helper's 14-minute TTL, whose
+host matches the requested host, and whose recorded scopes cover every missing scope is
+reused instead of starting a second device flow. A live handoff for another host or an
+incomplete scope set is refused with exit 2 and left in place because its code may still
+be usable. An older handoff is replaced even if the pid is still alive: GitHub device
+codes expire after about 15 minutes, and the pid may have been recycled by an unrelated
+process. The default non-TTY behavior is unchanged (exit 1 and the manual command), and
+exit 0 is still reserved for a credential that already passes.
 
 **Cost.** The parser depends on gh's human-readable output; a wording change fails
 closed with exit 2 and the redacted log tail. A pending flow dies if the brain service

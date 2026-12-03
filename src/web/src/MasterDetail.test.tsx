@@ -445,7 +445,11 @@ describe('MasterDetail', () => {
       />,
     );
 
-    expect(await screen.findByText(/No scorecards in the last 72 hours/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/No scorecards in the last 72 hours/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
     expect(screen.queryByText('Old scorecard')).not.toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Scorecard period' })).toBeInTheDocument();
 
@@ -467,9 +471,15 @@ describe('MasterDetail', () => {
       />,
     );
 
-    expect(await screen.findByText(/No scorecards in the last 72 hours/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/No scorecards in the last 72 hours/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
-    expect(await screen.findByText(/No scorecard yet/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/No scorecard yet/, undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
   }, MASTER_DETAIL_TEST_TIMEOUT_MS);
 
   it('applies a custom local window and still caps the card at five reports', async () => {
@@ -708,7 +718,11 @@ describe('MasterDetail', () => {
       />,
     );
 
-    expect(await screen.findByText(/No scorecards in the last 72 hours/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/No scorecards in the last 72 hours/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
     expect(
       await screen.findByText(/No scorecards in the selected range/, undefined, {

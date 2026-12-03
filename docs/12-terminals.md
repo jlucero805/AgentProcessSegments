@@ -94,9 +94,10 @@ including after the brain restarts.
   stale, or version-mismatched daemon reports `available: false`; create/close/attach
   return `503 terminal_unavailable` rather than waiting or silently degrading.
   `unavailableReason` is `'disabled'` when `APS_TERMINAL=0` deliberately turns the
-  terminal off, and `'daemon-unavailable'` when an enabled brain cannot get a status
-  answer from the daemon. It is absent when `available: true` and from older servers;
-  clients that ignore it keep working.
+  terminal off (including a reachable daemon whose own store is disabled), and
+  `'daemon-unavailable'` when an enabled brain cannot get a status answer from the
+  daemon. It is absent when `available: true` and from older servers; clients that ignore
+  it keep working.
 
 ## UI
 

@@ -424,4 +424,21 @@ describe('terminal daemon', () => {
     });
     await expect(terminal.create()).rejects.toBeInstanceOf(TerminalUnavailableError);
   });
+
+  it('reports a reachable daemon with terminals disabled as disabled', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-store-disabled'), 'terminal.sock');
+    openDaemons.push(
+      await startTerminalDaemon({ socketPath, enabled: false, cwd, log: () => {} }),
+    );
+    const terminal = client(socketPath, cwd);
+    expect(await terminal.status()).toMatchObject({
+      available: false,
+      persistent: true,
+      sessions: 0,
+      alive: 0,
+      exited: 0,
+      unavailableReason: 'disabled',
+    });
+  });
 });

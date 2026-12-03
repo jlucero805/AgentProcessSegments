@@ -105,9 +105,17 @@ built and vended by the brain; real-CLI verification is still pending.
   vanishing. `APS_TERMINAL=0` disables it, and `APS_TERMINAL_DAEMON=0` is the explicit
   in-process escape hatch. A missing daemon returns `available:false` and `503` for session
   work. The UI hides the action below
-  `md`, but the session API is live and same-origin-checked, so the brain must stay
-  behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`. There
-  is no in-process auth yet; the design is `docs/15-security-model.md` (D151).
+  `md`, but the session API and socket require the operator credential, so the brain must
+  stay behind a trusted boundary; a non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`.
+  See `docs/15-security-model.md` (D151).
+- Operator auth: one token from a non-blank `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or
+  `<dataDir>/auth-token` (created `0600` on first start). `POST /api/auth/login` exchanges
+  it for an opaque host-only `aps_session` cookie backed by `auth_sessions`; `GET
+  /api/auth/status` and `POST /api/auth/logout` complete the browser flow. `/api/*`
+  accepts the cookie or `Authorization: Bearer <token>`; `/ws*` accepts only the cookie.
+  The guard is default-deny, the cookie is `HttpOnly`/`SameSite=Strict`/30 days, and
+  `APS_AUTH=off` is a loopback-only escape hatch. The SPA login screen and the exact Host
+  allowlist are not built yet.
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -567,7 +575,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 1886 vitest cases (one environmental root-skip): 1272 server across 65 files and 614 web across 42 files,
+- 1926 vitest cases (one environmental root-skip): 1312 server across 66 files and 614 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -726,11 +734,10 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ## Not built yet
 
-- In-process operator auth and the exact Host allowlist: designed in
-  `docs/15-security-model.md` (D151), not built. Today the `/api` and `/ws/terminal`
-  routes are same-origin-checked but unauthenticated, DNS rebinding remains open, and the
-  tunnel/SSO is the only gate. The implementation is split into the Host allowlist,
-  server auth core, SPA login, and MCP/script credential requests.
+- The exact Host allowlist and the SPA login/client credentials: the server auth core is
+  built, but `APS_ALLOWED_HOSTS`, the browser login screen, and the `aps`/script bearer
+  credentials are still separate requests. DNS rebinding remains primarily blocked by
+  auth and the host-only cookie, not an explicit name check.
 - Automatic finalize/index: the human still approves KB indexing. Per-cell review
   prompts can create draft CRs, but there is no hardcoded forger integration.
 - No embeddings over the KB: search is literal terms ranked locally, with no semantic
@@ -751,6 +758,9 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ```text
 GET    /health
+POST   /api/auth/login                    {token} -> 204 + Set-Cookie
+GET    /api/auth/status
+POST   /api/auth/logout
 GET    /api/docs
 GET    /api/docs/:slug
 GET    /api/docs/assets/*                 docs/screenshots only
@@ -825,9 +835,11 @@ GET    /ws/terminal?sessionId=…           PTY attach over WebSocket
 ```
 
 Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected with
-`403`; a missing `Origin` (non-browser client) is allowed. `/health` and the SPA are
-exempt. There is no in-process auth or Host allowlist yet; see
-`docs/15-security-model.md` (D151) for the design and the split implementation requests.
+`403`; a missing `Origin` (non-browser client) is allowed. `/health`, `/`, `/assets/*`,
+and the SPA fallback are public; the three `/api/auth/*` routes are exempt from auth so a
+client can log in. Every other `/api/*` request needs the `aps_session` cookie or
+`Authorization: Bearer <token>`; every `/ws*` upgrade needs the cookie. The exact Host
+allowlist is designed in `docs/15-security-model.md` (D151) but not built.
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

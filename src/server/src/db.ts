@@ -241,6 +241,17 @@ CREATE TABLE IF NOT EXISTS spend_cap_overrides (
   expiry_handled_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  id                TEXT PRIMARY KEY,
+  token_fingerprint TEXT NOT NULL,
+  created_at        INTEGER NOT NULL,
+  expires_at        INTEGER NOT NULL,
+  last_used_at      INTEGER NOT NULL,
+  revoked_at        INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+
 CREATE TABLE IF NOT EXISTS model_pricing (
   id                       TEXT PRIMARY KEY,
   model                    TEXT NOT NULL,

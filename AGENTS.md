@@ -39,13 +39,13 @@ digests.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
 15. `docs/15-security-model.md` is the app-wide operator auth and Host-allowlist design
-    (D151). It is designed, not built; `docs/02-status.md` is the built/not-built
-    authority.
+    (D151). The server auth core is built; the exact Host allowlist and SPA login are
+    designed, not built. `docs/02-status.md` is the built/not-built authority.
 
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1886 vitest cases: 1272 server across 65 files (one environmental root-skip) and 614 web across 42 files, all green.
+- 1926 vitest cases: 1312 server across 66 files (one environmental root-skip) and 614 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -126,7 +126,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1272 server + 614 web, the umask re-runs, and the e2e env guard
+npm test                       # 1312 server + 614 web, the umask re-runs, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -480,9 +480,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     are live. Keep scrollback bounded and the UI
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
     the local in-process escape hatch. The terminal API and socket are same-origin-checked
-    with the rest of `/api` and `/ws`, and a non-loopback bind requires
-    `APS_ALLOW_REMOTE_BIND=1` because there is no in-process auth today. The app-wide
-    auth and Host-allowlist design is `docs/15-security-model.md` (D151), not built.
+    and require the operator credential; a WebSocket upgrade gets `401` before attach.
+    A non-loopback bind still requires `APS_ALLOW_REMOTE_BIND=1`; the exact Host allowlist
+    is designed in `docs/15-security-model.md` (D151), not built.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and
@@ -903,6 +903,17 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     build-failure cases in `src/server/test/upgrade.test.ts` and
     `src/server/test/cutover.test.ts` pin exactly one failure line, rollback, restore, and
     prune.
+51. **Operator auth is default-deny.** `/api` and `/api/*` and every `/ws*` upgrade
+    require the operator credential; only `POST /api/auth/login`, `GET /api/auth/status`,
+    and `POST /api/auth/logout` are exempt, by exact method and path. `/api/*` accepts the
+    host-only `aps_session` cookie or `Authorization: Bearer <token>`; `/ws*` accepts only
+    the cookie, never a query token. The generated token is 32 random bytes; the
+    credential lives in `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (`0600`), is compared
+    in constant time over SHA-256 digests, and is never logged, put in a URL, or echoed in
+    an error. Sessions store only `sha256(id)` with a 30-day absolute expiry and the
+    current token fingerprint. `APS_AUTH=off` is loopback-only and refused with a
+    non-loopback host or `APS_ALLOW_REMOTE_BIND=1`; a missing `AuthService` must fail the
+    build, never silently disable auth.
 
 ## Extension recipes
 
@@ -964,9 +975,9 @@ by mutating the global file.
    its idle window; add a `chain` flag only if operators want same-cycle handoff.
 2. **KB embeddings.** Search is now ranked literal terms (`GET /api/kb?q=`); semantic
    recall still needs an embedding provider.
-3. **Operator auth and Host allowlist.** Implement `docs/15-security-model.md` in the
-   order it lists: exact Host allowlist, server auth core, SPA login, then MCP/script
-   credentials. Keep the tunnel/SSO as the audience gate.
+3. **Operator auth remaining slices.** The server auth core is built. Implement the
+   remaining `docs/15-security-model.md` slices: exact Host allowlist, SPA login, then
+   MCP/script credentials. Keep the tunnel/SSO as the audience gate.
 
 ## Conventions
 

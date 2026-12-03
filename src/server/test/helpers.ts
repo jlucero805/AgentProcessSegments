@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { tmpDir } from './tmp.js';
+import { AuthService } from '../src/auth/service.js';
 import { CellRepository } from '../src/cells/repository.js';
 import { Engine } from '../src/clarify/engine.js';
 import type {
@@ -26,6 +27,11 @@ import { UsageRepository } from '../src/usage/repository.js';
 
 /** Test-only config overrides; `defaultModel` is shorthand for the effective harness. */
 export type ConfigOverrides = Partial<Config> & { defaultModel?: string | null };
+
+/** Explicit disabled auth service for tests that predate the auth guard. */
+export function disabledAuth(): AuthService {
+  return new AuthService({ enabled: false });
+}
 
 export function testConfig(): Config {
   const base = tmpDir('test');

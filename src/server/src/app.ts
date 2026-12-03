@@ -6,13 +6,16 @@ import { Engine } from './clarify/engine.js';
 import { createHarnessRegistry } from './clarify/harnesses/index.js';
 import { HarnessModelCatalog } from './clarify/models.js';
 import {
-  assertLoopbackBind,
+  assertBindSafety,
   blankPathEnvNames,
   blankPathWarning,
   isLoopbackHost,
   legacyPathWarning,
   loadConfig,
 } from './config.js';
+import { AuthService } from './auth/service.js';
+import { SessionStore } from './auth/sessions.js';
+import { loadOrCreateToken } from './auth/token.js';
 import { openDb } from './db.js';
 import { DocsService } from './docs/service.js';
 import { legacyEnvNames, legacyEnvWarning } from './env.js';
@@ -47,12 +50,18 @@ import { SpendCapEnforcer } from './usage/spend-cap-enforcer.js';
 
 export async function main(): Promise<void> {
   const config = loadConfig();
-  // Refuse to widen the bind by accident: the brain has no in-process auth.
-  assertLoopbackBind(config.host, config.allowRemoteBind);
-  if (!isLoopbackHost(config.host)) {
+  // Refuse a bind that would expose unauthenticated control. Auth on keeps the
+  // tunnel/SSO as the audience gate; auth off is loopback-only.
+  assertBindSafety(config.host, config.allowRemoteBind, config.authEnabled);
+  if (!config.authEnabled) {
     console.warn(
-      `WARNING: binding ${config.host}; the brain has no in-process authentication. ` +
-        'Put an authenticated tunnel or SSO in front of the port.',
+      'WARNING: APS_AUTH=off; API and WebSocket requests are not authenticated. ' +
+        'This is allowed only on a loopback bind.',
+    );
+  } else if (!isLoopbackHost(config.host)) {
+    console.warn(
+      `WARNING: binding ${config.host}; authentication is enabled in-process, ` +
+        'but keep an authenticated tunnel or SSO in front of the port.',
     );
   }
   const warning = legacyPathWarning(config.legacyPaths);
@@ -65,7 +74,23 @@ export async function main(): Promise<void> {
   let brainLock: BrainLock | null = null;
 
   try {
+    // Resolve/create the operator token before the DB: it only needs dataDir.
+    // The token value is never printed; only a first-created file's path is.
+    const loadedToken = config.authEnabled
+      ? loadOrCreateToken({
+          envToken: config.authToken,
+          tokenPath: config.authTokenPath,
+        })
+      : null;
+    if (loadedToken?.created) console.log(`auth token created at ${loadedToken.path}`);
+
     const db = openDb(config.dbPath);
+    const auth = new AuthService({
+      enabled: config.authEnabled,
+      store: config.authEnabled ? new SessionStore(db) : null,
+      token: loadedToken?.token ?? null,
+    });
+    auth.prune();
     if (config.brainLock) {
       brainLock = new BrainLock({
         dataDir: config.dataDir,
@@ -217,6 +242,7 @@ export async function main(): Promise<void> {
       docs,
       errorLog: errors,
       config,
+      auth,
     });
     master.start();
     await app.listen({ host: config.host, port: config.port });

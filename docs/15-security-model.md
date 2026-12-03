@@ -1,10 +1,11 @@
 # Security model
 
-**Status:** designed, not built. Today the brain enforces the same-origin check and the
-loopback/bind guard. The operator token, session cookie, and exact `Host` allowlist
-described here are tracked by separate implementation requests; this page is the
-decision record and the contract they implement. `docs/02-status.md` is the built versus
-not-built authority.
+**Status:** server auth core built. The brain enforces the same-origin check, the
+loopback/bind guard, one operator token, a host-only `aps_session` cookie backed by the
+`auth_sessions` table, and a default-deny auth guard for `/api/*` and `/ws*`. The exact
+`Host` allowlist, the SPA login screen, and the MCP/script credentials are tracked by
+separate implementation requests; this page is the decision record for the whole model.
+`docs/02-status.md` is the built versus not-built authority.
 
 The brain is a single-operator service. It binds `127.0.0.1:7391` by default, and the
 tunnel or reverse proxy in front of that port is the audience gate. This model keeps
@@ -15,8 +16,12 @@ session, and an exact name boundary for every request.
 
 - `APS_HOST` defaults to `127.0.0.1`; a non-loopback bind is refused at startup unless
   `APS_ALLOW_REMOTE_BIND=1`.
-- There is no in-process user authentication. A process that can reach the port, or a
-  tunnel that forwards without its own gate, gets full control, including the PTY shell.
+- The server authenticates `/api/*` and `/ws*` with one operator token and an opaque
+  host-only session cookie. The three `/api/auth/*` routes are public; `/health`, `/`,
+  `/assets/*`, and the SPA fallback remain public. API clients may send
+  `Authorization: Bearer <token>` instead of the cookie.
+- The exact `Host` allowlist is designed below but **not built yet**; DNS rebinding is
+  still mitigated primarily by auth and the host-only session cookie.
 - Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected
   with `403 forbidden_origin` before routing. A missing `Origin` is treated as a
   non-browser client and allowed. `APS_ALLOWED_ORIGINS` adds exact public origins for a
@@ -24,10 +29,11 @@ session, and an exact name boundary for every request.
 - The origin check compares the request `Host` with the `Origin` hostname. It therefore
   cannot tell a rebound page from the brain: a page at `evil.example` that resolves to
   `127.0.0.1` presents `Origin: http://evil.example` and `Host: evil.example`, and the
-  two agree.
+  two agree. The operator credential and host-only cookie are what reject that request;
+  the allowlist below adds an explicit name failure once it lands.
 
-The next two sections replace "no in-process auth by design" with a single operator
-credential and add the name boundary that makes the rebinding failure explicit.
+The sections below document the built server credential and the still-planned exact
+Host boundary.
 
 ## Goals and non-goals
 
@@ -144,8 +150,8 @@ still passes the `Host` and Origin checks. It is idempotent: with no session it 
 `204` and clears the cookie. It never reveals whether a session existed.
 
 `GET /api/auth/status` is the SPA's startup probe. It returns `{ "authenticated": true }`
-only when the cookie maps to a live session; otherwise `false`, with `200` either way. It
-does not enumerate sessions or tokens.
+when the cookie maps to a live session or the request carries a valid bearer token;
+otherwise `false`, with `200` either way. It does not enumerate sessions or tokens.
 
 #### Cookie
 
@@ -207,8 +213,10 @@ Public surfaces:
   probes work.
 - `POST /api/auth/login`, `GET /api/auth/status`, `POST /api/auth/logout`.
 
-Everything else under `/api/*` and every `/ws*` upgrade requires a live session.
-`/api/docs` and the documentation assets are protected like the rest of the API.
+Everything else under `/api/*` requires a live session or a valid
+`Authorization: Bearer <token>`; every `/ws*` upgrade requires the cookie (the browser
+WebSocket API cannot set an Authorization header). `/api/docs` and the documentation
+assets are protected like the rest of the API.
 
 - API failure: `401 { "error": "unauthorized", "message": "authentication required" }`
   with `Cache-Control: no-store`.
@@ -387,12 +395,14 @@ so it can load before a session exists; it does not fetch board data.
 1. Start the new brain. It generates `<dataDir>/auth-token` with mode `0600` and prints
    the path, not the value.
 2. Read the token from that file on the host.
-3. Open the brain URL, paste the token into the login screen, and keep the session for up
-   to 30 days.
+3. API clients send `Authorization: Bearer <token>`; the browser exchanges the token at
+   `POST /api/auth/login` and keeps the host-only cookie for up to 30 days. The SPA login
+   screen is a separate slice; until it lands, use `APS_AUTH=off` on a loopback bind for
+   the browser UI.
 4. `/health` remains public for the service manager and probes. Every API and socket call
    without a session now returns `401`.
 
-Tailscale users also add the public name:
+When the Host-allowlist slice lands, Tailscale users will add the public name:
 
 ```ini
 # systemctl --user edit agent-process-segments.service
@@ -442,13 +452,14 @@ timers, as the repository conventions require.
 | Order | Slice | What it adds | Depends on |
 | --- | --- | --- | --- |
 | 1 | Host allowlist (`07dcfdbd-c721-4676-8cbd-7807c1b7bb91`) | `APS_ALLOWED_HOSTS`, matcher, `onRequest` guard, tests | this design |
-| 2 | Server auth core (`9475f659-c77a-4e5a-8856-5bf18d1c3b26`) | token, `auth_sessions`, endpoints, HTTP/WS guard, tests | this design |
+| 2 | Server auth core (`9475f659-c77a-4e5a-8856-5bf18d1c3b26`) | token, `auth_sessions`, endpoints, HTTP/WS guard, tests — **built** | this design |
 | 3 | SPA login (`432e1f72-e113-4829-89f8-470fc458aea7`) | login screen, logout, 401 handling, terminal reconnect | slice 2 |
 | 4 | Clients (`0ced2953-1edf-41f3-9612-ea3c6304a499`) | `aps` MCP and script credentials | slice 2 |
 
-Slice 1 is independent of auth and can land first. Slices 3 and 4 must wait for the
-server contract in slice 2. Each slice updates `docs/02-status.md`, this page's status
-line, and the deployment runbook for the behavior it turns on.
+Slice 1 is independent of auth and can land first. Slice 2 is built; slices 3 and 4
+still must wait for the server contract and are not built. Each slice updates
+`docs/02-status.md`, this page's status line, and the deployment runbook for the behavior
+it turns on.
 
 ## Residual risks
 

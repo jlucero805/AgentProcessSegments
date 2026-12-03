@@ -50,6 +50,14 @@ describe('db migrations', () => {
     expect(columns(db, 'spend_cap_overrides')).toContain('extended_at');
     expect(columns(db, 'spend_cap_overrides')).toContain('extension_count');
     expect(columns(db, 'spend_cap_overrides')).toContain('expiry_handled_at');
+    expect(columns(db, 'auth_sessions')).toEqual([
+      'id',
+      'token_fingerprint',
+      'created_at',
+      'expires_at',
+      'last_used_at',
+      'revoked_at',
+    ]);
     const tables = (
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
         name: string;
@@ -65,6 +73,7 @@ describe('db migrations', () => {
     expect(tables).toContain('budget_alert_deliveries');
     expect(tables).toContain('notification_event_deliveries');
     expect(tables).toContain('spend_cap_overrides');
+    expect(tables).toContain('auth_sessions');
     expect(tables).toContain('model_pricing');
     expect(
       db.prepare('SELECT rolled_through FROM usage_rollup_state WHERE id = 1').get(),
@@ -81,6 +90,7 @@ describe('db migrations', () => {
     ).map((row) => row.name);
     expect(indexes).toContain('idx_model_pricing_model_effective');
     expect(indexes).toContain('idx_notification_event_deliveries_created');
+    expect(indexes).toContain('idx_auth_sessions_expires');
     db.close();
   });
 

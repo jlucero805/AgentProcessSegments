@@ -10,6 +10,7 @@ import { KB_SESSION_ID, isMasterSession, isSetupSession, masterCellId } from '..
 import { isVirtualSessionId } from '../clarify/engine.js';
 import type { HarnessModelCatalog } from '../clarify/models.js';
 import type { Config } from '../config.js';
+import { isLoopbackPeerAddress } from '../config.js';
 import { worktreePath } from '../clarify/worktree.js';
 import { DocsService } from '../docs/service.js';
 import { HARNESS_IDS, isHarnessId, resolveHarness, type HarnessId } from '../domain/harness.js';
@@ -68,6 +69,9 @@ import type { UsageRepository } from '../usage/repository.js';
 import { USAGE_BUCKETS, USAGE_BUCKET_MS, USAGE_SEGMENTS } from '../usage/types.js';
 import { errorMessage } from '../util/errors.js';
 import { isAllowedOrigin } from './origin.js';
+import { parseSessionCookie } from '../auth/cookies.js';
+import type { AuthService } from '../auth/service.js';
+import { registerAuthRoutes } from './auth-routes.js';
 
 export interface ServerDeps {
   repo: RequestRepository;
@@ -91,6 +95,8 @@ export interface ServerDeps {
   docs?: DocsService;
   errorLog?: ErrorSink;
   config: Config;
+  /** Required: a missing service is a wiring error, never a silent bypass. */
+  auth: AuthService;
   /** Test seam; production builds the backend from config. */
   terminal?: TerminalBackend;
   logger?: boolean;
@@ -548,7 +554,26 @@ function needsOriginCheck(url: string): boolean {
   return path === '/api' || path.startsWith('/api/') || path.startsWith('/ws/');
 }
 
+/** Every API surface and every socket upgrade requires the operator credential. */
+function needsAuth(url: string): boolean {
+  const path = pathOnly(url);
+  return path === '/api' || path.startsWith('/api/') || path.startsWith('/ws');
+}
+
+/** The only auth-exempt routes; matching is exact so a typo fails closed. */
+function isPublicAuthRoute(method: string, url: string): boolean {
+  const path = pathOnly(url);
+  return (
+    (method === 'POST' && path === '/api/auth/login') ||
+    (method === 'GET' && path === '/api/auth/status') ||
+    (method === 'POST' && path === '/api/auth/logout')
+  );
+}
+
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
+  if (!deps.auth) {
+    throw new Error('buildServer requires an AuthService; auth cannot be omitted');
+  }
   const {
     repo,
     cells,
@@ -570,8 +595,15 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     skills,
     errorLog,
     config,
+    auth,
   } = deps;
-  const app = Fastify({ logger: deps.logger ?? false });
+  // Only a local TLS-terminating proxy may set forwarded headers, so the
+  // `Secure` cookie flag follows the real public scheme without trusting a
+  // remote peer's `X-Forwarded-Proto`.
+  const app = Fastify({
+    logger: deps.logger ?? false,
+    trustProxy: isLoopbackPeerAddress,
+  });
   const terminal = deps.terminal ?? createTerminalBackend(config, errorLog);
   app.addHook('onClose', async () => {
     await terminal.dispose();
@@ -597,6 +629,32 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       message: 'cross-origin request rejected',
     });
   });
+
+  // Default-deny the API and every socket upgrade. The browser uses the
+  // host-only cookie; non-browser API clients may send a bearer token. A
+  // WebSocket upgrade accepts only the cookie, because the browser WebSocket
+  // API cannot set an Authorization header.
+  app.addHook('onRequest', async (request, reply) => {
+    if (!auth.enabled) return;
+    if (!needsAuth(request.url)) return;
+    if (isPublicAuthRoute(request.method, request.url)) return;
+
+    const cookieHeader = headerValue(request.headers.cookie);
+    const authorization = headerValue(request.headers.authorization);
+    const path = pathOnly(request.url);
+    const authenticated = path.startsWith('/ws')
+      ? auth.authenticateSession(parseSessionCookie(cookieHeader))
+      : auth.authenticateApi(cookieHeader, authorization);
+    if (authenticated) return;
+
+    reply.header('Cache-Control', 'no-store');
+    return reply.code(401).send({
+      error: 'unauthorized',
+      message: 'authentication required',
+    });
+  });
+
+  registerAuthRoutes(app, auth);
 
   const harnessForRequest = (request: Request) =>
     resolveHarness({

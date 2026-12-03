@@ -537,10 +537,11 @@ and asserts the knowledge base stays empty. No live data is touched.
 | Worktrees | `$APS_DATA_DIR/worktrees/<id>` (terminal leftovers expire under the same window; branches stay) |
 | Master chat | reserved `__master__` transcript |
 
-All of this is single-operator: there is no in-process user auth, and the brain binds
-loopback. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; API and WebSocket
-requests with a foreign browser `Origin` are rejected. Put a tunnel or SSO proxy in front
-for remote access (see `deploy/vps.md`).
+All of this is single-operator: the server authenticates `/api/*` and `/ws*` with one
+operator token and a host-only session cookie, and the brain binds loopback. A
+non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; API and WebSocket requests with a
+foreign browser `Origin` are rejected. The exact Host allowlist is designed but not
+built. Put a tunnel or SSO proxy in front for remote access (see `deploy/vps.md`).
 
 A single invalid block in `config.json` does not reset the rest: that block (or, under
 `notifications`, that channel) falls back to its defaults and is reported in the error

@@ -12,7 +12,9 @@ import {
   OPENCODE_FALLBACK_MODELS,
 } from '../src/clarify/models.js';
 import { MASTER_SESSION_ID } from '../src/clarify/engine.js';
-import { buildServer } from '../src/http/server.js';
+import { buildServer, type ServerDeps } from '../src/http/server.js';
+import { AuthService } from '../src/auth/service.js';
+import { SessionStore } from '../src/auth/sessions.js';
 import {
   MAX_TERMINAL_FRAME_BYTES,
   MAX_TERMINAL_INPUT_CHARS,
@@ -39,6 +41,7 @@ import { SpendCapEnforcer } from '../src/usage/spend-cap-enforcer.js';
 import { recordUsagePruneState } from '../src/usage/prune-state.js';
 import {
   createHarness,
+  disabledAuth,
   initLine,
   resultLine,
   settle,
@@ -69,6 +72,7 @@ async function makeApp(
   errors?: ErrorSink,
   settingsText?: string,
   terminal?: TerminalBackend,
+  authFactory?: (h: Harness) => AuthService,
 ): Promise<Open> {
   let admission: ((cellId: string | null) => SpendPause | null) | null = null;
   let enforcement: SpendCapEnforcer | null = null;
@@ -160,6 +164,7 @@ async function makeApp(
     process,
     skills,
     config: h.config,
+    auth: authFactory?.(h) ?? disabledAuth(),
     ...(errors ? { errorLog: errors } : {}),
     ...(terminal ? { terminal } : {}),
   });
@@ -175,6 +180,27 @@ async function makeApp(
     admission: (cellId) => budgets.admission(cellId),
   };
   return open;
+}
+
+const AUTH_TOKEN = 'a'.repeat(43);
+
+/** Explicit enabled auth service for the route/guard/WS tests. */
+async function makeAuthApp(): Promise<Open> {
+  return makeApp(
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (h) =>
+      new AuthService({
+        enabled: true,
+        store: new SessionStore(h.db),
+        token: AUTH_TOKEN,
+      }),
+  );
 }
 
 interface FakeTerminal {
@@ -261,7 +287,7 @@ async function call(
   url: string,
   body?: unknown,
   headers?: Record<string, string>,
-): Promise<{ status: number; json: () => JsonBody; text: string }> {
+): Promise<{ status: number; headers: Headers; json: () => JsonBody; text: string }> {
   if (!open) throw new Error('no server');
   const requestHeaders: Record<string, string> = { ...(headers ?? {}) };
   if (body !== undefined) requestHeaders['content-type'] = 'application/json';
@@ -273,6 +299,7 @@ async function call(
   const text = await response.text();
   return {
     status: response.status,
+    headers: response.headers,
     text,
     json: () => (text === '' ? null : JSON.parse(text)),
   };
@@ -4503,5 +4530,213 @@ describe('http api', () => {
     expect(events.map((event) => event.t)).toContain('text');
     expect(events.at(-1)?.t).toBe('done');
     expect(h.repo.require(request.id).agentStatus).toBe('idle');
+  });
+});
+
+describe('operator auth http', () => {
+  async function loginCookie(): Promise<string> {
+    const response = await call('POST', '/api/auth/login', { token: AUTH_TOKEN });
+    expect(response.status).toBe(204);
+    const setCookie = response.headers.get('set-cookie');
+    expect(setCookie).not.toBeNull();
+    return setCookie!.split(';')[0]!;
+  }
+
+  it('logs in with a cookie, protects the API, and reports status', async () => {
+    await makeAuthApp();
+
+    const anonymous = await call('GET', '/api/auth/status');
+    expect(anonymous.status).toBe(200);
+    expect(anonymous.json()).toEqual({ authenticated: false });
+    expect(anonymous.headers.get('cache-control')).toBe('no-store');
+
+    const blocked = await call('GET', '/api/requests');
+    expect(blocked.status).toBe(401);
+    expect(blocked.json()).toEqual({
+      error: 'unauthorized',
+      message: 'authentication required',
+    });
+    expect(blocked.headers.get('cache-control')).toBe('no-store');
+
+    const response = await call('POST', '/api/auth/login', { token: AUTH_TOKEN });
+    expect(response.status).toBe(204);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const setCookie = response.headers.get('set-cookie');
+    expect(setCookie).toContain('aps_session=');
+    expect(setCookie).toContain('Max-Age=2592000');
+    expect(setCookie).toContain('Path=/');
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Strict');
+    expect(setCookie).not.toContain('Domain');
+    expect(setCookie).not.toContain('Secure');
+    const cookie = setCookie!.split(';')[0]!;
+
+    expect((await call('GET', '/api/requests', undefined, { cookie })).status).toBe(200);
+    expect(
+      (await call('GET', '/api/auth/status', undefined, { cookie })).json(),
+    ).toEqual({ authenticated: true });
+    expect(
+      (await call('GET', '/api/requests', undefined, {
+        authorization: `Bearer ${AUTH_TOKEN}`,
+      })).status,
+    ).toBe(200);
+    expect(
+      (await call('GET', '/api/auth/status', undefined, {
+        authorization: `Bearer ${AUTH_TOKEN}`,
+      })).json(),
+    ).toEqual({ authenticated: true });
+    expect(
+      (await call('GET', '/api/auth/status', undefined, {
+        authorization: 'Bearer wrong',
+      })).json(),
+    ).toEqual({ authenticated: false });
+  });
+
+  it('rejects malformed login bodies without counting them as failures', async () => {
+    await makeAuthApp();
+    for (const body of [{}, { token: '' }, { token: 'a'.repeat(513) }, { token: 7 }, []]) {
+      const response = await call('POST', '/api/auth/login', body);
+      expect(response.status).toBe(400);
+      expect(response.json()).toEqual({ error: 'invalid_request' });
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    }
+    const wrong = await call('POST', '/api/auth/login', { token: 'wrong' });
+    expect(wrong.status).toBe(401);
+    expect(wrong.json()).toEqual({ error: 'invalid_token' });
+    expect(wrong.headers.get('cache-control')).toBe('no-store');
+    // Malformed bodies are not failed comparisons; one 401 still leaves the counter
+    // below the five-failure threshold.
+    expect((await call('POST', '/api/auth/login', { token: AUTH_TOKEN })).status).toBe(204);
+  });
+
+  it('throttles five failed comparisons and sets Retry-After', async () => {
+    await makeAuthApp();
+    for (let i = 0; i < 5; i += 1) {
+      expect((await call('POST', '/api/auth/login', { token: 'wrong' })).status).toBe(401);
+    }
+    const throttled = await call('POST', '/api/auth/login', { token: AUTH_TOKEN });
+    expect(throttled.status).toBe(429);
+    expect(throttled.json()).toEqual({ error: 'too_many_attempts' });
+    expect(throttled.headers.get('retry-after')).toBe('60');
+    expect(throttled.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('logs out idempotently and clears the cookie', async () => {
+    await makeAuthApp();
+    const cookie = await loginCookie();
+    expect((await call('GET', '/api/auth/status', undefined, { cookie })).json()).toEqual({
+      authenticated: true,
+    });
+
+    const logout = await call('POST', '/api/auth/logout', undefined, { cookie });
+    expect(logout.status).toBe(204);
+    expect(logout.headers.get('cache-control')).toBe('no-store');
+    const cleared = logout.headers.get('set-cookie');
+    expect(cleared).toContain('aps_session=;');
+    expect(cleared).toContain('Max-Age=0');
+    expect(cleared).toContain('Expires=Thu, 01 Jan 1970 00:00:00 GMT');
+    expect(cleared).not.toContain('Domain');
+    expect((await call('GET', '/api/auth/status', undefined, { cookie })).json()).toEqual({
+      authenticated: false,
+    });
+
+    expect((await call('POST', '/api/auth/logout')).status).toBe(204);
+    expect((await call('POST', '/api/auth/logout', undefined, { cookie: 'aps_session=bogus' })).status).toBe(204);
+    expect(
+      (await call('POST', '/api/auth/logout', undefined, {
+        authorization: `Bearer ${AUTH_TOKEN}`,
+      })).status,
+    ).toBe(204);
+  });
+
+  it('keeps health, the SPA, and assets public but protects docs', async () => {
+    await makeAuthApp();
+    for (const path of ['/health', '/', '/assets/nope', '/some-spa-page']) {
+      const response = await call('GET', path);
+      expect(response.status).not.toBe(401);
+      expect(response.status).not.toBe(403);
+    }
+    expect((await call('GET', '/api/docs')).status).toBe(401);
+    expect((await call('GET', '/api/docs/01-system-spec')).status).toBe(401);
+    const cookie = await loginCookie();
+    expect((await call('GET', '/api/docs', undefined, { cookie })).status).toBe(200);
+    expect(
+      (await call('GET', '/api/docs/01-system-spec', undefined, { cookie })).status,
+    ).not.toBe(401);
+  });
+
+  it('exempts only the exact auth method and path', async () => {
+    await makeAuthApp();
+    expect((await call('GET', '/api/auth/login')).status).toBe(401);
+    expect((await call('POST', '/api/auth/status')).status).toBe(401);
+    expect((await call('POST', '/api/auth/login/')).status).toBe(401);
+    expect((await call('GET', '/api/auth/status/')).status).toBe(401);
+    expect((await call('GET', '/api/requests?token=' + AUTH_TOKEN)).status).toBe(401);
+    expect((await call('GET', '/api/auth/login?token=' + AUTH_TOKEN)).status).toBe(401);
+    expect((await call('GET', '/api/auth/status?token=' + AUTH_TOKEN)).status).toBe(200);
+  });
+
+  it('rejects a terminal upgrade without a session and accepts one with a cookie', async () => {
+    await makeAuthApp();
+    const cookie = await loginCookie();
+    const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 }, { cookie });
+    expect(created.status).toBe(201);
+    const id = created.json().id as string;
+
+    await expect(
+      open!.app.injectWS(`/ws/terminal?sessionId=${id}`),
+    ).rejects.toThrow(/401/);
+    expect(
+      (await call('GET', '/api/terminals', undefined, { cookie })).json()[0].attached,
+    ).toBe(0);
+    await expect(
+      open!.app.injectWS(`/ws/terminal?sessionId=${id}`, {
+        headers: { authorization: `Bearer ${AUTH_TOKEN}` },
+      }),
+    ).rejects.toThrow(/401/);
+
+    const frames: Array<Record<string, unknown>> = [];
+    const socket = await open!.app.injectWS(
+      `/ws/terminal?sessionId=${id}&cols=80&rows=24`,
+      { headers: { cookie } },
+      {
+        onInit: (client) =>
+          client.on('message', (data: { toString(): string }) =>
+            frames.push(JSON.parse(data.toString()) as Record<string, unknown>),
+          ),
+      },
+    );
+    await vi.waitFor(() => expect(frames.some((frame) => frame.t === 'ready')).toBe(true));
+    socket.terminate();
+    expect((await call('DELETE', `/api/terminals/${id}`, undefined, { cookie })).status).toBe(204);
+  });
+
+  it('marks the cookie Secure only for a trusted loopback https proxy', async () => {
+    await makeAuthApp();
+    const secure = await open!.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { token: AUTH_TOKEN },
+      headers: { 'x-forwarded-proto': 'https' },
+      remoteAddress: '127.0.0.1',
+    });
+    expect(secure.statusCode).toBe(204);
+    expect(secure.headers['set-cookie']).toContain('; Secure');
+
+    const insecure = await open!.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { token: AUTH_TOKEN },
+      headers: { 'x-forwarded-proto': 'https' },
+      remoteAddress: '203.0.113.5',
+    });
+    expect(insecure.statusCode).toBe(204);
+    expect(insecure.headers['set-cookie']).not.toContain('; Secure');
+  });
+
+  it('rejects a build without an AuthService at runtime', async () => {
+    await expect(buildServer({} as ServerDeps)).rejects.toThrow(
+      'buildServer requires an AuthService',
+    );
   });
 });

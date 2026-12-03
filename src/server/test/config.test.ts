@@ -3,10 +3,11 @@ import path from 'node:path';
 import { tmpDir } from './tmp.js';
 import { describe, expect, it } from 'vitest';
 import {
-  assertLoopbackBind,
+  assertBindSafety,
   blankPathEnvNames,
   blankPathWarning,
   isLoopbackHost,
+  isLoopbackPeerAddress,
   legacyPathWarning,
   loadConfig,
   parseAllowedOrigins,
@@ -656,13 +657,85 @@ describe('origin and bind config', () => {
   });
 
   it('refuses a non-loopback bind unless it is explicitly allowed', () => {
-    expect(() => assertLoopbackBind('127.0.0.1', false)).not.toThrow();
-    expect(() => assertLoopbackBind('localhost', false)).not.toThrow();
-    expect(() => assertLoopbackBind('[::1]', false)).not.toThrow();
-    expect(() => assertLoopbackBind('0.0.0.0', false)).toThrow(/APS_ALLOW_REMOTE_BIND/);
-    expect(() => assertLoopbackBind('::', false)).toThrow(/no in-process authentication/);
-    expect(() => assertLoopbackBind('0.0.0.0', true)).not.toThrow();
-    expect(() => assertLoopbackBind('brain.example', true)).not.toThrow();
+    expect(() => assertBindSafety('127.0.0.1', false, true)).not.toThrow();
+    expect(() => assertBindSafety('localhost', false, true)).not.toThrow();
+    expect(() => assertBindSafety('[::1]', false, true)).not.toThrow();
+    expect(() => assertBindSafety('0.0.0.0', false, true)).toThrow(/APS_ALLOW_REMOTE_BIND/);
+    expect(() => assertBindSafety('::', false, true)).toThrow(/authenticated tunnel or SSO/);
+    expect(() => assertBindSafety('0.0.0.0', true, true)).not.toThrow();
+    expect(() => assertBindSafety('brain.example', true, true)).not.toThrow();
+  });
+
+  it('allows auth to be disabled only on a loopback bind without the remote-bind flag', () => {
+    expect(() => assertBindSafety('127.0.0.1', false, false)).not.toThrow();
+    expect(() => assertBindSafety('localhost', false, false)).not.toThrow();
+    expect(() => assertBindSafety('0.0.0.0', false, false)).toThrow(/APS_AUTH=off/);
+    expect(() => assertBindSafety('127.0.0.1', true, false)).toThrow(/APS_AUTH=off/);
+    expect(() => assertBindSafety('brain.example', true, false)).toThrow(/APS_AUTH=off/);
+  });
+
+  it('trusts forwarded headers only from loopback proxy addresses', () => {
+    for (const address of [
+      '127.0.0.1',
+      '::1',
+      '0:0:0:0:0:0:0:1',
+      '::ffff:127.0.0.1',
+      '127.0.0.1',
+    ]) {
+      expect(isLoopbackPeerAddress(address)).toBe(true);
+    }
+    for (const address of ['10.0.0.5', '203.0.113.5', '::ffff:10.0.0.5', 'localhost']) {
+      expect(isLoopbackPeerAddress(address)).toBe(false);
+    }
+  });
+});
+
+describe('auth config', () => {
+  it('defaults auth on and puts the token file under dataDir', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({ APS_DATA_DIR: path.join(base, 'data') }, base, home);
+    expect(config.authEnabled).toBe(true);
+    expect(config.authToken).toBeNull();
+    expect(config.authTokenPath).toBe(path.join(base, 'data', 'auth-token'));
+  });
+
+  it('accepts the documented on/off vocabulary case-insensitively', () => {
+    const { base, home } = workspace();
+    for (const value of ['on', '1', 'true', ' TRUE ']) {
+      expect(loadConfig({ APS_AUTH: value }, base, home).authEnabled).toBe(true);
+    }
+    for (const value of ['off', '0', 'false', ' FALSE ']) {
+      expect(loadConfig({ APS_AUTH: value }, base, home).authEnabled).toBe(false);
+    }
+  });
+
+  it('fails startup on an invalid or explicitly blank APS_AUTH', () => {
+    const { base, home } = workspace();
+    for (const value of ['', 'yes', 'maybe']) {
+      expect(() => loadConfig({ APS_AUTH: value }, base, home)).toThrow(/APS_AUTH/);
+    }
+  });
+
+  it('reads the SBOX_AUTH alias and lets APS_* win', () => {
+    const { base, home } = workspace();
+    expect(loadConfig({ SBOX_AUTH: 'off' }, base, home).authEnabled).toBe(false);
+    expect(loadConfig({ APS_AUTH: 'on', SBOX_AUTH: 'off' }, base, home).authEnabled).toBe(true);
+    expect(() => loadConfig({ APS_AUTH: '', SBOX_AUTH: 'off' }, base, home)).toThrow(/APS_AUTH/);
+  });
+
+  it('reads the token aliases and lets a non-blank APS token win', () => {
+    const { base, home } = workspace();
+    const token = 'a'.repeat(32);
+    const other = 'b'.repeat(32);
+    expect(loadConfig({ APS_AUTH_TOKEN: token }, base, home).authToken).toBe(token);
+    expect(loadConfig({ SBOX_AUTH_TOKEN: token }, base, home).authToken).toBe(token);
+    expect(
+      loadConfig({ APS_AUTH_TOKEN: token, SBOX_AUTH_TOKEN: other }, base, home).authToken,
+    ).toBe(token);
+    expect(
+      loadConfig({ APS_AUTH_TOKEN: '', SBOX_AUTH_TOKEN: other }, base, home).authToken,
+    ).toBe(other);
+    expect(loadConfig({ APS_AUTH_TOKEN: '  ' }, base, home).authToken).toBeNull();
   });
 });
 

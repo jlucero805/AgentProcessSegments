@@ -29,6 +29,18 @@ function parseEnabledFlag(raw: string | undefined): boolean {
 }
 
 /**
+ * Operator auth accepts the documented on/off vocabulary. An explicit blank is a
+ * mistake, not a silent "off"; only an unset variable takes the default.
+ */
+function parseAuthFlag(raw: string | undefined): boolean {
+  if (raw === undefined) return true;
+  const value = raw.trim().toLowerCase();
+  if (value === 'on' || value === '1' || value === 'true') return true;
+  if (value === 'off' || value === '0' || value === 'false') return false;
+  throw new Error('invalid APS_AUTH: expected on/1/true or off/0/false');
+}
+
+/**
  * Exact browser origins that may call the API and WebSocket routes. Entries are
  * canonicalized through `URL` so matching is a simple string compare; a path,
  * query, hash, credential, or non-http(s) scheme is a configuration mistake.
@@ -78,15 +90,44 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 /**
- * The brain has no in-process authentication, so a non-loopback bind is only
- * allowed when the operator opts in and puts an authenticated tunnel in front.
+ * The peer addresses that may be a local TLS-terminating proxy. Fastify trusts
+ * forwarded headers only from these; a remote peer cannot spoof `request.protocol`.
  */
-export function assertLoopbackBind(host: string, allowRemoteBind: boolean): void {
+const LOOPBACK_PEER_ADDRESSES = new Set([
+  '127.0.0.1',
+  '::1',
+  '0:0:0:0:0:0:0:1',
+  '::ffff:127.0.0.1',
+]);
+
+export function isLoopbackPeerAddress(address: string): boolean {
+  return LOOPBACK_PEER_ADDRESSES.has(address.trim().toLowerCase());
+}
+
+/**
+ * Refuse a bind that would expose unauthenticated control. Auth on keeps the
+ * existing remote-bind opt-in (the tunnel is still the audience gate); auth off
+ * is loopback-only and may not be combined with the remote-bind flag.
+ */
+export function assertBindSafety(
+  host: string,
+  allowRemoteBind: boolean,
+  authEnabled: boolean,
+): void {
+  if (!authEnabled) {
+    if (allowRemoteBind || !isLoopbackHost(host)) {
+      throw new Error(
+        'refusing to start with APS_AUTH=off: authentication may be disabled only ' +
+          'on a loopback bind with APS_ALLOW_REMOTE_BIND unset.',
+      );
+    }
+    return;
+  }
   if (allowRemoteBind || isLoopbackHost(host)) return;
   throw new Error(
-    `refusing to bind ${host}: the brain has no in-process authentication. ` +
-      'Keep APS_HOST=127.0.0.1, or set APS_ALLOW_REMOTE_BIND=1 only when an ' +
-      'authenticated tunnel or SSO fronts the port.',
+    `refusing to bind ${host}: keep the port on loopback, or set ` +
+      'APS_ALLOW_REMOTE_BIND=1 only when an authenticated tunnel or SSO is the audience gate. ' +
+      'The in-process operator token is defence in depth, not a replacement for that gate.',
   );
 }
 
@@ -95,8 +136,14 @@ export interface Config {
   port: number;
   /** Extra browser origins allowed to call the API and WebSocket routes. */
   allowedOrigins: string[];
-  /** Opt-in escape hatch for a non-loopback bind; there is no in-process auth. */
+  /** Opt-in escape hatch for a non-loopback bind; auth remains the in-process gate. */
   allowRemoteBind: boolean;
+  /** Default true; `APS_AUTH=off` is a loopback-only escape hatch. */
+  authEnabled: boolean;
+  /** Non-blank environment token, or null when the token file is authoritative. */
+  authToken: string | null;
+  /** `<dataDir>/auth-token`; there is no separate path override. */
+  authTokenPath: string;
   dbPath: string;
   webDir: string;
   docsDir: string;
@@ -285,6 +332,9 @@ export function loadConfig(
     port,
     allowedOrigins: parseAllowedOrigins(readEnv(env, 'ALLOWED_ORIGINS')),
     allowRemoteBind: parseEnabledFlag(readEnv(env, 'ALLOW_REMOTE_BIND')),
+    authEnabled: parseAuthFlag(readEnv(env, 'AUTH')),
+    authToken: readNonEmptyEnv(env, 'AUTH_TOKEN') ?? null,
+    authTokenPath: path.join(data.path, 'auth-token'),
     dbPath: db.path,
     webDir: readNonEmptyEnv(env, 'WEB_DIR') ?? path.join(cwd, 'src', 'web', 'dist'),
     // The in-app Help surface reads the repo's Markdown and screenshots.

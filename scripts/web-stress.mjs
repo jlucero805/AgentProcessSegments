@@ -28,7 +28,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPinnedEnv } from './e2e/env.mjs';
+import { buildPinnedEnv, testWorkerPins } from './e2e/env.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 import { parseArgs, USAGE, UsageError } from './web-stress/args.mjs';
 import { checkHogs, startHogs, stopHogs } from './web-stress/hogs.mjs';
@@ -40,6 +40,10 @@ const SUITE_SUPERVISOR = path.join(root, 'scripts', 'web-stress', 'suite-supervi
 const HOG_WARMUP_MS = 300;
 const SUITE_STOP_MS = 5000;
 const OUTPUT_TAIL_LINES = 20;
+
+// The scrub drops inherited APS_* names; forward the worker-cap override so an
+// operator can size a manual stress run. The suite's Vitest config validates it.
+const suitePins = { NODE_ENV: 'test', ...testWorkerPins(process.env) };
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -221,7 +225,7 @@ function runSuite({ resultsPath, outputPath }) {
         : npmArgs,
       {
         cwd: root,
-        env: buildPinnedEnv(process.env, { NODE_ENV: 'test' }),
+        env: buildPinnedEnv(process.env, suitePins),
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: useSupervisor,
       },

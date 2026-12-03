@@ -191,7 +191,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `NODE_ENV=production npm test --workspace src/web`, which the published CI workflow
   (`.github/workflows/ci.yml`) runs as its own step. The manual stress runners
   (`npm run test:web-stress`, `npm run test:server-stress`) pin `NODE_ENV=test` through
-  `buildPinnedEnv` for the same reason, independent of the config pin.
+  `buildPinnedEnv` for the same reason, independent of the config pin. They also forward
+  `APS_TEST_MAX_WORKERS` to the suite child and keep scrubbing every other inherited
+  `APS_*` name (see invariant 48).
 - **The web suite runs in `pool: 'vmThreads'`.** It creates one jsdom environment per
   worker instead of one per test file (35 files), which roughly halves wall time while
   keeping per-file isolation. A VM context has no `ReadableStream`/`TransformStream`, so
@@ -901,9 +903,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     own group when its parent disappears, so a `SIGKILL` of the runner cannot leave npm,
     its shell, or the Vitest workers running. Hogs are stopped on every exit path and
     each hog exits by itself when the runner dies; the `aps-web-stress-hog` and
-    `aps-server-stress-hog` markers keep a leak findable. Keep all three layers. It is
-    manual only: do not add it to `npm test` or CI, and keep its `node:test` guard in
-    `test:e2e-env`.
+    `aps-server-stress-hog` markers keep a leak findable. Keep all three layers. The
+    runner forwards only `APS_TEST_MAX_WORKERS` (`scripts/e2e/env.mjs`,
+    `testWorkerPins`) through the env scrub; an unset or empty value leaves the child
+    without it, and every other inherited `APS_*`, `SBOX_*`, and credential name stays
+    scrubbed. It is manual only: do not add it to `npm test` or CI, and keep its
+    `node:test` guard in `test:e2e-env`.
 49. **The three maintenance permission repairs share one engine.** `PermissionRepair` in
     `src/server/src/maintenance/permission-repair.ts` owns `PRIVATE_DIR_MODE`/
     `PRIVATE_FILE_MODE`, `formatMode`, the `lstat` and kind checks, the

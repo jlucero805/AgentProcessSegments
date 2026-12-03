@@ -862,7 +862,10 @@ children). The runner exits 0 only when every iteration passed and every hog sta
 alive (1 on a failed run, 2 on a usage error, 130/143 on interrupt), reaps its hogs and
 the npm/Vitest process group on every path including `SIGKILL` (a group-leader
 supervisor kills its own group when the runner disappears), and is not part of
-`npm test` or CI. The server suite normally reports one root-only case as skipped; zero
+`npm test` or CI. It forwards `APS_TEST_MAX_WORKERS` to each suite child (the suite's
+Vitest config decides how the value is applied) while every other inherited `APS_*`,
+`SBOX_*`, and credential name is still scrubbed; an unset or empty value leaves the
+child without it. The server suite normally reports one root-only case as skipped; zero
 failures is the pass condition.
 
 Server test fixtures live under one `sbox-tests-*` root per test file in the OS temp

@@ -18,6 +18,7 @@ import {
   SCREENSHOT_BROWSER_PINS,
   SCRUB_PREFIXES,
   scrubEnv,
+  testWorkerPins,
 } from './env.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -364,6 +365,42 @@ test('buildPinnedEnv applies pins after the scrub', () => {
   assert.equal(env.HOME, '/pin/home');
   assert.equal(Object.hasOwn(env, 'APS_DB'), false);
   assert.equal(env.PATH, '/usr/bin:/bin');
+});
+
+test('testWorkerPins forwards only a set worker override', () => {
+  for (const hostEnv of [
+    {},
+    { APS_TEST_MAX_WORKERS: undefined },
+    { APS_TEST_MAX_WORKERS: '' },
+    { APS_TEST_MAX_WORKERS: '   ' },
+    { APS_TEST_MAX_WORKERS: 2 },
+  ]) {
+    assert.deepEqual(testWorkerPins(hostEnv), {}, JSON.stringify(hostEnv));
+  }
+
+  for (const value of ['2', '8', '0', 'off', 'OFF', ' 3 ', 'abc']) {
+    assert.deepEqual(testWorkerPins({ APS_TEST_MAX_WORKERS: value }), {
+      APS_TEST_MAX_WORKERS: value,
+    });
+  }
+});
+
+test('testWorkerPins survives the scrub without reviving other APS_* names', () => {
+  const hostile = {
+    ...proofHostile,
+    APS_TEST_MAX_WORKERS: '2',
+    SBOX_PORT: '7391',
+    ANTHROPIC_API_KEY: 'hostile-key',
+  };
+  const pins = { NODE_ENV: 'test', ...testWorkerPins(hostile) };
+  const env = buildPinnedEnv(hostile, pins);
+
+  assertOnlyPinnedScrubNames(env, pins);
+  assert.equal(env.APS_TEST_MAX_WORKERS, '2');
+  assert.equal(env.NODE_ENV, 'test');
+  assert.equal(Object.hasOwn(env, 'APS_DB'), false);
+  assert.equal(Object.hasOwn(env, 'SBOX_PORT'), false);
+  assert.equal(Object.hasOwn(env, 'ANTHROPIC_API_KEY'), false);
 });
 
 test('buildClaudeSmokePins keeps the legacy aliases and drops host APS_* names', () => {
@@ -727,6 +764,7 @@ test('every proof script builds child env through the shared helper', () => {
     ['scripts/claude-mock-smoke.mjs', 'buildPinnedEnv', 1],
     ['scripts/mcp-smoke.mjs', 'buildPinnedEnv', 2],
     ['scripts/screenshots.mjs', 'buildPinnedEnv', 2],
+    ['scripts/web-stress.mjs', 'buildPinnedEnv', 1],
   ];
 
   for (const [file, builder, count] of expected) {

@@ -5,7 +5,8 @@
 // harness overrides, so inherited APS_* / SBOX_* settings are dropped and the
 // pins decide everything. ANTHROPIC_*, CLAUDE_*, and OPENAI_* are dropped too:
 // if a future edit ever resolves the real CLI, the run should fail on missing
-// auth instead of calling a paid API.
+// auth instead of calling a paid API. `testWorkerPins` is the one deliberate
+// exception: the stress runner forwards the operator's Vitest worker cap.
 //
 // Scripts that deliberately prove the legacy SBOX_* aliases keep SBOX_* pins;
 // scrubbing the inherited APS_* names first is what makes those pins the only
@@ -42,6 +43,20 @@ export function scrubEnv(hostEnv) {
  */
 export function buildPinnedEnv(hostEnv, pins) {
   return { ...scrubEnv(hostEnv), ...pins };
+}
+
+/**
+ * Pins that forward the operator's Vitest worker cap into a stress-run child.
+ * `buildPinnedEnv` drops every inherited APS_* name, so the stress runner opts
+ * this one back in explicitly. Unset, empty, and whitespace-only values are not
+ * pinned so the Vitest config uses its own default; every other value is
+ * forwarded verbatim because the config owns validation and the failure it
+ * raises names the variable. Pure: no globals, no side effects.
+ */
+export function testWorkerPins(hostEnv) {
+  const value = hostEnv.APS_TEST_MAX_WORKERS;
+  if (typeof value !== 'string' || value.trim() === '') return {};
+  return { APS_TEST_MAX_WORKERS: value };
 }
 
 /** The E2E entrypoint's name for the shared builder. */

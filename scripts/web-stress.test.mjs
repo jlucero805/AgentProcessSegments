@@ -472,6 +472,12 @@ function writeNpmShim(dir, { report = null, exitCode = 0, delayMs = 0, stdout = 
     `#!/usr/bin/env node
 const { writeFileSync } = require('node:fs');
 if (process.env.SHIM_ARGS_FILE) writeFileSync(process.env.SHIM_ARGS_FILE, JSON.stringify(process.argv.slice(2)));
+if (process.env.SHIM_ENV_FILE) writeFileSync(process.env.SHIM_ENV_FILE, JSON.stringify({
+  APS_TEST_MAX_WORKERS: process.env.APS_TEST_MAX_WORKERS ?? null,
+  APS_DB: process.env.APS_DB ?? null,
+  SBOX_PORT: process.env.SBOX_PORT ?? null,
+  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? null,
+}));
 const prefix = '--outputFile.json=';
 const arg = process.argv.slice(2).find((candidate) => candidate.startsWith(prefix));
 if (${payload} !== 'null' && arg) writeFileSync(arg.slice(prefix.length), ${JSON.stringify(payload)});
@@ -492,12 +498,14 @@ function shimHarness(t, behavior) {
   writeNpmShim(bin, behavior);
   const logDir = path.join(dir, 'logs');
   const argsFile = path.join(dir, 'argv.json');
+  const envFile = path.join(dir, 'env.json');
   const env = {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
     SHIM_ARGS_FILE: argsFile,
+    SHIM_ENV_FILE: envFile,
   };
-  return { env, logDir, argsFile };
+  return { env, logDir, argsFile, envFile };
 }
 
 function runEntry(args, env) {
@@ -797,6 +805,45 @@ test(
     assert.equal(path.isAbsolute(reportPath), true);
     assert.match(reportPath, /run-1\/results\.json$/);
     assert.deepEqual(await waitForPidsGone(hogPids(result.stdout)), []);
+  },
+);
+
+test(
+  'forwards the Vitest worker cap and scrubs other inherited settings',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const { env, logDir, envFile } = shimHarness(t, { report: passingReport() });
+    env.APS_TEST_MAX_WORKERS = ' 3 ';
+    env.APS_DB = '/hostile/db.sqlite';
+    env.SBOX_PORT = '7391';
+    env.ANTHROPIC_API_KEY = 'hostile-key';
+
+    const result = runEntry(['--runs', '1', '--hogs', '0', '--log-dir', logDir], env);
+
+    assert.equal(result.status, 0, result.stderr);
+    const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
+    assert.equal(childEnv.APS_TEST_MAX_WORKERS, ' 3 ');
+    assert.equal(childEnv.APS_DB, null);
+    assert.equal(childEnv.SBOX_PORT, null);
+    assert.equal(childEnv.ANTHROPIC_API_KEY, null);
+  },
+);
+
+test(
+  'leaves the Vitest worker cap out of the child env when unset or empty',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    for (const value of [undefined, '', '   ']) {
+      const { env, logDir, envFile } = shimHarness(t, { report: passingReport() });
+      delete env.APS_TEST_MAX_WORKERS;
+      if (value !== undefined) env.APS_TEST_MAX_WORKERS = value;
+
+      const result = runEntry(['--runs', '1', '--hogs', '0', '--log-dir', logDir], env);
+
+      assert.equal(result.status, 0, result.stderr);
+      const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
+      assert.equal(childEnv.APS_TEST_MAX_WORKERS, null, `value: ${JSON.stringify(value)}`);
+    }
   },
 );
 

@@ -482,9 +482,10 @@ migrated locations.
 
 On a running host, especially one whose brain is orchestrating its own cutover, use
 `npm run cutover:vps -- --dry-run` and then `--detach` instead of the manual sequence.
-The script drains active turns, moves the clone and paths, repairs worktrees, verifies
-the new unit, and rolls back in place on failure. See
-[`deploy/vps.md`](deploy/vps.md#cutting-over-a-live-self-hosted-brain).
+The script drains active turns, moves the clone and paths, repairs worktrees, installs the
+renamed units, reconciles the terminal daemon unit on the default layout without
+restarting an active daemon, verifies the new unit, and rolls back in place on failure.
+See [`deploy/vps.md`](deploy/vps.md#cutting-over-a-live-self-hosted-brain).
 
 Each cutover leaves evidence and a rollback backup under `~/.aps-cutover/runs/`. A real
 cutover prunes older runs before it starts and after it finishes; it keeps the newest 10

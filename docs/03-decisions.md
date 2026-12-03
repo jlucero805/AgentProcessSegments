@@ -3777,10 +3777,12 @@ would lose the current raw byte buffer and lifecycle metadata.
 live shells; and daemon crashes or host reboots still lose the shells. Sessions survive
 brain restarts only, which is the scope of D29's direct-terminal design.
 
-`deploy/upgrade-vps.sh` reconciles the tracked terminal unit on an existing host: it
-installs a missing or changed file, reloads systemd, and enables an inactive daemon, but
-never restarts an active one. A changed unit or protocol therefore takes effect only on
-the next deliberate daemon restart.
+`deploy/upgrade-vps.sh` and `deploy/cutover-vps.sh` reconcile the tracked terminal unit on
+an existing host: they install a missing or changed file, reload systemd, and enable an
+inactive daemon, but never restart an active one. A changed unit or protocol therefore
+takes effect only on the next deliberate daemon restart. The cutover does this only for
+the default layout and treats a terminal-only failure as a warning, not a failed
+migration.
 
 ## D146. Terminal transport bounds memory and replays only from ANSI ground state
 

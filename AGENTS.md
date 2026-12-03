@@ -81,7 +81,8 @@ digests.
   `migrate-paths` reads when the HTTP port is unreachable, a reviewed live-VPS cutover
   script
   (`deploy/cutover-vps.sh`, `npm run cutover:vps`) that detaches, drains, moves, verifies,
-  prunes older `~/.aps-cutover/runs/` evidence, and rolls back, a self-hosted upgrade
+  reconciles the terminal daemon unit without restarting an active daemon, prunes older
+  `~/.aps-cutover/runs/` evidence, and rolls back, a self-hosted upgrade
   script (`deploy/upgrade-vps.sh`,
   `npm run upgrade:vps`) that detaches, drains, fast-forwards, rebuilds, reconciles the
   terminal daemon unit without restarting an active daemon, restarts, verifies, rolls
@@ -170,6 +171,7 @@ npm run prune:cutover -- --dry-run  # prune old cutover runs by hand; keeps
 npm run prune:upgrades -- --dry-run # prune old upgrade runs by hand; keeps
                                     # latest, newest success, newest 10, 30 days
 npm run cutover:vps -- --help   # live self-hosted migration; run --dry-run first
+                                # also installs the terminal daemon unit;
                                 # prunes older runs by default; --no-prune opts out
 npm run upgrade:vps -- --dry-run  # pull + rebuild + restart; --detach inside the brain
                                   # also installs the terminal daemon unit;

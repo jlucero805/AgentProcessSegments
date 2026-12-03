@@ -33,6 +33,18 @@ NO_PRUNE=0
 
 ROLLED_BACK=0
 
+DATA_DIR=""
+AUTH_DATA_DIR=""
+AUTH_HEADER_DIR=""
+AUTH_HEADER_FILE=""
+AUTH_STATUS_BODY=""
+AUTH_ENV_FILE=""
+AUTH_WORK_DIR=""
+AUTH_TOKEN=""
+AUTH_TOKEN_SOURCE=""
+AUTH_TOKEN_PATH=""
+AUTH_MODE=""
+
 OLD_UNIT="sandbox-harness"
 NEW_UNIT="agent-process-segments"
 DEFAULT_BRANCH="main"
@@ -224,17 +236,172 @@ unit_loaded() {
   systemctl --user show "$1" -p LoadState --value 2>/dev/null | grep -qx loaded
 }
 
+default_data_dir() {
+  if [[ -d "$HOME/.agent-process-segments" ]]; then
+    printf '%s' "$HOME/.agent-process-segments"
+  elif [[ -d "$HOME/.sandbox-harness" ]]; then
+    printf '%s' "$HOME/.sandbox-harness"
+  else
+    printf '%s' "$HOME/.agent-process-segments"
+  fi
+}
+
+trim_value() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+cleanup_api_auth() {
+  if [[ -n "$AUTH_HEADER_FILE" ]]; then rm -f "$AUTH_HEADER_FILE"; fi
+  if [[ -n "$AUTH_STATUS_BODY" ]]; then rm -f "$AUTH_STATUS_BODY"; fi
+  if [[ -n "$AUTH_ENV_FILE" ]]; then rm -f "$AUTH_ENV_FILE"; fi
+  if [[ -n "$AUTH_WORK_DIR" ]]; then
+    rm -rf "$AUTH_WORK_DIR"
+    AUTH_WORK_DIR=""
+  fi
+  return 0
+}
+
+auth_error() {
+  printf 'ERROR: %s\n' "$*" >&2
+  return 1
+}
+
+ensure_auth_dir() {
+  if [[ -n "$AUTH_HEADER_DIR" ]]; then return 0; fi
+  AUTH_HEADER_DIR="$WORK_DIR"
+}
+
+api_path_needs_auth() {
+  local path="$1"
+  [[ "$path" == "/api" || "$path" == /api/* ]]
+}
+
+resolve_api_token() {
+  AUTH_TOKEN_PATH="${AUTH_DATA_DIR}/auth-token"
+  local raw token
+  raw="${APS_AUTH_TOKEN-}"
+  token="$(trim_value "$raw")"
+  if [[ -n "$token" ]]; then
+    AUTH_TOKEN="$token"
+    AUTH_TOKEN_SOURCE="env"
+    return 0
+  fi
+  raw="${SBOX_AUTH_TOKEN-}"
+  token="$(trim_value "$raw")"
+  if [[ -n "$token" ]]; then
+    AUTH_TOKEN="$token"
+    AUTH_TOKEN_SOURCE="env"
+    return 0
+  fi
+  [[ -f "$AUTH_TOKEN_PATH" ]] || return 1
+  if ! raw="$(<"$AUTH_TOKEN_PATH")"; then
+    auth_error "could not read auth token file $AUTH_TOKEN_PATH"
+    return 1
+  fi
+  AUTH_TOKEN="$(trim_value "$raw")"
+  AUTH_TOKEN_SOURCE="file"
+  return 0
+}
+
+validate_api_token() {
+  local source="$1" token="$2"
+  if [[ "$token" =~ ^[!-~]{16,512}$ ]]; then return 0; fi
+  if [[ "$source" == "env" ]]; then
+    auth_error "invalid APS_AUTH_TOKEN/SBOX_AUTH_TOKEN: expected 16-512 visible ASCII characters with no whitespace"
+  else
+    auth_error "invalid auth token file $AUTH_TOKEN_PATH: expected 16-512 visible ASCII characters with no whitespace"
+  fi
+  return 1
+}
+
+write_api_header() {
+  ensure_auth_dir
+  AUTH_HEADER_FILE="$AUTH_HEADER_DIR/.api-auth-header"
+  (umask 077; printf 'Authorization: Bearer %s\n' "$AUTH_TOKEN" >"$AUTH_HEADER_FILE")
+  chmod 600 "$AUTH_HEADER_FILE"
+}
+
+detect_api_auth_mode() {
+  if [[ -n "$AUTH_MODE" ]]; then return 0; fi
+  ensure_auth_dir
+  AUTH_STATUS_BODY="$AUTH_HEADER_DIR/.api-auth-status.json"
+  local status
+  status="$(curl -sS -o "$AUTH_STATUS_BODY" -w '%{http_code}' --max-time 10 \
+    "$(api_url /api/auth/status)" 2>/dev/null || true)"
+  case "$status" in
+    200)
+      if grep -q '"authenticated"[[:space:]]*:[[:space:]]*true' "$AUTH_STATUS_BODY"; then
+        AUTH_MODE="off"
+        return 0
+      fi
+      if grep -q '"authenticated"[[:space:]]*:[[:space:]]*false' "$AUTH_STATUS_BODY"; then
+        AUTH_MODE="on"
+        return 0
+      fi
+      auth_error "could not read authentication status from $(api_url /api/auth/status)"
+      return 1
+      ;;
+    404)
+      AUTH_MODE="none"
+      return 0
+      ;;
+    *)
+      auth_error "could not determine authentication state at $(api_url /api/auth/status) (HTTP ${status:-000})"
+      return 1
+      ;;
+  esac
+}
+
+reset_api_auth() {
+  if [[ -n "$AUTH_HEADER_FILE" ]]; then rm -f "$AUTH_HEADER_FILE"; fi
+  AUTH_HEADER_FILE=""
+  if [[ -n "$AUTH_STATUS_BODY" ]]; then rm -f "$AUTH_STATUS_BODY"; fi
+  AUTH_STATUS_BODY=""
+  AUTH_TOKEN=""
+  AUTH_TOKEN_SOURCE=""
+  AUTH_MODE=""
+}
+
+ensure_api_auth() {
+  local path="$1"
+  if ! api_path_needs_auth "$path"; then return 0; fi
+  if [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then return 0; fi
+  if resolve_api_token; then
+    validate_api_token "$AUTH_TOKEN_SOURCE" "$AUTH_TOKEN" || return 1
+    write_api_header
+    return 0
+  fi
+  detect_api_auth_mode || return 1
+  if [[ "$AUTH_MODE" == "on" ]]; then
+    auth_error "authentication required: set APS_AUTH_TOKEN (or SBOX_AUTH_TOKEN) or create $AUTH_TOKEN_PATH"
+    return 1
+  fi
+  return 0
+}
+
 api_url() {
   printf 'http://127.0.0.1:%s%s' "$PORT" "$1"
 }
 
 api_get() {
-  curl -fsS --max-time 10 "$(api_url "$1")"
+  local path="$1" args=()
+  ensure_api_auth "$path" || return 1
+  if api_path_needs_auth "$path" && [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
+    args=(-H "@$AUTH_HEADER_FILE")
+  fi
+  curl -fsS --max-time 10 "${args[@]}" "$(api_url "$path")"
 }
 
 api_patch_config() {
-  curl -fsS --max-time 10 -X PATCH -H 'content-type: application/json' \
-    -d "$1" "$(api_url /api/config)" >/dev/null
+  local args=(-X PATCH -H 'content-type: application/json')
+  ensure_api_auth /api/config || return 1
+  if [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
+    args+=(-H "@$AUTH_HEADER_FILE")
+  fi
+  curl -fsS --max-time 10 "${args[@]}" -d "$1" "$(api_url /api/config)" >/dev/null
 }
 
 json_get() {
@@ -266,7 +433,7 @@ json_equal_without_path() {
 }
 
 count_working() {
-  curl -fsS --max-time 10 "$(api_url /api/requests)" | node -e '
+  api_get /api/requests | node -e '
     let body = "";
     process.stdin.setEncoding("utf8");
     process.stdin.on("data", (chunk) => { body += chunk; });
@@ -406,6 +573,19 @@ detect_service_settings() {
   PORT="${PORT:-7391}"
   HOST="$(printf '%s\n' "$text" | grep -oE '(SBOX|APS)_HOST=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
   HOST="${HOST:-127.0.0.1}"
+
+  local data_dir_raw
+  data_dir_raw="$(printf '%s\n' "$text" | grep -oE 'APS_DATA_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  if [[ -z "$data_dir_raw" ]]; then
+    data_dir_raw="$(printf '%s\n' "$text" | grep -oE 'SBOX_DATA_DIR=[^[:space:]]+' | tail -1 | cut -d= -f2- || true)"
+  fi
+  data_dir_raw="${data_dir_raw//%h/$HOME}"
+  if [[ -n "$data_dir_raw" ]]; then
+    DATA_DIR="$(normalize_path "$data_dir_raw")"
+  else
+    DATA_DIR="$(normalize_path "$(default_data_dir)")"
+  fi
+  AUTH_DATA_DIR="$DATA_DIR"
 
   local harness="${HARNESS_RAW:-claude}"
   local bin="${HARNESS_BIN_RAW:-}"
@@ -596,7 +776,17 @@ detach_cutover() {
   else
     args+=(--keep-runs "$KEEP_RUNS" --keep-days "$KEEP_DAYS")
   fi
+
+  local auth_props=()
+  if [[ -n "$AUTH_TOKEN" && "$AUTH_TOKEN_SOURCE" == "env" ]]; then
+    AUTH_ENV_FILE="$RUN_DIR/.api-auth.env"
+    (umask 077; printf 'APS_AUTH_TOKEN=%s\n' "$AUTH_TOKEN" >"$AUTH_ENV_FILE")
+    chmod 600 "$AUTH_ENV_FILE"
+    auth_props=(--property=EnvironmentFile="$AUTH_ENV_FILE")
+  fi
+
   systemd-run --user --unit="$unit" --collect --property=Type=oneshot \
+    "${auth_props[@]}" \
     --setenv=HOME="$HOME" --setenv=PATH="$PATH" --working-directory="$HOME" \
     /bin/bash "$RUN_DIR/cutover.sh" "${args[@]}"
   log "detached unit: $unit"
@@ -612,7 +802,7 @@ pause_and_drain() {
     return 0
   fi
   if [[ -n "$REQUEST_ID" ]]; then
-    curl -fsS --max-time 10 "$(api_url "/api/requests/$REQUEST_ID")" >/dev/null \
+    api_get "/api/requests/$REQUEST_ID" >/dev/null \
       || die "request $REQUEST_ID not found at http://127.0.0.1:$PORT"
   fi
 
@@ -1096,12 +1286,16 @@ run_cutover() {
   [[ ! -e "$NEW_CLONE/sandbox-harness.sqlite" ]] \
     || die "legacy database name still exists after migration"
 
+  AUTH_DATA_DIR="$NEW_DATA"
+  reset_api_auth
+
   repair_worktrees
   backup_systemd
 
   log "installing $NEW_UNIT"
   NEW_STARTED=1
   install_unit
+  reset_api_auth
   verify_live
   restore_master
 
@@ -1188,7 +1382,10 @@ fi
 
 # A private scratch directory is used for read-only preflight snapshots.
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aps-cutover-work.XXXXXX")"
-cleanup_work() { rm -rf "$WORK_DIR"; }
+cleanup_work() {
+  rm -rf "$WORK_DIR"
+  cleanup_api_auth
+}
 trap cleanup_work EXIT
 
 ALREADY_MIGRATED=0

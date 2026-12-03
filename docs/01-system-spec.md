@@ -53,23 +53,25 @@ A new client is just another consumer of this one loopback origin.
 ### Security defaults
 
 Bind defaults to `127.0.0.1`. `APS_HOST` can override it, but a non-loopback bind is
-refused at startup unless `APS_ALLOW_REMOTE_BIND=1` is set; there is no in-process user
-auth, so opt in only behind an authenticated tunnel or SSO. The audience gate is the
-tunnel, not the process. Before sharing a tunnel, verify that anonymous requests to `/`
-and `/api` hit the SSO redirect.
+refused at startup unless `APS_ALLOW_REMOTE_BIND=1` is set. `APS_AUTH` defaults to on:
+one operator token is exchanged for a host-only `aps_session` cookie, and non-browser
+HTTP clients may send the token as `Authorization: Bearer`. `APS_AUTH=off` is a
+loopback-only escape hatch and refuses `APS_ALLOW_REMOTE_BIND=1`; production stays behind
+an authenticated tunnel or SSO as the audience gate. Before sharing a tunnel, verify that
+anonymous requests to `/` and `/api` are gated.
 
 The SPA, API, and sockets are one origin. Every `/api/*` request and `/ws*` upgrade that
 carries a foreign browser `Origin` is rejected with `403` before the route runs. A missing
 `Origin` is a non-browser client and is allowed; loopback-to-loopback origins are allowed
 for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a reverse proxy
-that rewrites `Host` (Tailscale Serve preserves it). This is an origin check, not
-authentication: DNS rebinding that makes `Origin` and `Host` agree is not stopped by it.
-The app-wide auth and Host-allowlist design is `docs/15-security-model.md` (D151); it is
-designed, not built. Today the tunnel remains the only gate and that gap is open.
+that rewrites `Host` (Tailscale Serve preserves it). This is an origin check, not the
+credential boundary: DNS rebinding that makes `Origin` and `Host` agree is closed by the
+separate exact `APS_ALLOWED_HOSTS` allowlist, still a separate implementation slice.
 
-The design adds one operator bearer token, a host-only `aps_session` cookie, a
-default-deny `/api`/`/ws*` guard, and an exact additive `APS_ALLOWED_HOSTS` allowlist.
-Until it lands, do not expose the port without an authenticated tunnel or SSO.
+Every `/api/*` request and `/ws*` upgrade is default-deny except
+`POST /api/auth/login`, `GET /api/auth/status`, and `POST /api/auth/logout`. `/health`,
+`/`, `/assets/*`, and the SPA fallback stay public. The token file is created as
+`<dataDir>/auth-token` with mode `0600` and only its path is printed.
 
 The agent child is non-interactive and auto-approves exactly the tools in its
 `--allowedTools` allowlist,
@@ -108,17 +110,20 @@ contains merged global user settings) applies.
 
 ## 3. Process layout and config
 
-- **Entry:** `src/server/app.ts` opens the database, constructs `RequestRepository`,
-  `KbRepository`, `CellRepository`, `PluginManager`, and the engine, builds the server,
-  and listens. Loopback only by default; no in-process auth today, because the tunnel is
-  the gate. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. The app-wide auth and
-  Host-allowlist design is `docs/15-security-model.md` (D151), not built.
+- **Entry:** `src/server/app.ts` loads config and checks the bind/auth safety, resolves or
+  creates the operator token, opens the database, constructs `AuthService` and the
+  repositories/engine, builds the server, and listens. Loopback only by default; auth is
+  on by default. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off`
+  refuses both a non-loopback host and the remote-bind opt-in.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)
-  - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off; adds no auth)
-  - **Planned, not read today:** `APS_AUTH` (default on), `APS_AUTH_TOKEN` or
-    `<dataDir>/auth-token`, and `APS_ALLOWED_HOSTS`; see `docs/15-security-model.md`.
+  - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off)
+  - `authEnabled` = `APS_AUTH` (default on; `off` is loopback-only)
+  - `authToken` = non-blank `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`; when unset, the token is
+    read from `authTokenPath` = `<dataDir>/auth-token` (created `0600` if missing)
+  - `APS_ALLOWED_HOSTS` is still the separate Host-allowlist slice. See
+    `docs/15-security-model.md`.
   - `dbPath` = `APS_DB` ?? `agent-process-segments.sqlite`
   - `webDir` = `APS_WEB_DIR` ?? `<cwd>/src/web/dist`
   - `dataDir` = `APS_DATA_DIR` ?? `~/.agent-process-segments` (per-request workdirs)

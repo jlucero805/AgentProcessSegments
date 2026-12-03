@@ -3932,11 +3932,12 @@ the tunnel was the only gate.
 bearer token from `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (mode `0600`), an opaque
 `aps_session` cookie (`HttpOnly`, `SameSite=Strict`, `Secure` on https) backed by an
 `auth_sessions` table, login/logout/status endpoints, and a default-deny auth guard for
-`/api/*` and `/ws*`. Add an exact, additive `APS_ALLOWED_HOSTS` allowlist with the Host
-check before the origin check and before routing. Keep the tunnel/SSO as the audience
-gate; add no multi-user accounts or in-process SSO. Status: designed here, not built. The
-Host allowlist, server auth core, SPA login, and MCP/script credentials are separate
-requests.
+`/api/*` and `/ws*`. Browsers use the host-only cookie; non-browser HTTP clients may send
+`Authorization: Bearer <token>`, while WebSockets use the cookie only. Add an exact,
+additive `APS_ALLOWED_HOSTS` allowlist with the Host check before the origin check and
+before routing. Keep the tunnel/SSO as the audience gate; add no multi-user accounts or
+in-process SSO. Status: the server auth core is built; the Host allowlist, SPA login, and
+MCP/script credentials remain separate requests.
 
 **Cost.** A login step and a 30-day session; a token file to create and rotate; a session
 table and migration; login/logout UI and client credential plumbing; test churn; and a

@@ -1,10 +1,10 @@
 # Security model
 
-**Status:** designed, not built. Today the brain enforces the same-origin check and the
-loopback/bind guard. The operator token, session cookie, and exact `Host` allowlist
-described here are tracked by separate implementation requests; this page is the
-decision record and the contract they implement. `docs/02-status.md` is the built versus
-not-built authority.
+**Status:** the server auth core is built: the operator token, `auth_sessions`, the
+`aps_session` cookie, `/api/auth/*`, and the default-deny API/WebSocket guard. The exact
+`Host` allowlist, SPA login, and the `aps`/script credentials are still tracked by separate
+implementation requests; this page is the decision record and the contract they implement.
+`docs/02-status.md` is the built versus not-built authority.
 
 The brain is a single-operator service. It binds `127.0.0.1:7391` by default, and the
 tunnel or reverse proxy in front of that port is the audience gate. This model keeps
@@ -14,20 +14,20 @@ session, and an exact name boundary for every request.
 ## Today's boundary
 
 - `APS_HOST` defaults to `127.0.0.1`; a non-loopback bind is refused at startup unless
-  `APS_ALLOW_REMOTE_BIND=1`.
-- There is no in-process user authentication. A process that can reach the port, or a
-  tunnel that forwards without its own gate, gets full control, including the PTY shell.
+  `APS_ALLOW_REMOTE_BIND=1` is set. `APS_AUTH` defaults to on; `APS_AUTH=off` is a
+  loopback-only escape hatch and refuses `APS_ALLOW_REMOTE_BIND=1` entirely.
+- One operator token comes from `APS_AUTH_TOKEN` or `<dataDir>/auth-token` (created with
+  mode `0600` on first start, path printed, value never logged). A browser exchanges it
+  for a host-only session cookie; non-browser HTTP clients send it as a bearer header.
+- Every `/api/*` request and `/ws*` upgrade is default-deny except the three
+  `/api/auth/*` routes. `/health`, `/`, `/assets/*`, and the SPA fallback stay public.
 - Every `/api/*` request and `/ws*` upgrade with a foreign browser `Origin` is rejected
   with `403 forbidden_origin` before routing. A missing `Origin` is treated as a
   non-browser client and allowed. `APS_ALLOWED_ORIGINS` adds exact public origins for a
   reverse proxy that rewrites `Host`.
-- The origin check compares the request `Host` with the `Origin` hostname. It therefore
-  cannot tell a rebound page from the brain: a page at `evil.example` that resolves to
-  `127.0.0.1` presents `Origin: http://evil.example` and `Host: evil.example`, and the
-  two agree.
-
-The next two sections replace "no in-process auth by design" with a single operator
-credential and add the name boundary that makes the rebinding failure explicit.
+- The origin check compares the request `Host` with the `Origin` hostname. The separate
+  exact `Host` allowlist (not built yet) closes the DNS-rebinding shape where a page at
+  `evil.example` resolves to `127.0.0.1` and presents agreeing `Origin` and `Host` values.
 
 ## Goals and non-goals
 
@@ -207,8 +207,10 @@ Public surfaces:
   probes work.
 - `POST /api/auth/login`, `GET /api/auth/status`, `POST /api/auth/logout`.
 
-Everything else under `/api/*` and every `/ws*` upgrade requires a live session.
-`/api/docs` and the documentation assets are protected like the rest of the API.
+Everything else under `/api/*` requires a live session **or** a valid
+`Authorization: Bearer <token>` from a non-browser client. Every `/ws*` upgrade requires
+the host-only cookie; a bearer header does not authenticate a WebSocket. `/api/docs` and
+the documentation assets are protected like the rest of the API.
 
 - API failure: `401 { "error": "unauthorized", "message": "authentication required" }`
   with `Cache-Control: no-store`.

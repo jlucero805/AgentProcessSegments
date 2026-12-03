@@ -416,6 +416,89 @@ describe('TerminalPanel', () => {
     await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
   });
 
+  it('removes an already-gone session and falls back to a live one', async () => {
+    const onError = vi.fn();
+    const { calls } = stubFetch({
+      ensure: () =>
+        ensureResponse([session('keep', 1, { cwd: '/tmp/keep' }), session('gone', 2)]),
+      remove: () => new Response(JSON.stringify({ error: 'not_found' }), { status: 404 }),
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=gone'))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close terminal 2' }));
+
+    await waitFor(() =>
+      expect(screen.queryByTitle('/bin/bash · /tmp · pid 2')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTitle('/bin/bash · /tmp/keep · pid 1')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=keep'))).toBe(true),
+    );
+    expect(readTerminalLayout().activeId).toBe('keep');
+    expect(onError).not.toHaveBeenCalled();
+    expect(
+      calls.filter((call) => call.method === 'DELETE' && call.url === '/api/terminals/gone'),
+    ).toHaveLength(1);
+  });
+
+  it('keeps the tab and reports a non-404 close failure', async () => {
+    const onError = vi.fn();
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([session('only', 1)]),
+      remove: () => new Response(JSON.stringify({ error: 'internal' }), { status: 500 }),
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=only'))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close terminal 1' }));
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith('internal'));
+    expect(screen.getByTitle('/bin/bash · /tmp · pid 1')).toBeInTheDocument();
+    expect(readTerminalLayout().activeId).toBe('only');
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+  });
+
+  it('shows the empty state when the last session is already gone', async () => {
+    const onError = vi.fn();
+    stubFetch({
+      ensure: () => ensureResponse([session('only', 1)]),
+      remove: () => new Response(JSON.stringify({ error: 'not_found' }), { status: 404 }),
+    });
+
+    renderPanel({ onError });
+    await waitFor(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=only'))).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close terminal 1' }));
+
+    await waitFor(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    expect(readTerminalLayout().activeId).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('announces a 404 close exactly once', async () => {
+    const onSessionsChanged = vi.fn();
+    stubFetch({
+      ensure: () => ensureResponse([session('keep', 1), session('gone', 2)]),
+      remove: () => new Response(JSON.stringify({ error: 'not_found' }), { status: 404 }),
+    });
+
+    renderPanel({ onSessionsChanged });
+    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close terminal 2' }));
+
+    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+  });
+
   it('creates an explicit terminal through the create route', async () => {
     const manual = session('manual', 20, { cwd: '/tmp/manual' });
     const { calls } = stubFetch({

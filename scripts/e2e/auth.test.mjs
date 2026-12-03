@@ -174,35 +174,61 @@ test('loginForCookie explains wrong tokens and throttling without echoing the to
   );
 });
 
-test('loginForCookie permits a pre-auth brain without inventing a credential', async () => {
-  assert.equal(
-    await loginForCookie({
-      base: 'http://brain.example',
-      token: 'operator-token',
-      fetchImpl: async () => response(404),
-    }),
-    null,
-  );
+test('loginForCookie rejects a brain without the auth routes', async () => {
+  for (const status of [404, 405]) {
+    await assert.rejects(
+      loginForCookie({
+        base: 'http://brain.example',
+        token: 'operator-token',
+        fetchImpl: async () => response(status),
+      }),
+      (error) =>
+        error.message.includes('POST /api/auth/login') &&
+        error.message.includes(String(status)) &&
+        !error.message.includes('operator-token'),
+      `expected ${status} to reject`,
+    );
+  }
 });
 
-test('authStatus distinguishes unavailable, signed-out, and signed-in', async () => {
-  assert.deepEqual(
-    await authStatus({ base: 'http://brain.example', fetchImpl: async () => response(404) }),
-    { available: false, authenticated: true },
-  );
+test('loginForCookie requires the session cookie on a 204', async () => {
+  for (const setCookies of [[], ['other=1; Path=/'], ['aps_session=; Path=/']]) {
+    await assert.rejects(
+      loginForCookie({
+        base: 'http://brain.example',
+        token: 'operator-token',
+        fetchImpl: async () => response(204, { headers: { 'set-cookie': setCookies } }),
+      }),
+      (error) =>
+        error.message.includes('POST /api/auth/login') &&
+        error.message.includes('aps_session') &&
+        !error.message.includes('operator-token'),
+    );
+  }
+});
+
+test('authStatus rejects a missing auth route and reports signed-out or signed-in', async () => {
+  for (const status of [404, 405]) {
+    await assert.rejects(
+      authStatus({ base: 'http://brain.example', fetchImpl: async () => response(status) }),
+      (error) =>
+        error.message.includes('GET /api/auth/status') && error.message.includes(String(status)),
+      `expected ${status} to reject`,
+    );
+  }
   assert.deepEqual(
     await authStatus({
       base: 'http://brain.example',
       fetchImpl: async () => response(200, { body: { authenticated: false } }),
     }),
-    { available: true, authenticated: false },
+    { authenticated: false },
   );
   assert.deepEqual(
     await authStatus({
       base: 'http://brain.example',
       fetchImpl: async () => response(200, { body: { authenticated: true } }),
     }),
-    { available: true, authenticated: true },
+    { authenticated: true },
   );
 });
 
@@ -255,5 +281,19 @@ test('operator scripts keep the token out of argv and URLs', () => {
     assert.match(source, /from '\.\/e2e\/auth\.mjs'/, `${file} uses the shared auth helper`);
     assert.doesNotMatch(source, /\?.*token=/i, `${file} does not put a token in a query`);
     assert.doesNotMatch(source, /localStorage|sessionStorage/, `${file} stores no token`);
+  }
+});
+
+test('proof scripts require the auth routes instead of falling back', () => {
+  const auth = readFileSync(path.join(repoRoot, 'scripts', 'e2e', 'auth.mjs'), 'utf8');
+  assert.doesNotMatch(auth, /allowUnavailable/, 'no 404/405 escape hatch remains');
+  assert.doesNotMatch(auth, /available: (?:false|true)/, 'status has no availability flag');
+
+  for (const file of ['ui-smoke.mjs', 'screenshots.mjs', 'systemd-sandbox-probe.mjs']) {
+    const source = readFileSync(path.join(repoRoot, 'scripts', file), 'utf8');
+    assert.doesNotMatch(source, /status\.available/, `${file} does not query availability`);
+    assert.doesNotMatch(source, /cookie === null \? \{\}/, `${file} requires a cookie`);
+    assert.doesNotMatch(source, /authCookie !== null/, `${file} requires a login cookie`);
+    assert.doesNotMatch(source, /pre-auth/i, `${file} has no pre-auth fallback comment`);
   }
 });

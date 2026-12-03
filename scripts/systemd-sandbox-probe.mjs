@@ -720,7 +720,7 @@ async function runTerminal(context) {
   const client = new TerminalClient(
     `ws://127.0.0.1:${context.port}/ws/terminal?sessionId=${encodeURIComponent(info.id)}`,
     context.timeoutMs,
-    cookie === null ? {} : cookieHeader(cookie),
+    cookieHeader(cookie),
   );
   try {
     await client.connect();

@@ -145,23 +145,22 @@ export function parseAuthCookie(setCookies) {
 /**
  * Exchange the operator token for a host-only `aps_session` cookie.
  *
- * Returns null when the brain does not have the auth routes yet (404/405).
- * That is the pre-auth compatible path; a real auth deployment always answers
- * the route, and a wrong token still fails loudly.
+ * A brain that does not answer the auth route is a deployment error, not a
+ * reason to continue unauthenticated. A successful login must set the cookie.
  */
-export async function loginForCookie({
-  base,
-  token,
-  fetchImpl = fetch,
-  allowUnavailable = true,
-} = {}) {
+export async function loginForCookie({ base, token, fetchImpl = fetch } = {}) {
   const response = await fetchImpl(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token }),
   });
-  if (allowUnavailable && (response.status === 404 || response.status === 405)) return null;
-  if (response.status === 204) return parseAuthCookie(setCookieHeaders(response));
+  if (response.status === 204) {
+    const cookie = parseAuthCookie(setCookieHeaders(response));
+    if (cookie === null) {
+      throw new Error('POST /api/auth/login -> 204 without an aps_session cookie');
+    }
+    return cookie;
+  }
   if (response.status === 401) {
     throw new Error('the brain rejected the operator token (401); check APS_AUTH_TOKEN or the token file');
   }
@@ -174,14 +173,12 @@ export async function loginForCookie({
   throw new Error(`POST /api/auth/login -> ${response.status}`);
 }
 
-/** Read the public status probe. A 404 means this brain has no auth routes yet. */
+/** Read the public status probe. A non-OK response is a deployment error. */
 export async function authStatus({ base, fetchImpl = fetch } = {}) {
   const response = await fetchImpl(`${base}/api/auth/status`);
-  if (response.status === 404 || response.status === 405) return { available: false, authenticated: true };
   if (!response.ok) throw new Error(`GET /api/auth/status -> ${response.status}`);
   const body = await response.json();
   return {
-    available: true,
     authenticated: body !== null && typeof body === 'object' && body.authenticated === true,
   };
 }

@@ -897,7 +897,7 @@ async function openRoute(page, url, label) {
  * browser attaches to the same session and replays this buffer.
  */
 async function stageTerminal(base, port, authCookie) {
-  const authHeaders = authCookie === null ? {} : cookieHeader(authCookie);
+  const authHeaders = cookieHeader(authCookie);
   const response = await fetch(`${base}/api/terminals`, {
     method: 'POST',
     headers: { ...authHeaders, 'content-type': 'application/json' },
@@ -1133,7 +1133,7 @@ async function capture() {
   markWorking();
 
   // Log in once and reuse the host-only cookie for the staged terminal and the
-  // capture browser. A pre-auth brain returns null and keeps the old public flow.
+  // capture browser. The capture server always has the auth routes.
   const authCookie = await loginForCookie({ base, token: authToken });
 
   // The terminal screenshot needs a live session with fixed output. Staging it

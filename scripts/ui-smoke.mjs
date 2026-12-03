@@ -125,7 +125,7 @@ const signalCleanup = createSignalCleanup({ cleanup, force: forceCleanup });
 
 try {
   const status = await authStatus({ base });
-  if (status.available && !status.authenticated) {
+  if (!status.authenticated) {
     // A remote target must be given an explicit token; the local token file
     // belongs to this host's brain and may name a different operator.
     const envToken =
@@ -138,7 +138,7 @@ try {
       throw new Error(`no operator auth token for remote UI_BASE ${base}; set APS_AUTH_TOKEN`);
     }
     authCookie = await loginForCookie({ base, token: resolved.token });
-    if (authCookie !== null) authHeaders = cookieHeader(authCookie);
+    authHeaders = cookieHeader(authCookie);
   }
 } catch (error) {
   console.error(`ui smoke FAILED: cannot authenticate to ${base}: ${error.message}`);

@@ -1,5 +1,17 @@
+import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { resolveMaxWorkers } from '../../scripts/vitest-workers.mjs';
+
+// Vitest defaults to availableParallelism() - 1 workers, which oversubscribes a
+// high-core, memory-constrained host and can turn the suite into jsdom
+// out-of-memory kills. Four keeps a 4-core CI runner at full width;
+// APS_TEST_MAX_WORKERS sets another count, and 0 or off restores Vitest's own
+// default (see AGENTS.md).
+const maxWorkers = resolveMaxWorkers(
+  process.env.APS_TEST_MAX_WORKERS,
+  availableParallelism(),
+);
 
 export default defineConfig({
   plugins: [react()],
@@ -13,6 +25,7 @@ export default defineConfig({
     // that a bare VM context lacks.
     pool: 'vmThreads',
     restoreMocks: true,
+    ...(maxWorkers === undefined ? {} : { maxWorkers }),
     // The brain unit exports NODE_ENV=production and agent shells inherit it. Vitest
     // only defaults NODE_ENV=test when it is unset, and Vite substitutes the inherited
     // value into the test graph, so React loads its production build where act() throws.

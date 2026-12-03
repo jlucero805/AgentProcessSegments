@@ -4066,3 +4066,27 @@ the process-group kill and listener cleanup correct. The remaining short script 
 (`prune-cutover-runs`, `migrate-paths`, `tmp`) still use `spawnSync` under the five-second
 default and are left for a follow-up. Converting them would remove the last sync script
 calls in server tests but is not needed for the observed timeouts.
+
+## D157. The web Vitest suite caps its worker pool
+
+**Context.** Vitest defaults `maxWorkers` to `availableParallelism() - 1`. On a
+high-core, memory-constrained host that opens one V8 context per test file and, under
+`pool: 'vmThreads'`, one jsdom environment per worker. The container has enough CPU to
+oversubscribe memory and the suite dies with spawn/exec failures or a SIGKILL instead of
+assertion failures. The server suite has a sibling worker-cap change; the web suite had
+no cap.
+
+**Decision.** `src/web/vite.config.ts` resolves `test.maxWorkers` through the shared
+`scripts/vitest-workers.mjs` resolver. With `APS_TEST_MAX_WORKERS` unset or empty it uses
+`max(1, min(4, availableParallelism()))`; a positive safe integer sets that exact count,
+including above the core count; `0`, `00`, and `off` leave the key unset so Vitest uses
+its own default; any other value fails config load with an error naming
+`APS_TEST_MAX_WORKERS`. The config spreads the key only when defined, so the opt-out is a
+true opt-out. `NODE_ENV=test` and `pool: 'vmThreads'` stay pinned, and
+`viteConfig.test.ts` guards the pool, the environment pin, and the cap.
+
+**Cost.** Four is the default even on a four-core host, where Vitest itself would use
+three; a constrained host can set a lower exact count. The manual stress runner scrubs
+inherited `APS_*`, so `APS_TEST_MAX_WORKERS` does not reach it until a follow-up forwards
+it. The server cap keeps its own resolver until it lands and is consolidated onto the
+shared one.

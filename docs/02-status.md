@@ -595,7 +595,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2031 vitest cases (one environmental root-skip): 1366 server across 69 files and 665 web across 43 files,
+- 2036 vitest cases (one environmental root-skip): 1366 server across 69 files and 670 web across 43 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -606,6 +606,9 @@ built and vended by the brain; real-CLI verification is still pending.
   three times under four CPU hogs on demand; they fail closed on a failed iteration, a
   dead hog, or a missing report, leave no hog or suite processes behind, and are manual
   (not part of `npm test` or CI).
+  The web suite caps its Vitest worker pool at `min(4, availableParallelism())` by
+  default; `APS_TEST_MAX_WORKERS` sets an exact count and `0`/`off` restores Vitest's
+  own default.
   The web suite also resolves every local documentation link, image, and Help `#anchor`,
   checks links on Help-served pages against the manifest in
   `src/server/src/docs/manifest.ts`, requires served images and non-Markdown links to

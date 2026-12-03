@@ -45,7 +45,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2031 vitest cases: 1366 server across 69 files (one environmental root-skip) and 665 web across 43 files, all green.
+- 2036 vitest cases: 1366 server across 69 files (one environmental root-skip) and 670 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -127,7 +127,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1366 server + 665 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1366 server + 670 web, the umask 077 re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -193,12 +193,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (`npm run test:web-stress`, `npm run test:server-stress`) pin `NODE_ENV=test` through
   `buildPinnedEnv` for the same reason, independent of the config pin.
 - **The web suite runs in `pool: 'vmThreads'`.** It creates one jsdom environment per
-  worker instead of one per test file (35 files), which roughly halves wall time while
-  keeping per-file isolation. A VM context has no `ReadableStream`/`TransformStream`, so
-  `src/web/src/test/setup.ts` seeds them from `node:stream/web`; `viteConfig.test.ts`
-  guards both the pool and the `NODE_ENV=test` pin. Do not switch to `isolate: false`:
-  it shares one environment across files and breaks the HelpPanel Mermaid and ClarifyChat
-  queue suites.
+  worker instead of one per test file (43 files), which roughly halves wall time while
+  keeping per-file isolation. `test.maxWorkers` defaults to
+  `min(4, availableParallelism())`; `APS_TEST_MAX_WORKERS=<positive integer>` sets an
+  exact count and `0`/`off` restores Vitest's default. A VM context has no
+  `ReadableStream`/`TransformStream`, so `src/web/src/test/setup.ts` seeds them from
+  `node:stream/web`; `viteConfig.test.ts` guards the pool, the `NODE_ENV=test` pin, and
+  the worker cap. Do not switch to `isolate: false`: it shares one environment across
+  files and breaks the HelpPanel Mermaid and ClarifyChat queue suites.
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair

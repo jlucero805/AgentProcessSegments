@@ -123,7 +123,10 @@ node scripts/screenshots.mjs
 
 The script starts its own brain and terminal daemon on a throwaway Unix socket, so no app
 server or terminal service needs to be running first; it never attaches to the host's.
-The daemon keeps the terminal capture on the default persistent backend.
+The daemon keeps the terminal capture on the default persistent backend. Before it
+removes or stages the demo board, it checks that the pinned environment requires the
+daemon backend and keeps the socket inside the throwaway data dir, so a host service or
+an inherited setting cannot silently satisfy the capture.
 
 The script refuses to run when `src/web/dist` or `src/server/dist` is missing or
 older than its sources; rerun `npm run build` rather than capturing from a stale build.

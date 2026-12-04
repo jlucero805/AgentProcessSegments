@@ -385,6 +385,37 @@ export function buildScreenshotPins({
   };
 }
 
+/**
+ * Assert that the screenshot pins can only select the capture's own daemon.
+ * The pin builder is the single source of this guarantee, so a future edit that
+ * disables the daemon or points the socket at a host path must fail here before
+ * the script stages a demo board or writes any image.
+ */
+export function assertScreenshotTerminalPins(pins, dataDir) {
+  const builder = 'assertScreenshotTerminalPins';
+  if (typeof pins !== 'object' || pins === null) {
+    throw new TypeError(`${builder}: pins must be an object`);
+  }
+  for (const name of ['APS_TERMINAL', 'APS_TERMINAL_DAEMON']) {
+    if (pins[name] !== '1') {
+      throw new TypeError(
+        `${builder}: ${name} must be "1" so the capture cannot fall back to host terminal state`,
+      );
+    }
+  }
+  const socketPath = pins.APS_TERMINAL_SOCKET;
+  if (typeof socketPath !== 'string' || socketPath.trim() === '') {
+    throw new TypeError(`${builder}: APS_TERMINAL_SOCKET must be a non-empty path`);
+  }
+  if (!path.isAbsolute(socketPath)) {
+    throw new TypeError(`${builder}: APS_TERMINAL_SOCKET must be an absolute path`);
+  }
+  requireAbsolutePath('dataDir', dataDir, builder);
+  if (!isStrictlyInside(dataDir, socketPath)) {
+    throw new TypeError(`${builder}: APS_TERMINAL_SOCKET must live inside the throwaway data dir`);
+  }
+}
+
 /** Directories that hide a probe root from the unit or from the host. */
 export const PROBE_FORBIDDEN_ROOT_PREFIXES = Object.freeze([
   '/tmp',

@@ -249,6 +249,28 @@ test('screenshots capture does not click or scan visible body copy', () => {
   assert.doesNotMatch(source, /HELP_FENCE_MARKERS/);
 });
 
+test('every capture goes through the paint-stability helper', () => {
+  const source = readFileSync(script, 'utf8');
+  const start = source.indexOf('async function capture()');
+  const end = source.indexOf('const deadline = new Promise');
+  assert.ok(start >= 0, 'the capture must keep a capture() function');
+  assert.ok(end > start, 'the deadline must follow capture() so the guard can scope it');
+
+  const body = source.slice(start, end);
+  const calls = body.match(/await captureStableShot\(page, /g) ?? [];
+  assert.equal(
+    calls.length,
+    11,
+    `expected 11 captureStableShot() calls, found ${calls.length}`,
+  );
+  assert.doesNotMatch(body, /page\.screenshot\(/);
+  assert.match(
+    source,
+    /import \{ captureStableShot \} from '\.\/e2e\/screenshot-stability\.mjs';/,
+    'the capture must import the stability helper',
+  );
+});
+
 test('screenshots capture starts its own daemon and proves the persistent backend', () => {
   const source = readFileSync(script, 'utf8');
 

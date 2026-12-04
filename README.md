@@ -125,6 +125,12 @@ The script starts its own brain and terminal daemon on a throwaway Unix socket, 
 server or terminal service needs to be running first; it never attaches to the host's.
 The daemon keeps the terminal capture on the default persistent backend.
 
+Before every shot the capture blurs the active element, clears selection, and disables
+carets, animations, and transitions. An auto-focused input or a CSS transition therefore
+cannot change the committed bytes when the staged data is unchanged. To prove a refresh,
+run the capture twice and compare `sha256sum docs/screenshots/*.png`; exclude
+`help-getting-started.png`, whose content includes the README test counts.
+
 The script refuses to run when `src/web/dist` or `src/server/dist` is missing or
 older than its sources; rerun `npm run build` rather than capturing from a stale build.
 

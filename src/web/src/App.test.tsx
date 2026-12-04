@@ -867,7 +867,10 @@ describe('App', () => {
       undefined,
       { timeout: ASYNC_TIMEOUT_MS },
     );
-    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
+    await waitFor(
+      () => expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
     expect(segmentSelect).toHaveValue('review');
     await waitFor(
       () =>
@@ -1092,8 +1095,13 @@ describe('App', () => {
     expect(
       await screen.findByTestId('request-title', undefined, { timeout: ASYNC_TIMEOUT_MS }),
     ).toHaveTextContent('A request');
-    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
-    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
+    await waitFor(
+      () => {
+        expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
+        expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
     expect(window.location.search).toContain('request=req-1');
   }, APP_TEST_TIMEOUT_MS);
 

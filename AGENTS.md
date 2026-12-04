@@ -45,7 +45,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2051 vitest cases: 1374 server across 69 files (one environmental root-skip) and 677 web across 43 files, all green.
+- 2054 vitest cases: 1377 server across 69 files (one environmental root-skip) and 677 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -127,7 +127,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1374 server + 677 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1377 server + 677 web, the umask 077 re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -539,7 +539,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     drives the startup/hourly retention job. That job first rolls raw days into
     `usage_daily` in bounded UTC-day chunks, advances the `usage_rollup_state` watermark
     atomically with each chunk, and only then deletes raw rows strictly before the
-    day-aligned cutoff; delete usage rows only through that job. Queries read raw rows at
+    day-aligned cutoff; delete usage rows and segment cycle-time rows only through that
+    job. The same pass deletes closed segment visits and completed turns older than the
+    window; an open visit is never pruned, and cycle time has no rollup, so its all-time
+    view covers the retained window. Queries read raw rows at
     or after the watermark and daily rows before it, so all-time totals never double count
     or lose history. Daily estimates are
     frozen at rollup time; raw days keep query-time estimates. Budget status reads

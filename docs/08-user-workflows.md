@@ -470,7 +470,8 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   filter** returns to all models without changing the cell or segment scope. `?model=` is
   the unknown-model bucket. Cycle time is not model-attributed, so the cell/segment
   table's wall and active times stay segment-wide while its cost, tokens, and turns follow
-  the model filter; budget status also stays overall/per-cell.
+  the model filter; budget status also stays overall/per-cell. The coverage note says
+  segment cycle time follows the same retention window as raw usage and is not rolled up.
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)

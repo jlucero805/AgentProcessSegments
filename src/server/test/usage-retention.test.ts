@@ -60,6 +60,52 @@ function seedOld(db: Db, count: number): void {
   seed(db, rows);
 }
 
+interface VisitSeed {
+  id: string;
+  requestId: string;
+  enteredAt: number;
+  exitedAt: number | null;
+}
+
+function seedVisit(db: Db, row: VisitSeed): void {
+  db.prepare(
+    `INSERT INTO request_segment_visits
+       (id, request_id, cell_id, segment, entered_at, exited_at)
+     VALUES (?, ?, 'cell-1', 'implement', ?, ?)`,
+  ).run(row.id, row.requestId, row.enteredAt, row.exitedAt);
+}
+
+interface TurnSeed {
+  turnId: string;
+  requestId: string;
+  startedAt: number;
+  endedAt: number;
+}
+
+function seedTurn(db: Db, row: TurnSeed): void {
+  db.prepare(
+    `INSERT INTO request_segment_turns
+       (turn_id, request_id, cell_id, segment, started_at, ended_at)
+     VALUES (?, ?, 'cell-1', 'implement', ?, ?)`,
+  ).run(row.turnId, row.requestId, row.startedAt, row.endedAt);
+}
+
+function visitIds(db: Db): string[] {
+  return (
+    db.prepare('SELECT id FROM request_segment_visits ORDER BY id').all() as Array<{
+      id: string;
+    }>
+  ).map((row) => row.id);
+}
+
+function turnIds(db: Db): string[] {
+  return (
+    db.prepare('SELECT turn_id FROM request_segment_turns ORDER BY turn_id').all() as Array<{
+      turn_id: string;
+    }>
+  ).map((row) => row.turn_id);
+}
+
 describe('UsageRetention', () => {
   it('rolls back and deletes rows before the UTC-day cutoff', async () => {
     const db = makeUsageDb();
@@ -76,6 +122,7 @@ describe('UsageRetention', () => {
       deleted: 1,
       cutoff: CUTOFF,
       rolledThrough: CUTOFF,
+      segment: { visits: 0, turns: 0 },
     });
     expect(ids(db)).toEqual(['boundary', 'recent']);
     expect(daily(db)).toEqual([{ day_start: CUTOFF - DAY, turns: 1 }]);
@@ -116,15 +163,95 @@ describe('UsageRetention', () => {
   it('keeps every row when retention is disabled', async () => {
     const db = makeUsageDb();
     seed(db, [{ id: 'old', createdAt: NOW - 1000 * DAY }]);
+    seedVisit(db, {
+      id: 'visit-old',
+      requestId: 'request-old',
+      enteredAt: NOW - 1000 * DAY,
+      exitedAt: NOW - 999 * DAY,
+    });
+    seedTurn(db, {
+      turnId: 'turn-old',
+      requestId: 'request-old',
+      startedAt: NOW - 1000 * DAY,
+      endedAt: NOW - 999 * DAY,
+    });
     const retention = new UsageRetention({ db, settings: makeStore(0), now: () => NOW });
 
     const result = await retention.runOnce();
 
-    expect(result).toEqual({ deleted: 0, cutoff: null, rolledThrough: null });
+    expect(result).toEqual({
+      deleted: 0,
+      cutoff: null,
+      rolledThrough: null,
+      segment: { visits: 0, turns: 0 },
+    });
     expect(ids(db)).toEqual(['old']);
+    expect(visitIds(db)).toEqual(['visit-old']);
+    expect(turnIds(db)).toEqual(['turn-old']);
     expect(daily(db)).toEqual([]);
     expect(watermark(db)).toBe(0);
     expect(readUsagePruneState(db)).toEqual({ ranAt: NOW, deletedRows: 0 });
+  });
+
+  it('prunes closed segment visits and completed turns before the cutoff', async () => {
+    const db = makeUsageDb();
+    seedVisit(db, {
+      id: 'visit-old',
+      requestId: 'request-old',
+      enteredAt: CUTOFF - 10 * DAY,
+      exitedAt: CUTOFF - 1,
+    });
+    seedVisit(db, {
+      id: 'visit-boundary',
+      requestId: 'request-boundary',
+      enteredAt: CUTOFF - DAY,
+      exitedAt: CUTOFF,
+    });
+    seedVisit(db, {
+      id: 'visit-recent',
+      requestId: 'request-recent',
+      enteredAt: CUTOFF,
+      exitedAt: NOW - DAY,
+    });
+    seedVisit(db, {
+      id: 'visit-open',
+      requestId: 'request-open',
+      enteredAt: CUTOFF - 100 * DAY,
+      exitedAt: null,
+    });
+    seedTurn(db, {
+      turnId: 'turn-old',
+      requestId: 'request-old',
+      startedAt: CUTOFF - 2 * DAY,
+      endedAt: CUTOFF - 1,
+    });
+    seedTurn(db, {
+      turnId: 'turn-boundary',
+      requestId: 'request-boundary',
+      startedAt: CUTOFF - DAY,
+      endedAt: CUTOFF,
+    });
+    seedTurn(db, {
+      turnId: 'turn-recent',
+      requestId: 'request-recent',
+      startedAt: CUTOFF,
+      endedAt: NOW - DAY,
+    });
+    const retention = new UsageRetention({ db, settings: makeStore(90), now: () => NOW });
+
+    const result = await retention.runOnce();
+
+    expect(result.segment).toEqual({ visits: 1, turns: 1 });
+    expect(visitIds(db)).toEqual(['visit-boundary', 'visit-open', 'visit-recent']);
+    expect(turnIds(db)).toEqual(['turn-boundary', 'turn-recent']);
+
+    const usage = new UsageRepository(db);
+    expect(
+      usage.segments.durations({ requestId: 'request-old', from: 0, to: NOW }),
+    ).toEqual([]);
+    expect(
+      usage.segments.durations({ requestId: 'request-boundary', from: 0, to: NOW }),
+    ).toHaveLength(1);
   });
 
   it('reports no pass before the first run', () => {
@@ -241,9 +368,21 @@ describe('UsageRetention', () => {
     expect(ids(db)).toEqual([]);
   });
 
-  it('is a silent no-op when the usage ledger does not exist yet', async () => {
+  it('still prunes segment rows when the usage ledger does not exist yet', async () => {
     const db = openDb(':memory:');
     db.exec('DROP TABLE usage_events');
+    seedVisit(db, {
+      id: 'visit-old',
+      requestId: 'request-old',
+      enteredAt: CUTOFF - 10 * DAY,
+      exitedAt: CUTOFF - 1,
+    });
+    seedTurn(db, {
+      turnId: 'turn-old',
+      requestId: 'request-old',
+      startedAt: CUTOFF - 10 * DAY,
+      endedAt: CUTOFF - 1,
+    });
     const errors = { error: vi.fn() };
     const retention = new UsageRetention({
       db,
@@ -254,13 +393,32 @@ describe('UsageRetention', () => {
 
     const result = await retention.runOnce();
 
-    expect(result).toEqual({ deleted: 0, cutoff: CUTOFF, rolledThrough: null });
+    expect(result).toEqual({
+      deleted: 0,
+      cutoff: CUTOFF,
+      rolledThrough: null,
+      segment: { visits: 1, turns: 1 },
+    });
+    expect(visitIds(db)).toEqual([]);
+    expect(turnIds(db)).toEqual([]);
     expect(errors.error).not.toHaveBeenCalled();
   });
 
-  it('deletes nothing when rollup fails and resumes on the next run', async () => {
+  it('prunes segment rows when a rollup fails and resumes usage on the next run', async () => {
     const db = makeUsageDb();
     seed(db, [{ id: 'old', createdAt: NOW - 100 * DAY }]);
+    seedVisit(db, {
+      id: 'visit-old',
+      requestId: 'request-old',
+      enteredAt: CUTOFF - 10 * DAY,
+      exitedAt: CUTOFF - 1,
+    });
+    seedTurn(db, {
+      turnId: 'turn-old',
+      requestId: 'request-old',
+      startedAt: CUTOFF - 10 * DAY,
+      endedAt: CUTOFF - 1,
+    });
     const errors = { error: vi.fn() };
     let fail = true;
     const rollups: Pick<UsageRollups, 'watermark' | 'rollupThrough'> = {
@@ -278,7 +436,10 @@ describe('UsageRetention', () => {
       rollups,
     });
 
-    await expect(retention.runOnce()).resolves.toMatchObject({ deleted: 0 });
+    await expect(retention.runOnce()).resolves.toMatchObject({
+      deleted: 0,
+      segment: { visits: 1, turns: 1 },
+    });
     expect(errors.error).toHaveBeenCalledTimes(1);
     expect(errors.error).toHaveBeenCalledWith(
       'usage.rollup',
@@ -287,6 +448,8 @@ describe('UsageRetention', () => {
     );
     expect(ids(db)).toEqual(['old']);
     expect(daily(db)).toEqual([]);
+    expect(visitIds(db)).toEqual([]);
+    expect(turnIds(db)).toEqual([]);
 
     fail = false;
     const real = new UsageRetention({ db, settings: makeStore(90), now: () => NOW });
@@ -331,6 +494,93 @@ describe('UsageRetention', () => {
     fail = false;
     await expect(retention.runOnce()).resolves.toMatchObject({ deleted: 1 });
     expect(ids(db)).toEqual([]);
+  });
+
+  it('reports a failed segment delete and retries it on the next run', async () => {
+    const db = makeUsageDb();
+    seed(db, [{ id: 'old', createdAt: NOW - 100 * DAY }]);
+    seedVisit(db, {
+      id: 'visit-old',
+      requestId: 'request-old',
+      enteredAt: CUTOFF - 10 * DAY,
+      exitedAt: CUTOFF - 1,
+    });
+    seedTurn(db, {
+      turnId: 'turn-old',
+      requestId: 'request-old',
+      startedAt: CUTOFF - 10 * DAY,
+      endedAt: CUTOFF - 1,
+    });
+    let fail = true;
+    const guarded = {
+      prepare(sql: string) {
+        if (fail && sql.includes('DELETE FROM request_segment_visits')) {
+          throw new Error('database is busy');
+        }
+        return db.prepare(sql);
+      },
+    } as unknown as Db;
+    const errors = { error: vi.fn() };
+    const retention = new UsageRetention({
+      db: guarded,
+      settings: makeStore(90),
+      errors,
+      now: () => NOW,
+      rollups: new UsageRollups(db),
+    });
+
+    await expect(retention.runOnce()).resolves.toMatchObject({
+      deleted: 1,
+      segment: { visits: 0, turns: 1 },
+    });
+    expect(errors.error).toHaveBeenCalledTimes(1);
+    expect(errors.error).toHaveBeenCalledWith('usage.segment_prune', expect.any(Error), {
+      table: 'request_segment_visits',
+      cutoff: CUTOFF,
+      deleted: 0,
+    });
+    expect(visitIds(db)).toEqual(['visit-old']);
+    expect(turnIds(db)).toEqual([]);
+    expect(ids(db)).toEqual([]);
+
+    fail = false;
+    await expect(retention.runOnce()).resolves.toMatchObject({
+      deleted: 0,
+      segment: { visits: 1, turns: 0 },
+    });
+    expect(visitIds(db)).toEqual([]);
+  });
+
+  it('drains a segment backlog larger than one batch', async () => {
+    const db = makeUsageDb();
+    const count = 2500;
+    for (let index = 0; index < count; index += 1) {
+      const suffix = String(index).padStart(5, '0');
+      seedVisit(db, {
+        id: `visit-${suffix}`,
+        requestId: `request-${suffix}`,
+        enteredAt: CUTOFF - 10 * DAY,
+        exitedAt: CUTOFF - 1,
+      });
+      seedTurn(db, {
+        turnId: `turn-${suffix}`,
+        requestId: `request-${suffix}`,
+        startedAt: CUTOFF - 10 * DAY,
+        endedAt: CUTOFF - 1,
+      });
+    }
+    const retention = new UsageRetention({
+      db,
+      settings: makeStore(90),
+      now: () => NOW,
+      batchSize: 1000,
+    });
+
+    const result = await retention.runOnce();
+
+    expect(result.segment).toEqual({ visits: count, turns: count });
+    expect(visitIds(db)).toEqual([]);
+    expect(turnIds(db)).toEqual([]);
   });
 
   it('resumes from a committed watermark after a later rollup chunk fails', async () => {

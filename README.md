@@ -188,7 +188,10 @@ that model; the scope line names it and **Clear model filter** returns to all mo
 `?page=usage&model=…` restores the scope, `?model=` selects the unknown-model bucket, and
 changing the cell or segment keeps the model. Cycle time has no model attribution, so the
 cell/segment table's wall and active times stay segment-wide while its cost, tokens, and
-turns follow the model; budget status also stays overall/per-cell. The request drawer's
+turns follow the model; budget status also stays overall/per-cell. The same retention
+window bounds the segment cycle-time ledger; cycle time is not rolled up, so its all-time
+view covers the retained window while cost and token history survives through daily
+totals. The request drawer's
 compact **Usage** card shows the same cache read/write pair and hit rate for a single
 request.
 Reported cost is never overwritten; a turn with neither a reported cost nor an effective
@@ -795,7 +798,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 2051 vitest cases: 1374 server cases across 69 files (state machine,
+`npm test` runs 2054 vitest cases: 1377 server cases across 69 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

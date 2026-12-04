@@ -4116,3 +4116,33 @@ the usage response already joins the request title.
 
 **Cost.** One shell token and effect, one page prop, and one dependent loader effect; no
 API, SQL, schema, rollup, pricing, or dependency change.
+
+## D159. Segment cycle time is pruned on the usage retention window
+
+**Context.** `request_segment_visits` and `request_segment_turns` record every stay and
+agent turn in a process segment, so they grow with request activity and have no bound.
+`usage.retentionDays` already bounds raw `usage_events` after rolling spend and token
+history into `usage_daily`, but the segment ledgers were deliberately left unpruned
+because they have no daily rollup and deleting them shrinks all-time cycle time. Leaving
+them forever while the usage ledger is bounded makes the database grow on the one table
+the dashboard reads for wall and active time.
+
+**Decision.** The startup/hourly/settings-change `UsageRetention` job applies the same
+`usage.retentionDays` window to both segment tables. It deletes closed visits whose
+`exited_at` is strictly before the UTC-day-aligned cutoff and turns whose `ended_at` is
+strictly before it, in 1000-row batches with an event-loop yield and the shutdown check.
+An open visit (`exited_at IS NULL`) is never deleted because it is the live span of an
+in-flight request; each request has at most one and a terminal transition closes it.
+Deletion is row-level, so a visit or turn that straddles the cutoff stays whole.
+`retentionDays = 0` keeps both tables forever. The two tables prune independently and
+before the usage rollup/delete path, so a missing `usage_events` table, a failed rollup,
+or a failed raw delete cannot leave them unbounded. A per-table failure is reported as
+`usage.segment_prune` with the table, cutoff, and deleted count only. Two indexes,
+`idx_request_segment_visits_exited` (partial on non-null `exited_at`) and
+`idx_request_segment_turns_ended`, serve the cutoff scans. There is no new setting,
+column, table, or rollup.
+
+**Cost.** All-time cycle time is bounded to the retained window and cannot be restored by
+raising the window, while cost/token history remains continuous through `usage_daily`.
+The Usage coverage note and the Config page say so. A daily cycle-time rollup, a separate
+cycle-time window, and persisting segment prune counts would each be separate work.

@@ -6,6 +6,9 @@ export const DEFAULT_USAGE_RETENTION_DAYS = 90;
 export const MAX_USAGE_RETENTION_DAYS = 3650;
 
 export interface UsageSettings {
-  /** Raw usage rows older than this many days are pruned. 0 keeps them forever. */
+  /**
+   * Raw usage rows and segment cycle-time rows older than this many days are
+   * pruned. 0 keeps them forever.
+   */
   retentionDays: number;
 }

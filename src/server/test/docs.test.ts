@@ -60,6 +60,23 @@ describe('docs service', () => {
     expect(docs.read('')).toBeNull();
   });
 
+  it('keeps decision numbers unique and in ascending order', () => {
+    const markdown = docs.read('03-decisions')?.markdown ?? '';
+    const numbers = [...markdown.matchAll(/^## D([0-9]+)\./gm)].map((match) =>
+      Number(match[1]),
+    );
+    const duplicateNumbers = numbers.filter(
+      (value, index) => numbers.indexOf(value) !== index,
+    );
+
+    expect(numbers.length).toBeGreaterThan(0);
+    expect(
+      duplicateNumbers,
+      `duplicate decision numbers: ${duplicateNumbers.join(', ')}`,
+    ).toEqual([]);
+    expect(numbers).toEqual([...numbers].sort((left, right) => left - right));
+  });
+
   it('documents the VPS Tailscale Serve commands', () => {
     const markdown = docs.read('deploy-vps')?.markdown ?? '';
     expect(markdown).toContain(

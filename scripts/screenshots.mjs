@@ -22,6 +22,11 @@
 // the master timer is longer than this script's deadline, and a current
 // scorecard keeps the summary scheduler from catching up.
 //
+// Every shot goes through scripts/e2e/screenshot-stability.mjs: it blurs the
+// active element, clears selection, and disables carets, animations, and
+// transitions before page.screenshot, so an auto-focused caret or a transition
+// cannot make two runs differ.
+//
 // Locate the staged UI through data-testid hooks and Help data-slugs, never
 // through app-owned copy. The only text this script matches is seeded fixture
 // data (ids and the staged chat line), the brand identity, and the terminal
@@ -50,6 +55,7 @@ import {
   SCREENSHOT_BROWSER_PINS,
 } from './e2e/env.mjs';
 import { resolvePuppeteer } from './e2e/puppeteer.mjs';
+import { captureStableShot } from './e2e/screenshot-stability.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -1339,7 +1345,7 @@ async function capture() {
   }
 
   await settle(300);
-  await page.screenshot({ path: boardShot, captureBeyondViewport: false });
+  await captureStableShot(page, boardShot);
 
   await openRoute(
     page,
@@ -1370,7 +1376,7 @@ async function capture() {
 
   // Let the drawer's first layout/paint settle before capturing the viewport.
   await settle(750);
-  await page.screenshot({ path: masterShot, captureBeyondViewport: false });
+  await captureStableShot(page, masterShot);
 
   await openRoute(
     page,
@@ -1392,7 +1398,7 @@ async function capture() {
     document.querySelector('[data-testid="chat-panel"]')?.scrollIntoView({ block: 'center' });
   });
   await settle(500);
-  await page.screenshot({ path: requestShot, captureBeyondViewport: false });
+  await captureStableShot(page, requestShot);
 
   await openRoute(page, `${base}/?page=usage`, 'Usage');
   await page.waitForSelector('[data-testid="usage-page"]', { visible: true, timeout: 15_000 });
@@ -1401,7 +1407,7 @@ async function capture() {
   // holds every staged turn.
   await page.click('[data-testid="usage-range"] [data-range="7d"]');
   await settle(900);
-  await page.screenshot({ path: usageShot, captureBeyondViewport: false });
+  await captureStableShot(page, usageShot);
 
   await openRoute(page, `${base}/?page=scorecards`, 'Scorecards');
   await page.waitForSelector('[data-testid="scorecards-page"]', {
@@ -1416,7 +1422,7 @@ async function capture() {
     'the staged scorecards',
   );
   await settle(500);
-  await page.screenshot({ path: scorecardsShot, captureBeyondViewport: false });
+  await captureStableShot(page, scorecardsShot);
 
   await openRoute(page, `${base}/?page=kb`, 'Knowledge base');
   await page.waitForSelector('[data-testid="kb-page"]', { visible: true, timeout: 15_000 });
@@ -1428,7 +1434,7 @@ async function capture() {
   await page.click('[data-testid="kb-entry"]');
   await page.waitForSelector('[data-testid="kb-article"]', { visible: true, timeout: 10_000 });
   await settle(300);
-  await page.screenshot({ path: kbShot, captureBeyondViewport: false });
+  await captureStableShot(page, kbShot);
 
   await openRoute(page, `${base}/?page=skills`, 'Skills');
   await page.waitForSelector('[data-testid="skills-page"]', { visible: true, timeout: 15_000 });
@@ -1438,7 +1444,7 @@ async function capture() {
     'the two staged plugins',
   );
   await settle(300);
-  await page.screenshot({ path: skillsShot, captureBeyondViewport: false });
+  await captureStableShot(page, skillsShot);
 
   await openRoute(page, `${base}/?page=config`, 'Config');
   await page.waitForSelector('[data-testid="config-heading"]', { visible: true, timeout: 15_000 });
@@ -1449,7 +1455,7 @@ async function capture() {
       ?.scrollIntoView({ block: 'start' });
   });
   await settle(300);
-  await page.screenshot({ path: configShot, captureBeyondViewport: false });
+  await captureStableShot(page, configShot);
 
   await openRoute(page, base, 'cell wizard');
   await page.waitForSelector('[data-testid="new-cell"]', { visible: true, timeout: 10_000 });
@@ -1463,7 +1469,7 @@ async function capture() {
     timeout: 30_000,
   });
   await settle(500);
-  await page.screenshot({ path: wizardShot, captureBeyondViewport: false });
+  await captureStableShot(page, wizardShot);
 
   await openRoute(page, base, 'terminal');
   await page.waitForSelector('[data-testid="nav-terminal"]', { visible: true, timeout: 10_000 });
@@ -1490,7 +1496,7 @@ async function capture() {
     'the persistent terminal status line',
   );
   await settle(500);
-  await page.screenshot({ path: terminalShot, captureBeyondViewport: false });
+  await captureStableShot(page, terminalShot);
 
   await openRoute(page, `${base}/?help=${encodeURIComponent(HELP_SLUG)}`, 'Help');
   await page.waitForSelector(HELP_DIALOG, { visible: true, timeout: 10_000 });
@@ -1503,7 +1509,7 @@ async function capture() {
 
   // Let the resized Help layout paint before capturing.
   await settle(250);
-  await page.screenshot({ path: helpShot, captureBeyondViewport: false });
+  await captureStableShot(page, helpShot);
 
   if (pageErrors.length > 0) throw new Error(`browser errors:\n${pageErrors.join('\n')}`);
 }

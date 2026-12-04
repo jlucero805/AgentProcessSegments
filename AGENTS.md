@@ -133,9 +133,9 @@ npm run check:docs             # local Markdown links, images, Help anchors, man
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
-                               # missing-Puppeteer policy, interrupt cleanup, native-module
-                               # preflight, repair umask runner, GitHub scope preflight/grant,
-                               # external-link classifier
+                               # missing-Puppeteer policy, screenshot paint stability,
+                               # interrupt cleanup, native-module preflight, repair umask
+                               # runner, GitHub scope preflight/grant, external-link classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
@@ -224,7 +224,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   text in the browser, so an inherited `LANG`/`TZ` would otherwise change the committed
   image. It starts its own terminal daemon from the built `daemon-main.js` with the same
   pins, so the terminal capture stays on the daemon backend and never attaches to the
-  host's socket. The Claude and MCP smokes keep deliberate
+  host's socket. Before every shot it blurs the active element, clears selection, and
+  disables carets, animations, and transitions through
+  `scripts/e2e/screenshot-stability.mjs`, so an auto-focused input or a CSS transition
+  cannot change the committed bytes. The Claude and MCP smokes keep deliberate
   `SBOX_*` pins to prove the legacy aliases: scrubbing inherited `APS_*` first is what
   makes those pins authoritative. The Claude smoke pins its legacy
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical

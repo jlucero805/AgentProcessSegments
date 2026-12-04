@@ -705,12 +705,13 @@ and usage-less turns write nothing. Unknown cost stays null, never zero. Indexes
 `idx_usage_events_request_created`, and unique `idx_usage_events_turn`.
 
 `usage.retentionDays` in the app settings file (`config.json`, editable from the Config
-page) bounds raw history: default 90 days, `0` keeps raw rows forever. A job runs once
-shortly after startup, then hourly, and immediately when the setting changes. The
-effective cutoff is the UTC start of `now - retentionDays`; rows strictly before it are
-eligible. The job never runs `VACUUM`; SQLite reuses freed pages.
+page) bounds raw history: default 90 days, `0` keeps raw rows forever. It also bounds the
+`request_segment_visits`/`request_segment_turns` cycle-time ledger described below. A job
+runs once shortly after startup, then hourly, and immediately when the setting changes.
+The effective cutoff is the UTC start of `now - retentionDays`; rows strictly before it
+are eligible. The job never runs `VACUUM`; SQLite reuses freed pages.
 
-Before deleting anything, the job rolls eligible raw days into UTC-day aggregates in
+Before deleting raw usage rows, the job rolls eligible raw days into UTC-day aggregates in
 `usage_daily`, in chunks of at most 31 days per transaction with an event-loop yield
 between chunks. Each chunk replaces `usage_daily` rows in its range, aggregates
 `usage_events` in that range with the same effective-dated price rules as live queries,
@@ -749,7 +750,7 @@ starts at `0` and only moves forward.
 ### `usage_prune_state`
 
 Singleton row `id = 1`, `last_run_at` (epoch ms of the most recent completed retention
-pass) and `last_deleted_rows` (raw rows that pass deleted). There is no seed row: absence
+pass) and `last_deleted_rows` (raw `usage_events` rows that pass deleted). There is no seed row: absence
 means no pass has completed yet. Each completed pass replaces the row in place; there is
 no run history or cumulative total. The row survives restarts, so the Usage page can show
 that retention is running even before the next hourly tick.
@@ -757,11 +758,37 @@ that retention is running even before the next hourly tick.
 `GET /api/usage` reports `coverage.rolledThrough` (null before the first rollup),
 `coverage.retentionDays` (the current `usage.retentionDays`, read per request), and
 `coverage.lastPrune` (`{ranAt, deletedRows}`, or null before the first pass) so the SPA
-can say which part of history is daily, how far back raw turns are kept, and when
-retention last ran without a second settings request. A rolled-up day that overlaps a
+can say which part of history is daily, how far back raw turns and segment cycle time are
+kept, and when retention last ran without a second settings request. A rolled-up day that overlaps a
 requested `from`/`to` is included in full; day-aligned ranges such as all-time and UTC
 budget months are exact. Hourly buckets read raw rows only; totals still include daily
 rows.
+
+### `request_segment_visits` and `request_segment_turns`
+
+`request_segment_visits` records one row per continuous stay in a process segment: `id`
+(uuid PK), `request_id`, `cell_id`, `segment`, `entered_at`, and nullable `exited_at`.
+`request_segment_turns` records the agent turns that ran in a segment: `turn_id` (PK, the
+engine turn id), `request_id`, `cell_id`, `segment`, and `started_at`/`ended_at`. Visits
+split when the request changes segment or cell; turns are written on completion and keep
+the segment that ran them. Indexes: `idx_request_segment_visits_request`
+(`request_id`, `exited_at`), `idx_request_segment_visits_cell` (`cell_id`, `segment`,
+`entered_at`), `idx_request_segment_turns_cell` (`cell_id`, `segment`, `started_at`),
+plus `idx_request_segment_visits_exited` (partial on non-null `exited_at`) and
+`idx_request_segment_turns_ended` for retention.
+
+Cycle-time queries clip both spans to the requested window. Active time sums turn
+overlaps and can exceed wall time when concurrent requests run in the same cell/segment.
+The retention job applies the same `usage.retentionDays` window to these tables: it
+deletes closed visits whose `exited_at` is strictly before the UTC-day-aligned cutoff and
+turns whose `ended_at` is strictly before it, in 1000-row batches. A visit with
+`exited_at IS NULL` is never deleted because it is the live span of an in-flight request.
+Deletion is row-level, so a visit or turn that straddles the cutoff is kept whole.
+`0` keeps cycle-time rows forever. These tables have no daily rollup, so all-time cycle
+time covers the retained window while cost and token history survives through
+`usage_daily`. A `request_segment_*` delete failure is reported as `usage.segment_prune`
+with the table, cutoff, and deleted count, and does not block the other table or raw usage
+retention.
 
 ### `model_pricing`
 

@@ -1036,8 +1036,12 @@ describe('ConfigPage', () => {
       name: 'Usage retention (days)',
     }, { timeout: ASYNC_TIMEOUT_MS });
     expect(retention).toHaveValue(90);
-    expect(screen.getByText('0 keeps raw turns forever')).toBeInTheDocument();
+    expect(screen.getByText('0 keeps raw turns and cycle time forever')).toBeInTheDocument();
     expect(screen.getByText(/summarized into daily totals/)).toBeInTheDocument();
+    expect(screen.getByText(/Segment cycle time follows the same window/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/cannot restore already-pruned raw turns or cycle time/),
+    ).toBeInTheDocument();
 
     fireEvent.change(retention, { target: { value: '30' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save usage retention' }));

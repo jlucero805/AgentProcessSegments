@@ -544,11 +544,15 @@ built and vended by the brain; real-CLI verification is still pending.
   forever) is edited on the Config page and stored in `config.json`. A startup + hourly
   job rolls raw days into `usage_daily` in 31-day chunks, advances the
   `usage_rollup_state` watermark, then deletes raw rows before the UTC-day-aligned cutoff
-  in 1000-row batches. Queries merge daily and raw rows around the watermark, so all-time
-  totals and monthly budgets survive pruning. It records `usage.rollup`/`usage.prune`
-  failures, joins overlapping runs, and stops during shutdown. Every completed pass
-  persists its reference time and deleted-row count in `usage_prune_state`; `/api/usage`
-  and the Usage page report the latest pass so operators can see the job is running.
+  in 1000-row batches. The same window bounds the segment cycle-time ledger: closed
+  visits and completed turns strictly before the cutoff are deleted in 1000-row batches,
+  while an open visit is never removed. Segment cycle time is not rolled up, so its
+  all-time view covers the retained window. Queries merge daily and raw usage rows around
+  the watermark, so all-time spend totals and monthly budgets survive pruning. It records
+  `usage.rollup`/`usage.prune`/`usage.segment_prune` failures, joins overlapping runs,
+  and stops during shutdown. Every completed pass persists its reference time and
+  raw-usage deleted-row count in `usage_prune_state`; `/api/usage` and the Usage page
+  report the latest pass so operators can see the job is running.
 - Master activity retention: `retention.masterEventsDays` (default 90, `0` keeps activity
   forever) is edited on its own Config card and stored in `config.json`. A startup + hourly
   job deletes `master_events` older than the window in 1000-row batches. Activity is not
@@ -602,7 +606,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2051 vitest cases (one environmental root-skip): 1374 server across 69 files and 677 web across 43 files,
+- 2054 vitest cases (one environmental root-skip): 1377 server across 69 files and 677 web across 43 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

@@ -534,6 +534,15 @@ export function migrate(db: Db): void {
        ON request_segment_turns(cell_id, segment, started_at)`,
   );
   db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_request_segment_visits_exited
+       ON request_segment_visits(exited_at)
+      WHERE exited_at IS NOT NULL`,
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_request_segment_turns_ended
+       ON request_segment_turns(ended_at)`,
+  );
+  db.exec(
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_budget_alerts_identity
        ON budget_alerts(scope, scope_id, period_start, threshold, budget_usd, alert_at_percent)`,
   );

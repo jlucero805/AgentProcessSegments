@@ -1400,9 +1400,10 @@ export function ConfigPage({
         <SectionTitle>Usage retention</SectionTitle>
         <p className="text-sm text-zinc-400">
           Raw turns older than this window are summarized into daily totals, then pruned in
-          the background. Cost is reported by the harness, never estimated here.
+          the background. Segment cycle time follows the same window and is not rolled up.
+          Cost is reported by the harness, never estimated here.
         </p>
-        <Field label="Retention (days)" hint="0 keeps raw turns forever">
+        <Field label="Retention (days)" hint="0 keeps raw turns and cycle time forever">
           <Input
             type="number"
             aria-label="Usage retention (days)"
@@ -1416,7 +1417,8 @@ export function ConfigPage({
         <div className="flex flex-col gap-3 border-t border-zinc-800 pt-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-[11px] text-zinc-600">
             Runs shortly after startup, then hourly. Older history is preserved as daily
-            totals. Raising the window cannot restore already-pruned raw turns.
+            totals. Raising the window cannot restore already-pruned raw turns or cycle
+            time.
           </p>
           <div className="flex items-center justify-end gap-2">
             {usageSaved ? (

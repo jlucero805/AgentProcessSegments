@@ -581,9 +581,10 @@ describe('UsagePage', () => {
     renderUsage();
 
     expect(
-      await screen.findByText(
-        'Raw usage is kept for 90 days; older turns are pruned. All-time totals cover the retained window.',
-      ),
+      await screen.findByText(/Raw usage is kept for 90 days/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Segment cycle time is kept for 90 days and is not rolled up\./),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Retention last ran/)).not.toBeInTheDocument();
     const urls = fetchMock.mock.calls.map(([input]) => String(input));
@@ -604,7 +605,7 @@ describe('UsagePage', () => {
 
     expect(await screen.findByText(/Raw usage is kept for 90 days/)).toBeInTheDocument();
     expect(
-      screen.getByText(/Retention last ran .+ UTC and pruned 1,204 rows\./),
+      screen.getByText(/Retention last ran .+ UTC and pruned 1,204 raw usage rows\./),
     ).toBeInTheDocument();
   });
 
@@ -620,8 +621,10 @@ describe('UsagePage', () => {
     });
     renderUsage();
 
-    expect(await screen.findByText(/and pruned 1 row\./)).toBeInTheDocument();
-    expect(screen.queryByText(/and pruned 1 rows\./)).not.toBeInTheDocument();
+    expect(await screen.findByText(/and pruned 1 raw usage row\./)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/and pruned 1 raw usage rows\./),
+    ).not.toBeInTheDocument();
   });
 
   it('reports a pass that pruned nothing', async () => {
@@ -636,7 +639,7 @@ describe('UsagePage', () => {
     });
     renderUsage();
 
-    expect(await screen.findByText(/and pruned 0 rows\./)).toBeInTheDocument();
+    expect(await screen.findByText(/and pruned 0 raw usage rows\./)).toBeInTheDocument();
   });
 
   it('hides the run evidence when retention is disabled', async () => {
@@ -651,7 +654,10 @@ describe('UsagePage', () => {
     });
     renderUsage();
 
-    expect(await screen.findByText('Usage history is kept indefinitely.')).toBeInTheDocument();
+    expect(await screen.findByText(/Usage history is kept indefinitely\./)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Segment cycle time is kept indefinitely\./),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Retention last ran/)).not.toBeInTheDocument();
   });
 
@@ -665,6 +671,9 @@ describe('UsagePage', () => {
 
     expect(await screen.findByText(/Daily totals preserve history before/)).toBeInTheDocument();
     expect(screen.getByText(/Raw retention is 90 days\./)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Segment cycle time is kept for 90 days and is not rolled up\./),
+    ).toBeInTheDocument();
   });
 
   it('shows daily rollup coverage and indefinite retention', async () => {
@@ -677,6 +686,9 @@ describe('UsagePage', () => {
 
     expect(await screen.findByText(/Daily totals preserve history before/)).toBeInTheDocument();
     expect(screen.getByText(/kept indefinitely/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Segment cycle time is kept indefinitely\./),
+    ).toBeInTheDocument();
   });
 
   it('keeps usage and coverage readable without any config request', async () => {
@@ -700,7 +712,10 @@ describe('UsagePage', () => {
     });
     renderUsage();
 
-    expect(await screen.findByText('Usage history is kept indefinitely.')).toBeInTheDocument();
+    expect(await screen.findByText(/Usage history is kept indefinitely\./)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Segment cycle time is kept indefinitely\./),
+    ).toBeInTheDocument();
   });
 
   it('refetches with hour buckets when the range changes', async () => {

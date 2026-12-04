@@ -922,8 +922,9 @@ local target must be an absolute URL or inline code.
 The SPA's own Help targets are declared in `src/web/src/links.ts`; the same test checks each
 slug and anchor against the manifest source and rejects a literal `?help=<slug>` or a
 quoted manifest slug anywhere else in the SPA. It also reads `docs/03-decisions.md` and
-rejects a repeated `D<n>` heading or a second `**Context.**`, `**Decision.**`, or
-`**Cost.**` paragraph in one entry. External destinations are a separate
+rejects a repeated `D<n>` heading or a second paragraph-leading `**Context.**`,
+`**Decision.**`, or `**Cost.**` paragraph in one entry; fenced code is ignored. External
+destinations are a separate
 opt-in check: `npm run check:docs:external` probes every unique external HTTP(S)
 destination with a bounded `HEAD`/`GET`, reports dead links as `file:line: URL — reason`,
 and a completed scan exits non-zero only for 404/410, DNS, timeout, TLS/connection, or

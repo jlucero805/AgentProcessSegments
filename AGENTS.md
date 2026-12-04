@@ -901,8 +901,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     `resolveDocImage`/`resolveDocHref` must map it to the exact `/api/docs/assets/...` URL
     for that file; any other local target fails, so use an absolute URL or inline code.
     `checkDecisionEntries` also reads `docs/03-decisions.md`: every `D<n>` heading must be
-    unique, and each entry may carry only one line-start `**Context.**`, `**Decision.**`,
-    and `**Cost.**` paragraph. Internal-only docs (`05-plan`, `06-refactor-audit`,
+    unique, and each entry may carry only one paragraph-leading `**Context.**`,
+    `**Decision.**`, and `**Cost.**` paragraph; fenced code is ignored. Internal-only docs
+    (`05-plan`, `06-refactor-audit`,
     `09-backlog`, `AGENTS.md`, skills) never render in Help, so a served page refers to
     them as inline code or an absolute GitHub URL. Run it alone with `npm run check:docs`;
     it is part of `npm test`, not `npm run lint`. External HTTP(S) destinations are

@@ -178,7 +178,8 @@ export function checkDocLinks(root: string): DocLinkProblem[] {
 
 const DECISIONS_FILE = 'docs/03-decisions.md';
 const DECISION_HEADING = /^## (D\d+)\.(?:\s|$)/;
-const DECISION_PARAGRAPH = /^\*\*(Context|Decision|Cost)\.\*\*/;
+const DECISION_PARAGRAPH = /^ {0,3}\*\*(Context|Decision|Cost)\.\*\*(?:\s|$)/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 interface DecisionEntry {
   number: string;
@@ -189,8 +190,9 @@ interface DecisionEntry {
  * Validate the numbering and block structure of `docs/03-decisions.md`.
  *
  * Every `D<n>` heading must be unique, and an entry may carry at most one
- * `**Context.**`, `**Decision.**`, and `**Cost.**` paragraph. Only line-start
- * labels count, so prose that mentions a label does not trip the gate. The Help
+ * `**Context.**`, `**Decision.**`, and `**Cost.**` paragraph. Only
+ * paragraph-leading labels count, so prose that mentions a label, a fenced
+ * code block, or a non-decision heading does not trip the gate. The Help
  * manifest already owns the file's existence; this checker reports structure
  * only.
  */
@@ -199,16 +201,38 @@ export function checkDecisionEntries(root: string): DocLinkProblem[] {
   const problems: DocLinkProblem[] = [];
   const numbers = new Set<string>();
   let entry: DecisionEntry | null = null;
+  let paragraphStart = true;
+  let fence: { char: string; length: number } | null = null;
 
   const lines = readFileSync(absoluteFile, 'utf8').split(/\r?\n/);
   lines.forEach((line, index) => {
+    const lineNumber = index + 1;
+    const fenceMatch = FENCE.exec(line);
+
+    if (fence !== null) {
+      if (
+        fenceMatch &&
+        fenceMatch[1]![0] === fence.char &&
+        fenceMatch[1]!.length >= fence.length &&
+        fenceMatch[2]!.trim() === ''
+      ) {
+        fence = null;
+        paragraphStart = true;
+      }
+      return;
+    }
+    if (fenceMatch) {
+      fence = { char: fenceMatch[1]![0]!, length: fenceMatch[1]!.length };
+      return;
+    }
+
     const heading = DECISION_HEADING.exec(line);
     if (heading) {
       const number = heading[1]!;
       if (numbers.has(number)) {
         problems.push({
           file: DECISIONS_FILE,
-          line: index + 1,
+          line: lineNumber,
           target: number,
           reason: `duplicate decision number ${number}`,
         });
@@ -216,10 +240,24 @@ export function checkDecisionEntries(root: string): DocLinkProblem[] {
         numbers.add(number);
       }
       entry = { number, paragraphs: new Map() };
+      paragraphStart = true;
+      return;
+    }
+    if (/^## /.test(line)) {
+      entry = null;
+      paragraphStart = true;
+      return;
+    }
+    if (line.trim() === '') {
+      paragraphStart = true;
+      return;
+    }
+    if (entry === null || !paragraphStart) {
+      paragraphStart = false;
       return;
     }
 
-    if (entry === null) return;
+    paragraphStart = false;
     const paragraph = DECISION_PARAGRAPH.exec(line);
     if (!paragraph) return;
 
@@ -229,7 +267,7 @@ export function checkDecisionEntries(root: string): DocLinkProblem[] {
     if (count > 1) {
       problems.push({
         file: DECISIONS_FILE,
-        line: index + 1,
+        line: lineNumber,
         target: label,
         reason: `duplicate ${label} paragraph in ${entry.number}`,
       });

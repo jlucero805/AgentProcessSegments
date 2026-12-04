@@ -4328,12 +4328,13 @@ follow an ambiguous cross-reference, and later entries landed after the wrong he
 
 **Decision.** `checkDecisionEntries` in `src/web/src/doc-links.ts` reads
 `docs/03-decisions.md`, requires every `## D<n>.` number to be unique, and allows at most
-one line-start `**Context.**`, `**Decision.**`, and `**Cost.**` paragraph per entry. It
-reports the duplicate line, label, and entry number through the same `DocLinkProblem`
-shape as the link gates. The existing repository-wide docs-gate test runs it beside
-`checkDocLinks`, `checkHelpLinks`, and `checkSpaHelpLinks`, so `npm run check:docs` and
-`npm test` fail on a repeated heading or block. Only line-start labels count, so prose
-that mentions a label and other bold leads such as `**Superseded ...**` are ignored.
+one paragraph-leading `**Context.**`, `**Decision.**`, and `**Cost.**` paragraph per
+entry. It reports the duplicate line, label, and entry number through the same
+`DocLinkProblem` shape as the link gates. The existing repository-wide docs-gate test runs
+it beside `checkDocLinks`, `checkHelpLinks`, and `checkSpaHelpLinks`, so `npm run
+check:docs` and `npm test` fail on a repeated heading or block. Only paragraph-leading
+labels count, so prose that mentions a label, fenced code, and other bold leads such as
+`**Superseded ...**` are ignored.
 
 **Cost.** One checker and one fixture case in the existing docs-gate test; no runtime,
 manifest, dependency, or API change. The scan is structural only: it cannot tell whether

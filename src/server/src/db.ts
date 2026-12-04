@@ -199,6 +199,11 @@ CREATE TABLE IF NOT EXISTS request_segment_turns (
   ended_at   INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS usage_segment_model_backfill_state (
+  id           INTEGER PRIMARY KEY CHECK (id = 1),
+  completed_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS usage_rollup_state (
   id             INTEGER PRIMARY KEY CHECK (id = 1),
   rolled_through INTEGER NOT NULL
@@ -482,6 +487,48 @@ function migrateUsageDailyCachePresence(db: Db): void {
   })();
 }
 
+/**
+ * Recover the model a historical turn ran with from its retained raw usage
+ * event. A turn and its usage event share `turn_id`, but the cycle-time ledger
+ * gained `model` later, so rows recorded by an older build start in the unknown
+ * bucket. Retention deletes raw events, so only turns whose event still exists
+ * can be recovered; the rest stay unknown.
+ *
+ * The marker makes this a one-time pass. Without it, blank rows whose event was
+ * pruned would be rescanned on every startup forever.
+ */
+function backfillSegmentTurnModels(db: Db): void {
+  const done = db
+    .prepare('SELECT 1 AS done FROM usage_segment_model_backfill_state WHERE id = 1')
+    .get();
+  if (done) return;
+
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE request_segment_turns
+          SET model = (
+            SELECT usage_events.model
+              FROM usage_events
+             WHERE usage_events.turn_id = request_segment_turns.turn_id
+               AND usage_events.model IS NOT NULL
+               AND usage_events.model <> ''
+             LIMIT 1
+          )
+        WHERE model = ''
+          AND EXISTS (
+            SELECT 1
+              FROM usage_events
+             WHERE usage_events.turn_id = request_segment_turns.turn_id
+               AND usage_events.model IS NOT NULL
+               AND usage_events.model <> ''
+          )`,
+    ).run();
+    db.prepare(
+      'INSERT INTO usage_segment_model_backfill_state (id, completed_at) VALUES (1, ?)',
+    ).run(Date.now());
+  })();
+}
+
 export function migrate(db: Db): void {
   db.exec(BASE_SCHEMA);
   // Older event tables may lack `cell_id`; add every column before the event
@@ -566,6 +613,10 @@ export function migrate(db: Db): void {
   db.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_model_pricing_model_effective ON model_pricing(model, effective_from)',
   );
+
+  // After the model columns exist and after `idx_usage_events_turn`, so the
+  // one-time join has its index.
+  backfillSegmentTurnModels(db);
 }
 
 /** A persisted `working` cannot survive a restart, because no child does. */

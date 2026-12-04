@@ -4092,3 +4092,26 @@ This supersedes only D155's sentence that cycle time stays segment-wide.
 one predicate per aggregate; no table rebuild, rollup, pricing, route, response-shape, or
 dependency change. History recorded before this decision stays in the unknown-model bucket,
 and operators who need it can file a separate backfill request for turns only.
+
+## D160. Historical segment turns are backfilled from retained usage events
+
+**Context.** D157 added `model` to the cycle-time ledger and attributed new turns and
+visits, but left existing rows in the unknown-model bucket: the turn table gained the
+column with `''`, and nothing recovered the model that the raw `usage_events` ledger
+already stored under the same `turn_id`. Model-scoped active time therefore understated
+history, while `usage_events` is pruned by retention and the cycle-time ledger is not.
+
+**Decision.** `migrate()` runs a one-time backfill that copies `usage_events.model` into
+`request_segment_turns.model` when the turn row is still blank and the raw event has a
+non-empty model. It matches on the shared `turn_id`, preserves any model already
+recorded, and leaves rows whose event was pruned, missing, or modeled as `''` in the
+unknown bucket. A single `usage_segment_model_backfill_state` row marks completion so
+pruned blank rows are not rescanned on every startup; the update and marker commit
+together. `request_segment_visits.model` is not backfilled because visit attribution
+would be a guess; wall time from before D157 stays unknown. No query, route, response
+shape, rollup, pricing, or retention behavior changes. This supersedes D157's sentence
+that existing turn rows are not backfilled.
+
+**Cost.** One additive state table, one indexed join in `migrate()`, and no new route or
+dependency. Only turns whose raw usage row survives the retention window are recovered,
+so older history remains in the unknown-model bucket.

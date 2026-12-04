@@ -769,6 +769,138 @@ describe('db migrations', () => {
     db.close();
   });
 
+  it('backfills segment turn models from retained usage events once', () => {
+    const dir = tmpDir('segment-model-backfill');
+    const file = path.join(dir, 'legacy.sqlite');
+    const legacy = new Database(file);
+    legacy.exec(`CREATE TABLE request_segment_turns (
+      turn_id    TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      cell_id    TEXT,
+      segment    TEXT NOT NULL,
+      model      TEXT NOT NULL DEFAULT '',
+      started_at INTEGER NOT NULL,
+      ended_at   INTEGER NOT NULL
+    )`);
+    legacy.exec(`CREATE TABLE usage_events (
+      id         TEXT PRIMARY KEY,
+      turn_id    TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      scope      TEXT NOT NULL,
+      cell_id    TEXT,
+      request_id TEXT,
+      model      TEXT,
+      created_at INTEGER NOT NULL
+    )`);
+    const insertTurn = legacy.prepare(
+      `INSERT INTO request_segment_turns
+         (turn_id, request_id, cell_id, segment, model, started_at, ended_at)
+       VALUES (?, 'r1', 'c1', 'implement', ?, 1, 2)`,
+    );
+    insertTurn.run('t-recorded', 'model-recorded');
+    insertTurn.run('t-match', '');
+    insertTurn.run('t-null', '');
+    insertTurn.run('t-blank', '');
+    insertTurn.run('t-missing', '');
+    const insertEvent = legacy.prepare(
+      `INSERT INTO usage_events (id, turn_id, session_id, scope, created_at, model)
+       VALUES (?, ?, 's1', 'request', 1, ?)`,
+    );
+    insertEvent.run('e-recorded', 't-recorded', 'model-other');
+    insertEvent.run('e-match', 't-match', 'model-a');
+    insertEvent.run('e-null', 't-null', null);
+    insertEvent.run('e-blank', 't-blank', '');
+    legacy.close();
+
+    const db = openDb(file);
+    const modelOf = (turnId: string) =>
+      (
+        db
+          .prepare('SELECT model FROM request_segment_turns WHERE turn_id = ?')
+          .get(turnId) as { model: string }
+      ).model;
+    // A recorded model wins; a retained non-empty event fills only blank rows.
+    expect(modelOf('t-recorded')).toBe('model-recorded');
+    expect(modelOf('t-match')).toBe('model-a');
+    expect(modelOf('t-null')).toBe('');
+    expect(modelOf('t-blank')).toBe('');
+    // No raw event (pruned or never written) stays in the unknown bucket.
+    expect(modelOf('t-missing')).toBe('');
+    expect(
+      db.prepare('SELECT COUNT(*) AS count FROM usage_segment_model_backfill_state').get(),
+    ).toEqual({ count: 1 });
+
+    // The marker makes the pass one-shot: blank rows added afterwards stay blank.
+    db.prepare(
+      `INSERT INTO request_segment_turns
+         (turn_id, request_id, cell_id, segment, model, started_at, ended_at)
+       VALUES ('t-late', 'r1', 'c1', 'implement', '', 3, 4)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO usage_events (id, turn_id, session_id, scope, created_at, model)
+       VALUES ('e-late', 't-late', 's1', 'request', 3, 'model-late')`,
+    ).run();
+    db.close();
+
+    const reopened = openDb(file);
+    expect(
+      (
+        reopened
+          .prepare("SELECT model FROM request_segment_turns WHERE turn_id = 't-late'")
+          .get() as { model: string }
+      ).model,
+    ).toBe('');
+    expect(
+      reopened.prepare('SELECT COUNT(*) AS count FROM usage_segment_model_backfill_state').get(),
+    ).toEqual({ count: 1 });
+    reopened.close();
+  });
+
+  it('backfills a segment turn model when the upgrade adds the model column', () => {
+    const dir = tmpDir('segment-model-upgrade');
+    const file = path.join(dir, 'legacy.sqlite');
+    const legacy = new Database(file);
+    legacy.exec(`CREATE TABLE request_segment_turns (
+      turn_id    TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      cell_id    TEXT,
+      segment    TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      ended_at   INTEGER NOT NULL
+    )`);
+    legacy.exec(`CREATE TABLE usage_events (
+      id         TEXT PRIMARY KEY,
+      turn_id    TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      scope      TEXT NOT NULL,
+      cell_id    TEXT,
+      request_id TEXT,
+      model      TEXT,
+      created_at INTEGER NOT NULL
+    )`);
+    legacy
+      .prepare(
+        `INSERT INTO request_segment_turns
+           (turn_id, request_id, cell_id, segment, started_at, ended_at)
+         VALUES ('t1', 'r1', 'c1', 'implement', 1, 2)`,
+      )
+      .run();
+    legacy
+      .prepare(
+        `INSERT INTO usage_events (id, turn_id, session_id, scope, created_at, model)
+         VALUES ('e1', 't1', 's1', 'request', 1, 'model-a')`,
+      )
+      .run();
+    legacy.close();
+
+    const db = openDb(file);
+    expect(columns(db, 'request_segment_turns')).toContain('model');
+    expect(
+      db.prepare("SELECT model FROM request_segment_turns WHERE turn_id = 't1'").get(),
+    ).toEqual({ model: 'model-a' });
+    db.close();
+  });
+
   it('reconciles a stale working status to idle on boot', () => {
     const db = openDb(':memory:');
     db.prepare(

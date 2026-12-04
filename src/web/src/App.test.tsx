@@ -1103,10 +1103,12 @@ describe('App', () => {
       await screen.findByTestId('request-title', undefined, { timeout: ASYNC_TIMEOUT_MS }),
     ).toHaveTextContent('A request');
     await waitFor(
-      () => expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1'),
+      () => {
+        expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('c1');
+        expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
+      },
       { timeout: ASYNC_TIMEOUT_MS },
     );
-    expect(screen.getByLabelText('Filter usage by process segment')).toHaveValue('review');
     expect(window.location.search).toContain('request=req-1');
   }, APP_TEST_TIMEOUT_MS);
 

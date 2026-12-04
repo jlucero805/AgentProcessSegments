@@ -122,8 +122,9 @@ const TOKEN_PARTS = [
 
 /**
  * Explain how much history is raw versus daily, how far back raw rows are
- * kept, and when the retention job last ran. The coverage rides on the usage
- * payload so a config outage cannot hide the retention window.
+ * kept, how cycle time follows that window, and when the retention job last
+ * ran. The coverage rides on the usage payload so a config outage cannot hide
+ * the retention window.
  */
 function coverageNote({ rolledThrough, retentionDays, lastPrune }: UsageCoverage): string {
   let base: string;
@@ -144,10 +145,14 @@ function coverageNote({ rolledThrough, retentionDays, lastPrune }: UsageCoverage
         ? 'Usage history is kept indefinitely.'
         : `Raw usage is kept for ${retentionDays} days; older turns are pruned. All-time totals cover the retained window.`;
   }
+  const cycle =
+    retentionDays === 0
+      ? ' Segment cycle time is kept indefinitely.'
+      : ` Segment cycle time is kept for ${retentionDays} days and is not rolled up.`;
 
   // Nothing is pruned when retention is disabled, and there is no evidence to
   // report before the first pass completes.
-  if (retentionDays === 0 || lastPrune === null) return base;
+  if (retentionDays === 0 || lastPrune === null) return `${base}${cycle}`;
   const when = new Date(lastPrune.ranAt).toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -157,8 +162,8 @@ function coverageNote({ rolledThrough, retentionDays, lastPrune }: UsageCoverage
     timeZone: 'UTC',
   });
   const rows = count.format(lastPrune.deletedRows);
-  return `${base} Retention last ran ${when} UTC and pruned ${rows} ${
-    lastPrune.deletedRows === 1 ? 'row' : 'rows'
+  return `${base}${cycle} Retention last ran ${when} UTC and pruned ${rows} ${
+    lastPrune.deletedRows === 1 ? 'raw usage row' : 'raw usage rows'
   }.`;
 }
 

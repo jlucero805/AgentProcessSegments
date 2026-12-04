@@ -195,7 +195,9 @@ that model; the scope line names it and **Clear model filter** returns to all mo
 changing the cell or segment keeps the model. Cycle time follows the model as well: each
 segment visit's wall time is split across the models whose turns overlapped it, waiting
 time follows the same shares, and a visit with no turn lands in the unknown-model bucket.
-Budget status stays overall/per-cell. The request drawer's
+Budget status stays overall/per-cell. The same retention window bounds the segment
+cycle-time ledger; cycle time is not rolled up, so its all-time view covers the retained
+window while cost and token history survive through daily totals. The request drawer's
 compact **Usage** card shows the same cache read/write pair and hit rate for a single
 request.
 Reported cost is never overwritten; a turn with neither a reported cost nor an effective
@@ -811,7 +813,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2027 vitest cases: 1361 server cases across 68 files (state machine,
+`npm test` runs 2031 vitest cases: 1365 server cases across 68 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

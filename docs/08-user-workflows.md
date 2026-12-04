@@ -473,7 +473,8 @@ followed. A 401 from a wrong secret is permanent: fix the secret in Config, then
   the unknown-model bucket. Cycle time is model-attributed too: each segment visit's wall
   time is split across the models whose turns overlapped it, waiting time follows the same
   shares, and a visit with no turn lands in the unknown bucket. Budget status stays
-  overall/per-cell.
+  overall/per-cell. The coverage note says segment cycle time follows the same retention
+  window as raw usage and is not rolled up.
 - The summary also shows provider-reported cache read and cache write tokens. The cache
   hit rate is `cache read / (input + cache read + cache write)`; the tables show the
   read/write pair and the same rate per model, cell, request, and segment. A dash (`—`)

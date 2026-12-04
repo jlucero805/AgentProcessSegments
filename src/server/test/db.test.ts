@@ -77,6 +77,8 @@ describe('db migrations', () => {
     ).map((row) => row.name);
     expect(indexes).toContain('idx_model_pricing_model_effective');
     expect(indexes).toContain('idx_notification_event_deliveries_created');
+    expect(indexes).toContain('idx_request_segment_visits_exited');
+    expect(indexes).toContain('idx_request_segment_turns_ended');
     db.close();
   });
 
@@ -229,6 +231,8 @@ describe('db migrations', () => {
     expect(indexes).toContain('idx_spend_cap_overrides_active');
     expect(indexes).toContain('idx_spend_cap_overrides_period');
     expect(indexes).toContain('idx_model_pricing_model_effective');
+    expect(indexes).toContain('idx_request_segment_visits_exited');
+    expect(indexes).toContain('idx_request_segment_turns_ended');
     const legacyTables = (
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
         name: string;

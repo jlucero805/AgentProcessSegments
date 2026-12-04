@@ -544,11 +544,15 @@ built and vended by the brain; real-CLI verification is still pending.
   forever) is edited on the Config page and stored in `config.json`. A startup + hourly
   job rolls raw days into `usage_daily` in 31-day chunks, advances the
   `usage_rollup_state` watermark, then deletes raw rows before the UTC-day-aligned cutoff
-  in 1000-row batches. Queries merge daily and raw rows around the watermark, so all-time
-  totals and monthly budgets survive pruning. It records `usage.rollup`/`usage.prune`
-  failures, joins overlapping runs, and stops during shutdown. Every completed pass
-  persists its reference time and deleted-row count in `usage_prune_state`; `/api/usage`
-  and the Usage page report the latest pass so operators can see the job is running.
+  in 1000-row batches. The same window bounds the segment cycle-time ledger: closed
+  visits and completed turns strictly before the cutoff are deleted in 1000-row batches,
+  while an open visit is never removed. Segment cycle time is not rolled up, so its
+  all-time view covers the retained window. Queries merge daily and raw usage rows around
+  the watermark, so all-time spend totals and monthly budgets survive pruning. It records
+  `usage.rollup`/`usage.prune`/`usage.segment_prune` failures, joins overlapping runs,
+  and stops during shutdown. Every completed pass persists its reference time and
+  raw-usage deleted-row count in `usage_prune_state`; `/api/usage` and the Usage page
+  report the latest pass so operators can see the job is running.
 - Master activity retention: `retention.masterEventsDays` (default 90, `0` keeps activity
   forever) is edited on its own Config card and stored in `config.json`. A startup + hourly
   job deletes `master_events` older than the window in 1000-row batches. Activity is not
@@ -602,7 +606,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2027 vitest cases (one environmental root-skip): 1361 server across 68 files and 666 web across 42 files.
+- 2031 vitest cases (one environmental root-skip): 1365 server across 68 files and 666 web across 42 files.
   Both suites cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact
   count; `0` or `off` uncaps). The manual stress runners forward that override to the suite
   child while still scrubbing other inherited `APS_*` names. Also runs `scripts/smoke.sh` (built brain),

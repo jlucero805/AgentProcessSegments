@@ -64,6 +64,7 @@ stderr; that is diagnostic output, not a prompt or transcript.
 | `notifications.event` | A failed-turn/master-error/scorecard-failure/spend-cap-override enqueue, send, payload parse, delivery update, or manual resend fails, or a notification hook throws; includes `kind`, the event/delivery ids, channel, attempt when known, and a short reason only—never a title, prompt, transcript, URL, secret, or raw error text |
 | `usage.rollup` | A rollup chunk fails before pruning; includes the day-aligned cutoff and committed watermark only |
 | `usage.prune` | Raw usage deletion fails after the rollup watermark commits; includes the cutoff and deleted count only |
+| `usage.segment_prune` | A segment-ledger retention delete fails; includes the table (`request_segment_visits`/`request_segment_turns`), cutoff, and deleted count only. The other table and raw usage retention still run |
 | `usage.prune_state` | Recording the last retention-pass summary in `usage_prune_state` fails; includes the pass time and deleted count only. The prune result is unaffected |
 | `retention.prune` | Master activity, scorecard, budget alert, budget delivery, spend-cap override, or notification event retention deletion fails; includes the table name (`master_events`/`cell_summaries`/`budget_alerts`/`budget_alert_deliveries`/`spend_cap_overrides`/`notification_event_deliveries`), cutoff, and deleted count only |
 | `retention.artifacts` | A request-directory or worktree sweep fails; includes the request-dir count, worktree count, failure count, and cutoff only |

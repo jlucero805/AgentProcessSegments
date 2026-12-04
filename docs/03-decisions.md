@@ -4339,3 +4339,23 @@ labels count, so prose that mentions a label, fenced code, and other bold leads 
 **Cost.** One checker and one fixture case in the existing docs-gate test; no runtime,
 manifest, dependency, or API change. The scan is structural only: it cannot tell whether
 a Cost paragraph is stale or whether a cross-reference points at the right entry.
+
+## D167. A one-shot pass recovers turn models for databases the column migration missed
+
+**Context.** D162's `migrateSegmentTurnModel` backfills `request_segment_turns.model` only
+when it adds the column, so a database that already has the column skips that path even
+when blank rows still have a matching `usage_events` row inside the D165 retention window.
+That happens after an interim build added the column without a backfill.
+
+**Decision.** After D162's migration and the segment indexes, `migrate()` runs a one-shot
+`backfillSegmentTurnModels`. For every turn whose model is still `''` and whose `turn_id`
+matches a surviving `usage_events` row with a non-null, non-empty model, it copies that
+model; recorded models are never overwritten, and missing, `NULL`, or `''` event models
+leave the turn unknown. A single `usage_segment_model_backfill_state` row gates the pass and
+is inserted in the same transaction as the update, so a database with no recoverable rows is
+not rescanned on every boot. Visits are untouched: D162 gives them no model column and
+allocates wall time from their turns. No query, route, response shape, rollup, pricing, or
+retention behavior changes; turns whose raw row D165 already pruned stay unknown.
+
+**Cost.** One additive state table and one indexed join once at startup. Databases D162
+already backfilled are a no-op, and the retained window still bounds what can be recovered.

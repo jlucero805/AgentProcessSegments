@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  assertScreenshotTerminalPins,
   buildClaudeSmokePins,
   buildE2eEnv,
   buildE2ePins,
@@ -615,6 +616,29 @@ test('buildScreenshotPins makes the capture own its terminal daemon', () => {
   assert.equal(env.APS_TERMINAL_CWD, '/tmp/screenshots/repo');
   assert.equal(env.APS_TERMINAL_DAEMON, '1');
   assert.equal(env.APS_TERMINAL, '1');
+});
+
+test('assertScreenshotTerminalPins accepts the builder output', () => {
+  const pinned = buildScreenshotPins(screenshotPinsArgs);
+  assert.doesNotThrow(() => assertScreenshotTerminalPins(pinned, screenshotPinsArgs.dataDir));
+});
+
+test('assertScreenshotTerminalPins rejects pins that could use host terminal state', () => {
+  const pinned = buildScreenshotPins(screenshotPinsArgs);
+  const dataDir = screenshotPinsArgs.dataDir;
+  const cases = [
+    { label: 'terminal disabled', pins: { ...pinned, APS_TERMINAL: '0' }, dir: dataDir, message: /APS_TERMINAL must be "1"/ },
+    { label: 'daemon disabled', pins: { ...pinned, APS_TERMINAL_DAEMON: '0' }, dir: dataDir, message: /APS_TERMINAL_DAEMON must be "1"/ },
+    { label: 'missing socket', pins: { ...pinned, APS_TERMINAL_SOCKET: '' }, dir: dataDir, message: /APS_TERMINAL_SOCKET must be a non-empty path/ },
+    { label: 'relative socket', pins: { ...pinned, APS_TERMINAL_SOCKET: 'data/terminal.sock' }, dir: dataDir, message: /APS_TERMINAL_SOCKET must be an absolute path/ },
+    { label: 'host socket', pins: { ...pinned, APS_TERMINAL_SOCKET: '/run/user/1/agent-process-segments/terminal.sock' }, dir: dataDir, message: /APS_TERMINAL_SOCKET must live inside the throwaway data dir/ },
+    { label: 'data dir itself', pins: { ...pinned, APS_TERMINAL_SOCKET: dataDir }, dir: dataDir, message: /APS_TERMINAL_SOCKET must live inside the throwaway data dir/ },
+    { label: 'relative data dir', pins: pinned, dir: 'screenshots/data', message: /dataDir must be an absolute path/ },
+    { label: 'missing pins', pins: null, dir: dataDir, message: /pins must be an object/ },
+  ];
+  for (const { label, pins, dir, message } of cases) {
+    assert.throws(() => assertScreenshotTerminalPins(pins, dir), (error) => error instanceof TypeError && message.test(error.message), label);
+  }
 });
 
 test('the screenshot browser env pins locale and timezone and drops app env', () => {

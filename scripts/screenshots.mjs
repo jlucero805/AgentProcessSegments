@@ -43,6 +43,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { checkBuildFreshness } from './e2e/build-freshness.mjs';
 import {
+  assertScreenshotTerminalPins,
   buildPinnedEnv,
   buildScreenshotPins,
   SCREENSHOT_BROWSER_PINS,
@@ -925,12 +926,12 @@ function screenshotPins(port) {
   });
 }
 
-function startServer(pins) {
+function startServer(env) {
   // The preload freezes the server's clock at the same pin as the seed and the
   // browser, so timestamp-derived labels cannot drift between captures.
   const child = spawn(process.execPath, ['--import', pinnedClockPreload, appPath], {
     cwd: root,
-    env: buildPinnedEnv(process.env, pins),
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (chunk) => serverLogs.push(chunk.toString()));
@@ -943,10 +944,10 @@ function startServer(pins) {
  * in the throwaway data dir, so the run never attaches to the host's service;
  * daemon-main replaces a stale socket only after its connect probe fails.
  */
-function startDaemon(pins) {
+function startDaemon(env) {
   const child = spawn(process.execPath, [daemonPath], {
     cwd: root,
-    env: buildPinnedEnv(process.env, pins),
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (chunk) => daemonLogs.push(chunk.toString()));
@@ -1253,6 +1254,14 @@ async function fitHelpViewport(page) {
 }
 
 async function capture() {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const pins = screenshotPins(port);
+  // Prove the daemon-owned terminal before deleting or creating any staged
+  // state, so a bad pin cannot leave a partial refresh behind.
+  assertScreenshotTerminalPins(pins, dataDir);
+  const childEnv = buildPinnedEnv(process.env, pins);
+
   rmSync(demoRoot, { recursive: true, force: true });
   mkdirSync(terminalCwd, { recursive: true });
   mkdirSync(pluginsDir, { recursive: true });
@@ -1262,11 +1271,8 @@ async function capture() {
   stage = createScreenshotStage({ shotsDir, targets: COMMITTED_SHOTS });
   const staged = Object.fromEntries(stage.targets.map((target) => [target.name, target.staged]));
 
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
-  const pins = screenshotPins(port);
-  daemon = startDaemon(pins);
-  server = startServer(pins);
+  daemon = startDaemon(childEnv);
+  server = startServer(childEnv);
 
   await waitFor(async () => {
     try {

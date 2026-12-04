@@ -446,3 +446,33 @@ test('screenshots capture starts its own daemon and proves the persistent backen
   );
   assert.match(source, /daemon\.kill\('SIGKILL'\)/, 'the force path must kill the daemon');
 });
+
+test('screenshots capture validates daemon pins before staging and shares one env', () => {
+  const source = readFileSync(script, 'utf8');
+  const guard = source.indexOf('assertScreenshotTerminalPins(pins, dataDir)');
+  assert.ok(guard >= 0, 'the capture must validate the daemon pins before staging');
+  for (const marker of [
+    'rmSync(demoRoot, { recursive: true, force: true });',
+    'mkdirSync(terminalCwd, { recursive: true });',
+    'const seeded = seed();',
+    '  writeConfig();',
+    'mkdirSync(shotsDir, { recursive: true });',
+  ]) {
+    const index = source.indexOf(marker);
+    assert.ok(index >= 0, `expected staging call ${marker}`);
+    assert.ok(guard < index, `terminal pin validation must run before ${marker}`);
+  }
+  assert.match(source, /const childEnv = buildPinnedEnv\(process\.env, pins\)/);
+  const daemonStart = source.indexOf('daemon = startDaemon(childEnv)');
+  const serverStart = source.indexOf('server = startServer(childEnv)');
+  assert.ok(daemonStart >= 0, 'the daemon must start from the shared pinned env');
+  assert.ok(serverStart >= 0, 'the brain must start from the shared pinned env');
+  assert.ok(daemonStart < serverStart, 'the daemon must start before the brain');
+  assert.doesNotMatch(source, /env: buildPinnedEnv\(process\.env, pins\)/, 'child spawns must reuse the validated env');
+  const waitForTerminal = source.indexOf('await waitForTerminal(base, authCookie)');
+  const stageTerminal = source.indexOf('await stageTerminal(base, port, authCookie)');
+  const launch = source.indexOf('browser = await puppeteer.launch');
+  assert.ok(waitForTerminal >= 0 && stageTerminal >= 0 && launch >= 0);
+  assert.ok(waitForTerminal < stageTerminal, 'terminal readiness must precede staging');
+  assert.ok(stageTerminal < launch, 'terminal staging must precede the browser capture');
+});

@@ -779,8 +779,8 @@ test('every proof script builds child env through the shared helper', () => {
     ['scripts/e2e.mjs', 'buildE2eEnv', 1],
     ['scripts/claude-mock-smoke.mjs', 'buildPinnedEnv', 1],
     ['scripts/mcp-smoke.mjs', 'buildPinnedEnv', 2],
-    // brain, terminal daemon, and capture browser
-    ['scripts/screenshots.mjs', 'buildPinnedEnv', 3],
+    // the browser builds its own env; the brain and daemon share one pinned env
+    ['scripts/screenshots.mjs', 'buildPinnedEnv', 1],
   ];
 
   for (const [file, builder, count] of expected) {
@@ -807,6 +807,12 @@ test('every proof script builds child env through the shared helper', () => {
       `${file} must not read inherited APS/SBOX settings directly`,
     );
   }
+
+  // The brain and daemon share the env built once from the screenshot pins.
+  const screenshots = readFileSync(path.join(repoRoot, 'scripts/screenshots.mjs'), 'utf8');
+  assert.match(screenshots, /const childEnv = buildPinnedEnv\(process\.env, pins\)/);
+  assert.match(screenshots, /daemon = startDaemon\(childEnv\)/);
+  assert.match(screenshots, /server = startServer\(childEnv\)/);
 });
 
 test('the screenshot browser launch pins its env and leaves signals to the script', () => {

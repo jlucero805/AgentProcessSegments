@@ -144,9 +144,9 @@ test('a skipped run leaves no staging directory under docs/screenshots', (t) => 
 
 test('screenshots capture writes only staged paths, then validates and publishes', () => {
   const source = readFileSync(script, 'utf8');
-  const capturePaths = [...source.matchAll(/page\.screenshot\(\{ path: ([^,]+),/g)].map((match) =>
-    match[1].trim(),
-  );
+  const capturePaths = [
+    ...source.matchAll(/captureStableShot\(page, ([^)]+)\)/g),
+  ].map((match) => match[1].trim());
 
   assert.equal(capturePaths.length, images.length, 'every committed image needs one capture');
   for (const capturePath of capturePaths) {
@@ -413,6 +413,31 @@ test('screenshots capture does not click or scan visible body copy', () => {
   assert.doesNotMatch(source, /document\.body/);
   assert.doesNotMatch(source, /Rendering diagram/);
   assert.doesNotMatch(source, /HELP_FENCE_MARKERS/);
+});
+
+test('screenshots capture freezes paint before every shot through one wrapper', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(
+    source,
+    /import \{ captureStableShot \} from '\.\/e2e\/screenshot-stability\.mjs';/,
+    'the capture must import the stability wrapper',
+  );
+
+  const start = source.indexOf('async function capture()');
+  const end = source.indexOf('\nconst deadline', start);
+  assert.ok(start >= 0, 'the capture function must exist');
+  assert.ok(end > start, 'the capture function must end before the deadline');
+
+  const body = source.slice(start, end);
+  const stabilized = [...body.matchAll(/await captureStableShot\(page, staged\.\w+\);/g)];
+  assert.equal(stabilized.length, 11, 'every committed capture must go through the wrapper');
+  assert.equal(
+    new Set(stabilized.map((match) => match[0])).size,
+    11,
+    'each capture must use its own staged path',
+  );
+  assert.doesNotMatch(body, /page\.screenshot\(/, 'raw screenshots bypass the paint freeze');
 });
 
 test('screenshots capture starts its own daemon and proves the persistent backend', () => {

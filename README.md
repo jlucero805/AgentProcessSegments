@@ -126,7 +126,10 @@ server or terminal service needs to be running first; it never attaches to the h
 The daemon keeps the terminal capture on the default persistent backend. Before it
 removes or stages the demo board, it checks that the pinned environment requires the
 daemon backend and keeps the socket inside the throwaway data dir, so a host service or
-an inherited setting cannot silently satisfy the capture.
+an inherited setting cannot silently satisfy the capture. Before every shot it blurs the
+active element, clears any selection, and disables carets, animations, and transitions,
+so interactive paint state cannot leak into the committed PNGs. Reruns are byte-compared
+by SHA-256; Help is excluded because its text includes README test counts.
 
 The script refuses to run when either build is missing, corrupt, or no longer matches the
 content-hash manifest written by `npm run build`; rerun `npm run build` rather than
@@ -1020,11 +1023,10 @@ is the visual baseline for the three rendered Getting started Mermaid diagrams. 
 locates the staged board through `data-testid` hooks and Help `data-slug`s rather than
 app copy; the only text it matches is seeded fixture data, the brand identity, and the
 terminal backend status line that proves the capture is daemon-backed.
-`scripts/screenshots.test.mjs` enforces the hook and slug contract and the README capture
-list without Puppeteer.
-It needs a current `npm run build` (it refuses a missing, corrupt, or mismatched
-`src/web/dist/.build.json` or `src/server/dist/.build.json`) and exits non-zero when
-Puppeteer is absent; pass
+`scripts/screenshots.test.mjs` enforces the hook, slug, README capture-list, staging-path,
+and paint-freeze contracts without Puppeteer. It needs a current `npm run build` (it
+refuses a missing, corrupt, or mismatched `src/web/dist/.build.json` or
+`src/server/dist/.build.json`) and exits non-zero when Puppeteer is absent; pass
 `--allow-missing-puppeteer` to skip the capture deliberately (it prints the current
 image timestamps). The spawned brain, its terminal daemon, and the capture browser all
 get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*`

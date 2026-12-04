@@ -136,9 +136,9 @@ npm run check:docs             # local Markdown links, images, Help anchors, man
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
-                               # missing-Puppeteer policy, interrupt cleanup, native-module
-                               # preflight, repair umask runner, GitHub scope preflight/grant,
-                               # external-link classifier
+                               # missing-Puppeteer policy, screenshot paint freeze,
+                               # interrupt cleanup, native-module preflight, repair umask
+                               # runner, GitHub scope preflight/grant, external-link classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
@@ -410,15 +410,18 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
   the brand identity as text. It captures every page into `docs/screenshots/.staging-*`,
   validates the staged PNG dimensions, and only then replaces the committed images with
-  a synchronous rename/rollback transaction. `scripts/screenshots.test.mjs` fails when a
-  hook or slug it uses disappears, when `clickText`/body-copy matching returns, when the
-  README paragraph that documents the capture tool stops naming every committed capture,
-  or when a capture stops writing through the staging path. The capture also refuses a
-  missing, corrupt, or mismatched `src/web/dist/.build.json` or
-  `src/server/dist/.build.json` before any image is written;
-  `scripts/e2e/build-freshness.test.mjs` proves that policy and
-  `scripts/e2e/build-manifest.test.mjs` proves the writer without a build, Puppeteer,
-  or Chrome.
+  a synchronous rename/rollback transaction. Before every shot it blurs the active
+  element, clears the selection, and disables carets, animations, and transitions through
+  `scripts/e2e/screenshot-stability.mjs`; that helper's unit test runs without Puppeteer,
+  Chrome, or a build. `scripts/screenshots.test.mjs` fails when a hook or slug it uses
+  disappears, when `clickText`/body-copy matching returns, when the README paragraph that
+  documents the capture tool stops naming every committed capture, or when a capture
+  stops writing through the staging path. The capture also refuses a missing, corrupt, or
+  mismatched `src/web/dist/.build.json` or `src/server/dist/.build.json` before any image
+  is written; `scripts/e2e/build-freshness.test.mjs` proves that policy and
+  `scripts/e2e/build-manifest.test.mjs` proves the writer without a build, Puppeteer, or
+  Chrome. The manual byte-stability proof is two consecutive captures whose non-Help
+  SHA-256 sums match, because Help text includes README test counts.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.

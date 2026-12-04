@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { HELP_MANIFEST } from '../../server/src/docs/manifest';
 import {
+  checkDecisionEntries,
   checkDocLinks,
   checkHelpLinks,
   checkSpaHelpLinks,
@@ -53,6 +54,40 @@ function makeFixture(): string {
       '[image anchor](shot.png#top)',
       '[escape](../../outside.md)',
       '## Real heading',
+    ].join('\n'),
+  );
+  return root;
+}
+
+function makeDecisionFixture(): string {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-decisions-'));
+  tempRoots.push(root);
+  const docs = path.join(root, 'docs');
+  mkdirSync(docs, { recursive: true });
+  writeFileSync(
+    path.join(docs, '03-decisions.md'),
+    [
+      '# Decisions',
+      '',
+      '## D1. First',
+      '',
+      '**Context.** one',
+      '',
+      '**Decision.** one',
+      '',
+      '**Cost.** one',
+      '',
+      '## D1. Repeated number',
+      '',
+      '**Context.** one',
+      '',
+      '**Context.** two',
+      '',
+      '**Decision.** one',
+      '',
+      '**Cost.** one',
+      '',
+      '**Cost.** two',
     ].join('\n'),
   );
   return root;
@@ -275,10 +310,36 @@ describe('documents links and anchors', () => {
     ]);
   });
 
-  it('checks every local link, image, anchor, and SPA Help target in the repository', () => {
+  it('reports duplicate decision numbers and repeated decision blocks', () => {
+    const root = makeDecisionFixture();
+
+    expect(checkDecisionEntries(root)).toEqual([
+      {
+        file: 'docs/03-decisions.md',
+        line: 11,
+        target: 'D1',
+        reason: 'duplicate decision number D1',
+      },
+      {
+        file: 'docs/03-decisions.md',
+        line: 15,
+        target: 'Context',
+        reason: 'duplicate Context paragraph in D1',
+      },
+      {
+        file: 'docs/03-decisions.md',
+        line: 21,
+        target: 'Cost',
+        reason: 'duplicate Cost paragraph in D1',
+      },
+    ]);
+  });
+
+  it('checks every local link, image, anchor, SPA Help target, and decision entry in the repository', () => {
     expect(checkDocLinks(repoRoot)).toEqual([]);
     expect(checkHelpLinks(repoRoot, HELP_MANIFEST)).toEqual([]);
     expect(checkSpaHelpLinks(repoRoot, HELP_MANIFEST, SPA_HELP_TARGETS)).toEqual([]);
+    expect(checkDecisionEntries(repoRoot)).toEqual([]);
   });
 
   it('keeps the real Help manifest honest', () => {

@@ -98,7 +98,8 @@ contains merged global user settings) applies.
   then server), `typecheck`, `test` (server at the inherited umask, then the full server
   suite again under `umask 077` via `test:server-umask`, then web and the e2e env guard),
   `check:docs`
-  (documentation links, images, Help anchors, manifest pages, and served screenshots),
+  (documentation links, images, Help anchors, manifest pages, served screenshots, and
+  decision-entry structure),
   `check:docs:external` (manual external-link fetch; never a gate), `lint` (eslint
   over `src`, the JS tooling, and `.opencode` plugin sources, plus `bash -n` and
   `shellcheck --severity=warning` over the deploy and `scripts/` shell scripts,
@@ -1316,7 +1317,7 @@ npm test                    # vitest: server at the inherited umask, the full se
                             # server workers capped at 4 (APS_TEST_MAX_WORKERS=<n>
                             # overrides, 0/off uncaps)
 npm run check:docs          # local Markdown links, images, Help anchors, manifest pages,
-                            # served screenshots, and SPA Help targets
+                            # served screenshots, SPA Help targets, and decision entries
 npm run check:docs:external # manual: fetch external Markdown links (never a gate)
 npm run lint                # eslint; bash -n + shellcheck; actionlint; unit verify + sandbox + security; markdownlint
 npm run probe:sandbox       # manual live sandbox probe; needs systemd, a user manager, and an agent CLI

@@ -813,7 +813,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2031 vitest cases: 1365 server cases across 68 files (state machine,
+`npm test` runs 2032 vitest cases: 1365 server cases across 68 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -829,7 +829,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 666 web cases across 42 files (shared contract re-exports, NDJSON
+real socket) and 667 web cases across 42 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -921,7 +921,9 @@ of a supported type whose Help URL is exactly the asset URL for that file; any o
 local target must be an absolute URL or inline code.
 The SPA's own Help targets are declared in `src/web/src/links.ts`; the same test checks each
 slug and anchor against the manifest source and rejects a literal `?help=<slug>` or a
-quoted manifest slug anywhere else in the SPA. External destinations are a separate
+quoted manifest slug anywhere else in the SPA. It also reads `docs/03-decisions.md` and
+rejects a repeated `D<n>` heading or a second `**Context.**`, `**Decision.**`, or
+`**Cost.**` paragraph in one entry. External destinations are a separate
 opt-in check: `npm run check:docs:external` probes every unique external HTTP(S)
 destination with a bounded `HEAD`/`GET`, reports dead links as `file:line: URL — reason`,
 and a completed scan exits non-zero only for 404/410, DNS, timeout, TLS/connection, or

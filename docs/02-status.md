@@ -606,7 +606,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2031 vitest cases (one environmental root-skip): 1365 server across 68 files and 666 web across 42 files.
+- 2032 vitest cases (one environmental root-skip): 1365 server across 68 files and 667 web across 42 files.
   Both suites cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact
   count; `0` or `off` uncaps). The manual stress runners forward that override to the suite
   child while still scrubbing other inherited `APS_*` names. Also runs `scripts/smoke.sh` (built brain),
@@ -624,9 +624,11 @@ built and vended by the brain; real-CLI verification is still pending.
   checks links on Help-served pages against the manifest in
   `src/server/src/docs/manifest.ts`, requires served images and non-Markdown links to
   resolve to a regular supported `docs/screenshots/**` file whose Help URL is exactly its
-  `/api/docs/assets/` asset URL, and validates the SPA's own Help targets
+  `/api/docs/assets/` asset URL, validates the SPA's own Help targets
   from `src/web/src/links.ts` (slug and anchor) while rejecting any literal copy in other
-  SPA sources (external URLs are never fetched); run it alone with
+  SPA sources, and rejects duplicate `D<n>` decision headings or repeated
+  Context/Decision/Cost paragraphs in `docs/03-decisions.md` (external URLs are never
+  fetched); run it alone with
   `npm run check:docs`. External HTTP(S) destinations are checked only by the manual
   `npm run check:docs:external` (D124), which fetches unique targets with a bounded
   `HEAD`/`GET`, reports dead links as `file:line: URL — reason`, and is never part of

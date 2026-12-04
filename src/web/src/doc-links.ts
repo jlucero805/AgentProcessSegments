@@ -176,6 +176,109 @@ export function checkDocLinks(root: string): DocLinkProblem[] {
   );
 }
 
+const DECISIONS_FILE = 'docs/03-decisions.md';
+const DECISION_HEADING = /^## (D\d+)\.(?:\s|$)/;
+const DECISION_PARAGRAPH = /^ {0,3}\*\*(Context|Decision|Cost)\.\*\*(?:\s|$)/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+type DecisionParagraphLabel = 'Context' | 'Decision' | 'Cost';
+
+export interface DecisionEntryProblem {
+  /** Repo-relative path with forward slashes. */
+  file: string;
+  line: number;
+  /** The `D<n>` number of the entry that owns the duplicate. */
+  entry: string;
+  label: DecisionParagraphLabel;
+  reason: string;
+}
+
+/**
+ * Validate the paragraph structure of `docs/03-decisions.md`.
+ *
+ * Each top-level `## D<n>.` entry may carry at most one paragraph that starts
+ * with `**Context.**`, `**Decision.**`, or `**Cost.**`. Only paragraph-leading
+ * labels count, so prose that mentions a label stays free-form, and fenced code
+ * is ignored. Other bold leads such as `**Superseded ...**` are deliberately
+ * left alone: the gate owns duplication, not the full decision template.
+ */
+export function decisionEntryProblems(
+  markdown: string,
+  file = DECISIONS_FILE,
+): DecisionEntryProblem[] {
+  const problems: DecisionEntryProblem[] = [];
+  let entry: { number: string; firstLines: Map<DecisionParagraphLabel, number> } | null = null;
+  let paragraphStart = true;
+  let fence: { char: string; length: number } | null = null;
+
+  markdown.split(/\r?\n/).forEach((line, index) => {
+    const lineNumber = index + 1;
+    const fenceMatch = FENCE.exec(line);
+
+    if (fence !== null) {
+      if (
+        fenceMatch &&
+        fenceMatch[1]![0] === fence.char &&
+        fenceMatch[1]!.length >= fence.length &&
+        fenceMatch[2]!.trim() === ''
+      ) {
+        fence = null;
+        paragraphStart = true;
+      }
+      return;
+    }
+    if (fenceMatch) {
+      fence = { char: fenceMatch[1]![0]!, length: fenceMatch[1]!.length };
+      return;
+    }
+
+    const heading = DECISION_HEADING.exec(line);
+    if (heading) {
+      entry = { number: heading[1]!, firstLines: new Map() };
+      paragraphStart = true;
+      return;
+    }
+    if (/^## /.test(line)) {
+      entry = null;
+      paragraphStart = true;
+      return;
+    }
+    if (line.trim() === '') {
+      paragraphStart = true;
+      return;
+    }
+    if (entry === null || !paragraphStart) {
+      paragraphStart = false;
+      return;
+    }
+
+    paragraphStart = false;
+    const paragraph = DECISION_PARAGRAPH.exec(line);
+    if (!paragraph) return;
+    const label = paragraph[1] as DecisionParagraphLabel;
+    const first = entry.firstLines.get(label);
+    if (first === undefined) {
+      entry.firstLines.set(label, lineNumber);
+      return;
+    }
+    problems.push({
+      file,
+      line: lineNumber,
+      entry: entry.number,
+      label,
+      reason: `${entry.number} has a second ${label} paragraph (first at line ${first})`,
+    });
+  });
+
+  return problems;
+}
+
+/** Read the canonical decisions file and report repeated Context/Decision/Cost paragraphs. */
+export function checkDecisionEntries(root: string): DecisionEntryProblem[] {
+  const absoluteFile = path.join(path.resolve(root), DECISIONS_FILE);
+  return decisionEntryProblems(readFileSync(absoluteFile, 'utf8'));
+}
+
 /** The only manifest authority; manifest problems have no line in that file. */
 const MANIFEST_FILE = 'src/server/src/docs/manifest.ts';
 const HELP_SLUG = /^[a-z0-9-]+$/;

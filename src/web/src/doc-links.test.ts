@@ -4,10 +4,12 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { HELP_MANIFEST } from '../../server/src/docs/manifest';
 import {
+  checkDecisionEntries,
   checkDocLinks,
   checkHelpLinks,
   checkSpaHelpLinks,
   collectDocLinks,
+  decisionEntryProblems,
   extractDocLinks,
   manifestProblems,
   markdownFiles,
@@ -275,10 +277,95 @@ describe('documents links and anchors', () => {
     ]);
   });
 
-  it('checks every local link, image, anchor, and SPA Help target in the repository', () => {
+  it('reports repeated Context, Decision, and Cost paragraphs in decision entries', () => {
+    const markdown = [
+      '# Decisions',
+      '',
+      '## D1. Valid',
+      '',
+      '**Context.** One.',
+      '',
+      '**Decision.** One.',
+      '',
+      '**Cost.** One.',
+      '',
+      '**Superseded (v2).** Extra prose is allowed.',
+      '',
+      '## D2. Duplicate cost',
+      '',
+      '**Context.** One.',
+      '',
+      '**Decision.** One.',
+      '',
+      '**Cost.** First.',
+      '',
+      'A continuation mentions **Cost.** inline.',
+      '',
+      '**Cost.** Second.',
+      '',
+      '## D3. Duplicate context and decision',
+      '',
+      '**Context.** First.',
+      '',
+      '**Context.** Second.',
+      '',
+      '**Decision.** First.',
+      '',
+      '**Decision.** Second.',
+      '',
+      '**Cost.** One.',
+      '',
+      '## D4. Fenced labels',
+      '',
+      '**Context.** One.',
+      '',
+      '```md',
+      '**Decision.** Not a paragraph.',
+      '```',
+      '',
+      '**Decision.** Real.',
+      '',
+      '**Cost.** One.',
+      '',
+      '```md',
+      '**Cost.** Ignored.',
+      '```',
+      '',
+      '## Not a decision',
+      '',
+      '**Cost.** Outside any entry.',
+    ].join('\n');
+
+    expect(decisionEntryProblems(markdown)).toEqual([
+      {
+        file: 'docs/03-decisions.md',
+        line: 23,
+        entry: 'D2',
+        label: 'Cost',
+        reason: 'D2 has a second Cost paragraph (first at line 19)',
+      },
+      {
+        file: 'docs/03-decisions.md',
+        line: 29,
+        entry: 'D3',
+        label: 'Context',
+        reason: 'D3 has a second Context paragraph (first at line 27)',
+      },
+      {
+        file: 'docs/03-decisions.md',
+        line: 33,
+        entry: 'D3',
+        label: 'Decision',
+        reason: 'D3 has a second Decision paragraph (first at line 31)',
+      },
+    ]);
+  });
+
+  it('checks every local link, image, anchor, SPA Help target, and decision entry in the repository', () => {
     expect(checkDocLinks(repoRoot)).toEqual([]);
     expect(checkHelpLinks(repoRoot, HELP_MANIFEST)).toEqual([]);
     expect(checkSpaHelpLinks(repoRoot, HELP_MANIFEST, SPA_HELP_TARGETS)).toEqual([]);
+    expect(checkDecisionEntries(repoRoot)).toEqual([]);
   });
 
   it('keeps the real Help manifest honest', () => {

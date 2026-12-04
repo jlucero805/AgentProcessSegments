@@ -1,8 +1,10 @@
 # Rebuild decisions
 
 Rationale for choices made while rebuilding from `docs/01-system-spec.md`. Each entry
-records the context, the choice, and what it costs. The original design's D1 to D41 are
-not reproduced; this file covers only decisions this rebuild made.
+records the context, the choice, and what it costs. Each entry keeps at most one
+**Context.**, **Decision.**, and **Cost.** paragraph, enforced by the docs gate. The
+original design's D1 to D41 are not reproduced; this file covers only decisions this
+rebuild made.
 
 ## D1. better-sqlite3 v11 instead of the v9 pin (superseded by v13)
 
@@ -3164,11 +3166,6 @@ file; no runtime behavior, dependency, or manifest change. The SPA scan is a tex
 not a parser: it catches quoted slug literals (comments included) but not a slug assembled
 at runtime. External URLs are D124; image/non-Markdown targets are checked by D113/D125.
 
-**Cost.** One registry, one gate, and four cases in the existing docs-gate test file; no
-runtime behavior, dependency, or manifest change. The SPA scan is a text guard, not a
-parser: it catches quoted slug literals, and dynamically built `?help=` strings remain out
-of scope. External URLs are D124; image/non-Markdown targets are checked by D113/D125.
-
 ## D124. External documentation links are checked on demand
 
 **Context.** D99's gate resolves local links but deliberately skips external schemes, so
@@ -4116,3 +4113,23 @@ the usage response already joins the request title.
 
 **Cost.** One shell token and effect, one page prop, and one dependent loader effect; no
 API, SQL, schema, rollup, pricing, or dependency change.
+
+## D159. Decision entries keep one Context, Decision, and Cost paragraph
+
+**Context.** D123 carried a second `**Cost.**` paragraph that repeated the first with a
+stale case count, and no docs check noticed: the link, manifest, asset, and SPA target
+gates all passed.
+
+**Decision.** `decisionEntryProblems` in `src/web/src/doc-links.ts` splits
+`docs/03-decisions.md` into top-level `## D<n>.` entries and allows at most one paragraph
+per entry that starts with `**Context.**`, `**Decision.**`, or `**Cost.**`. Only a
+paragraph-leading label counts, so a mid-paragraph mention is prose; fenced code is
+ignored, and other bold leads such as `**Superseded ...**` stay allowed. A duplicate
+reports the line, entry number, and label. `checkDecisionEntries` reads the canonical file,
+and the repository-wide docs-gate test runs it with the other checkers, so `npm test` and
+`npm run check:docs` fail on the shape D123 had.
+
+**Cost.** One pure parser, one file-reading wrapper, and one fixture case in the existing
+docs-gate test. The gate checks duplication only: it does not require all three paragraphs,
+enforce their order, validate other bold labels, or judge whether a retained paragraph is
+still accurate.

@@ -176,6 +176,68 @@ export function checkDocLinks(root: string): DocLinkProblem[] {
   );
 }
 
+const DECISIONS_FILE = 'docs/03-decisions.md';
+const DECISION_HEADING = /^## (D\d+)\.(?:\s|$)/;
+const DECISION_PARAGRAPH = /^\*\*(Context|Decision|Cost)\.\*\*/;
+
+interface DecisionEntry {
+  number: string;
+  paragraphs: Map<string, number>;
+}
+
+/**
+ * Validate the numbering and block structure of `docs/03-decisions.md`.
+ *
+ * Every `D<n>` heading must be unique, and an entry may carry at most one
+ * `**Context.**`, `**Decision.**`, and `**Cost.**` paragraph. Only line-start
+ * labels count, so prose that mentions a label does not trip the gate. The Help
+ * manifest already owns the file's existence; this checker reports structure
+ * only.
+ */
+export function checkDecisionEntries(root: string): DocLinkProblem[] {
+  const absoluteFile = path.join(path.resolve(root), DECISIONS_FILE);
+  const problems: DocLinkProblem[] = [];
+  const numbers = new Set<string>();
+  let entry: DecisionEntry | null = null;
+
+  const lines = readFileSync(absoluteFile, 'utf8').split(/\r?\n/);
+  lines.forEach((line, index) => {
+    const heading = DECISION_HEADING.exec(line);
+    if (heading) {
+      const number = heading[1]!;
+      if (numbers.has(number)) {
+        problems.push({
+          file: DECISIONS_FILE,
+          line: index + 1,
+          target: number,
+          reason: `duplicate decision number ${number}`,
+        });
+      } else {
+        numbers.add(number);
+      }
+      entry = { number, paragraphs: new Map() };
+      return;
+    }
+
+    if (entry === null) return;
+    const paragraph = DECISION_PARAGRAPH.exec(line);
+    if (!paragraph) return;
+
+    const label = paragraph[1]!;
+    const count = (entry.paragraphs.get(label) ?? 0) + 1;
+    entry.paragraphs.set(label, count);
+    if (count > 1) {
+      problems.push({
+        file: DECISIONS_FILE,
+        line: index + 1,
+        target: label,
+        reason: `duplicate ${label} paragraph in ${entry.number}`,
+      });
+    }
+  });
+  return problems;
+}
+
 /** The only manifest authority; manifest problems have no line in that file. */
 const MANIFEST_FILE = 'src/server/src/docs/manifest.ts';
 const HELP_SLUG = /^[a-z0-9-]+$/;

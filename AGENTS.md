@@ -45,7 +45,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2051 vitest cases: 1374 server across 69 files (one environmental root-skip) and 677 web across 43 files, all green.
+- 2052 vitest cases: 1374 server across 69 files (one environmental root-skip) and 678 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -127,9 +127,9 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1374 server + 677 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1374 server + 678 web, the umask 077 re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
-                               # served screenshots, SPA Help targets
+                               # served screenshots, SPA Help targets, decision-entry structure
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
@@ -867,7 +867,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     regular `docs/screenshots/**` file of a type in `src/server/src/docs/assets.ts`, and
     `resolveDocImage`/`resolveDocHref` must map it to the exact `/api/docs/assets/...` URL
     for that file; any other local target fails, so use an absolute URL or inline code.
-    Internal-only docs (`05-plan`, `06-refactor-audit`,
+    `checkDecisionEntries` also reads `docs/03-decisions.md`: every `D<n>` heading must be
+    unique, and each entry may carry only one line-start `**Context.**`, `**Decision.**`,
+    and `**Cost.**` paragraph. Internal-only docs (`05-plan`, `06-refactor-audit`,
     `09-backlog`, `AGENTS.md`, skills) never render in Help, so a served page refers to
     them as inline code or an absolute GitHub URL. Run it alone with `npm run check:docs`;
     it is part of `npm test`, not `npm run lint`. External HTTP(S) destinations are

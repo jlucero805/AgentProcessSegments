@@ -3164,11 +3164,6 @@ file; no runtime behavior, dependency, or manifest change. The SPA scan is a tex
 not a parser: it catches quoted slug literals (comments included) but not a slug assembled
 at runtime. External URLs are D124; image/non-Markdown targets are checked by D113/D125.
 
-**Cost.** One registry, one gate, and four cases in the existing docs-gate test file; no
-runtime behavior, dependency, or manifest change. The SPA scan is a text guard, not a
-parser: it catches quoted slug literals, and dynamically built `?help=` strings remain out
-of scope. External URLs are D124; image/non-Markdown targets are checked by D113/D125.
-
 ## D124. External documentation links are checked on demand
 
 **Context.** D99's gate resolves local links but deliberately skips external schemes, so
@@ -4116,3 +4111,22 @@ the usage response already joins the request title.
 
 **Cost.** One shell token and effect, one page prop, and one dependent loader effect; no
 API, SQL, schema, rollup, pricing, or dependency change.
+
+## D159. Decision entries keep unique numbers and one block per label
+
+**Context.** D123 carried a second `**Cost.**` paragraph, and a feature branch carried
+two `## D155` headings, without failing any gate. A reader could take a stale cost or
+follow an ambiguous cross-reference, and later entries landed after the wrong heading.
+
+**Decision.** `checkDecisionEntries` in `src/web/src/doc-links.ts` reads
+`docs/03-decisions.md`, requires every `## D<n>.` number to be unique, and allows at most
+one line-start `**Context.**`, `**Decision.**`, and `**Cost.**` paragraph per entry. It
+reports the duplicate line, label, and entry number through the same `DocLinkProblem`
+shape as the link gates. The existing repository-wide docs-gate test runs it beside
+`checkDocLinks`, `checkHelpLinks`, and `checkSpaHelpLinks`, so `npm run check:docs` and
+`npm test` fail on a repeated heading or block. Only line-start labels count, so prose
+that mentions a label and other bold leads such as `**Superseded ...**` are ignored.
+
+**Cost.** One checker and one fixture case in the existing docs-gate test; no runtime,
+manifest, dependency, or API change. The scan is structural only: it cannot tell whether
+a Cost paragraph is stale or whether a cross-reference points at the right entry.

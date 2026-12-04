@@ -224,7 +224,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   text in the browser, so an inherited `LANG`/`TZ` would otherwise change the committed
   image. It starts its own terminal daemon from the built `daemon-main.js` with the same
   pins, so the terminal capture stays on the daemon backend and never attaches to the
-  host's socket. The Claude and MCP smokes keep deliberate
+  host's socket. Before staging the demo board it asserts the pins still require that
+  daemon and keep the socket inside the throwaway data dir; a host service or inherited
+  setting cannot satisfy the capture. The Claude and MCP smokes keep deliberate
   `SBOX_*` pins to prove the legacy aliases: scrubbing inherited `APS_*` first is what
   makes those pins authoritative. The Claude smoke pins its legacy
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical

@@ -45,6 +45,7 @@ import {
 } from './e2e/auth.mjs';
 import { checkBuildFreshness } from './e2e/build-freshness.mjs';
 import {
+  assertScreenshotTerminalPins,
   buildPinnedEnv,
   buildScreenshotPins,
   SCREENSHOT_BROWSER_PINS,
@@ -905,10 +906,10 @@ function screenshotPins(port, authToken) {
   });
 }
 
-function startServer(pins) {
+function startServer(env) {
   const child = spawn(process.execPath, [appPath], {
     cwd: root,
-    env: buildPinnedEnv(process.env, pins),
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (chunk) => serverLogs.push(chunk.toString()));
@@ -921,10 +922,10 @@ function startServer(pins) {
  * in the throwaway data dir, so the run never attaches to the host's service;
  * daemon-main replaces a stale socket only after its connect probe fails.
  */
-function startDaemon(pins) {
+function startDaemon(env) {
   const child = spawn(process.execPath, [daemonPath], {
     cwd: root,
-    env: buildPinnedEnv(process.env, pins),
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (chunk) => daemonLogs.push(chunk.toString()));
@@ -1240,6 +1241,15 @@ function pngSize(file) {
 }
 
 async function capture() {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const authToken = generateAuthToken();
+  const pins = screenshotPins(port, authToken);
+  // Prove the daemon-owned terminal before deleting or creating any staged
+  // state, so a bad pin cannot leave a partial refresh behind.
+  assertScreenshotTerminalPins(pins, dataDir);
+  const childEnv = buildPinnedEnv(process.env, pins);
+
   rmSync(demoRoot, { recursive: true, force: true });
   mkdirSync(terminalCwd, { recursive: true });
   mkdirSync(pluginsDir, { recursive: true });
@@ -1247,12 +1257,8 @@ async function capture() {
   writeConfig();
   mkdirSync(shotsDir, { recursive: true });
 
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
-  const authToken = generateAuthToken();
-  const pins = screenshotPins(port, authToken);
-  daemon = startDaemon(pins);
-  server = startServer(pins);
+  daemon = startDaemon(childEnv);
+  server = startServer(childEnv);
 
   await waitFor(async () => {
     try {

@@ -1270,6 +1270,14 @@ describe('TerminalPanel polling fallback', () => {
     return calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET').length;
   }
 
+  // Testing Library's waitFor drives its retry interval with the real setInterval,
+  // but these tests fake setInterval so they can advance the 5 s poll deterministically.
+  // waitFor would therefore never retry unless the DOM changed. Flush the mount's
+  // fetch and React work through the fake clock instead.
+  async function settle(): Promise<void> {
+    await advance(0);
+  }
+
   it('discovers a session created outside the storage signal', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const one = session('one', 1, { cwd: '/tmp/one' });
@@ -1279,10 +1287,9 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse([one]), list: () => jsonResponse(list) });
 
     renderPanel({ onSessionsChanged });
-    await waitFor(() =>
-      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true),
-    );
-    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true);
+    expect(onSessionsChanged).toHaveBeenCalledTimes(1);
 
     list = [one, two];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
@@ -1303,10 +1310,9 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
 
     renderPanel({ onSessionsChanged });
-    await waitFor(() =>
-      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true),
-    );
-    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true);
+    expect(onSessionsChanged).toHaveBeenCalledTimes(1);
 
     list = [one, session('two', 2, { cwd: '/tmp/two', alive: false })];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
@@ -1326,15 +1332,14 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
 
     renderPanel();
-    await waitFor(() =>
-      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=two'))).toBe(true),
-    );
+    await settle();
+    expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=two'))).toBe(true);
 
     list = [one];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await flush();
 
-    await waitFor(() => expect(readTerminalLayout().activeId).toBe('one'));
+    expect(readTerminalLayout().activeId).toBe('one');
     expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true);
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
@@ -1346,7 +1351,8 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
 
     renderPanel();
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await settle();
+    expect(FakeWebSocket.instances).toHaveLength(1);
 
     list = [];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
@@ -1370,7 +1376,8 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     renderPanel({ onError });
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await settle();
+    expect(FakeWebSocket.instances).toHaveLength(1);
 
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await flush();
@@ -1399,7 +1406,8 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     renderPanel();
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await settle();
+    expect(FakeWebSocket.instances).toHaveLength(1);
     expect(listCalls(calls)).toBe(0);
 
     setVisibility('hidden');
@@ -1442,7 +1450,8 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     renderPanel();
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await settle();
+    expect(FakeWebSocket.instances).toHaveLength(1);
 
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await advance(TERMINAL_SYNC_INTERVAL_MS * 3);
@@ -1465,7 +1474,8 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse([one]), list: () => jsonResponse(list) });
 
     renderPanel({ onSessionsChanged });
-    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(onSessionsChanged).toHaveBeenCalledTimes(1);
 
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await flush();
@@ -1486,7 +1496,8 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     const view = renderPanel();
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await settle();
+    expect(FakeWebSocket.instances).toHaveLength(1);
     const before = listCalls(calls);
 
     view.unmount();

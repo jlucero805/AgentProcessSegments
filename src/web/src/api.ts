@@ -84,23 +84,6 @@ export class ApiError extends Error {
   }
 }
 
-/**
- * A 401 from any authenticated API call means the session is gone. Components
- * subscribe here instead of handling the same redirect in every catch block.
- */
-const authFailureListeners = new Set<() => void>();
-
-export function subscribeAuthFailure(listener: () => void): () => void {
-  authFailureListeners.add(listener);
-  return () => {
-    authFailureListeners.delete(listener);
-  };
-}
-
-export function reportAuthFailure(): void {
-  for (const listener of [...authFailureListeners]) listener();
-}
-
 function describe(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;
@@ -138,32 +121,16 @@ async function toApiError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message, body?.['issues'], code, retryAfterSeconds);
 }
 
-interface RequestOptions {
-  /**
-   * The login form and the startup status probe own their 401s. Publishing them
-   * as a session loss would replace their inline error with the login gate.
-   */
-  suppressAuthFailure?: boolean;
+async function failWith(response: Response): Promise<never> {
+  throw await toApiError(response);
 }
 
-async function failWith(response: Response, options: RequestOptions): Promise<never> {
-  const error = await toApiError(response);
-  if (response.status === 401 && options.suppressAuthFailure !== true) {
-    reportAuthFailure();
-  }
-  throw error;
-}
-
-async function request<T>(
-  path: string,
-  init: RequestInit = {},
-  options: RequestOptions = {},
-): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json' };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
 
   const response = await fetch(path, { ...init, headers: { ...headers, ...(init.headers ?? {}) } });
-  if (!response.ok) return failWith(response, options);
+  if (!response.ok) return failWith(response);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -190,7 +157,7 @@ export async function streamNdjson(
     headers.set('content-type', 'application/json');
   }
   const response = await fetch(path, { ...init, headers });
-  if (!response.ok) return failWith(response, {});
+  if (!response.ok) return failWith(response);
   if (!response.body) return;
 
   const reader = response.body.getReader();
@@ -222,19 +189,6 @@ export async function streamNdjson(
 }
 
 export const api = {
-  getAuthStatus(): Promise<{ authenticated: boolean }> {
-    return request('/api/auth/status', {}, { suppressAuthFailure: true });
-  },
-  login(token: string): Promise<void> {
-    return request(
-      '/api/auth/login',
-      { method: 'POST', body: JSON.stringify({ token }) },
-      { suppressAuthFailure: true },
-    );
-  },
-  logout(): Promise<void> {
-    return request('/api/auth/logout', { method: 'POST' });
-  },
   getRequests(query: Record<string, string | undefined> = {}): Promise<Request[]> {
     return request(withQuery('/api/requests', query));
   },

@@ -83,7 +83,8 @@ export const HELP_MANIFEST: readonly DocManifestEntry[] = Object.freeze([
     slug: '15-security-model',
     title: 'Security model',
     group: 'Operations',
-    description: 'Operator auth, the Host allowlist, and the loopback/tunnel boundary.',
+    description:
+      'The delegated-authentication decision, the Host allowlist, and the loopback/tunnel boundary.',
     source: 'docs/15-security-model.md',
   },
   {

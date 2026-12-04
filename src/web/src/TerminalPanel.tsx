@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { ApiError, api, describeError, reportAuthFailure } from './api';
+import { ApiError, api, describeError } from './api';
 import {
   reconnectDelay,
   shouldAutoReconnect,
@@ -508,26 +508,6 @@ export function TerminalPanel({
       }, reconnectDelay(attempt));
     }
 
-    const stopIfSignedOut = async (): Promise<void> => {
-      try {
-        const { authenticated } = await api.getAuthStatus();
-        if (disposed) return;
-        if (!authenticated) {
-          // The browser cannot read the handshake's 401, so the public status
-          // endpoint is the discriminator. Do not retry a socket or list call
-          // that can only fail again.
-          term.write('\r\n\x1b[31mSession expired — sign in again.\x1b[0m\r\n');
-          setConnection('error');
-          reportAuthFailure();
-          return;
-        }
-      } catch {
-        // A restarting brain also fails this probe; fall through to the existing
-        // backoff so a transient outage still reconnects.
-      }
-      if (!disposed) scheduleRetry();
-    };
-
     const markClosed = (event: CloseEvent): void => {
       if (disposed) return;
       if (socketRef.current === socket) socketRef.current = null;
@@ -551,7 +531,7 @@ export function TerminalPanel({
         void refreshSessions();
         return;
       }
-      void stopIfSignedOut();
+      scheduleRetry();
     };
 
     socket.onopen = () => {

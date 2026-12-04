@@ -31,6 +31,7 @@ Environment=APS_PORT=7391
 Environment=APS_DB=%h/agent-process-segments/agent-process-segments.sqlite
 Environment=APS_WEB_DIR=%h/agent-process-segments/src/web/dist
 # The in-app Help surface reads Markdown and screenshots from here.
+# Authenticate at the tunnel/SSO and in each harness; the brain has no operator auth (D160).
 Environment=APS_DOCS_DIR=%h/agent-process-segments/docs
 Environment=APS_DATA_DIR=%h/.agent-process-segments
 # systemd does not read the shell profile. Keep node, git, claude, and opencode on PATH.

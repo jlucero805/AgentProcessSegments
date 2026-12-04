@@ -14,7 +14,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
-import { bearerHeaders, generateAuthToken } from './e2e/auth.mjs';
 import { buildE2eEnv, buildE2ePins } from './e2e/env.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -56,12 +55,11 @@ async function waitFor(check, label, timeout = 30_000) {
   throw new Error(`timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`);
 }
 
-function makeClient(base, authToken) {
+function makeClient(base) {
   return async function call(method, route, body) {
     const response = await fetch(`${base}${route}`, {
       method,
       headers: {
-        ...bearerHeaders(authToken),
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -105,8 +103,7 @@ async function setWorking(id, working) {
 async function main() {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const authToken = generateAuthToken();
-  const call = makeClient(base, authToken);
+  const call = makeClient(base);
 
   chmodSync(mock, 0o755);
   mkdirSync(home, { recursive: true });
@@ -123,7 +120,6 @@ async function main() {
         port,
         base,
         pluginsDir,
-        authToken,
       }),
     ),
     stdio: ['ignore', 'pipe', 'pipe'],

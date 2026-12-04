@@ -7,7 +7,6 @@ import { ConfigPage } from './ConfigPage';
 import { CreateModal } from './CreateModal';
 import { HelpPanel } from './HelpPanel';
 import { KbEntries } from './KbEntries';
-import { Login, type LoginReason } from './Login';
 import { MasterDetail } from './MasterDetail';
 import { RequestDetail } from './RequestDetail';
 import {
@@ -23,14 +22,14 @@ import {
 import { ScorecardsPage } from './ScorecardsPage';
 import { SkillsPage } from './SkillsPage';
 import { UsagePage } from './UsagePage';
-import { api, subscribeAuthFailure } from './api';
+import { api } from './api';
 import { GETTING_STARTED_HELP, REPO_URL } from './links';
 import { mergeSlashCommands } from './slash';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import { terminalBadge } from './terminalSessions';
 import type { CellDetail, CommandInfo, TerminalStatus, UsageSegment } from './types';
 import { USAGE_SEGMENTS } from './types';
-import { Button, Card, cn } from './ui';
+import { Button, cn } from './ui';
 import { useBudgets } from './useBudgets';
 import { useCells } from './useCells';
 
@@ -141,7 +140,7 @@ function NavButton({
   );
 }
 
-function OperatorShell({ onLogout }: { onLogout: () => void }) {
+function OperatorShell() {
   const [initialRoute] = useState(readRoute);
   const [page, setPage] = useState<Page>(initialRoute.page);
   const [cellId, setCellId] = useState<string | null>(initialRoute.cellId);
@@ -638,14 +637,6 @@ function OperatorShell({ onLogout }: { onLogout: () => void }) {
               </svg>
             </a>
           </div>
-          <Button
-            variant="ghost"
-            className="w-full justify-start"
-            data-testid="nav-logout"
-            onClick={onLogout}
-          >
-            Log out
-          </Button>
         </div>
       </aside>
 
@@ -836,116 +827,10 @@ function OperatorShell({ onLogout }: { onLogout: () => void }) {
   );
 }
 
-type AuthState =
-  | { phase: 'checking' }
-  | { phase: 'authenticated' }
-  | { phase: 'unauthenticated'; reason: LoginReason }
-  | { phase: 'error' };
-
-function AuthStatusFrame({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-950 px-4 text-zinc-200">
-      <Card className="w-full max-w-sm p-5">{children}</Card>
-    </div>
-  );
-}
-
-/**
- * The startup gate. Nothing from the operator shell mounts until the status
- * probe answers true, so the login surface never triggers board, terminal, or
- * docs calls. A lost session reuses the same gate and keeps the URL.
- */
+/** Authentication is delegated to the harnesses and the tunnel/SSO, so the SPA
+ * renders the operator shell directly with no login gate. */
 export function App() {
-  const [auth, setAuth] = useState<AuthState>({ phase: 'checking' });
-  const [checkKey, setCheckKey] = useState(0);
-  const authSeq = useRef(0);
-
-  useEffect(() => {
-    const seq = ++authSeq.current;
-    void api.getAuthStatus().then(
-      ({ authenticated }) => {
-        if (seq !== authSeq.current) return;
-        setAuth(
-          authenticated
-            ? { phase: 'authenticated' }
-            : { phase: 'unauthenticated', reason: 'required' },
-        );
-      },
-      () => {
-        if (seq === authSeq.current) setAuth({ phase: 'error' });
-      },
-    );
-    return () => {
-      if (authSeq.current === seq) authSeq.current += 1;
-    };
-  }, [checkKey]);
-
-  const retry = useCallback(() => {
-    setAuth({ phase: 'checking' });
-    setCheckKey((key) => key + 1);
-  }, []);
-
-  useEffect(
-    () =>
-      subscribeAuthFailure(() => {
-        setAuth((current) =>
-          current.phase === 'authenticated'
-            ? { phase: 'unauthenticated', reason: 'expired' }
-            : current,
-        );
-      }),
-    [],
-  );
-
-  const logout = useCallback(async () => {
-    try {
-      await api.logout();
-    } catch {
-      // The operator asked to sign out; local access still ends if the POST fails.
-    }
-    // A status probe that started before the logout must not re-authenticate us.
-    authSeq.current += 1;
-    setAuth({ phase: 'unauthenticated', reason: 'required' });
-  }, []);
-
-  if (auth.phase === 'checking') {
-    return (
-      <AuthStatusFrame>
-        <p data-testid="auth-checking" className="text-sm text-zinc-400">
-          Checking session…
-        </p>
-      </AuthStatusFrame>
-    );
-  }
-
-  if (auth.phase === 'error') {
-    return (
-      <AuthStatusFrame>
-        <div data-testid="auth-unreachable">
-          <h1 className="text-base font-semibold tracking-tight text-zinc-100">
-            Cannot reach the brain
-          </h1>
-          <p className="mt-2 text-sm text-zinc-400">
-            The auth status check failed. The brain may be restarting.
-          </p>
-          <Button variant="primary" className="mt-4" onClick={retry}>
-            Retry
-          </Button>
-        </div>
-      </AuthStatusFrame>
-    );
-  }
-
-  if (auth.phase === 'unauthenticated') {
-    return (
-      <Login
-        reason={auth.reason}
-        onAuthenticated={() => setAuth({ phase: 'authenticated' })}
-      />
-    );
-  }
-
-  return <OperatorShell onLogout={() => void logout()} />;
+  return <OperatorShell />;
 }
 
 export default App;

@@ -38,14 +38,15 @@ digests.
 13. `docs/13-cell-wizard.md` is the cell creation chat and policy setup workflow.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
-15. `docs/15-security-model.md` is the app-wide operator auth and Host-allowlist design
-    (D151). The server auth core, SPA login, MCP/script client credentials, and the exact
-    Host allowlist are built. `docs/02-status.md` is the built/not-built authority.
+15. `docs/15-security-model.md` records the delegated-authentication decision (D160), the
+    exact Host allowlist, and the same-origin guard. The orchestration layer does not
+    authenticate operators; each harness owns its provider credentials.
+    `docs/02-status.md` is the built/not-built authority.
 
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2051 vitest cases: 1374 server across 69 files (one environmental root-skip) and 677 web across 43 files, all green.
+- 1988 vitest cases: 1330 server across 67 files (one environmental root-skip) and 658 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -127,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1374 server + 677 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1330 server + 658 web, the umask 077 re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -230,22 +231,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical
   `APS_*` paths. Both pin `XDG_CONFIG_HOME`/`XDG_STATE_HOME`, and the MCP smoke also pins
   `OPENCODE_CONFIG_DIR`, because `loadConfig()` and `SkillCatalog` read those directories
-  directly, outside `readEnv`. Every proof builder now also requires a per-run
-  `authToken`: the E2E, screenshot, and probe pins carry `APS_AUTH_TOKEN`, the Claude
-  smoke carries the legacy `SBOX_AUTH_TOKEN`, and the MCP client pins use the legacy
-  alias while the MCP brain uses the canonical name. `scripts/e2e/auth.mjs` owns the
-  script-side token lookup, bearer header, login, and cookie helpers; `scripts/e2e/env.test.mjs`
-  guards the builders and each script's call site (`npm run test:e2e-env`); the pin
-  builders reject missing or relative paths so a dropped mock or port cannot fall back to
-  a real CLI on `PATH`.
-  The operator token is never passed in argv, a URL, or a log. The harness injects it
-  only into the bundled MCP child config and scrubs `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`
-  from the agent environment; generated `mcp-config.json` and `opencode.json` are `0600`.
-  With no token the MCP proxy makes one unauthenticated attempt so a pre-auth brain keeps
-  working; a `401` becomes the actionable missing-token error.
-  Browser proof scripts log in through `POST /api/auth/login` and inject the host-only
-  `aps_session` cookie; Node terminal clients use `ws` to carry that cookie. The shell
-  smoke writes the header to a `0600` curl header file, never `curl -H` in argv.
+  directly, outside `readEnv`. The proof builders reject missing or relative paths so a
+  dropped mock or port cannot fall back to a real CLI on `PATH`; they carry no operator
+  credential because the brain has no auth guard (D160). `scripts/e2e/env.test.mjs`
+  guards the builders and each script's call site (`npm run test:e2e-env`). Generated
+  `mcp-config.json` and `opencode.json` are `0600`.
   CI's E2E, MCP stdio, and Claude mock smoke steps export the same hostile sentinels
   (`SBOX_HARNESS_BIN=/bin/false`, `APS_HARNESS=opencode`,
   `APS_BRAIN_URL=http://127.0.0.1:1`, `APS_REQUEST_ID=hostile-request`, ...);
@@ -514,11 +504,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     actionable error only when all four are live. Keep scrollback bounded and the UI
     desktop-only; `APS_TERMINAL=0` disables creation and `APS_TERMINAL_DAEMON=0` is only
     the local in-process escape hatch. The terminal API and socket use the exact Host
-    allowlist and the operator-auth guard: the HTTP routes accept the `aps_session` cookie
-    or a bearer token, the WebSocket handshake requires the cookie, and an unknown `Host`
-    gets `403 forbidden_host` before attach. The panel probes `GET /api/auth/status` on a
-    retryable close and returns to login after an auth failure. A non-loopback bind
-    requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is loopback-only.
+    allowlist and the same-origin guard: an unknown `Host` gets `403 forbidden_host`
+    before attach, and a foreign browser `Origin` is rejected. There is no in-process
+    operator auth (D160). A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`.
 18. **Concurrency is per cell, and cycles are bounded.** The master counts `working`
     requests in the cell and stops starting turns at `max_concurrent` (default 3). Each
     cycle selects at most that spare capacity, latest schedulable segments first and
@@ -928,15 +916,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     A new repair uses the same scanner; the guard in
     `src/server/test/repair-permissions.test.ts` fails if another maintenance module
     mentions `chmodSync` or a CLI bypasses the shared runner.
-50. **The SPA never fetches data before auth.** `App` probes `GET /api/auth/status`
-    before mounting the operator shell; the login screen, the shell, and every API call
-    are separate lifetimes. Paste the token only into the login form's POST body: never
-    store it in `localStorage`/`sessionStorage`, put it in a URL, or log it. Any `401`
-    from the shared `api.ts` request/stream path publishes one auth-failure event and
-    returns to login; the login route and the status probe opt out of that event. The
-    terminal WebSocket uses the `aps_session` cookie only and probes auth status before
-    reconnecting, so a rejected upgrade never loops. Keep `/api/auth/*` the only public
-    API surface and leave the Host allowlist to its own slice.
+50. **The SPA has no login gate.** `App` renders the operator shell directly; there is no
+    status probe, token form, logout action, or auth-failure redirect. Authentication is
+    delegated to the harnesses and the tunnel/SSO (D160). Keep the shared request path
+    free of credential handling, and leave the Host and Origin guards to their own
+    slice.
 51. **The top-level shell owns the single deploy rollback.** `deploy/upgrade-vps.sh` and
     `deploy/cutover-vps.sh` keep `set -E` so a failure inside a shell function reaches the
     `ERR` trap, but the trap is inherited by the redirected `npm`/build/migration
@@ -948,14 +932,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     build-failure cases in `src/server/test/upgrade.test.ts` and
     `src/server/test/cutover.test.ts` pin exactly one failure line, rollback, restore, and
     prune.
-52. **Operator auth is default-deny and one credential.** `APS_AUTH` defaults on; every
-    `/api/*` and `/ws*` request is denied except `POST /api/auth/login`,
-    `GET /api/auth/status`, and `POST /api/auth/logout`, plus the public health/SPA
-    surfaces. Browsers use the host-only `aps_session` cookie; `/api/*` also accepts
-    `Authorization: Bearer <token>`, while WebSockets use the cookie only. Never log or
-    URL-encode the token, never add an authenticated surface without deciding its auth,
-    and never allow `APS_AUTH=off` on a non-loopback bind or with
-    `APS_ALLOW_REMOTE_BIND=1`.
+52. **The orchestration layer does not authenticate operators.** Auth belongs to each
+    harness and to the tunnel/SSO in front of the loopback port (D160). There is no
+    operator token, login endpoint, session cookie, or API/WebSocket auth guard. Keep the
+    exact Host allowlist and the same-origin guard, and keep the bind loopback-only unless
+    `APS_ALLOW_REMOTE_BIND=1` is set deliberately.
 
 ## Extension recipes
 

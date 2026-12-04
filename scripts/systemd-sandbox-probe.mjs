@@ -33,13 +33,6 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import {
-  AUTH_TOKEN_ENV_NAMES,
-  bearerHeaders,
-  cookieHeader,
-  generateAuthToken,
-  loginForCookie,
-} from './e2e/auth.mjs';
-import {
   buildPinnedEnv,
   buildProbePins,
   probeLayout,
@@ -685,7 +678,6 @@ async function apiCall(context, method, route, body) {
   const response = await fetch(`${context.base}${route}`, {
     method,
     headers: {
-      ...(route === '/health' ? {} : bearerHeaders(context.authToken)),
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -716,11 +708,10 @@ async function runTerminal(context) {
   const scriptFile = path.join(context.layout.root, 'terminal-probe.sh');
   writeFileSync(scriptFile, terminalScript(context), { mode: 0o700 });
   const info = await apiCall(context, 'POST', '/api/terminals', { cols: 120, rows: 40 });
-  const cookie = await loginForCookie({ base: context.base, token: context.authToken });
   const client = new TerminalClient(
     `ws://127.0.0.1:${context.port}/ws/terminal?sessionId=${encodeURIComponent(info.id)}`,
     context.timeoutMs,
-    cookie === null ? {} : cookieHeader(cookie),
+    {},
   );
   try {
     await client.connect();
@@ -978,17 +969,8 @@ function startUnit(context, properties = sandboxProperties(context)) {
     '-p',
     `StandardError=file:${errorFile}`,
   ];
-  const secretNames = new Set(AUTH_TOKEN_ENV_NAMES);
-  const secretEnv = [];
   for (const [key, value] of Object.entries(context.pins)) {
-    if (secretNames.has(key)) secretEnv.push(`${key}=${value}`);
-    else args.push(`--setenv=${key}=${value}`);
-  }
-  if (secretEnv.length > 0) {
-    const envFile = path.join(context.layout.dataDir, 'probe-auth.env');
-    writeFileSync(envFile, `${secretEnv.join('\n')}\n`, { mode: 0o600 });
-    chmodSync(envFile, 0o600);
-    args.push('-p', `EnvironmentFile=${envFile}`);
+    args.push(`--setenv=${key}=${value}`);
   }
   for (const [key, value] of properties) {
     args.push('-p', value === '' ? `${key}=` : `${key}=${value}`);
@@ -1061,7 +1043,6 @@ async function runCandidate(options, candidate, index, contextBase) {
   const unit = `aps-sandbox-probe-${process.pid}-${index}`;
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const authToken = generateAuthToken();
   const pins = buildProbePins({
     root: runRoot,
     repo: repoRoot,
@@ -1072,7 +1053,6 @@ async function runCandidate(options, candidate, index, contextBase) {
     opencodeBin: contextBase.opencodeBin,
     turnTimeoutMs: options.timeoutMs,
     pathValue: process.env.PATH,
-    authToken,
   });
   const problems = probePinProblems({ root: runRoot, realHome: os.homedir(), pins });
   if (problems.length > 0) {
@@ -1087,7 +1067,6 @@ async function runCandidate(options, candidate, index, contextBase) {
     port,
     base,
     pins,
-    authToken,
     timeoutMs: options.timeoutMs,
     turnTimeoutMs: options.timeoutMs,
     srvRepo: contextBase.srvRepo,

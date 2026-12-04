@@ -145,7 +145,7 @@ describe('server test wall-clock sleep guard', () => {
       'use an observable wait or add a justified no-restricted-syntax disable',
     ).toEqual([]);
     expect(exceptions).toEqual({
-      'harness.test.ts': 3,
+      'harness.test.ts': 2,
       'migrate-paths.test.ts': 1,
     });
   });

@@ -3,7 +3,6 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { scrubAuthTokenEnv } from '../../auth/client-token.js';
 import type { ClarifyEvent, TranscriptMsg } from '../../domain/request.js';
 import type { ErrorSink } from '../../logging/errors.js';
 import { MCP_SERVER_KEY } from '../../mcp/identity.js';
@@ -70,7 +69,7 @@ export function scrubOpencodeConfigEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEn
  * spawn path and the model probe.
  */
 export function opencodeHarnessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...scrubAuthTokenEnv(scrubOpencodeConfigEnv(env)), [PROJECT_DISABLE_ENV]: '1' };
+  return { ...scrubOpencodeConfigEnv(env), [PROJECT_DISABLE_ENV]: '1' };
 }
 
 /** Warn once per set override without naming its value; inline config may hold secrets. */
@@ -92,7 +91,6 @@ export function opencodeHarnessServer(
   brainUrl: string,
   scope: string,
   draftId?: string,
-  authToken: string | null = null,
   dataDir: string | null = null,
 ): Record<string, unknown> {
   return {
@@ -103,7 +101,6 @@ export function opencodeHarnessServer(
       APS_REQUEST_ID: requestId,
       APS_SESSION_SCOPE: scope,
       ...(draftId ? { APS_SETUP_DRAFT_ID: draftId } : {}),
-      ...(authToken !== null ? { APS_AUTH_TOKEN: authToken } : {}),
       ...(dataDir !== null ? { APS_DATA_DIR: dataDir } : {}),
     },
     // Keep harness tools native so each call is visible and small models do not
@@ -273,7 +270,6 @@ export class OpencodeHarness implements AgentHarness {
     private readonly home = os.homedir(),
     private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly errors?: ErrorSink,
-    private readonly authToken: string | null = null,
     private readonly dataDir: string | null = null,
   ) {}
 
@@ -301,7 +297,6 @@ export class OpencodeHarness implements AgentHarness {
           this.brainUrl,
           session.scope,
           session.draftId,
-          this.authToken,
           this.dataDir,
         ),
       },

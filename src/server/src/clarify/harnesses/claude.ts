@@ -3,7 +3,6 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { scrubAuthTokenEnv } from '../../auth/client-token.js';
 import type { TranscriptMsg } from '../../domain/request.js';
 import type { ErrorSink } from '../../logging/errors.js';
 import { MCP_SERVER_KEY } from '../../mcp/identity.js';
@@ -85,7 +84,7 @@ export async function probeClaudeModels(bin: string): Promise<ModelOption[] | nu
       {
         timeout: 20_000,
         maxBuffer: 4 * 1024 * 1024,
-        env: scrubAuthTokenEnv(process.env),
+        env: process.env,
       },
     );
     return parseProbeOutput(stdout);
@@ -226,7 +225,6 @@ export class ClaudeHarness implements AgentHarness {
     private readonly brainUrl = 'http://127.0.0.1:7391',
     private readonly home = os.homedir(),
     private readonly errors?: ErrorSink,
-    private readonly authToken: string | null = null,
     private readonly dataDir: string | null = null,
   ) {}
 
@@ -267,7 +265,6 @@ export class ClaudeHarness implements AgentHarness {
           APS_REQUEST_ID: session.requestId,
           APS_SESSION_SCOPE: session.scope,
           ...(session.draftId ? { APS_SETUP_DRAFT_ID: session.draftId } : {}),
-          ...(this.authToken !== null ? { APS_AUTH_TOKEN: this.authToken } : {}),
           ...(this.dataDir !== null ? { APS_DATA_DIR: this.dataDir } : {}),
         },
       },
@@ -346,7 +343,9 @@ class ClaudeProcess extends LineProcess {
       // Pin PWD: OpenCode resolves the project root from it, and an inherited
       // value would point the child at the brain's own cwd. The operator token
       // belongs in the generated MCP config, never in the agent's environment.
-      env: scrubAuthTokenEnv({ ...process.env, ...command.env, PWD: command.cwd }),
+      // Pin PWD: OpenCode resolves the project root from it, and an inherited
+      // value would point the child at the brain's own cwd.
+      env: { ...process.env, ...command.env, PWD: command.cwd },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     // A child that exits or closes stdin while a write is in flight emits EPIPE

@@ -37,12 +37,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
-import {
-  cookieHeader,
-  generateAuthToken,
-  loginForCookie,
-  setBrowserCookie,
-} from './e2e/auth.mjs';
 import { checkBuildFreshness } from './e2e/build-freshness.mjs';
 import {
   buildPinnedEnv,
@@ -885,7 +879,7 @@ function writeConfig() {
 }
 
 /** One pin set for the brain and the terminal daemon it dials. */
-function screenshotPins(port, authToken) {
+function screenshotPins(port) {
   return buildScreenshotPins({
     root,
     temp,
@@ -901,7 +895,6 @@ function screenshotPins(port, authToken) {
     pluginsDir,
     terminalCwd,
     port,
-    authToken,
   });
 }
 
@@ -954,11 +947,10 @@ function daemonExitReason() {
  * is the daemon path; a missing daemon reports `available:false`, and the
  * in-process escape hatch reports `persistent:false`.
  */
-async function waitForTerminal(base, authCookie) {
-  const authHeaders = authCookie === null ? {} : cookieHeader(authCookie);
+async function waitForTerminal(base) {
   await waitFor(
     async () => {
-      const response = await fetch(`${base}/api/terminal`, { headers: authHeaders });
+      const response = await fetch(`${base}/api/terminal`);
       if (!response.ok) return false;
       const status = await response.json();
       return status.available === true && status.persistent === true;
@@ -999,11 +991,10 @@ async function openRoute(page, url, label) {
  * on the host prompt, user, or working directory. The shell stays alive; the
  * browser attaches to the same session and replays this buffer.
  */
-async function stageTerminal(base, port, authCookie) {
-  const authHeaders = authCookie === null ? {} : cookieHeader(authCookie);
+async function stageTerminal(base, port) {
   const response = await fetch(`${base}/api/terminals`, {
     method: 'POST',
-    headers: { ...authHeaders, 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json' },
     body: '{}',
   });
   assert.equal(response.status, 201, `terminal create returned ${response.status}`);
@@ -1012,7 +1003,7 @@ async function stageTerminal(base, port, authCookie) {
 
   const socket = new WebSocket(
     `ws://127.0.0.1:${port}/ws/terminal?sessionId=${encodeURIComponent(session.id)}&cols=120&rows=30`,
-    { headers: authHeaders },
+    {},
   );
   // A daemon-backed attach finishes asynchronously: the brain only starts
   // forwarding browser input after its socket round-trip. Sending on `open`
@@ -1249,8 +1240,7 @@ async function capture() {
 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const authToken = generateAuthToken();
-  const pins = screenshotPins(port, authToken);
+  const pins = screenshotPins(port);
   daemon = startDaemon(pins);
   server = startServer(pins);
 
@@ -1262,15 +1252,10 @@ async function capture() {
     }
   }, 'the brain to listen');
 
-  // Log in once and reuse the host-only cookie for the terminal probe, the
-  // staged terminal, and the capture browser. A pre-auth brain returns null and
-  // keeps the old public flow.
-  const authCookie = await loginForCookie({ base, token: authToken });
-
   // The brain dials the daemon's pinned socket, so the capture must not stage a
   // PTY until the daemon is actually answering. The probe is API-authenticated
   // like every other /api route.
-  await waitForTerminal(base, authCookie);
+  await waitForTerminal(base);
 
   // Startup reconcile rewrites persisted `working` to `idle`; apply the staged
   // working card once the server is up.
@@ -1278,7 +1263,7 @@ async function capture() {
 
   // The terminal screenshot needs a live session with fixed output. Staging it
   // before the browser opens keeps the PTY buffer deterministic.
-  await stageTerminal(base, port, authCookie);
+  await stageTerminal(base, port);
 
   browser = await puppeteer.launch({
     headless: true,
@@ -1296,7 +1281,6 @@ async function capture() {
     );
   });
   const page = await browser.newPage();
-  await setBrowserCookie(page, base, authCookie);
   await page.setViewport({ width: 1440, height: 950, deviceScaleFactor: 2 });
 
   const pageErrors = [];

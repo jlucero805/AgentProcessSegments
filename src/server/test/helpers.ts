@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { tmpDir } from './tmp.js';
-import { createAuthService, type AuthService } from '../src/auth/service.js';
 import { CellRepository } from '../src/cells/repository.js';
 import { Engine } from '../src/clarify/engine.js';
 import type {
@@ -45,11 +44,6 @@ export function testConfig(): Config {
     terminalDaemon: false,
     terminalSocket: path.join(base, 'data', 'terminal.sock'),
   };
-}
-
-/** HTTP tests exercise every other contract; auth has its own focused tests. */
-export function disabledAuth(): AuthService {
-  return createAuthService({ enabled: false });
 }
 
 /**

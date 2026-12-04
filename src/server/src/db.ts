@@ -254,15 +254,6 @@ CREATE TABLE IF NOT EXISTS model_pricing (
   note                     TEXT,
   created_at               INTEGER NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS auth_sessions (
-  id                TEXT PRIMARY KEY,
-  token_fingerprint TEXT NOT NULL,
-  created_at        INTEGER NOT NULL,
-  expires_at        INTEGER NOT NULL,
-  last_used_at      INTEGER NOT NULL,
-  revoked_at        INTEGER
-);
 `;
 
 /**
@@ -570,9 +561,6 @@ export function migrate(db: Db): void {
   );
   db.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_model_pricing_model_effective ON model_pricing(model, effective_from)',
-  );
-  db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at)',
   );
 }
 

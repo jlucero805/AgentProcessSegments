@@ -3,12 +3,10 @@
 The brain is one Node process. It serves the SPA, the API, and the websocket on a single
 loopback port (`127.0.0.1:7391` by default). The tunnel in front of that port is the
 audience gate; do not widen the bind. A non-loopback `APS_HOST` is refused at startup
-unless `APS_ALLOW_REMOTE_BIND=1`. Operator auth is on by default: the first start creates
-`<dataDir>/auth-token` with mode `0600`, and API/WebSocket clients need the session cookie
-or bearer token. Read the token on the host, open the SPA, and paste it into the login
-screen once; the session then lasts up to 30 days and **Log out** ends it. The exact Host
-allowlist is also built; add public names to `APS_ALLOWED_HOSTS`. The tunnel is still the
-audience gate.
+unless `APS_ALLOW_REMOTE_BIND=1`. The orchestration layer does not authenticate
+operators (D160); each harness owns its provider credentials, and the tunnel is the
+audience gate. The exact Host allowlist is built; add public names to
+`APS_ALLOWED_HOSTS`.
 
 This runbook assumes a single-user VPS with:
 
@@ -351,20 +349,9 @@ and exact commands are in [Tailscale](#tailscale).
   `sudo tailscale serve --bg 7391` is equivalent.
 - Any reverse proxy or SSO tunnel: proxy to `http://127.0.0.1:7391`.
 
-Before sharing a tunnel, check that anonymous requests to `/` still load the public login
-shell but `/api` is default-deny. On the first start, read the token from
-`<dataDir>/auth-token` on the host (the brain prints only the path), paste it into the SPA
-login once, and keep the 30-day session. The token is never put in the unit file. Rotate it
-by replacing the file or `APS_AUTH_TOKEN` and restarting; every existing session becomes
-invalid. `APS_AUTH=off` is a loopback-only escape hatch and refuses
-`APS_ALLOW_REMOTE_BIND=1`.
-
-The bundled `aps` MCP proxy and the repo's proof/operator scripts resolve
-`APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token` and send
-`Authorization: Bearer`; browser proof scripts log in through `/api/auth/login` for the
-host-only `aps_session` cookie. Never put the token in a unit file, URL, query string, or
-`curl` argv; use a `0600` header file (`curl -H @file`) or the token file on the host. The
-deploy upgrade/cutover scripts' own API probes are the remaining client follow-up.
+Before sharing a tunnel, confirm that the tunnel or SSO authenticates its audience; there
+is no in-process login or API guard (D160). Keep the bind loopback-only, and let the
+harness CLIs own their provider credentials.
 
 The brain checks the raw `Host` against an exact allowlist and rejects API and WebSocket
 requests whose browser `Origin` does not match it. Tailscale Serve preserves `Host`, so
@@ -372,8 +359,8 @@ add the public MagicDNS name to `APS_ALLOWED_HOSTS` (a bare entry covers both `4
 `:8443`); without it the public URL gets `403 forbidden_host`. A reverse proxy that
 rewrites `Host` to `127.0.0.1:7391` needs no Host entry but must set
 `APS_ALLOWED_ORIGINS=https://<public-origin>` (comma separate multiple origins). Do not
-set `APS_ALLOW_REMOTE_BIND=1` unless the tunnel is already the gate and operator auth is
-on; it only lets the process bind beyond loopback.
+set `APS_ALLOW_REMOTE_BIND=1` unless the tunnel is already the gate; it only lets the
+process bind beyond loopback.
 
 After restart, verify the public URL loads and an unknown name fails closed:
 

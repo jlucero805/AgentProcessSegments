@@ -10,9 +10,6 @@ import { KB_SESSION_ID, isMasterSession, isSetupSession, masterCellId } from '..
 import { isVirtualSessionId } from '../clarify/engine.js';
 import type { HarnessModelCatalog } from '../clarify/models.js';
 import { isLoopbackAddress, type Config } from '../config.js';
-import { SESSION_COOKIE_NAME, parseCookie } from '../auth/cookies.js';
-import type { AuthService } from '../auth/service.js';
-import { isPublicAuthRoute, registerAuthRoutes } from './auth-routes.js';
 import { worktreePath } from '../clarify/worktree.js';
 import { DocsService } from '../docs/service.js';
 import { HARNESS_IDS, isHarnessId, resolveHarness, type HarnessId } from '../domain/harness.js';
@@ -96,8 +93,6 @@ export interface ServerDeps {
   docs?: DocsService;
   errorLog?: ErrorSink;
   config: Config;
-  /** Required; a missing service must never silently disable authentication. */
-  auth: AuthService;
   /** Test seam; production builds the backend from config. */
   terminal?: TerminalBackend;
   logger?: boolean;
@@ -562,18 +557,7 @@ function needsOriginCheck(url: string): boolean {
   return path === '/api' || path.startsWith('/api/') || path.startsWith('/ws/');
 }
 
-/** Default-deny surface: the API and every WebSocket upgrade. */
-function needsAuthCheck(path: string): boolean {
-  return path === '/api' || path.startsWith('/api/') || path.startsWith('/ws');
-}
-
-/** Bearer tokens are accepted on HTTP API calls; WebSockets use the cookie only. */
-function allowsBearer(path: string): boolean {
-  return path === '/api' || path.startsWith('/api/');
-}
-
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
-  if (!deps.auth) throw new Error('buildServer requires an explicit AuthService');
   const {
     repo,
     cells,
@@ -595,7 +579,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     skills,
     errorLog,
     config,
-    auth,
   } = deps;
   const app = Fastify({
     logger: deps.logger ?? false,
@@ -643,32 +626,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       error: 'forbidden_origin',
       message: 'cross-origin request rejected',
     });
-  });
-
-  // Default-deny the API and every WebSocket upgrade. The browser uses the
-  // host-only cookie; non-browser HTTP clients may present the operator token as
-  // a bearer. A WebSocket upgrade must already carry the cookie here, before
-  // @fastify/websocket creates a socket or the terminal attaches.
-  app.addHook('onRequest', async (request, reply) => {
-    if (!auth.enabled) return;
-    const path = pathOnly(request.url);
-    if (!needsAuthCheck(path)) return;
-    if (isPublicAuthRoute(request.method, path)) return;
-    const sessionId = parseCookie(
-      headerValue(request.headers.cookie),
-      SESSION_COOKIE_NAME,
-    );
-    if (auth.authenticateSession(sessionId)) return;
-    if (
-      allowsBearer(path) &&
-      auth.authenticateBearer(headerValue(request.headers.authorization))
-    ) {
-      return;
-    }
-    return reply
-      .code(401)
-      .header('Cache-Control', 'no-store')
-      .send({ error: 'unauthorized', message: 'authentication required' });
   });
 
   const harnessForRequest = (request: Request) =>
@@ -764,8 +721,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.get('/health', async () => ({ ok: true }));
-
-  registerAuthRoutes(app, auth);
 
   app.get('/api/docs', async () => ({ pages: docs.list() }));
 

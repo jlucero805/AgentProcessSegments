@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { bearerHeaders, generateAuthToken } from './e2e/auth.mjs';
 import { buildMcpSmokeClientPins, buildMcpSmokePins, buildPinnedEnv } from './e2e/env.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -29,12 +28,11 @@ async function freePort() {
 
 const port = await freePort();
 const brainUrl = `http://127.0.0.1:${port}`;
-const authToken = generateAuthToken();
 
 const brain = spawn(process.execPath, [path.join(root, 'src/server/dist/app.js')], {
   env: buildPinnedEnv(
     process.env,
-    buildMcpSmokePins({ root, work, home, port, authToken }),
+    buildMcpSmokePins({ root, work, home, port }),
   ),
   stdio: ['ignore', 'inherit', 'inherit'],
 });
@@ -73,7 +71,7 @@ try {
 
   const created = await fetch(`${brainUrl}/api/requests`, {
     method: 'POST',
-    headers: { ...bearerHeaders(authToken), 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ title: 'MCP smoke', body: 'stdio round trip' }),
   }).then((response) => response.json());
 
@@ -86,7 +84,6 @@ try {
         home,
         base: brainUrl,
         requestId: created.id,
-        authToken,
         dataDir: path.join(work, 'data'),
       }),
     ),
@@ -126,7 +123,6 @@ try {
   console.log('index_to_kb:', 'ok');
 
   const after = await fetch(`${brainUrl}/api/requests/${created.id}`, {
-    headers: bearerHeaders(authToken),
   }).then((response) => response.json());
   if (after.groomed !== true || after.acceptanceCriteria !== 'proxied over stdio') {
     throw new Error(
@@ -136,7 +132,6 @@ try {
   console.log('persisted groomed:', after.groomed, 'criteria:', JSON.stringify(after.acceptanceCriteria));
 
   const kb = await fetch(`${brainUrl}/api/kb`, {
-    headers: bearerHeaders(authToken),
   }).then((response) => response.json());
   const entry = kb[0];
   if (

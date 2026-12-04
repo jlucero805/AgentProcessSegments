@@ -110,16 +110,11 @@ built and vended by the brain; real-CLI verification is still pending.
   open layout; an older server that omits the reason keeps the combined notice.
   `APS_TERMINAL_DAEMON=0` is the explicit in-process escape hatch. A missing daemon returns
   `available:false` and `503` for session work. The UI hides the action below
-  `md`. The session API and socket are behind the operator-auth guard: the browser uses
-  the `aps_session` cookie, the WebSocket handshake requires it, and `/health` stays
-  public. The SPA probes `/api/auth/status` before mounting the shell, exchanges the
-  pasted token once at `/api/auth/login`, shows a visible **Log out** action, and returns
-  to login on any API or stream `401`; a terminal auth failure stops the reconnect loop.
-  The token is never stored in browser storage or a URL. The bundled `aps` MCP proxy and
-  proof/operator scripts send the bearer token; browser proof scripts log in through the
-  API. A non-loopback bind still needs `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off` is
-  loopback-only. The raw `Host` is checked against the exact allowlist before the Origin
-  and auth guards, including this route and its WebSocket handshake.
+  `md`. There is no in-process operator auth (D160): the SPA renders the shell directly,
+  the bundled `aps` MCP proxy calls the loopback brain without credentials, and the
+  session API and socket are open to anyone who can reach the port. A non-loopback bind
+  still needs `APS_ALLOW_REMOTE_BIND=1`. The raw `Host` is checked against the exact
+  allowlist before the Origin guard, including this route and its WebSocket handshake.
 - Live master verification: a stalled dispatch request was prodded by the real OpenCode
   agent (`MASTERPROD` / `READY FOR REVIEW`), moved to Review in about 3 s, and logged
   prod, review, and cycle events.
@@ -250,13 +245,9 @@ built and vended by the brain; real-CLI verification is still pending.
   KB session gets `search_kb` and `list_kb`. `GET /api/kb?q=…&limit=…` backs the search
   tool. Brain calls have an `APS_MCP_TIMEOUT_MS` ceiling (default 15 s) and return an MCP
   `isError` result, so a stalled loopback call cannot hold the agent forever. The proxy
-  resolves `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN` or `<dataDir>/auth-token`, sends
-  `Authorization: Bearer`, re-reads the file once on `401`, and reports a missing or
-  rejected credential as an actionable `isError`. With no token it makes one
-  unauthenticated attempt so a pre-auth brain keeps working. The harness injects the
-  token into the bundled MCP child only and scrubs it from the agent shell; generated
-  MCP configs are `0600`. Proof scripts pin a per-run token, browser scripts log in for
-  `aps_session`, and `migrate-paths` remains `/health`-only.
+  calls the loopback brain directly with no credential (D160). The harness injects no
+  operator token into the MCP child or the agent shell; generated MCP configs are
+  `0600`. Proof scripts need no credential, and `migrate-paths` remains `/health`-only.
 - Harness seam (`clarify/harness.ts`): per-session config prep, spawn, parser, and model
   probe behind one interface, with a cached registry of `claude` and `opencode` adapters.
   `APS_HARNESS` (legacy `SBOX_HARNESS`) sets the process default; each cell can store
@@ -602,7 +593,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2051 vitest cases (one environmental root-skip): 1374 server across 69 files and 677 web across 43 files,
+- 1988 vitest cases (one environmental root-skip): 1330 server across 67 files and 658 web across 42 files,
   plus `scripts/smoke.sh` (built brain), `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/
@@ -788,15 +779,9 @@ built and vended by the brain; real-CLI verification is still pending.
 
 ```text
 GET    /health
-POST   /api/auth/login                    {token}; public, sets aps_session
-GET    /api/auth/status                   {authenticated}; public
-POST   /api/auth/logout                   public, idempotent, clears aps_session
 GET    /api/docs
 GET    /api/docs/:slug
 GET    /api/docs/assets/*                 docs/screenshots only
-POST   /api/auth/login                    {token} -> 204 + aps_session cookie
-GET    /api/auth/status                   {authenticated} (public, no-store)
-POST   /api/auth/logout                   204, revokes the cookie session
 GET    /api/requests?view=intake|state=…[&cellId=…]
 GET    /api/requests/:id
 POST   /api/requests
@@ -871,11 +856,9 @@ Every request's raw `Host` must match the exact allowlist, so unknown names get
 `403 forbidden_host` even on `/health`, the SPA, and `/assets/*`. Every `/api/*` request
 and `/ws*` upgrade with a foreign browser `Origin` is also rejected with `403`; a missing
 `Origin` (non-browser client) is allowed. `/health`, `/`, `/assets/*`, and the SPA
-fallback are public. Every other `/api/*` request requires the `aps_session` cookie or
-`Authorization: Bearer <token>`; every `/ws*` upgrade requires the cookie, and a missing
-session gets `401` before PTY attach. The SPA shows the login screen for a missing session
-and returns to it on a `401`. The bundled `aps` MCP proxy and proof/operator scripts send
-the bearer token, and browser proof scripts log in for the cookie.
+fallback are public, as is every `/api/*` route and `/ws*` upgrade: the orchestration
+layer does not authenticate operators (D160). The tunnel/SSO in front of the loopback
+port is the audience gate.
 
 `__kb__` (knowledge base) and `__master__` (cell master) use the same clarify routes as
 reserved sessions with no request row.

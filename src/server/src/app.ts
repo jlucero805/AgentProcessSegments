@@ -1,6 +1,4 @@
 import { pathToFileURL } from 'node:url';
-import { createAuthService } from './auth/service.js';
-import { resolveOperatorToken } from './auth/token.js';
 import { BrainLock } from './brain-lock.js';
 import { CellRepository } from './cells/repository.js';
 import { CellDraftStore } from './cells/drafts.js';
@@ -49,17 +47,13 @@ import { SpendCapEnforcer } from './usage/spend-cap-enforcer.js';
 
 export async function main(): Promise<void> {
   const config = loadConfig();
-  // Refuse to widen the bind by accident, and make auth-off impossible off loopback.
-  assertLoopbackBind(config.host, config.allowRemoteBind, config.authEnabled);
-  if (!config.authEnabled) {
+  // Refuse to widen the bind by accident. Authentication is not this layer's
+  // job: the harnesses and the tunnel/SSO in front of the port are the gate.
+  assertLoopbackBind(config.host, config.allowRemoteBind);
+  if (!isLoopbackHost(config.host)) {
     console.warn(
-      'WARNING: APS_AUTH=off disables operator authentication. Only a loopback ' +
-        'bind is allowed; keep the port behind an authenticated tunnel or turn auth on.',
-    );
-  } else if (!isLoopbackHost(config.host)) {
-    console.warn(
-      `WARNING: binding ${config.host}; operator auth is enabled, but keep an ` +
-        'authenticated tunnel or SSO in front of the port as the audience gate.',
+      `WARNING: binding ${config.host}; keep an authenticated tunnel or SSO in ` +
+        'front of the port as the audience gate.',
     );
   }
   const warning = legacyPathWarning(config.legacyPaths);
@@ -72,22 +66,7 @@ export async function main(): Promise<void> {
   let brainLock: BrainLock | null = null;
 
   try {
-    const operatorToken = config.authEnabled
-      ? resolveOperatorToken({
-          envToken: config.authToken,
-          tokenPath: config.authTokenPath,
-        })
-      : null;
-    if (operatorToken?.created) {
-      console.log(`auth token created at ${operatorToken.path}`);
-    }
     const db = openDb(config.dbPath);
-    const auth = createAuthService({
-      enabled: config.authEnabled,
-      ...(operatorToken === null ? {} : { token: operatorToken.token }),
-      db,
-    });
-    auth.prune();
     if (config.brainLock) {
       brainLock = new BrainLock({
         dataDir: config.dataDir,
@@ -239,7 +218,6 @@ export async function main(): Promise<void> {
       docs,
       errorLog: errors,
       config,
-      auth,
     });
     master.start();
     await app.listen({ host: config.host, port: config.port });

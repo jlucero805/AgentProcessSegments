@@ -302,7 +302,6 @@ function installFetch(
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url === '/api/auth/status') return jsonResponse({ authenticated: true });
     if (url === '/api/cells') return jsonResponse(cells);
     if (url === '/api/terminal') {
       return jsonResponse({

@@ -506,11 +506,10 @@ dot and an explicit close that kills it. Up to four sessions exist at once.
 
 **Cost.** A direct shell is more powerful than the agent tools. The route has no
 in-process user auth today; `/api` and `/ws/terminal` check the raw `Host` against the
-exact allowlist and reject a foreign browser origin. Operator auth and SPA login in
-`docs/15-security-model.md` (D151) are the remaining slices; until they land, the brain
-must stay loopback-only or behind an authenticated tunnel (a non-loopback bind needs
-`APS_ALLOW_REMOTE_BIND=1`). The UI hides the action below `md`, but the session API
-remains reachable.
+exact allowlist and reject a foreign browser origin. There is no in-process operator
+auth (D160); the brain must stay loopback-only or behind an authenticated tunnel (a
+non-loopback bind needs `APS_ALLOW_REMOTE_BIND=1`). The UI hides the action below `md`,
+but the session API remains reachable.
 
 ## D30. Per-cell concurrency and model defaults
 
@@ -3923,6 +3922,9 @@ integration tests to async child processes so Vitest can cancel them.
 
 ## D151. The brain authenticates one operator and enforces an exact Host allowlist
 
+**Status:** superseded by D160. The operator token, sessions, login, and API/WebSocket
+auth guard are removed; the exact Host allowlist remains.
+
 **Context.** The same-origin guard rejects a foreign browser `Origin`, but it cannot stop
 DNS rebinding: a rebound page presents a matching `Origin` and `Host`, so the two agree.
 The desktop terminal is a direct shell, so an unauthenticated visitor who reaches the port
@@ -4153,3 +4155,33 @@ host). The targeted runner duplicates files the full-suite pass already covers; 
 useful as a fast focused command and adds no automatic run now that it is outside root
 `npm test`. In exchange, a fixture that silently depends on permissive creation defaults
 fails locally and in CI instead of only on a hardened host.
+
+## D160. Authentication belongs to the harnesses, not the orchestration layer
+
+**Context.** D151 added a single-operator bearer token, `auth_sessions`, the `aps_session`
+cookie, `/api/auth/*`, an SPA login gate, and a default-deny API/WebSocket guard. The
+brain also injected that token into the bundled `aps` MCP child and the proof/operator
+scripts. In practice the token duplicated a boundary the process cannot enforce against
+its own OS user: anyone who could reach the loopback port as the service user could read
+`<dataDir>/auth-token`. The assets that matter are provider credentials and the harness
+account, and each harness CLI already owns and validates those. The layer also created a
+recurring operational failure: deploy probes, smoke scripts, and upgrades had to carry the
+token, and a build that enabled the guard could fail its own post-restart check.
+
+**Decision.** Remove operator authentication from the orchestration layer. The brain has
+no token, no `auth_sessions`, no cookie, no `/api/auth/*`, no login screen, no logout
+action, and no API/WebSocket auth guard. The SPA renders the operator shell directly. The
+bundled `aps` MCP proxy calls the loopback brain without credentials, and the harness no
+longer injects `APS_AUTH_TOKEN` into the MCP child or receives one for the agent child.
+Keep the exact `Host` allowlist and the same-origin guard: they are network boundaries,
+not operator authentication, and they still stop DNS rebinding and ordinary cross-origin
+requests. Keep the loopback bind default and the `APS_ALLOW_REMOTE_BIND=1` opt-in. The
+tunnel/SSO in front of the port remains the audience gate; each harness remains
+responsible for its own provider authentication.
+
+**Cost.** A misconfigured tunnel or SSO now exposes the full brain and terminal to anyone
+who reaches the port; the deployment must keep the port loopback-only or behind an
+authenticated proxy. There is no per-operator session to revoke and no in-process second
+factor. The Host allowlist still needs the public name configured. In exchange, the
+orchestration layer has one less credential to create, rotate, leak, and thread through
+every client, and a harness credential cannot be bypassed by a brain-level login.

@@ -53,12 +53,10 @@ A new client is just another consumer of this one loopback origin.
 ### Security defaults
 
 Bind defaults to `127.0.0.1`. `APS_HOST` can override it, but a non-loopback bind is
-refused at startup unless `APS_ALLOW_REMOTE_BIND=1` is set. `APS_AUTH` defaults to on:
-one operator token is exchanged for a host-only `aps_session` cookie, and non-browser
-HTTP clients may send the token as `Authorization: Bearer`. `APS_AUTH=off` is a
-loopback-only escape hatch and refuses `APS_ALLOW_REMOTE_BIND=1`; production stays behind
-an authenticated tunnel or SSO as the audience gate. Before sharing a tunnel, verify that
-anonymous requests to `/` and `/api` are gated.
+refused at startup unless `APS_ALLOW_REMOTE_BIND=1` is set. The orchestration layer does
+not authenticate operators (D160): every harness owns its provider credentials, and the
+authenticated tunnel or SSO in front of the port is the audience gate. Before sharing a
+tunnel, verify that anonymous requests to `/` and `/api` are gated by the tunnel.
 
 The SPA, API, and sockets are one origin. Every request's raw `Host` must match an exact
 allowlist, checked before routing (including `/health` and the SPA). Unknown names get
@@ -71,12 +69,9 @@ missing `Origin` is a non-browser client and is allowed; loopback-to-loopback or
 allowed for the Vite dev proxy. `APS_ALLOWED_ORIGINS` adds exact public origins for a
 reverse proxy that rewrites `Host` (Tailscale Serve preserves it).
 
-Every `/api/*` request and `/ws*` upgrade is default-deny except
-`POST /api/auth/login`, `GET /api/auth/status`, and `POST /api/auth/logout`. `/health`,
-`/`, `/assets/*`, and the SPA fallback stay public. The token file is created as
-`<dataDir>/auth-token` with mode `0600` and only its path is printed. The SPA login,
-logout, and 401-to-login flow and the MCP/script credential clients sit on top of that
-guard.
+`/health`, `/`, `/assets/*`, the SPA fallback, every `/api/*` route, and every `/ws*`
+upgrade are reachable without an in-process credential; the Host and Origin guards still
+run, and the tunnel/SSO is the gate.
 
 The agent child is non-interactive and auto-approves exactly the tools in its
 `--allowedTools` allowlist,
@@ -115,12 +110,10 @@ contains merged global user settings) applies.
 
 ## 3. Process layout and config
 
-- **Entry:** `src/server/app.ts` loads config and checks the bind/auth safety, resolves or
-  creates the operator token, opens the database, constructs `AuthService` and the
-  repositories/engine, builds the server, and listens. Loopback only by default; auth is
-  on by default. A non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`; `APS_AUTH=off`
-  refuses both a non-loopback host and the remote-bind opt-in. The exact Host allowlist
-  is part of this guard.
+- **Entry:** `src/server/app.ts` loads config and checks the bind safety, opens the
+  database, constructs the repositories/engine, builds the server, and listens. Loopback
+  only by default; a non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. There is no
+  operator auth. The exact Host allowlist is part of the request guard.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
   - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)
@@ -128,9 +121,6 @@ contains merged global user settings) applies.
     `APS_ALLOWED_ORIGINS` hostnames, plus `APS_ALLOWED_HOSTS` (comma-separated exact
     `host`/`host:port`; a malformed entry fails startup)
   - `allowRemoteBind` = `APS_ALLOW_REMOTE_BIND` (default off)
-  - `authEnabled` = `APS_AUTH` (default on; `off` is loopback-only)
-  - `authToken` = non-blank `APS_AUTH_TOKEN`/`SBOX_AUTH_TOKEN`; when unset, the token is
-    read from `authTokenPath` = `<dataDir>/auth-token` (created `0600` if missing)
   - `dbPath` = `APS_DB` ?? `agent-process-segments.sqlite`
   - `webDir` = `APS_WEB_DIR` ?? `<cwd>/src/web/dist`
   - `dataDir` = `APS_DATA_DIR` ?? `~/.agent-process-segments` (per-request workdirs)

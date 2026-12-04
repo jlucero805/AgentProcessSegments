@@ -291,12 +291,8 @@ unchanged by the daemon; the brain proxies them over a versioned NDJSON Unix soc
   and `HOME`; otherwise the brain cannot find the daemon or shells start with the wrong
   environment.
 - The route is a direct shell. Its `/api/terminals` calls and `/ws/terminal` upgrade use
-  the exact Host allowlist and the operator-auth guard. The HTTP calls require the
-  `aps_session` cookie or a bearer token; the WebSocket handshake requires the cookie and
-  gets `401` before attach when it is missing, and an unknown `Host` is rejected with
-  `403 forbidden_host` before attach. The panel probes `GET /api/auth/status` on a
-  retryable close and returns to login instead of reconnecting forever; the WebSocket uses
-  the cookie only, never a token in the URL. `/health` stays public. Keep the brain
-  loopback-only or behind an authenticated tunnel; `APS_AUTH=off` is loopback-only. See
-  `docs/15-security-model.md` (D151).
+  the exact Host allowlist and the same-origin guard; an unknown `Host` is rejected with
+  `403 forbidden_host` before attach, and a foreign browser `Origin` is rejected. There is
+  no in-process operator auth (D160). `/health` stays public. Keep the brain loopback-only
+  or behind an authenticated tunnel. See `docs/15-security-model.md`.
 - The terminal is independent of every harness/agent session and transcript.

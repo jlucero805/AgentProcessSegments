@@ -594,40 +594,6 @@ describe('origin and bind config', () => {
     expect(config.allowRemoteBind).toBe(false);
   });
 
-  it('defaults auth on with a token file under the data directory', () => {
-    const { base, home } = workspace();
-    const config = loadConfig({}, base, home);
-
-    expect(config.authEnabled).toBe(true);
-    expect(config.authToken).toBeNull();
-    expect(config.authTokenPath).toBe(path.join(config.dataDir, 'auth-token'));
-  });
-
-  it('parses APS_AUTH strictly and accepts the SBOX alias', () => {
-    const { base, home } = workspace();
-    for (const value of ['on', '1', 'true', ' ON ']) {
-      expect(loadConfig({ APS_AUTH: value }, base, home).authEnabled).toBe(true);
-    }
-    for (const value of ['off', '0', 'false', ' FALSE ']) {
-      expect(loadConfig({ APS_AUTH: value }, base, home).authEnabled).toBe(false);
-    }
-    expect(loadConfig({ SBOX_AUTH: 'off' }, base, home).authEnabled).toBe(false);
-    expect(loadConfig({ APS_AUTH: 'on', SBOX_AUTH: 'off' }, base, home).authEnabled).toBe(true);
-    for (const value of ['', 'yes', 'enabled', '2']) {
-      expect(() => loadConfig({ APS_AUTH: value }, base, home)).toThrow(/APS_AUTH/);
-    }
-  });
-
-  it('reads the operator token from APS_AUTH_TOKEN and its alias', () => {
-    const { base, home } = workspace();
-    const token = 'abcdefghijklmnop';
-    expect(loadConfig({ APS_AUTH_TOKEN: token }, base, home).authToken).toBe(token);
-    expect(loadConfig({ SBOX_AUTH_TOKEN: token }, base, home).authToken).toBe(token);
-    expect(
-      loadConfig({ APS_AUTH_TOKEN: '', SBOX_AUTH_TOKEN: token }, base, home).authToken,
-    ).toBe(token);
-  });
-
   it('recognizes loopback socket peers, including IPv4-mapped IPv6', () => {
     for (const address of ['127.0.0.1', '::1', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.1']) {
       expect({ address, loopback: isLoopbackAddress(address) }).toEqual({
@@ -717,14 +683,6 @@ describe('origin and bind config', () => {
     expect(() => assertLoopbackBind('brain.example', true)).not.toThrow();
   });
 
-  it('restricts auth-off to a loopback bind without the remote-bind opt-in', () => {
-    expect(() => assertLoopbackBind('127.0.0.1', false, false)).not.toThrow();
-    expect(() => assertLoopbackBind('localhost', false, false)).not.toThrow();
-    expect(() => assertLoopbackBind('0.0.0.0', false, false)).toThrow(/APS_AUTH=off/);
-    expect(() => assertLoopbackBind('brain.example', false, false)).toThrow(/APS_AUTH=off/);
-    expect(() => assertLoopbackBind('127.0.0.1', true, false)).toThrow(/APS_AUTH=off/);
-    expect(() => assertLoopbackBind('0.0.0.0', true, false)).toThrow(/APS_AUTH=off/);
-  });
 });
 
 describe('host allowlist config', () => {

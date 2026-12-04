@@ -671,9 +671,9 @@ describe('ClaudeHarness', () => {
     expect(config.mcpServers.user).toBeUndefined();
   });
 
-  it('puts the token only in the bundled MCP child and writes the config 0600', async () => {
+  it('puts the data dir in the bundled MCP child and writes the config 0600', async () => {
     const { home, cwd, dir } = workspace();
-    const harness = new ClaudeHarness('claude', 'http://brain:7391', home, undefined, 'secret-token', '/tmp/data');
+    const harness = new ClaudeHarness('claude', 'http://brain:7391', home, undefined, '/tmp/data');
     const command = await harness.prepare({
       scope: 'request',
       requestId: 'req-1',
@@ -687,40 +687,9 @@ describe('ClaudeHarness', () => {
 
     const configPath = path.join(dir, 'mcp-config.json');
     const config = JSON.parse(readFileSync(configPath, 'utf8'));
-    expect(config.mcpServers.aps.env).toMatchObject({
-      APS_AUTH_TOKEN: 'secret-token',
-      APS_DATA_DIR: '/tmp/data',
-    });
+    expect(config.mcpServers.aps.env).toMatchObject({ APS_DATA_DIR: '/tmp/data' });
     expect(statSync(configPath).mode & 0o777).toBe(0o600);
-    expect(command.args.join(' ')).not.toContain('secret-token');
     expect(command.env).not.toHaveProperty('APS_AUTH_TOKEN');
-  });
-
-  it('does not leak the operator token into the agent child environment', async () => {
-    const { cwd } = workspace();
-    const previous = process.env.APS_AUTH_TOKEN;
-    process.env.APS_AUTH_TOKEN = 'secret-token';
-    try {
-      const proc = new ClaudeHarness(process.execPath).spawn({
-        cmd: process.execPath,
-        args: ['-e', "console.log(JSON.stringify({ token: process.env.APS_AUTH_TOKEN ?? null }))"],
-        env: {},
-        cwd,
-        sessionId: null,
-      });
-      const line = await new Promise<string>((resolve, reject) => {
-        // eslint-disable-next-line no-restricted-syntax -- bounded fail-fast guard, not a synchronization wait
-        const timer = setTimeout(() => reject(new Error('timed out waiting for child env')), 2_000);
-        proc.onLine((value) => {
-          clearTimeout(timer);
-          resolve(value);
-        });
-      });
-      expect(JSON.parse(line)).toEqual({ token: null });
-    } finally {
-      if (previous === undefined) delete process.env.APS_AUTH_TOKEN;
-      else process.env.APS_AUTH_TOKEN = previous;
-    }
   });
 
   it('fails the turn instead of crashing when the child exits before the first write', async () => {
@@ -875,7 +844,6 @@ describe('OpencodeHarness', () => {
       home,
       {},
       undefined,
-      'secret-token',
       '/tmp/data',
     );
     const command = await harness.prepare({
@@ -891,12 +859,8 @@ describe('OpencodeHarness', () => {
 
     const configPath = path.join(dir, 'opencode', 'opencode.json');
     const config = JSON.parse(readFileSync(configPath, 'utf8'));
-    expect(config.mcp.aps.environment).toMatchObject({
-      APS_AUTH_TOKEN: 'secret-token',
-      APS_DATA_DIR: '/tmp/data',
-    });
+    expect(config.mcp.aps.environment).toMatchObject({ APS_DATA_DIR: '/tmp/data' });
     expect(statSync(configPath).mode & 0o777).toBe(0o600);
-    expect(command.args.join(' ')).not.toContain('secret-token');
     expect(command.env).not.toHaveProperty('APS_AUTH_TOKEN');
   });
 
@@ -919,6 +883,8 @@ describe('OpencodeHarness', () => {
       OPENCODE_CONFIG_DIR: '/cfg',
       OPENCODE_CONFIG_PROJECT_DISABLE: '1',
       OPENCODE_DISABLE_PROJECT_CONFIG: '0',
+      APS_AUTH_TOKEN: 'secret-token',
+      SBOX_AUTH_TOKEN: 'legacy-secret-token',
     });
     expect(input.OPENCODE_CONFIG).toBe('/tmp/custom.json');
     expect(input.OPENCODE_CONFIG_CONTENT).toBe('{"model":"x"}');

@@ -4,12 +4,6 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
-import {
-  AuthTokenError,
-  createAuthTokenProvider,
-  type AuthTokenProvider,
-  type AuthTokenSource,
-} from '../auth/client-token.js';
 import { HARNESS_IDS, isHarnessId, type HarnessId } from '../domain/harness.js';
 import { EFFORT_LEVELS, STATES } from '../domain/request.js';
 import { readEnv } from '../env.js';
@@ -33,53 +27,19 @@ export class BrainApi {
     private readonly brainUrl: string,
     private readonly fetchImpl: FetchLike = fetch,
     private readonly timeoutMs = DEFAULT_MCP_TIMEOUT_MS,
-    private readonly auth: AuthTokenProvider = createAuthTokenProvider(),
   ) {}
 
   async call(method: string, path: string, body?: unknown): Promise<BrainResponse> {
-    let source = this.auth.token();
-    if (source === null) {
-      // A pre-auth brain has no token file and no guard. Make one unauthenticated
-      // attempt so the bundled proxy keeps working; a 401 is the signal that the
-      // guard is on and the operator must supply the token.
-      const response = await this.request(method, path, body, null);
-      if (response.status === 401) throw new AuthTokenError(this.auth.tokenPath());
-      return response;
-    }
-
-    let retried = false;
-    while (true) {
-      const response = await this.request(method, path, body, source);
-      if (response.status !== 401 || retried) return response;
-
-      retried = true;
-      const refreshed = this.auth.refresh();
-      if (refreshed !== null && refreshed.token !== source.token) {
-        source = refreshed;
-        continue;
-      }
-      return {
-        ok: false,
-        status: 401,
-        data: {
-          error: 'unauthorized',
-          message:
-            `brain rejected the operator token (401). Set APS_AUTH_TOKEN or replace ` +
-            `${this.auth.tokenPath()}, then retry.`,
-        },
-      };
-    }
+    return this.request(method, path, body);
   }
 
   private async request(
     method: string,
     path: string,
     body: unknown,
-    source: AuthTokenSource | null,
   ): Promise<BrainResponse> {
     const init: RequestInit = { method };
     const headers: Record<string, string> = {};
-    if (source !== null) headers.authorization = `Bearer ${source.token}`;
     if (body !== undefined) {
       init.body = JSON.stringify(body);
       headers['content-type'] = 'application/json';
@@ -327,12 +287,10 @@ export interface McpOptions {
   /** Brain request timeout; defaults to 15 seconds. */
   timeoutMs?: number;
   fetchImpl?: FetchLike;
-  /** Token source for tests; production resolves the env/file token lazily. */
-  auth?: AuthTokenProvider;
 }
 
 export function buildMcpServer(options: McpOptions): McpServer {
-  const api = new BrainApi(options.brainUrl, options.fetchImpl, options.timeoutMs, options.auth);
+  const api = new BrainApi(options.brainUrl, options.fetchImpl, options.timeoutMs);
   const server = new McpServer({ name: MCP_SERVER_KEY, version: MCP_SERVER_VERSION });
   const requestId = options.requestId;
   const scope = options.scope ?? (requestId === '' ? 'kb' : 'request');

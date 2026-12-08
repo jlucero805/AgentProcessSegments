@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2034 vitest cases: 1367 server across 68 files (one environmental root-skip) and 667 web across 42 files, all green.
+- 2056 vitest cases: 1383 server across 69 files (one environmental root-skip) and 673 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1367 server + 667 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1383 server + 673 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,

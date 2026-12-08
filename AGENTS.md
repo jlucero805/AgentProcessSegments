@@ -219,6 +219,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
   fixtures and `repair-fixtures.test.ts` covers the umask and existing-parent rules.
+  `src/server/test/tmp.ts` owns `modeOf(target)`, the one place the test suite masks
+  permission bits; import it (from `./tmp.js`, or the `repair-fixtures.ts` re-export in
+  the repair suites) and assert `modeOf(path)` instead of inlining
+  `statSync(path).mode & 0o777`. A second inline mask re-duplicates the helper, so do not
+  add one.
   `npm test` runs the whole server suite at the inherited umask and again under `077`
   (root `test:server-umask`, guarded by `scripts/test-umask-gate.test.mjs`; the CI
   `npm test` step is guarded by `src/server/test/ci-workflow.test.ts`). The narrower

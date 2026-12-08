@@ -52,6 +52,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+      # Re-run both suites and compare their case counts with the totals quoted in
+      # AGENTS.md, README.md, and docs/02-status.md; refresh with --update.
+      - run: npm run check:test-counts
+
       # The web Vitest config pins NODE_ENV=test; run it too with the brain's
       # inherited production env so React resolution regressions fail here.
       - name: Web tests with inherited NODE_ENV=production

@@ -26,6 +26,7 @@
     "test:web-stress": "node scripts/web-stress.mjs",
     "test:server-stress": "node scripts/web-stress.mjs --suite server",
     "check:docs": "npm test --workspace src/web -- doc-links",
+    "check:test-counts": "node scripts/check-test-counts.mjs",
     "check:docs:external": "node scripts/check-external-links.mjs",
     "check:github-scope": "node scripts/check-github-scope.mjs",
     "grant:github-scope": "node scripts/grant-github-scope.mjs",

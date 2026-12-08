@@ -618,9 +618,10 @@ built and vended by the brain; real-CLI verification is still pending.
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
 - 2075 vitest cases (one environmental root-skip): 1396 server across 70 files and 679 web across 44 files.
-  Both suites cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact
-  count; `0` or `off` uncaps). The manual stress runners forward that override to the suite
-  child while still scrubbing other inherited `APS_*` names. Also runs `scripts/smoke.sh` (built brain),
+  `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
+  cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
+  `0` or `off` uncaps). The manual stress runners forward that override to the suite child
+  while still scrubbing other inherited `APS_*` names. Also runs `scripts/smoke.sh` (built brain),
   `scripts/mcp-smoke.mjs` (built brain plus built
   MCP server over real stdio), `scripts/claude-mock-smoke.mjs` (real Claude Code binary
   against a local mock Anthropic API, chosen from `--claude-bin`/`CLAUDE_MOCK_SMOKE_BIN`/

@@ -132,6 +132,56 @@ describe('terminal daemon', () => {
     expect(await terminal.closeIfUnattached('ghost')).toBe('missing');
   });
 
+  it('shares one session across concurrent ensure calls from separate clients', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const first = client(socketPath, cwd);
+    const second = client(socketPath, cwd);
+
+    const [a, b] = await Promise.all([
+      first.ensure({ cols: 80, rows: 24 }),
+      second.ensure({ cols: 80, rows: 24 }),
+    ]);
+
+    expect(new Set([a.session.id, b.session.id]).size).toBe(1);
+    expect([a.created, b.created].filter(Boolean)).toHaveLength(1);
+    expect(a.sessions).toHaveLength(1);
+    expect(b.sessions).toHaveLength(1);
+    const listed = await first.list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.id).toBe(a.session.id);
+
+    expect(await first.close(a.session.id)).toBe(true);
+    await first.dispose();
+    await second.dispose();
+  });
+
+  it('reuses one session across concurrent ensure calls at the cap', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const first = client(socketPath, cwd);
+    const second = client(socketPath, cwd);
+    for (let index = 0; index < 4; index += 1) {
+      await first.create({ cols: 80, rows: 24 });
+    }
+
+    const [a, b] = await Promise.all([
+      first.ensure({ cols: 80, rows: 24 }),
+      second.ensure({ cols: 80, rows: 24 }),
+    ]);
+
+    expect(a.created).toBe(false);
+    expect(b.created).toBe(false);
+    expect(a.session.id).toBe(b.session.id);
+    expect(await first.list()).toHaveLength(4);
+
+    for (const session of await first.list()) await first.close(session.id);
+    await first.dispose();
+    await second.dispose();
+  });
+
   it('forwards focus and keeps the focused attachment as the resize owner', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
     const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
@@ -218,6 +268,11 @@ describe('terminal daemon', () => {
     await first.dispose();
 
     const second = client(socketPath, cwd);
+    const ensured = await second.ensure({ cols: 80, rows: 24 });
+    expect(ensured.created).toBe(false);
+    expect(ensured.session.id).toBe(created.id);
+    expect(ensured.sessions).toHaveLength(1);
+
     const listed = await second.list();
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({

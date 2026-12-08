@@ -980,6 +980,76 @@ describe('http api', () => {
     expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
   });
 
+  it('refuses unattached-only cleanup while a terminal socket is attached', async () => {
+    const current = await makeApp();
+    const host = new URL(current.base).host;
+    const origin = `http://${host}`;
+    const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });
+    const id = created.json().id as string;
+    const frames: Array<Record<string, unknown>> = [];
+    const terminal = await current.app.injectWS(
+      `/ws/terminal?sessionId=${id}&cols=80&rows=24`,
+      { headers: { origin, host } },
+      {
+        onInit: (socket) =>
+          socket.on('message', (data: { toString(): string }) =>
+            frames.push(JSON.parse(data.toString()) as Record<string, unknown>),
+          ),
+      },
+    );
+
+    await vi.waitFor(() => expect(frames.some((frame) => frame['t'] === 'ready')).toBe(true));
+    expect(
+      (await call('DELETE', `/api/terminals/${id}?onlyIfUnattached=1`)).status,
+    ).toBe(409);
+    expect((await call('GET', '/api/terminal')).json()).toMatchObject({ alive: 1, exited: 0 });
+
+    terminal.terminate();
+    expect((await call('DELETE', `/api/terminals/${id}`)).status).toBe(204);
+  });
+
+  it('closes a stale terminal attach with 1008 without touching another session', async () => {
+    const fake = fakeTerminal();
+    const current = await makeApp(
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { ...fake.backend, attach: async () => null },
+    );
+    const frames: Array<Record<string, unknown>> = [];
+    let closed: { code: number; reason: string } | null = null;
+    await current.app.injectWS(
+      '/ws/terminal?sessionId=stale-id&cols=80&rows=24',
+      { headers: { host: '127.0.0.1' } },
+      {
+        onInit: (socket) => {
+          socket.on('error', () => {});
+          socket.on('message', (data: { toString(): string }) =>
+            frames.push(JSON.parse(data.toString()) as Record<string, unknown>),
+          );
+          socket.on('close', (code: number, reason: Buffer) => {
+            closed = { code, reason: reason.toString() };
+          });
+        },
+      },
+    );
+
+    await vi.waitFor(() =>
+      expect(frames).toContainEqual({
+        t: 'error',
+        message: 'terminal session not found',
+      }),
+    );
+    await vi.waitFor(() => expect(closed).toMatchObject({ code: 1008 }));
+    expect(fake.attach).not.toHaveBeenCalled();
+    expect((await call('GET', '/api/terminals')).json()).toEqual([
+      expect.objectContaining({ id: 'fake-session', attached: 1 }),
+    ]);
+  });
+
   it('attaches a websocket, replays, accepts input, and detaches without killing the shell', async () => {
     await makeApp();
     const created = await call('POST', '/api/terminals', { cols: 80, rows: 24 });

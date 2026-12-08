@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2015 vitest cases: 1357 server across 68 files (one environmental root-skip) and 658 web across 42 files, all green.
+- 2022 vitest cases: 1361 server across 68 files (one environmental root-skip) and 661 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1357 server + 658 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1361 server + 661 web, the umask 077 re-run, and the e2e env guard
                                # server suite caps vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
@@ -515,7 +515,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     `GET /api/terminals` lists every session. Auto-open uses the atomic
     `POST /api/terminals/ensure` (a daemon/store `ensure` op), so two tabs share one
     shell instead of each creating one; the creator's unmount cleanup is conditional and
-    never kills an attached session. Only the tab in the focused browser window may size a
+    never kills an attached session. The panel disables `+` while its initial
+    `ensure`/load or a create is in flight and coalesces repeated create clicks, so
+    auto-open and an explicit create cannot race into two shells; after the panel is
+    idle, `+` remains additive. Only the tab in the focused browser window may size a
     shared PTY; a visible but unfocused tab never resizes it. After `+` creates a shell,
     the panel re-reads `GET /api/terminals` so exited tabs evicted at the cap disappear
     immediately. Open panels announce create/close/ensure through the same-origin

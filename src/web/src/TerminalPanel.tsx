@@ -134,6 +134,7 @@ export function TerminalPanel({
   const [reconnectKey, setReconnectKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [closingExited, setClosingExited] = useState(false);
+  const [creating, setCreating] = useState(false);
   const reconnectAttempts = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -148,6 +149,7 @@ export function TerminalPanel({
   const recoveryAttempted = useRef(false);
   const recoveryPending = useRef(false);
   const closingExitedRef = useRef(false);
+  const createPending = useRef(false);
   const mounted = useRef(true);
   const activeIdRef = useRef<string | null>(null);
 
@@ -257,12 +259,19 @@ export function TerminalPanel({
   }, [loading, pollSessions]);
 
   const newTerminal = useCallback(async () => {
+    // The initial ensure owns the first shell. Disable + meanwhile, and keep a
+    // synchronous guard so two clicks in one render tick cannot both create.
+    if (loading || createPending.current) return;
+    createPending.current = true;
+    setCreating(true);
     try {
       const created = await api.createTerminal();
+      if (!mounted.current) return;
       listSeq.current += 1;
       // A create can evict exited sessions at the cap. Re-read the list so the
       // strip matches the server instead of keeping tabs the daemon removed.
       const list = await refreshSessions(created.id);
+      if (!mounted.current) return;
       if (list) {
         announceTerminalSessionsChanged();
         return;
@@ -280,9 +289,12 @@ export function TerminalPanel({
       onSessionsChanged?.();
       announceTerminalSessionsChanged();
     } catch (error) {
-      onError(describeError(error));
+      if (mounted.current) onError(describeError(error));
+    } finally {
+      createPending.current = false;
+      if (mounted.current) setCreating(false);
     }
-  }, [onError, onSessionsChanged, refreshSessions]);
+  }, [loading, onError, onSessionsChanged, refreshSessions]);
 
   const abandonMissingSession = useCallback(
     (staleId: string, message: string) => {
@@ -751,7 +763,8 @@ export function TerminalPanel({
           data-testid="terminal-new"
           aria-label={newTerminalLabel}
           title={newTerminalLabel}
-          className="shrink-0 rounded px-2 py-0.5 text-sm text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+          className="shrink-0 rounded px-2 py-0.5 text-sm text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-zinc-500"
+          disabled={loading || creating}
           onClick={() => void newTerminal()}
         >
           +
@@ -842,7 +855,7 @@ export function TerminalPanel({
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-xs text-zinc-500">
           <p>No terminal sessions. Hiding keeps sessions alive; closing a tab ends it.</p>
-          <Button variant="secondary" size="sm" onClick={() => void newTerminal()}>
+          <Button variant="secondary" size="sm" disabled={creating} onClick={() => void newTerminal()}>
             New terminal
           </Button>
         </div>

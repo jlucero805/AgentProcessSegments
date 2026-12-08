@@ -332,6 +332,23 @@ describe('TerminalPanel', () => {
     await waitForTerminal(() => expect(readTerminalLayout().activeId).toBe('live-old'));
   });
 
+  it('replaces a stale stored id with the one ensured session', async () => {
+    updateTerminalLayout({ activeId: 'stale-id' });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([session('replacement', 10)], true),
+    });
+
+    renderPanel();
+
+    await waitForTerminal(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=replacement'))).toBe(true),
+    );
+    expect(readTerminalLayout().activeId).toBe('replacement');
+    expect(screen.queryByTitle('/bin/bash · /tmp · pid 10')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(1);
+    expect(calls.filter((call) => call.method === 'POST' && call.url === '/api/terminals')).toHaveLength(0);
+  });
+
   it('persists the tab the user selects', async () => {
     stubFetch({
       ensure: () =>
@@ -359,6 +376,56 @@ describe('TerminalPanel', () => {
     expect(calls.some((call) => call.url === '/api/terminals' && call.method === 'POST')).toBe(
       false,
     );
+  });
+
+  it('disables + while the initial ensure is pending and cannot create a second shell', async () => {
+    let resolveEnsure!: (response: Response) => void;
+    const pendingEnsure = new Promise<Response>((resolve) => {
+      resolveEnsure = resolve;
+    });
+    const { calls } = stubFetch({ ensure: () => pendingEnsure });
+
+    renderPanel();
+
+    const add = await screen.findByRole('button', { name: /^New terminal:/ });
+    expect(add).toBeDisabled();
+    fireEvent.click(add);
+
+    resolveEnsure(ensureResponse([session('shared', 1)], true));
+
+    await waitForTerminal(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
+    );
+    expect(
+      calls.filter((call) => call.method === 'POST' && call.url === '/api/terminals'),
+    ).toHaveLength(0);
+    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(1);
+  });
+
+  it('coalesces rapid + clicks into one create request and one new tab', async () => {
+    const existing = session('existing', 1, { cwd: '/tmp/existing' });
+    const manual = session('manual', 20, { cwd: '/tmp/manual' });
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([existing]),
+      create: () => jsonResponse(manual),
+      list: () => jsonResponse([existing, manual]),
+    });
+
+    renderPanel();
+
+    const add = await screen.findByRole('button', { name: /^New terminal:/ });
+    await act(async () => {
+      add.click();
+      add.click();
+    });
+
+    await waitForTerminal(() =>
+      expect(screen.getByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument(),
+    );
+    expect(
+      calls.filter((call) => call.method === 'POST' && call.url === '/api/terminals'),
+    ).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2);
   });
 
   it('does not delete a session another tab created', async () => {
@@ -745,6 +812,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
+    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
@@ -772,6 +840,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
+    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
@@ -800,6 +869,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
+    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
@@ -824,6 +894,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
+    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
@@ -847,6 +918,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
+    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',

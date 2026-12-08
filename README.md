@@ -805,7 +805,7 @@ host does not oversubscribe and fail with spawn/git/exec errors. Set
 `APS_TEST_MAX_WORKERS=<positive integer>` to change the count, or
 `APS_TEST_MAX_WORKERS=0`/`off` to leave Vitest's own default in place.
 
-`npm test` runs 2015 vitest cases: 1357 server cases across 68 files (state machine,
+`npm test` runs 2022 vitest cases: 1361 server cases across 68 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -821,7 +821,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 658 web cases across 42 files (shared contract re-exports, NDJSON
+real socket) and 661 web cases across 42 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,

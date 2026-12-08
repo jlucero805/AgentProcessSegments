@@ -11,19 +11,26 @@ including after the brain restarts.
   create one PTY in `APS_TERMINAL_CWD`. After the create succeeds the panel re-reads
   `GET /api/terminals`, so exited tabs evicted by the cap disappear from the strip
   immediately and the new shell becomes active. If that refresh fails, the new tab stays
-  visible and the refresh error is surfaced.
+  visible and the refresh error is surfaced. While the panel is still opening or a create
+  is in flight, `+` is disabled and a synchronous guard coalesces repeated clicks, so one
+  panel cannot spawn a second shell alongside its initial `ensure` or a rapid double
+  click. Once the panel is idle, every deliberate `+` remains additive.
 - **Open panel (auto-attach):** the panel calls `POST /api/terminals/ensure`. The daemon
   returns the newest live session (or the newest exited one when none are live) and
   creates a shell only when the store is empty. The daemon runs the check and the spawn in
   one synchronous store call, so two tabs opening at the same moment share one session
-  instead of spawning two. `ensure` also returns the full session list, so the strip
-  renders without a second request.
+  instead of spawning two. A brain restart keeps that guarantee: a replacement client's
+  `ensure` returns the same live id with `created: false` and does not add a session.
+  `ensure` also returns the full session list, so the strip renders without a second
+  request.
 - **Hide panel (`×`):** unmounts the panel and closes its WebSocket. The shell keeps
   running; it stays visible in `GET /api/terminals`.
 - **Reload:** the panel open flag and the selected session id are stored in
   `localStorage` under `aps-terminal-layout:v1`. A reload reopens the panel when it was
   open and reattaches to the same session when it still exists, replaying up to the last
-  200 KB of output. Maximize is session-only and returns to the normal height.
+  200 KB of output. A saved id that no longer exists is discarded rather than opened: the
+  panel selects the `ensure` result and persists only that replacement id. Maximize is
+  session-only and returns to the normal height.
 - **Reopen Terminal:** the panel restores the stored session when it is still present,
   and otherwise attaches to the newest live session (or the newest exited one when none
   are live) from the `ensure` response.

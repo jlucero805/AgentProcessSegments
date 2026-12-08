@@ -783,7 +783,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(head(fixture.clone)).toBe(fixture.v1);
     expect(calls(fixture, 'npm.calls')).toBe('');
     expect(calls(fixture, 'restarts')).toBe('');
-  });
+  }, 30_000);
 
   it('forwards custom retention settings and prunes old runs after success', async ({ signal }) => {
     const fixture = createFixture();

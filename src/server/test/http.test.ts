@@ -73,6 +73,10 @@ interface Open {
 
 let open: Open | null = null;
 
+// Integration tests that build the whole app or spawn a script need more than
+// Vitest's 5 s default under the loaded server-stress run.
+const TEST_TIMEOUT = 30_000;
+
 async function makeApp(
   config: ConfigOverrides = {},
   script?: (text: string) => string[],
@@ -3529,7 +3533,7 @@ describe('http api', () => {
     const events = await call('GET', '/api/master/events?limit=10');
     expect(events.status).toBe(200);
     expect(Array.isArray(events.json())).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('serves scorecard settings, runs a report, and lists history', async () => {
     const { h } = await makeApp({}, () => [

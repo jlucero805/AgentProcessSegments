@@ -19,6 +19,7 @@ import {
   MAX_TERMINAL_PREATTACH_BYTES,
 } from '../src/http/websocket.js';
 import type { TerminalBackend, TerminalSessionInfo } from '../src/terminal/types.js';
+import { SessionBusyError, type HarnessTerminalService } from '../src/terminal/harness-service.js';
 import { MasterEventRepository } from '../src/master/events.js';
 import { MasterScheduler } from '../src/master/scheduler.js';
 import { MasterService } from '../src/master/service.js';
@@ -79,6 +80,7 @@ async function makeApp(
   errors?: ErrorSink,
   settingsText?: string,
   terminal?: TerminalBackend,
+  harnessTerminals?: HarnessTerminalService,
 ): Promise<Open> {
   let admission: ((cellId: string | null) => SpendPause | null) | null = null;
   let enforcement: SpendCapEnforcer | null = null;
@@ -172,6 +174,7 @@ async function makeApp(
     config: h.config,
     ...(errors ? { errorLog: errors } : {}),
     ...(terminal ? { terminal } : {}),
+    ...(harnessTerminals ? { harnessTerminals } : {}),
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
   const address = app.server.address();
@@ -230,6 +233,9 @@ function fakeTerminal(): FakeTerminal {
     list: async () => [session],
     create: async () => session,
     ensure: async () => ({ session, created: false, sessions: [session] }),
+    ensureHarness: async () => ({ session, created: false, sessions: [session] }),
+    listHarness: async () => [],
+    stopHarness: async () => true,
     attach,
     close: async () => true,
     closeIfUnattached: async () => 'closed',
@@ -309,6 +315,9 @@ function deferredTerminal(): DeferredTerminal {
     list: async () => [session],
     create: async () => session,
     ensure: async () => ({ session, created: false, sessions: [session] }),
+    ensureHarness: async () => ({ session, created: false, sessions: [session] }),
+    listHarness: async () => [],
+    stopHarness: async () => true,
     attach,
     close: async () => true,
     closeIfUnattached: async () => 'closed',
@@ -5143,5 +5152,65 @@ describe('http api', () => {
     expect(events.map((event) => event.t)).toContain('text');
     expect(events.at(-1)?.t).toBe('done');
     expect(h.repo.require(request.id).agentStatus).toBe('idle');
+  });
+});
+
+describe('request harness terminal routes', () => {
+  it('derives a request terminal server-side, reports status, and maps busy to 409', async () => {
+    const session: TerminalSessionInfo = {
+      id: 'harness-1',
+      pid: 1,
+      shell: 'opencode',
+      cwd: '/tmp/request',
+      createdAt: 1,
+      lastActivityAt: 1,
+      attached: 1,
+      alive: true,
+      exitCode: null,
+      kind: 'harness',
+      key: 'request:req',
+    };
+    const ensure = vi.fn(async () => ({ session, created: true, sessions: [session] }));
+    const status = vi.fn(async () => ({
+      available: true,
+      owner: 'human' as const,
+      session,
+      agentStatus: 'idle' as const,
+    }));
+    const close = vi.fn(async () => true);
+    const service = { ensure, status, close } as unknown as HarnessTerminalService;
+    const { h } = await makeApp(
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      service,
+    );
+    const request = h.repo.create({ title: 'Harness request' });
+
+    const ensured = await call(
+      'POST',
+      `/api/requests/${request.id}/harness-terminal/ensure`,
+      { cols: 90, rows: 30 },
+    );
+    expect(ensured.status).toBe(200);
+    expect(ensured.json()).toMatchObject({ created: true, session: { id: 'harness-1' } });
+    expect(ensure).toHaveBeenCalledWith(request.id, { cols: 90, rows: 30 });
+
+    const state = await call('GET', `/api/requests/${request.id}/harness-terminal`);
+    expect(state.status).toBe(200);
+    expect(state.json()).toMatchObject({ owner: 'human', agentStatus: 'idle' });
+
+    ensure.mockRejectedValueOnce(new SessionBusyError('master is working'));
+    const busy = await call('POST', `/api/requests/${request.id}/harness-terminal/ensure`);
+    expect(busy.status).toBe(409);
+    expect(busy.json()).toMatchObject({ error: 'session_busy' });
+
+    const closed = await call('DELETE', `/api/requests/${request.id}/harness-terminal`);
+    expect(closed.status).toBe(200);
+    expect(closed.json()).toEqual({ closed: true });
   });
 });

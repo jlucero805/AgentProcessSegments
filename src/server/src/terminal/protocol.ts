@@ -1,8 +1,8 @@
-import type { TerminalStatus } from './types.js';
+import type { TerminalHarnessSpec, TerminalStatus } from './types.js';
 
 /** Bump only for an incompatible daemon/client wire change. */
-export const TERMINAL_PROTOCOL_VERSION = 1;
-export const TERMINAL_DAEMON_VERSION = '1';
+export const TERMINAL_PROTOCOL_VERSION = 2;
+export const TERMINAL_DAEMON_VERSION = '2';
 
 /** A single scrollback replay frame can approach the scrollback cap; leave JSON headroom. */
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
@@ -13,6 +13,9 @@ export type TerminalRequest =
   | { id: string; op: 'list' }
   | { id: string; op: 'create'; cols?: number; rows?: number; cwd?: string }
   | { id: string; op: 'ensure'; cols?: number; rows?: number; cwd?: string }
+  | { id: string; op: 'ensureHarness'; spec: TerminalHarnessSpec }
+  | { id: string; op: 'listHarness'; key?: string }
+  | { id: string; op: 'stopHarness'; key: string }
   | { id: string; op: 'close'; sessionId: string }
   | { id: string; op: 'closeIfUnattached'; sessionId: string }
   | { id: string; op: 'attach'; sessionId: string; cols?: number; rows?: number };

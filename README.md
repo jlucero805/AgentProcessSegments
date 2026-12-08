@@ -697,7 +697,7 @@ internal-only notes below stay out of Help.
   ack, hard-cap refinements, pricing maintenance)
 - `docs/10-error-log.md` error-only NDJSON log: path, format, rotation, sites
 - `docs/11-skills.md` chat slash-command and skill discovery
-- `docs/12-terminals.md` daemon-owned PTY sessions, reattach, restart survival, and close
+- `docs/12-terminals.md` daemon-owned PTY sessions, request harness terminals, lease, reattach, restart survival, and close
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
 - `docs/15-security-model.md` the delegated-authentication decision, the exact Host
@@ -805,7 +805,7 @@ host does not oversubscribe and fail with spawn/git/exec errors. Set
 `APS_TEST_MAX_WORKERS=<positive integer>` to change the count, or
 `APS_TEST_MAX_WORKERS=0`/`off` to leave Vitest's own default in place.
 
-`npm test` runs 2015 vitest cases: 1357 server cases across 68 files (state machine,
+`npm test` runs 2037 vitest cases: 1373 server cases across 69 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -821,7 +821,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 658 web cases across 42 files (shared contract re-exports, NDJSON
+real socket) and 664 web cases across 43 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,

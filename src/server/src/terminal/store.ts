@@ -1,11 +1,15 @@
 import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn, type IPty } from 'node-pty';
 import { Scrollback } from './scrollback.js';
 import type {
   TerminalEnsureResult,
   TerminalEvent,
+  TerminalHarnessMeta,
+  TerminalHarnessSpec,
+  TerminalKind,
   TerminalOpenOptions,
   TerminalSessionInfo,
   TerminalStatus,
@@ -18,7 +22,19 @@ export class TerminalError extends Error {
   }
 }
 
+/** Desktop shells and request harness terminals have independent pools. */
 export const MAX_SESSIONS = 4;
+export const MAX_HARNESS_SESSIONS = 4;
+
+/**
+ * Preemption is deliberately bounded. A harness that ignores Ctrl-C gets
+ * SIGTERM, then SIGKILL, before the caller is allowed to start another driver
+ * against the same harness conversation.
+ */
+const HARNESS_INTERRUPT_GRACE_MS = 2_000;
+const HARNESS_TERM_GRACE_MS = 1_000;
+const HARNESS_KILL_GRACE_MS = 500;
+const HARNESS_POLL_MS = 25;
 
 type TerminalListener = (event: TerminalEvent) => void;
 
@@ -68,10 +84,18 @@ function clamp(value: number | undefined, min: number, max: number, fallback: nu
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
  * PTY ownership and the bounded session list, independent of how a client reaches
  * it. The in-process terminal and the detached daemon both use this store so their
  * lifecycle rules cannot drift.
+ *
+ * Desktop shells and request harness terminals share one store but not one pool:
+ * opening four request chats must not make the Terminal page unable to open a
+ * shell, and closing a request terminal must never evict a desktop shell.
  */
 export class SessionStore {
   private readonly sessions = new Map<string, Session>();
@@ -83,21 +107,35 @@ export class SessionStore {
 
   status(): Omit<TerminalStatus, 'persistent'> {
     let alive = 0;
+    let total = 0;
     for (const session of this.sessions.values()) {
+      if (this.kind(session) !== 'shell') continue;
+      total += 1;
       if (session.info.alive) alive += 1;
     }
     return {
       available: this.enabled,
       ...(this.enabled ? {} : { unavailableReason: 'disabled' as const }),
       cwd: directoryOrHome(this.cwd),
-      sessions: this.sessions.size,
+      sessions: total,
       alive,
-      exited: this.sessions.size - alive,
+      exited: total - alive,
     };
   }
 
+  /** Desktop shells only. Harness sessions have their own list. */
   list(): TerminalSessionInfo[] {
     return [...this.sessions.values()]
+      .filter((session) => this.kind(session) === 'shell')
+      .map((session) => this.info(session))
+      .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** Harness sessions, optionally narrowed to one request pool key. */
+  listHarness(key?: string): TerminalSessionInfo[] {
+    return [...this.sessions.values()]
+      .filter((session) => this.kind(session) === 'harness')
+      .filter((session) => key === undefined || session.info.key === key)
       .map((session) => this.info(session))
       .sort((a, b) => a.createdAt - b.createdAt);
   }
@@ -109,7 +147,7 @@ export class SessionStore {
    */
   ensure(options: TerminalOpenOptions = {}): TerminalEnsureResult {
     if (!this.enabled) throw new TerminalError('terminal is disabled');
-    const existing = this.newestSession();
+    const existing = this.newestShell();
     if (existing) {
       return { session: this.info(existing), created: false, sessions: this.list() };
     }
@@ -135,18 +173,93 @@ export class SessionStore {
       },
     });
 
+    return this.track(pty, {
+      kind: 'shell',
+      shell,
+      cwd,
+    });
+  }
+
+  /**
+   * Reuse the live harness session for a key, or create exactly one. A changed
+   * config fingerprint or an exited process replaces the old session before the
+   * caller attaches. The daemon event loop runs this synchronously, so two tabs
+   * opening together cannot spawn two harnesses for the same request.
+   */
+  ensureHarness(spec: TerminalHarnessSpec): TerminalEnsureResult {
+    if (!this.enabled) throw new TerminalError('terminal is disabled');
+    const existing = [...this.sessions.values()].find(
+      (session) => this.kind(session) === 'harness' && session.info.key === spec.key,
+    );
+    if (existing) {
+      const sameConfig =
+        existing.info.alive && existing.info.harness?.fingerprint === spec.meta.fingerprint;
+      if (sameConfig) {
+        return {
+          session: this.info(existing),
+          created: false,
+          sessions: this.listHarness(spec.key),
+        };
+      }
+      this.close(existing.info.id);
+    }
+
+    this.makeRoomHarness();
+    const session = this.createHarness(spec);
+    return { session, created: true, sessions: this.listHarness(spec.key) };
+  }
+
+  private createHarness(spec: TerminalHarnessSpec): TerminalSessionInfo {
+    const cwd = directoryOrHome(spec.cwd);
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const key of spec.unsetEnv ?? []) delete env[key];
+    Object.assign(env, spec.env, {
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
+      PWD: cwd,
+    });
+    const pty = spawn(spec.command, spec.args, {
+      name: 'xterm-256color',
+      cols: clamp(spec.cols, 20, 500, 100),
+      rows: clamp(spec.rows, 5, 200, 30),
+      cwd,
+      env,
+    });
+
+    return this.track(pty, {
+      kind: 'harness',
+      shell: path.basename(spec.command),
+      cwd,
+      key: spec.key,
+      harness: spec.meta,
+    });
+  }
+
+  private track(
+    pty: IPty,
+    fields: {
+      kind: TerminalKind;
+      shell: string;
+      cwd: string;
+      key?: string;
+      harness?: TerminalHarnessMeta;
+    },
+  ): TerminalSessionInfo {
     const id = randomUUID();
     const now = Date.now();
     const session: Session = {
       info: {
         id,
         pid: pty.pid,
-        shell,
-        cwd,
+        shell: fields.shell,
+        cwd: fields.cwd,
+        kind: fields.kind,
         createdAt: now,
         lastActivityAt: now,
         alive: true,
         exitCode: null,
+        ...(fields.key ? { key: fields.key } : {}),
+        ...(fields.harness ? { harness: fields.harness } : {}),
       },
       pty,
       scrollback: new Scrollback(),
@@ -167,6 +280,54 @@ export class SessionStore {
     });
 
     return this.info(session);
+  }
+
+  /**
+   * Stop the harness session for a key and wait until its process is gone. Sends
+   * Ctrl-C first so an interactive CLI can unwind, then SIGTERM and SIGKILL. The
+   * caller must not start another driver for the same conversation until this
+   * resolves successfully.
+   */
+  async stopHarness(key: string): Promise<boolean> {
+    const session = [...this.sessions.values()].find(
+      (entry) => this.kind(entry) === 'harness' && entry.info.key === key,
+    );
+    if (!session) return false;
+
+    if (session.info.alive) {
+      try {
+        session.pty.write('\x03');
+      } catch {
+        // The child may have exited between the lookup and the write.
+      }
+      await this.waitForExit(session, HARNESS_INTERRUPT_GRACE_MS);
+    }
+    if (session.info.alive) {
+      try {
+        session.pty.kill('SIGTERM');
+      } catch {
+        // Already gone.
+      }
+      await this.waitForExit(session, HARNESS_TERM_GRACE_MS);
+    }
+    if (session.info.alive) {
+      try {
+        session.pty.kill('SIGKILL');
+      } catch {
+        // Already gone.
+      }
+      await this.waitForExit(session, HARNESS_KILL_GRACE_MS);
+    }
+
+    this.close(session.info.id);
+    return true;
+  }
+
+  private async waitForExit(session: Session, timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (session.info.alive && Date.now() < deadline) {
+      await sleep(HARNESS_POLL_MS);
+    }
   }
 
   attach(
@@ -242,24 +403,62 @@ export class SessionStore {
   }
 
   private makeRoom(): void {
-    if (this.sessions.size < MAX_SESSIONS) return;
-    const exited = [...this.sessions.values()]
+    const shells = [...this.sessions.values()].filter(
+      (session) => this.kind(session) === 'shell',
+    );
+    if (shells.length < MAX_SESSIONS) return;
+    const exited = shells
       .filter((session) => !session.info.alive)
       .sort((a, b) => a.info.createdAt - b.info.createdAt);
     for (const session of exited) {
       this.close(session.info.id);
-      if (this.sessions.size < MAX_SESSIONS) return;
+      if (
+        [...this.sessions.values()].filter((entry) => this.kind(entry) === 'shell').length <
+        MAX_SESSIONS
+      ) {
+        return;
+      }
     }
     throw new TerminalError(
       `all ${MAX_SESSIONS} terminal sessions are running; close a terminal tab before opening another`,
     );
   }
 
-  /** Newest live session, else the newest session overall; matches the panel's pick. */
-  private newestSession(): Session | undefined {
+  private makeRoomHarness(): void {
+    const harnesses = [...this.sessions.values()].filter(
+      (session) => this.kind(session) === 'harness',
+    );
+    if (harnesses.length < MAX_HARNESS_SESSIONS) return;
+    const exited = harnesses
+      .filter((session) => !session.info.alive)
+      .sort((a, b) => a.info.createdAt - b.info.createdAt);
+    for (const session of exited) {
+      this.close(session.info.id);
+      if (
+        [...this.sessions.values()].filter((entry) => this.kind(entry) === 'harness').length <
+        MAX_HARNESS_SESSIONS
+      ) {
+        return;
+      }
+    }
+    const detached = harnesses
+      .filter((session) => session.info.alive && session.listeners.size === 0)
+      .sort((a, b) => a.info.createdAt - b.info.createdAt);
+    for (const session of detached) {
+      this.close(session.info.id);
+      return;
+    }
+    throw new TerminalError(
+      `all ${MAX_HARNESS_SESSIONS} request terminals are running; close one before opening another`,
+    );
+  }
+
+  /** Newest live shell, else the newest shell overall; matches the panel's pick. */
+  private newestShell(): Session | undefined {
     let newestLive: Session | undefined;
     let newest: Session | undefined;
     for (const session of this.sessions.values()) {
+      if (this.kind(session) !== 'shell') continue;
       if (!newest || session.info.createdAt >= newest.info.createdAt) newest = session;
       if (
         session.info.alive &&
@@ -269,6 +468,10 @@ export class SessionStore {
       }
     }
     return newestLive ?? newest;
+  }
+
+  private kind(session: Session): TerminalKind {
+    return session.info.kind ?? 'shell';
   }
 
   private info(session: Session): TerminalSessionInfo {

@@ -1902,6 +1902,104 @@ describe('OpencodeHarness', () => {
   });
 });
 
+describe('interactive harness prepares', () => {
+  it('Claude keeps the same config but switches from print mode to a pinned TUI', async () => {
+    const { home, cwd, dir } = workspace();
+    const harness = new ClaudeHarness('claude', 'http://127.0.0.1:7391', home);
+    const command = await harness.prepareInteractive({
+      ...requestSession(dir, cwd),
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      sessionStarted: true,
+      model: 'opus',
+      effort: 'high',
+      pluginDirs: ['/plugins/one'],
+    });
+
+    expect(command.args).not.toContain('-p');
+    expect(command.args).not.toContain('--output-format');
+    expect(command.args).toEqual(
+      expect.arrayContaining([
+        '--resume',
+        '550e8400-e29b-41d4-a716-446655440000',
+        '--model',
+        'opus',
+        '--effort',
+        'high',
+        '--mcp-config',
+        '--strict-mcp-config',
+        '--plugin-dir',
+        '/plugins/one',
+      ]),
+    );
+    expect(command.env).toMatchObject({ CLAUDE_CODE_FORCE_SESSION_PERSISTENCE: '1' });
+    const config = JSON.parse(readFileSync(path.join(dir, 'mcp-config.json'), 'utf8')) as {
+      mcpServers: Record<string, { env: Record<string, string> }>;
+    };
+    expect(config.mcpServers['aps']?.env).toMatchObject({
+      APS_REQUEST_ID: 'req-1',
+      APS_SESSION_SCOPE: 'request',
+    });
+  });
+
+  it('Claude creates a generated id with --session-id and resumes a started one', async () => {
+    const { home, cwd, dir } = workspace();
+    const harness = new ClaudeHarness('claude', 'http://127.0.0.1:7391', home);
+    const pending = await harness.prepareInteractive({
+      ...requestSession(dir, cwd),
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      sessionStarted: false,
+    });
+    expect(pending.args).toContain('--session-id');
+    expect(pending.args).not.toContain('--resume');
+
+    const started = await harness.prepare({
+      ...requestSession(dir, cwd),
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      sessionStarted: true,
+    });
+    expect(started.args).toContain('--resume');
+  });
+
+  it('OpenCode runs the TUI with the generated config and native question permissions', async () => {
+    const { home, cwd, dir } = workspace();
+    const harness = new OpencodeHarness(
+      'opencode',
+      'http://127.0.0.1:7391',
+      home,
+      { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+    );
+    const command = await harness.prepareInteractive({
+      ...requestSession(dir, cwd),
+      sessionId: 'ses_123',
+      model: 'opencode-go/model-a',
+      autocompactPercent: 80,
+    });
+
+    expect(command.args[0]).toBe('--standalone');
+    expect(command.args).not.toContain('run');
+    expect(command.args).not.toContain('--format');
+    expect(command.args).not.toContain('--auto');
+    expect(command.args).not.toContain('--archived');
+    expect(command.args).toEqual(['--standalone', '--model', 'opencode-go/model-a', '--session', 'ses_123']);
+    expect(command.env).toMatchObject({
+      OPENCODE_CONFIG_DIR: path.join(dir, 'opencode'),
+      OPENCODE_CONFIG_PROJECT_DISABLE: '1',
+    });
+    expect(command.unsetEnv).toEqual(['OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT']);
+    const config = JSON.parse(
+      readFileSync(path.join(dir, 'opencode', 'opencode.json'), 'utf8'),
+    ) as { permission?: Record<string, unknown>; mcp: Record<string, unknown> };
+    expect(config.permission?.question).not.toBe('deny');
+    expect(config.mcp['aps']).toBeDefined();
+
+    await harness.prepare({ ...requestSession(dir, cwd), sessionId: 'ses_123' });
+    const headless = JSON.parse(
+      readFileSync(path.join(dir, 'opencode', 'opencode.json'), 'utf8'),
+    ) as { permission?: Record<string, unknown> };
+    expect(headless.permission?.question).toBe('deny');
+  });
+});
+
 describe('HarnessRegistry', () => {
   it('caches one adapter per harness and keeps the configured default', () => {
     const { base } = workspace();

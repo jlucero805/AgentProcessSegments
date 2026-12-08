@@ -442,3 +442,40 @@ describe('terminal daemon', () => {
     });
   });
 });
+
+describe('terminal daemon harness sessions', () => {
+  it('ensures one harness session per key, keeps it out of the shell list, and stops it', async () => {
+    const cwd = tmpDir('terminal-harness-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const terminal = client(socketPath, cwd);
+    const spec = {
+      key: 'request:req-1',
+      cwd,
+      command: process.execPath,
+      args: ['-e', "process.stdout.write('harness ready\\n'); setInterval(() => {}, 1000);"],
+      env: { APS_HARNESS_TEST: '1' },
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-1',
+        harness: 'opencode',
+        sessionId: 'ses_1',
+        fingerprint: 'fp-1',
+      },
+    };
+
+    const first = await terminal.ensureHarness(spec);
+    expect(first.created).toBe(true);
+    expect(first.session).toMatchObject({ kind: 'harness', key: 'request:req-1' });
+    expect(await terminal.list()).toEqual([]);
+    expect((await terminal.status()).sessions).toBe(0);
+    expect(await terminal.listHarness('request:req-1')).toHaveLength(1);
+
+    const again = await terminal.ensureHarness(spec);
+    expect(again.created).toBe(false);
+    expect(again.session.id).toBe(first.session.id);
+
+    expect(await terminal.stopHarness('request:req-1')).toBe(true);
+    expect(await terminal.listHarness('request:req-1')).toEqual([]);
+  });
+});

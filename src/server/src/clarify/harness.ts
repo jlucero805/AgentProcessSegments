@@ -54,12 +54,20 @@ export interface HarnessSession {
   /** Request-session auto-compaction trigger, as a context-window percentage. */
   autocompactPercent?: number | null;
   pluginDirs: string[];
+  /**
+   * False when the session id was generated for an interactive first launch and
+   * the harness has not created it yet. Interactive uses `--session-id`; a
+   * resumed turn uses `--resume`/`--session`. Absent means started.
+   */
+  sessionStarted?: boolean;
 }
 
 export interface HarnessCommand {
   cmd: string;
   args: string[];
   env: Record<string, string>;
+  /** Process env keys a terminal launcher must remove before applying `env`. */
+  unsetEnv?: string[];
   cwd: string;
   sessionId?: string | null;
 }
@@ -114,6 +122,8 @@ export interface AgentHarness {
   readonly id: string;
   readonly fallbackModels: readonly ModelOption[];
   prepare(session: HarnessSession): Promise<HarnessCommand>;
+  /** The same session/config, launched as the native interactive TUI instead of a turn. */
+  prepareInteractive(session: HarnessSession): Promise<HarnessCommand>;
   spawn(command: HarnessCommand): AgentProcess;
   createParser(transcript: TranscriptMsg[]): TurnParserLike;
   probeModels(): Promise<ModelOption[] | null>;

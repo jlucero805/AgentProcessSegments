@@ -1,0 +1,508 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+import { ApiError, api, describeError } from './api';
+import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
+import { TranscriptList } from './TranscriptList';
+import type { TerminalSessionInfo, TranscriptMsg } from './types';
+import { Button, cn } from './ui';
+
+const MISSING_SESSION_ERROR = 'terminal session not found';
+const BUSY_POLL_MS = 2_000;
+
+type Phase = 'loading' | 'ready' | 'busy' | 'unavailable' | 'error' | 'closed' | 'exited';
+type Connection = 'connecting' | 'connected' | 'reconnecting' | 'closed';
+
+function wsUrl(sessionId: string, cols: number, rows: number): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const query = new URLSearchParams({ sessionId, cols: String(cols), rows: String(rows) });
+  return `${protocol}//${window.location.host}/ws/terminal?${query.toString()}`;
+}
+
+function isFocusedWindow(): boolean {
+  return document.visibilityState === 'visible' && document.hasFocus();
+}
+
+interface TerminalSurfaceProps {
+  sessionId: string;
+  disabled: boolean;
+  onExit: (code: number | null) => void;
+  onMissing: () => void;
+  onError: (message: string) => void;
+  onConnection: (connection: Connection) => void;
+}
+
+/**
+ * One xterm attached to one server-owned PTY. The request terminal and the
+ * desktop panel use the same `/ws/terminal` protocol, caps, and replay frames.
+ */
+function TerminalSurface({
+  sessionId,
+  disabled,
+  onExit,
+  onMissing,
+  onError,
+  onConnection,
+}: TerminalSurfaceProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const socketRef = useRef<WebSocket | null>(null);
+  const disabledRef = useRef(disabled);
+  const missingRef = useRef(false);
+  const callbacks = useRef({ onExit, onMissing, onError, onConnection });
+
+  useEffect(() => {
+    disabledRef.current = disabled;
+  }, [disabled]);
+
+  useEffect(() => {
+    callbacks.current = { onExit, onMissing, onError, onConnection };
+  }, [onConnection, onError, onExit, onMissing]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    missingRef.current = false;
+    let term: Terminal;
+    let fit: FitAddon;
+    try {
+      term = new Terminal({
+        cursorBlink: true,
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: 12,
+        lineHeight: 1.2,
+        scrollback: 5000,
+        theme: {
+          background: '#09090b',
+          foreground: '#d4d4d8',
+          cursor: '#a1a1aa',
+          selectionBackground: '#3f3f46',
+        },
+      });
+      fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(container);
+      try {
+        fit.fit();
+      } catch {
+        // The pane may mount while its height is still settling.
+      }
+    } catch {
+      // A non-canvas test environment or a missing layout can fail xterm open.
+      // The pane header and fallback still work; the next mount retries.
+      return;
+    }
+    termRef.current = term;
+    term.focus();
+
+    let disposed = false;
+    let intentional = false;
+    let attempts = 0;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+
+    const send = (value: unknown): void => {
+      const socket = socketRef.current;
+      if (socket?.readyState === 1) socket.send(JSON.stringify(value));
+    };
+    const resize = (): void => {
+      if (!isFocusedWindow() || disabledRef.current) return;
+      try {
+        fit.fit();
+        send({ type: 'resize', cols: term.cols, rows: term.rows });
+      } catch {
+        // Ignore a resize before layout.
+      }
+    };
+    const claim = (): void => {
+      if (!isFocusedWindow() || disabledRef.current) return;
+      try {
+        fit.fit();
+      } catch {
+        // Ignore a focus before layout.
+      }
+      send({ type: 'focus', cols: term.cols, rows: term.rows });
+    };
+    const dataSubscription = term.onData((data) => {
+      if (!disabledRef.current) send({ type: 'input', data });
+    });
+    const observer = new ResizeObserver(resize);
+    observer.observe(container);
+    window.addEventListener('resize', resize);
+    window.addEventListener('focus', claim);
+    const onVisibilityChange = (): void => claim();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const connect = (): void => {
+      if (disposed) return;
+      if (typeof WebSocket === 'undefined') {
+        callbacks.current.onConnection('closed');
+        return;
+      }
+      callbacks.current.onConnection(attempts === 0 ? 'connecting' : 'reconnecting');
+      const socket = new WebSocket(wsUrl(sessionId, term.cols, term.rows));
+      socketRef.current = socket;
+      let hasOutput = false;
+
+      socket.onopen = () => {
+        // `ready` confirms the attach; claiming here keeps the focused tab as
+        // the resize owner once the server has registered the listener.
+      };
+      socket.onmessage = (event) => {
+        if (disposed) return;
+        try {
+          const message = JSON.parse(String(event.data)) as {
+            t?: string;
+            data?: string;
+            message?: string;
+            code?: number;
+          };
+          if (message.t === 'data' && typeof message.data === 'string') {
+            term.write(message.data);
+            hasOutput = true;
+          } else if (message.t === 'buffer' && typeof message.data === 'string') {
+            if (hasOutput) term.reset();
+            term.write(message.data);
+            hasOutput = true;
+          } else if (message.t === 'ready') {
+            attempts = 0;
+            callbacks.current.onConnection('connected');
+            claim();
+          } else if (message.t === 'error') {
+            const text = message.message ?? 'terminal error';
+            if (text === MISSING_SESSION_ERROR && !missingRef.current) {
+              missingRef.current = true;
+              callbacks.current.onMissing();
+              return;
+            }
+            callbacks.current.onError(text);
+          } else if (message.t === 'exit') {
+            intentional = true;
+            term.write(
+              `\r\n\x1b[90m[harness exited${message.code == null ? '' : `: ${message.code}`}]\x1b[0m\r\n`,
+            );
+            callbacks.current.onExit(message.code ?? null);
+          } else if (message.t === 'closed') {
+            intentional = true;
+            term.write('\r\n\x1b[90m[terminal closed]\x1b[0m\r\n');
+            callbacks.current.onExit(message.code ?? null);
+          }
+        } catch {
+          // Ignore malformed frames.
+        }
+      };
+      socket.onerror = () => {
+        // The close handler classifies and reports the failure.
+      };
+      socket.onclose = (event) => {
+        if (disposed) return;
+        if (socketRef.current === socket) socketRef.current = null;
+        if (intentional || !shouldAutoReconnect(event.code)) {
+          callbacks.current.onConnection('closed');
+          return;
+        }
+        attempts += 1;
+        callbacks.current.onConnection('reconnecting');
+        retry = setTimeout(connect, reconnectDelay(attempts - 1));
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      intentional = true;
+      if (retry !== null) clearTimeout(retry);
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('focus', claim);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      dataSubscription.dispose();
+      socketRef.current?.close();
+      socketRef.current = null;
+      term.dispose();
+      termRef.current = null;
+    };
+  }, [sessionId]);
+
+  return <div ref={containerRef} className="h-full w-full overflow-hidden bg-zinc-950 p-2" />;
+}
+
+export interface RequestHarnessTerminalProps {
+  requestId: string;
+  harnessLabel: string;
+  modelLabel: string;
+  effortLabel: string;
+  onError: (message: string) => void;
+  /** Read-only structured transcript for diagnosis; never used as the chat. */
+  transcript?: TranscriptMsg[];
+  /** Rendered when the terminal backend is unavailable; usually the legacy chat. */
+  fallback?: ReactNode;
+}
+
+/**
+ * The request conversation as a native harness TUI. The server owns the PTY,
+ * worktree, MCP config, and session id. While the master is running a structured
+ * turn the pane disables input and re-ensures when the turn is idle.
+ */
+export function RequestHarnessTerminal({
+  requestId,
+  harnessLabel,
+  modelLabel,
+  effortLabel,
+  onError,
+  transcript,
+  fallback,
+}: RequestHarnessTerminalProps) {
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [session, setSession] = useState<TerminalSessionInfo | null>(null);
+  const [connection, setConnection] = useState<Connection>('connecting');
+  const [message, setMessage] = useState('');
+  const [maximized, setMaximized] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [reopenKey, setReopenKey] = useState(0);
+  const mounted = useRef(true);
+  const recovery = useRef(false);
+  const closing = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const ensure = useCallback(async () => {
+    // Defer the first state write so an effect mount cannot cascade renders.
+    await Promise.resolve();
+    closing.current = false;
+    setPhase('loading');
+    setMessage('');
+    try {
+      const result = await api.ensureRequestTerminal(requestId);
+      if (!mounted.current) return;
+      if (!result?.session) throw new Error('request terminal ensure returned no session');
+      setSession(result.session);
+      setPhase(result.session.alive ? 'ready' : 'exited');
+    } catch (error) {
+      if (!mounted.current) return;
+      if (error instanceof ApiError && error.code === 'session_busy') {
+        setPhase('busy');
+        setMessage(error.message);
+        return;
+      }
+      if (error instanceof ApiError && error.status === 503) {
+        setPhase('unavailable');
+        setMessage(describeError(error));
+        return;
+      }
+      setPhase('error');
+      setMessage(describeError(error));
+      onError(describeError(error));
+    }
+  }, [onError, requestId]);
+
+  useEffect(() => {
+    void (async () => {
+      await ensure();
+    })();
+  }, [ensure, harnessLabel, modelLabel, effortLabel, reopenKey]);
+
+  // A master turn owns the conversation. Poll its status with a cancellable timer
+  // instead of holding an input socket open, then re-ensure when it goes idle.
+  useEffect(() => {
+    if (phase !== 'busy') return;
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const status = await api.getRequestTerminal(requestId);
+          if (!mounted.current) return;
+          if (status.owner !== 'master' && status.agentStatus !== 'working') {
+            void ensure();
+          }
+        } catch {
+          // Keep polling; the brain may still be restarting.
+        }
+      })();
+    }, BUSY_POLL_MS);
+    return () => clearInterval(timer);
+  }, [ensure, phase, requestId]);
+
+  const recoverMissing = useCallback(() => {
+    if (recovery.current) {
+      setPhase('error');
+      setMessage(MISSING_SESSION_ERROR);
+      onError(MISSING_SESSION_ERROR);
+      return;
+    }
+    recovery.current = true;
+    void ensure().finally(() => {
+      recovery.current = false;
+    });
+  }, [ensure, onError]);
+
+  const onExit = useCallback(() => {
+    if (closing.current) return;
+    // A close can be the master taking the lease or the TUI exiting naturally.
+    // Ask the server which one before showing a dead pane: a master turn should
+    // switch to the busy poll and reattach automatically.
+    void (async () => {
+      try {
+        const status = await api.getRequestTerminal(requestId);
+        if (!mounted.current) return;
+        if (status.owner === 'master' || status.agentStatus === 'working') {
+          setPhase('busy');
+          setMessage('The master is running this request.');
+          return;
+        }
+      } catch {
+        // Fall through to the exited state; Reopen is always available.
+      }
+      if (mounted.current) setPhase('exited');
+    })();
+  }, [requestId]);
+  const onConnection = useCallback((next: Connection) => {
+    setConnection(next);
+  }, []);
+
+  const close = async (): Promise<void> => {
+    closing.current = true;
+    try {
+      await api.closeRequestTerminal(requestId);
+      setPhase('closed');
+      setSession(null);
+    } catch (error) {
+      onError(describeError(error));
+    }
+  };
+
+  const unavailable = phase === 'unavailable' || phase === 'error';
+
+  return (
+    <section
+      data-testid="request-harness-terminal"
+      className={cn(
+        'flex flex-col overflow-hidden border border-zinc-800 bg-zinc-950',
+        maximized ? 'fixed inset-3 z-50 rounded-lg shadow-2xl' : 'rounded-md',
+      )}
+    >
+      <header className="flex flex-wrap items-center gap-2 border-b border-zinc-800 px-3 py-1.5">
+        <span className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
+          Terminal
+        </span>
+        <span
+          data-testid="request-terminal-status"
+          className={cn(
+            'inline-block h-2 w-2 rounded-full',
+            connection === 'connected' && phase === 'ready'
+              ? 'bg-emerald-500'
+              : connection === 'reconnecting' || phase === 'loading'
+                ? 'bg-amber-500'
+                : 'bg-zinc-600',
+          )}
+        />
+        <span className="truncate text-[11px] text-zinc-500">
+          {harnessLabel} · {modelLabel || 'default model'}
+          {effortLabel ? ` · ${effortLabel}` : ''}
+        </span>
+        <span className="min-w-0 flex-1" />
+        <span className="text-[11px] text-zinc-500">
+          {phase === 'busy'
+            ? 'master working'
+            : phase === 'exited'
+              ? 'exited'
+              : connection === 'reconnecting'
+                ? 'reconnecting…'
+                : session
+                  ? session.cwd
+                  : ''}
+        </span>
+        {transcript ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={showTranscript}
+            aria-label="Show structured transcript"
+            onClick={() => setShowTranscript((value) => !value)}
+          >
+            Transcript
+          </Button>
+        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setMaximized((value) => !value)}
+          aria-label={maximized ? 'Restore request terminal' : 'Maximize request terminal'}
+        >
+          {maximized ? 'Restore' : 'Maximize'}
+        </Button>
+        {session && phase !== 'closed' ? (
+          <Button variant="ghost" size="sm" onClick={() => void close()} aria-label="Close request terminal">
+            Close
+          </Button>
+        ) : null}
+        {phase === 'closed' || phase === 'exited' ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setReopenKey((key) => key + 1);
+            }}
+          >
+            Reopen
+          </Button>
+        ) : null}
+      </header>
+
+      {phase === 'busy' ? (
+        <div className="border-b border-zinc-800 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+          The master is running this request. Input is disabled until it finishes; the terminal
+          reattaches automatically.
+        </div>
+      ) : null}
+
+      {unavailable ? (
+        <div className="space-y-2 border-b border-zinc-800 bg-amber-950/30 px-3 py-3">
+          <p className="text-xs text-amber-200">
+            {message || 'The request terminal is unavailable.'} You can keep working with the text
+            chat below, or retry once the terminal daemon is reachable.
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => void ensure()}>
+            Retry terminal
+          </Button>
+        </div>
+      ) : null}
+
+      {showTranscript && transcript ? (
+        <div className={cn('min-h-0 overflow-auto', maximized ? 'flex-1' : 'h-[26rem]')}>
+          <TranscriptList transcript={transcript} />
+        </div>
+      ) : null}
+
+      {!showTranscript && !unavailable && phase !== 'closed' && session ? (
+        <div
+          className={cn('min-h-0 flex-1', maximized ? '' : 'h-[26rem]')}
+          aria-label="Request terminal output"
+        >
+          <TerminalSurface
+            key={`${session.id}:${reopenKey}`}
+            sessionId={session.id}
+            disabled={phase !== 'ready'}
+            onExit={onExit}
+            onMissing={recoverMissing}
+            onError={onError}
+            onConnection={onConnection}
+          />
+        </div>
+      ) : null}
+
+      {phase === 'closed' ? (
+        <div className="px-3 py-4 text-xs text-zinc-400">
+          Terminal closed. The harness conversation is kept; Reopen resumes it.
+        </div>
+      ) : null}
+
+      {unavailable && fallback ? <div className="min-h-0 flex-1">{fallback}</div> : null}
+    </section>
+  );
+}

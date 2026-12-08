@@ -79,16 +79,19 @@ The full field reference is in `docs/07-process-segments.md`.
 3. The request starts in **Requests** (intake). If the cell’s intake segment is enabled,
    the master starts clarification; otherwise open the request and press **Start
    clarify**.
-4. Clarify, dispatch, review, and finalize share one chat thread. Interject at any time;
-   messages sent while a turn runs are queued, and **Stop** cuts the turn short so you can
-   redirect it. The thread and the cell-master chat have a **Chat/Terminal/Agent log**
-   switch in their toolbar. Terminal mode shows the same transcript with shell prompts,
-   monospace output, and dim tool lines. Agent log shows the live raw CLI stdout/stderr
-   lines for the current turn, with JSON pretty-printed and escape sequences stripped;
-   it is display-only and clears when the turn ends. Use the fullscreen control (Escape
-   exits) or drag the top edge of the chat to resize it on desktop; the view and height
-   are remembered in this browser. The Terminal view and Agent log are renderers, not
-   the server terminal panel.
+4. The request drawer's **Thread** pane is a native harness terminal. Type into the real
+   CLI, use its slash commands, approvals, model picker, and tool rendering, and scroll
+   back through the PTY output; the terminal reattaches after a reload. The harness runs
+   in the request worktree with the same generated MCP config, model/effort, skills, and
+   saved conversation as the automated turns. When the master starts or prods the
+   request, an idle terminal is stopped and the turn runs headlessly against the same
+   conversation; the pane shows **master working**, disables input, and reattaches when
+   the turn finishes. An actively used terminal defers the master to a later cycle.
+   Closing the terminal keeps the conversation; **Reopen** resumes it. If the terminal
+   daemon is off or unreachable, the pane shows a notice with **Retry** and falls back to
+   the legacy text chat so the request stays usable. The cell-master and KB chats keep
+   the **Chat/Terminal/Agent log** switch; their Terminal view is a transcript renderer,
+   not a PTY. Use the fullscreen control or drag the top edge to resize the drawer.
 5. Type `/` at the start of a message to open the slash menu. Skills show a `skill` badge
    and are sent as instructions such as “Use the poteto-mode skill now…”. Plugin commands
    are sent as ordinary slash commands. See `docs/11-skills.md`.

@@ -758,7 +758,7 @@ describe('App', () => {
     fireEvent.click(await screen.findByText('Dispatch card', undefined, { timeout: ASYNC_TIMEOUT_MS }));
 
     expect(await screen.findByText('Finalize digest', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Message this thread…')).toBeInTheDocument();
+    expect(await screen.findByTestId('request-harness-terminal')).toBeInTheDocument();
   }, APP_TEST_TIMEOUT_MS);
 
   it('shows the request usage card in the drawer', async () => {

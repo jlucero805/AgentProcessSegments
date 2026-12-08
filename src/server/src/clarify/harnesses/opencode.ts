@@ -274,6 +274,52 @@ export class OpencodeHarness implements AgentHarness {
   ) {}
 
   async prepare(session: HarnessSession): Promise<HarnessCommand> {
+    const { configDir } = this.writeConfig(session, false);
+
+    // --standalone keeps each turn's server private so the generated
+    // OPENCODE_CONFIG_DIR config is the only file source.
+    // --archived keeps scripted brain sessions out of the user's session list.
+    const args = ['run', '--format', 'json', '--auto', '--standalone', '--archived'];
+    if (session.model) args.push('--model', session.model);
+
+    return {
+      cmd: this.bin,
+      args,
+      env: {
+        OPENCODE_CONFIG_DIR: configDir,
+        [PROJECT_DISABLE_ENV]: '1',
+      },
+      cwd: session.cwd,
+      sessionId: session.sessionId,
+    };
+  }
+
+  /**
+   * The native TUI for the same conversation. It uses the generated config and
+   * the pinned session id, but not `run`'s headless flags: `--auto` would hide
+   * the approval UX and `--archived` would hide a session the operator may want
+   * to browse. The question tool is left at the user's permission posture so a
+   * human can answer it.
+   */
+  async prepareInteractive(session: HarnessSession): Promise<HarnessCommand> {
+    const { configDir } = this.writeConfig(session, true);
+    const args = ['--standalone'];
+    if (session.model) args.push('--model', session.model);
+    if (session.sessionId) args.push('--session', session.sessionId);
+    return {
+      cmd: this.bin,
+      args,
+      env: {
+        OPENCODE_CONFIG_DIR: configDir,
+        [PROJECT_DISABLE_ENV]: '1',
+      },
+      unsetEnv: [...CONFIG_ENV_KEYS],
+      cwd: session.cwd,
+      sessionId: session.sessionId,
+    };
+  }
+
+  private writeConfig(session: HarnessSession, interactive: boolean): { configDir: string } {
     warnConfigEnvOverrides(this.env);
     warnIgnoredProjectOpencodeConfig(session.cwd, opencodeGlobalConfigDir(this.home, this.env));
     const { config: user, path: configPath, issues } = readOpencodeConfig(this.home, this.env);
@@ -311,10 +357,12 @@ export class OpencodeHarness implements AgentHarness {
       const current = isRecord(user.permission) ? user.permission : {};
       config.permission = { ...current, ...READ_ONLY_PERMISSIONS };
     } else {
-      // Request sessions keep the user's permission posture, but every brain
-      // session is non-interactive: the question tool must never wait for a UI.
+      // A headless brain turn is non-interactive: the question tool must never
+      // wait for a UI. The interactive TUI keeps the user's posture.
       const current = isRecord(user.permission) ? user.permission : {};
-      config.permission = { ...current, question: 'deny' };
+      config.permission = interactive
+        ? { ...current }
+        : { ...current, question: 'deny' };
     }
 
     if (
@@ -354,23 +402,7 @@ export class OpencodeHarness implements AgentHarness {
     const configDir = path.join(session.dir, 'opencode');
     mkdirSync(configDir, { recursive: true });
     writePrivateFile(path.join(configDir, 'opencode.json'), `${JSON.stringify(config, null, 2)}\n`);
-
-    // --standalone keeps each turn's server private so the generated
-    // OPENCODE_CONFIG_DIR config is the only file source.
-    // --archived keeps scripted brain sessions out of the user's session list.
-    const args = ['run', '--format', 'json', '--auto', '--standalone', '--archived'];
-    if (session.model) args.push('--model', session.model);
-
-    return {
-      cmd: this.bin,
-      args,
-      env: {
-        OPENCODE_CONFIG_DIR: configDir,
-        [PROJECT_DISABLE_ENV]: '1',
-      },
-      cwd: session.cwd,
-      sessionId: session.sessionId,
-    };
+    return { configDir };
   }
 
   spawn(command: HarnessCommand): AgentProcess {

@@ -22,6 +22,7 @@ import type { RequestRepository } from '../requests/repository.js';
 import type { SettingsStore } from '../settings.js';
 import { errorMessage } from '../util/errors.js';
 import { SpendCapError, spendPauseMessage } from '../usage/spend-cap.js';
+import { SessionBusyError } from '../terminal/harness-service.js';
 
 interface Bucket {
   cellId: string;
@@ -367,6 +368,9 @@ export class MasterService {
       void this.settleCandidate(bucket, request, segment, turn, result);
     } catch (error) {
       outcome.skipped = 1;
+      // A human is actively using the request terminal. This is an expected
+      // deferral, not a turn failure; the next cycle retries.
+      if (error instanceof SessionBusyError) return outcome;
       // An admission race is an expected policy refusal, not a turn failure.
       // The next cycle records the pause episode once.
       if (error instanceof SpendCapError) return outcome;

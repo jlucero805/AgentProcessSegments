@@ -58,6 +58,7 @@ import {
   type TerminalAttachment,
   type TerminalBackend,
 } from '../terminal/service.js';
+import { SessionBusyError, type HarnessTerminalService } from '../terminal/harness-service.js';
 import {
   MAX_TERMINAL_FRAME_BYTES,
   MAX_TERMINAL_INPUT_CHARS,
@@ -97,6 +98,8 @@ export interface ServerDeps {
   config: Config;
   /** Test seam; production builds the backend from config. */
   terminal?: TerminalBackend;
+  /** Request harness terminal lifecycle; absent means the route reports unavailable. */
+  harnessTerminals?: HarnessTerminalService;
   logger?: boolean;
 }
 
@@ -430,6 +433,8 @@ const terminalCreateSchema = z.object({
   rows: z.number().int().min(5).max(200).optional(),
 });
 
+const requestTerminalSchema = terminalCreateSchema;
+
 interface Stream {
   emit: (event: ClarifyEvent) => void;
   end: () => void;
@@ -593,6 +598,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     skills,
     errorLog,
     config,
+    harnessTerminals,
   } = deps;
   const app = Fastify({
     logger: deps.logger ?? false,
@@ -694,6 +700,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       return reply
         .code(503)
         .send({ error: 'terminal_unavailable', message: error.message });
+    }
+    if (error instanceof SessionBusyError) {
+      return reply.code(409).send({ error: 'session_busy', message: error.message });
     }
     if (error instanceof TerminalError) {
       return reply.code(400).send({ error: 'terminal', message: error.message });
@@ -921,6 +930,30 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       transcript: engine.transcript(id),
       active: engine.hasLive(id),
     };
+  });
+
+  app.post('/api/requests/:id/harness-terminal/ensure', async (request) => {
+    const { id } = request.params as { id: string };
+    const input = requestTerminalSchema.parse(request.body ?? {});
+    if (!harnessTerminals) {
+      throw new TerminalUnavailableError('request terminals are not configured');
+    }
+    return harnessTerminals.ensure(id, input);
+  });
+
+  app.get('/api/requests/:id/harness-terminal', async (request) => {
+    const { id } = request.params as { id: string };
+    if (!harnessTerminals) {
+      throw new TerminalUnavailableError('request terminals are not configured');
+    }
+    return harnessTerminals.status(id);
+  });
+
+  app.delete('/api/requests/:id/harness-terminal', async (request) => {
+    const { id } = request.params as { id: string };
+    if (!harnessTerminals) return { closed: false };
+    repo.require(id);
+    return { closed: await harnessTerminals.close(id) };
   });
 
   app.post('/api/requests/:id/dispatch', async (request, reply) => {

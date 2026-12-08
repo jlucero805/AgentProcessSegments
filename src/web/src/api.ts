@@ -46,6 +46,7 @@ import type {
   TerminalEnsureResult,
   TerminalSessionInfo,
   TerminalStatus,
+  RequestTerminalStatus,
   UsageFilter,
   UsageResponse,
   UsageSettings,
@@ -518,6 +519,23 @@ export const api = {
   },
   ensureTerminal(input: { cols?: number; rows?: number } = {}): Promise<TerminalEnsureResult> {
     return request('/api/terminals/ensure', { method: 'POST', body: JSON.stringify(input) });
+  },
+  ensureRequestTerminal(
+    requestId: string,
+    input: { cols?: number; rows?: number } = {},
+  ): Promise<TerminalEnsureResult> {
+    return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal/ensure`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  getRequestTerminal(requestId: string): Promise<RequestTerminalStatus> {
+    return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal`);
+  },
+  closeRequestTerminal(requestId: string): Promise<{ closed: boolean }> {
+    return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal`, {
+      method: 'DELETE',
+    });
   },
   closeTerminal(
     id: string,

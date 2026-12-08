@@ -16,6 +16,7 @@ import type {
   TerminalAttachment,
   TerminalBackend,
   TerminalEnsureResult,
+  TerminalHarnessSpec,
   TerminalOpenOptions,
   TerminalSessionInfo,
   TerminalStatus,
@@ -152,6 +153,43 @@ export class DaemonTerminal implements TerminalBackend {
         rows: options.rows,
         cwd: options.cwd ?? this.cwd,
       });
+      this.markAvailable();
+      return result;
+    } catch (error) {
+      this.noteFailure(error);
+      throw error;
+    }
+  }
+
+  async ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
+    if (!this.enabled) throw new TerminalError('terminal is disabled');
+    try {
+      const result = await this.request<TerminalEnsureResult>('ensureHarness', { spec }, 5_000);
+      this.markAvailable();
+      return result;
+    } catch (error) {
+      this.noteFailure(error);
+      throw error;
+    }
+  }
+
+  async listHarness(key?: string): Promise<TerminalSessionInfo[]> {
+    if (!this.enabled) return [];
+    try {
+      const result = await this.request<TerminalSessionInfo[]>('listHarness', { key });
+      this.markAvailable();
+      return result;
+    } catch (error) {
+      this.noteFailure(error);
+      throw error;
+    }
+  }
+
+  async stopHarness(key: string): Promise<boolean> {
+    if (!this.enabled) return false;
+    try {
+      // Ctrl-C, SIGTERM, SIGKILL and the final close can take several seconds.
+      const result = await this.request<boolean>('stopHarness', { key }, 6_000);
       this.markAvailable();
       return result;
     } catch (error) {

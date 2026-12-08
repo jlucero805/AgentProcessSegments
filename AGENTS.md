@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 1988 vitest cases: 1330 server across 67 files (one environmental root-skip) and 658 web across 42 files, all green.
+- 1989 vitest cases: 1331 server across 67 files (one environmental root-skip) and 658 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1330 server + 658 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1331 server + 658 web, the umask 077 re-run, and the e2e env guard
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -1012,6 +1012,8 @@ by mutating the global file.
   `eslint-disable-next-line no-restricted-syntax -- <reason>` exemption; the
   `no-restricted-syntax` override in `eslint.config.mjs` enforces this for
   `src/server/test`.
+- Permission assertions call `modeOf()` from `src/server/test/tmp.ts`. Do not define local
+  copies or mask mode bits inline; `src/server/test/tmp.test.ts` enforces this.
 - Commit each green unit. Message shape: `type(scope): subject`.
 - `src/web/src` is linted with the `react-hooks` `recommended-latest` preset, and
   `--max-warnings=0` makes it fatal. Keep synchronous `setState` out of effect bodies:

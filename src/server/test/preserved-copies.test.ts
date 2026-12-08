@@ -2,11 +2,11 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { modeOf } from './tmp.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createPreservedCopy,
@@ -101,7 +101,7 @@ describe('createPreservedCopy', () => {
     expect(copy).toBe(`${file}.invalid-${STAMP}`);
     expect(readFileSync(copy, 'utf8')).toBe('{original\n');
     if (process.platform !== 'win32') {
-      expect(statSync(copy).mode & 0o777).toBe(0o600);
+      expect(modeOf(copy)).toBe(0o600);
     }
   });
 

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { walkFiles } from '../src/util/files.js';
 import { runProcess } from './run-process.js';
 import { tmpDir, tmpRoot } from './tmp.js';
 
@@ -89,5 +90,36 @@ describe('test temp dirs', () => {
     expect(await runSweeper(fixture, ['--older-than', '0'], signal)).toContain(
       'nothing to prune',
     );
+  });
+});
+
+describe('mode helper source guard', () => {
+  it('keeps modeOf in tmp.ts and rejects inline permission masks', () => {
+    const localDefinition = /\b(?:function|const|let|var)\s+modeOf\b/;
+    const inlineMask = /\.mode\s*&\s*(?:0o777|0x1ff|511)\b/;
+    const offenders: string[] = [];
+
+    for (const file of walkFiles(testDir)) {
+      if (!file.endsWith('.ts')) continue;
+      if (file === 'tmp.ts' || file === 'tmp.test.ts') continue;
+      const lines = readFileSync(path.join(testDir, file), 'utf8').split('\n');
+      lines.forEach((line, index) => {
+        const trimmed = line.trimStart();
+        if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) {
+          return;
+        }
+        if (localDefinition.test(line)) {
+          offenders.push(`${file}:${index + 1} defines modeOf locally; import it from ./tmp.js`);
+        }
+        if (inlineMask.test(line)) {
+          offenders.push(`${file}:${index + 1} masks permission bits inline; use modeOf()`);
+        }
+      });
+    }
+
+    expect(
+      offenders,
+      'import modeOf() from test/tmp.ts; do not define local copies or mask mode bits inline',
+    ).toEqual([]);
   });
 });

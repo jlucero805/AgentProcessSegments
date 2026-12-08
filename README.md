@@ -791,7 +791,7 @@ what is not built yet.
 
 ## Tests
 
-`npm test` runs 1988 vitest cases: 1330 server cases across 67 files (state machine,
+`npm test` runs 1989 vitest cases: 1331 server cases across 67 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -842,6 +842,9 @@ override in `eslint.config.mjs` rejects `setTimeout`, `setInterval`, and
 `node:timers/promises` in `src/server/test`. The three bounded fail-fast guards carry
 reviewed `eslint-disable-next-line no-restricted-syntax -- <reason>` exemptions, and
 `src/server/test/lint-gate.test.ts` checks that no other exception appears.
+
+Permission assertions use `modeOf()` from `src/server/test/tmp.ts`; `src/server/test/tmp.test.ts`
+rejects local copies of that helper and inline `mode & 0o777` masks.
 
 `npm test` also runs `npm run test:e2e-env`, a `node:test` guard auto-discovered from
 `scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their

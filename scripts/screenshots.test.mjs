@@ -359,6 +359,28 @@ test('every committed screenshot is referenced by the README in capture order', 
   }
 });
 
+test('screenshots capture sweeps stale screenshot artifacts before capturing', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /from '\.\/e2e\/screenshot-siblings\.mjs'/);
+  const calls = [...source.matchAll(/sweepStaleScreenshotSiblings\(/g)];
+  assert.equal(calls.length, 1, 'expected one stale-artifact sweep call');
+
+  const freshness = source.indexOf('const freshness = checkBuildFreshness({ root })');
+  const sweep = source.indexOf('sweepStaleScreenshotSiblings({');
+  const capture = source.indexOf('async function capture()');
+  assert.ok(freshness >= 0, 'screenshots must check build freshness');
+  assert.ok(sweep > freshness, 'the artifact sweep must follow the build check');
+  assert.ok(sweep < capture, 'the artifact sweep must run before capture()');
+
+  const call = source.slice(sweep, sweep + 400);
+  assert.match(
+    call,
+    /destinations:\s*COMMITTED_SHOTS\.map\(\(\{ file \}\) => file\)/,
+    'the sweep must use the committed screenshot destinations',
+  );
+});
+
 test('screenshots capture finds staged cards by request id, not title copy', () => {
   const source = readFileSync(script, 'utf8');
 

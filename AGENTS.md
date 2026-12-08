@@ -137,8 +137,9 @@ npm run check:docs:external    # manual/periodic: fetch external Markdown links;
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
                                # missing-Puppeteer policy, screenshot paint freeze,
-                               # interrupt cleanup, native-module preflight, repair umask
-                               # runner, GitHub scope preflight/grant, external-link classifier
+                               # stale screenshot artifacts, interrupt cleanup,
+                               # native-module preflight, repair umask runner,
+                               # GitHub scope preflight/grant, external-link classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
@@ -426,7 +427,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   is written; `scripts/e2e/build-freshness.test.mjs` proves that policy and
   `scripts/e2e/build-manifest.test.mjs` proves the writer without a build, Puppeteer, or
   Chrome. The manual byte-stability proof is two consecutive captures whose non-Help
-  SHA-256 sums match, because Help text includes README test counts.
+  SHA-256 sums match, because Help text includes README test counts. Before capture,
+  it also sweeps stale hidden `.staging-*` directories and `.tmp`/`.bak` commit
+  siblings older than an hour from `docs/screenshots/`;
+  `scripts/e2e/screenshot-siblings.test.mjs` proves the age gate, exact-name matching,
+  and best-effort error handling without Puppeteer.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.

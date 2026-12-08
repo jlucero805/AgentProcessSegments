@@ -18,6 +18,11 @@
 // committed PNGs are replaced only after every image is captured and its size
 // is validated; a failure before or during that publish leaves the old set intact.
 //
+// Before capturing, the script removes stale hidden working artifacts older than
+// an hour from docs/screenshots/: leftover .staging-* directories and
+// .tmp/.bak commit siblings. A hard kill can leave them behind; the age gate
+// keeps a live run's artifacts out of the sweep.
+//
 // Everything runs against a throwaway database, data dir, and config. The
 // script starts its own brain and terminal daemon on that temp socket, so no
 // pre-running app or terminal service is needed; both children and the capture
@@ -59,6 +64,7 @@ import {
   createScreenshotStage,
   removeScreenshotStage,
 } from './e2e/screenshot-output.mjs';
+import { sweepStaleScreenshotSiblings } from './e2e/screenshot-siblings.mjs';
 import { captureStableShot } from './e2e/screenshot-stability.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
@@ -144,6 +150,16 @@ if (problems.length > 0) {
   console.error('screenshots: the built app is missing or stale; run `npm run build` first:');
   for (const problem of problems) console.error(`  ${problem}`);
   process.exit(1);
+}
+
+const staleSiblings = sweepStaleScreenshotSiblings({
+  destinations: COMMITTED_SHOTS.map(({ file }) => file),
+  log: (message) => console.error(`screenshots: ${message}`),
+});
+if (staleSiblings.removed.length > 0) {
+  console.error(
+    `screenshots: removed ${staleSiblings.removed.length} stale screenshot artifact(s)`,
+  );
 }
 
 // The built modules own the schema and process defaults, so the seed cannot

@@ -135,6 +135,10 @@ The script refuses to run when either build is missing, corrupt, or no longer ma
 content-hash manifest written by `npm run build`; rerun `npm run build` rather than
 capturing from a stale build.
 
+Before capturing, it also removes stale hidden working artifacts older than one hour from
+`docs/screenshots/`: leftover `.staging-*` directories and `.tmp`/`.bak` commit siblings.
+These are working files a hard-killed run can leave behind, never the committed PNGs.
+
 The script exits non-zero when Puppeteer is missing, because a skipped capture is not a
 refresh of the committed images. Rerun with `--allow-missing-puppeteer` only when you
 mean to skip: it prints each image's timestamp so a stale capture stays visible.
@@ -878,9 +882,9 @@ rejects local copies of that helper and inline `mode & 0o777` masks.
 
 `npm test` also runs `npm run test:e2e-env`, a `node:test` guard auto-discovered from
 `scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their
-children, the missing-Puppeteer policy, the interrupt
-cleanup coordinator, the GitHub credential-scope preflight, and the offline external-link
-classifier; it is not counted in the vitest totals.
+children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the
+interrupt cleanup coordinator, the GitHub credential-scope preflight, and the offline
+external-link classifier; it is not counted in the vitest totals.
 
 `npm run test:web-stress` and `npm run test:server-stress` are the manual parallel-load
 proofs for the web and server suites. They share one runner

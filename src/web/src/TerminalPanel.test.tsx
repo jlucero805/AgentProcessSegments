@@ -474,7 +474,7 @@ describe('TerminalPanel', () => {
 
     renderPanel({ onSessionsChanged });
 
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live-new'))).toBe(true),
     );
     const beforeSignal = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
@@ -489,13 +489,13 @@ describe('TerminalPanel', () => {
     );
     fireEvent.click(closeExited);
 
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2),
     );
     const deletes = calls.filter((call) => call.method === 'DELETE').map((call) => call.url);
     expect(deletes).toEqual(['/api/terminals/dead-old', '/api/terminals/dead-new']);
     expect(deletes.some((url) => url.includes('live'))).toBe(false);
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(
         screen.queryByRole('button', { name: 'Close all exited terminals' }),
       ).not.toBeInTheDocument(),
@@ -528,7 +528,7 @@ describe('TerminalPanel', () => {
     });
     fireEvent.click(closeExited);
 
-    await waitFor(() => expect(closeExited).toBeDisabled());
+    await waitForTerminal(() => expect(closeExited).toBeDisabled());
     fireEvent.click(closeExited);
     expect(deletes).toHaveLength(1);
 
@@ -537,7 +537,7 @@ describe('TerminalPanel', () => {
       await Promise.resolve();
     });
 
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(
         screen.queryByRole('button', { name: 'Close all exited terminals' }),
       ).not.toBeInTheDocument(),
@@ -555,17 +555,17 @@ describe('TerminalPanel', () => {
 
     renderPanel();
 
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(
         FakeWebSocket.urls.some((url) => url.includes('sessionId=dead-active')),
       ).toBe(true),
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
 
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live'))).toBe(true),
     );
-    await waitFor(() => expect(readTerminalLayout().activeId).toBe('live'));
+    await waitForTerminal(() => expect(readTerminalLayout().activeId).toBe('live'));
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
     expect(calls.filter((call) => call.method === 'DELETE')[0]?.url).toBe(
       '/api/terminals/dead-active',
@@ -583,7 +583,7 @@ describe('TerminalPanel', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
 
-    await waitFor(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    await waitForTerminal(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'New terminal' })).toBeInTheDocument();
     expect(readTerminalLayout().activeId).toBeNull();
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2);
@@ -613,7 +613,7 @@ describe('TerminalPanel', () => {
     onSessionsChanged.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Close all exited terminals' }));
 
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('boom'));
+    await waitForTerminal(() => expect(onError).toHaveBeenCalledWith('boom'));
     expect(deletes).toEqual(['/api/terminals/dead-old', '/api/terminals/dead-new']);
     expect(
       calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET'),
@@ -643,7 +643,7 @@ describe('TerminalPanel', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
 
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(
         screen.queryByRole('button', { name: 'Close all exited terminals' }),
       ).not.toBeInTheDocument(),
@@ -663,17 +663,17 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=gone'))).toBe(true),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Close terminal 2' }));
 
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(screen.queryByTitle('/bin/bash · /tmp · pid 2')).not.toBeInTheDocument(),
     );
     expect(screen.getByTitle('/bin/bash · /tmp/keep · pid 1')).toBeInTheDocument();
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=keep'))).toBe(true),
     );
     expect(readTerminalLayout().activeId).toBe('keep');
@@ -691,13 +691,13 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=only'))).toBe(true),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Close terminal 1' }));
 
-    await waitFor(() => expect(onError).toHaveBeenCalledWith('internal'));
+    await waitForTerminal(() => expect(onError).toHaveBeenCalledWith('internal'));
     expect(screen.getByTitle('/bin/bash · /tmp · pid 1')).toBeInTheDocument();
     expect(readTerminalLayout().activeId).toBe('only');
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
@@ -711,13 +711,13 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    await waitFor(() =>
+    await waitForTerminal(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=only'))).toBe(true),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Close terminal 1' }));
 
-    await waitFor(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    await waitForTerminal(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
     expect(readTerminalLayout().activeId).toBeNull();
     expect(onError).not.toHaveBeenCalled();
   });
@@ -730,11 +730,11 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onSessionsChanged });
-    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole('button', { name: 'Close terminal 2' }));
 
-    await waitFor(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
   });
 
   it('creates an explicit terminal through the create route', async () => {
@@ -1876,7 +1876,7 @@ describe('TerminalPanel reconnect', () => {
 
   it('surfaces an oversized paste, keeps the session, and waits for manual reconnect', async () => {
     renderPanel();
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(TERMINAL_INPUT_TOO_LARGE_CODE);

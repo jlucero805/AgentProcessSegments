@@ -796,7 +796,7 @@ host does not oversubscribe and fail with spawn/git/exec errors. Set
 `APS_TEST_MAX_WORKERS=<positive integer>` to change the count, or
 `APS_TEST_MAX_WORKERS=0`/`off` to leave Vitest's own default in place.
 
-`npm test` runs 2002 vitest cases: 1344 server cases across 68 files (state machine,
+`npm test` runs 2006 vitest cases: 1348 server cases across 68 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

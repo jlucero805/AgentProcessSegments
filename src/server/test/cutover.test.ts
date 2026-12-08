@@ -8,6 +8,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -17,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { runProcess } from './run-process.js';
-import { modeOf, tmpDir } from './tmp.js';
+import { tmpDir } from './tmp.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const script = path.join(repoRoot, 'deploy/cutover-vps.sh');
@@ -268,33 +269,63 @@ function writeCurlMock(bin: string, state: string): void {
       '    fi',
       '    ;;',
       'esac',
+      'if [ -f "$state/reject-stale-token" ]; then',
+      '  auth_value=""',
+      '  if [ -n "$auth_copy" ]; then auth_value="$(cat "$auth_copy")"; fi',
+      '  case "$url" in',
+      '    */api/auth/status|*/health) ;;',
+      '    *)',
+      '      if [ "$auth_value" != "Authorization: Bearer $FIXTURE_AUTH_TOKEN" ]; then',
+      '        auth_body=\'{"error":"unauthorized"}\'',
+      '        if [ "$status_only" -eq 1 ]; then',
+      '          if [ -n "$output" ]; then printf \'%s\' "$auth_body" > "$output"; fi',
+      '          printf \'%s\' 401',
+      '        else',
+      '          printf \'%s\' "$auth_body"',
+      '        fi',
+      '        exit 0',
+      '      fi',
+      '      ;;',
+      '  esac',
+      'fi',
+      'emit() {',
+      '  emit_body="$1"',
+      '  emit_status="${2:-200}"',
+      '  if [ "$status_only" -eq 1 ]; then',
+      '    if [ -n "$output" ]; then printf \'%s\' "$emit_body" > "$output"; fi',
+      '    printf \'%s\' "$emit_status"',
+      '  else',
+      '    printf \'%s\' "$emit_body"',
+      '  fi',
+      '}',
       'case "$url" in',
       '  */api/config)',
       '    if [ "$method" = PATCH ]; then',
       '      printf \'%s\\n\' "$body" >> "$state/config-patches.log"',
+      '      emit \'\'',
       '      exit 0',
       '    fi',
-      '    printf \'%s\' \'{"master":{"enabled":true},"path":"mock"}\'',
+      '    emit \'{"master":{"enabled":true},"path":"mock"}\'',
       '    exit 0',
       '    ;;',
       '  */api/requests)',
       '    if [ -f "$state/requests-working" ]; then',
-      '      printf \'%s\' \'[{"agentStatus":"working"}]\'',
+      '      emit \'[{"agentStatus":"working"}]\'',
       '    else',
-      '      printf \'%s\' \'[{"id":"req-1","agentStatus":"idle"}]\'',
+      '      emit \'[{"id":"req-1","agentStatus":"idle"}]\'',
       '    fi',
       '    exit 0',
       '    ;;',
-      '  */api/requests/*) printf \'%s\' \'{}\'; exit 0 ;;',
-      '  */api/models) printf \'%s\' \'{"harness":"opencode","source":"probe"}\'; exit 0 ;;',
+      '  */api/requests/*) emit \'{}\'; exit 0 ;;',
+      '  */api/models) emit \'{"harness":"opencode","source":"probe"}\'; exit 0 ;;',
       '  */health)',
       '    if [ -f "$state/old.active" ] || [ -f "$state/new.active" ]; then',
-      '      printf \'%s\' \'{"ok":true}\'',
+      '      emit \'{"ok":true}\'',
       '      exit 0',
       '    fi',
       '    exit 7',
       '    ;;',
-      '  *"://"*"/") printf \'%s\' \'<html><head><title>Agent Process Segments</title></head></html>\'; exit 0 ;;',
+      '  *"://"*"/") emit \'<html><head><title>Agent Process Segments</title></head></html>\'; exit 0 ;;',
       '  *) exit 22 ;;',
       'esac',
       '',
@@ -607,6 +638,10 @@ function runCutover(fixture: Fixture, args: string[], signal?: AbortSignal, umas
   return runProcess('bash', bashArgs, { env: fixture.env, signal });
 }
 
+function modeOf(target: string): number {
+  return statSync(target).mode & 0o777;
+}
+
 function topLevelArgs(fixture: Fixture, extra: string[] = []): string[] {
   return [
     '--home',
@@ -800,6 +835,24 @@ describe('deploy/cutover-vps.sh', () => {
     expect(output).toContain(tokenPath);
     expect(output).not.toContain('short-token');
     expect(readLines(path.join(fixture.state, 'curl.log')).join('\n')).not.toContain('/api/config');
+  });
+
+  it('fails before a protected probe when the brain rejects a stale token', async ({ signal }) => {
+    const fixture = createFixture({ oldActive: true });
+    const tokenPath = path.join(fixture.home, '.sandbox-harness', 'auth-token');
+    const stale = 'stale-token-0123456789';
+    writeFileSync(tokenPath, `${stale}\n`, { mode: 0o600 });
+    chmodSync(tokenPath, 0o600);
+    writeFileSync(path.join(fixture.state, 'reject-stale-token'), '');
+
+    const result = await runCutover(fixture, liveArgs(fixture, path.join(fixture.root, 'run')), signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).not.toBe(0);
+    expect(output).toContain('401');
+    expect(output).toContain('APS_AUTH_TOKEN');
+    expect(output).toContain(tokenPath);
+    expect(output).not.toContain(stale);
   });
 
   it('plans against a pre-auth old unit without a token', async ({ signal }) => {

@@ -763,6 +763,10 @@ trim_value() {
   printf '%s' "$value"
 }
 
+redact_auth_token_env() {
+  printf '%s' "$1" | sed -E 's/((APS|SBOX)_AUTH_TOKEN)=[^[:space:]]*/\1=[REDACTED]/g'
+}
+
 cleanup_api_auth() {
   if [[ -n "$AUTH_HEADER_FILE" ]]; then rm -f "$AUTH_HEADER_FILE"; fi
   if [[ -n "$AUTH_STATUS_BODY" ]]; then rm -f "$AUTH_STATUS_BODY"; fi
@@ -905,21 +909,41 @@ api_url() {
 }
 
 api_get() {
-  local path="$1" args=()
+  local path="$1" args=() body_file status
   ensure_api_auth "$path" || return 1
   if api_path_needs_auth "$path" && [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
     args=(-H "@$AUTH_HEADER_FILE")
   fi
-  curl -fsS --max-time 10 "${args[@]}" "$(api_url "$path")"
+  ensure_auth_dir
+  body_file="$(mktemp "$AUTH_HEADER_DIR/.api-body.XXXXXX")" || return 1
+  status="$(curl -sS -o "$body_file" -w '%{http_code}' --max-time 10 "${args[@]}" \
+    "$(api_url "$path")" 2>/dev/null || true)"
+  if [[ "$status" == "401" ]]; then
+    auth_error "authentication failed (401) at $path: check APS_AUTH_TOKEN/SBOX_AUTH_TOKEN or $AUTH_TOKEN_PATH"
+    rm -f "$body_file"
+    return 1
+  fi
+  if [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
+    rm -f "$body_file"
+    return 22
+  fi
+  cat "$body_file"
+  rm -f "$body_file"
 }
 
 api_patch_config() {
-  local args=(-X PATCH -H 'content-type: application/json')
+  local args=(-X PATCH -H 'content-type: application/json') status
   ensure_api_auth /api/config || return 1
   if [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
     args+=(-H "@$AUTH_HEADER_FILE")
   fi
-  curl -fsS --max-time 10 "${args[@]}" -d "$1" "$(api_url /api/config)" >/dev/null
+  status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${args[@]}" \
+    -d "$1" "$(api_url /api/config)" 2>/dev/null || true)"
+  if [[ "$status" == "401" ]]; then
+    auth_error "authentication failed (401) at /api/config: check APS_AUTH_TOKEN/SBOX_AUTH_TOKEN or $AUTH_TOKEN_PATH"
+    return 1
+  fi
+  [[ "$status" =~ ^2[0-9][0-9]$ ]] || return 22
 }
 
 http_status() {
@@ -930,13 +954,18 @@ http_status() {
   fi
   status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${args[@]}" \
     "$(api_url "$path")" 2>/dev/null || true)"
+  if [[ "$status" == "401" ]]; then
+    auth_error "authentication failed (401) at $path: check APS_AUTH_TOKEN/SBOX_AUTH_TOKEN or $AUTH_TOKEN_PATH"
+    return 1
+  fi
   printf '%s' "${status:-000}"
 }
 
 models_harness() {
-  local body
+  local body status=0
   ensure_api_auth /api/models || return 1
-  body="$(api_get /api/models 2>/dev/null || true)"
+  body="$(api_get /api/models)" || status=$?
+  if (( status == 1 )); then return 1; fi
   [[ -n "$body" ]] || return 0
   printf '%s' "$body" | node -e '
     let body = "";
@@ -1232,7 +1261,7 @@ check_preflight() {
 }
 
 plan() {
-  local master
+  local master config_body config_status
   if [[ "$OLD_SHA" == "$TARGET" ]]; then
     log "plan: clone      $CLONE"
     log "plan: no brain upgrade needed; already at $(short_sha "$TARGET") ($BRANCH)"
@@ -1241,18 +1270,24 @@ plan() {
     return 0
   fi
 
-  master="$(api_get /api/config | node -e '
-    let body = "";
-    process.stdin.setEncoding("utf8");
-    process.stdin.on("data", (chunk) => { body += chunk; });
-    process.stdin.on("end", () => {
-      try {
-        process.stdout.write(String(JSON.parse(body).master?.enabled ?? ""));
-      } catch {
-        // The plan is informational; an unreadable config prints no value.
-      }
-    });
-  ' || true)"
+  config_body="$(api_get /api/config)" || config_status=$?
+  config_status=${config_status:-0}
+  if (( config_status == 1 )); then return 1; fi
+  master=""
+  if [[ -n "$config_body" ]]; then
+    master="$(printf '%s' "$config_body" | node -e '
+      let body = "";
+      process.stdin.setEncoding("utf8");
+      process.stdin.on("data", (chunk) => { body += chunk; });
+      process.stdin.on("end", () => {
+        try {
+          process.stdout.write(String(JSON.parse(body).master?.enabled ?? ""));
+        } catch {
+          // The plan is informational; an unreadable config prints no value.
+        }
+      });
+    ')"
+  fi
 
   log "plan: clone      $CLONE"
   log "plan: unit       $UNIT"
@@ -1474,7 +1509,7 @@ capture_state() {
   SNAP_NPM_CI_REASON="$NPM_CI_REASON" \
   SNAP_MASTER="$MASTER_ENABLED" \
   SNAP_HEAD="$(git -C "$CLONE" rev-parse HEAD)" \
-  SNAP_UNIT_ENV="$(unit_prop Environment)" \
+  SNAP_UNIT_ENV="$(redact_auth_token_env "$(unit_prop Environment)")" \
   SNAP_ACTIVE_ENTERED="$(unit_prop ActiveEnterTimestamp)" \
   SNAP_MAIN_PID="$(unit_prop MainPID)" \
   SNAP_HEALTH="$(http_status /health)" \

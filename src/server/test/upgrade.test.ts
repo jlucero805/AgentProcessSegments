@@ -8,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -17,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { runProcess } from './run-process.js';
-import { modeOf, tmpDir } from './tmp.js';
+import { tmpDir } from './tmp.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const script = path.join(repoRoot, 'deploy/upgrade-vps.sh');
@@ -134,6 +135,8 @@ for header in ${'${headers[@]}'}; do
       ;;
   esac
 done
+auth_value=""
+if [[ -n "$auth_copy" ]]; then auth_value="$(cat "$auth_copy")"; fi
 printf "%s %s %s\n" "$method" "$path" "$auth_copy" >>"$root/curl.headers"
 printf "%s %s %s\n" "$method" "$path" "$data" >>"$root/curl.calls"
 if [[ "$path" == "/api" || "$path" == /api/* ]]; then
@@ -161,16 +164,22 @@ case "$path" in
   /api/config)
     if [[ "$method" == "PATCH" ]]; then
       printf "%s\n" "$data" >>"$root/config.patches"
-      cat "$root/config.json"
-      exit 0
-    fi
-    cat "$root/config.json" ;;
+      body="$(cat "$root/config.json")"
+    else
+      body="$(cat "$root/config.json")"
+    fi ;;
   /api/requests) body='[]' ;;
   /api/requests/*) body='{"id":"fixture"}' ;;
   /api/models) body='{"harness":"opencode","source":"probe"}' ;;
   /api/notifications/status) body='{"enabled":true}' ;;
   *) status=404; body='{"error":"not_found"}' ;;
 esac
+if [[ -f "$root/reject-stale-token" && "$path" != "/api/auth/status" && "$path" != "/health" ]]; then
+  if [[ "$auth_value" != "Authorization: Bearer $FIXTURE_AUTH_TOKEN" ]]; then
+    status=401
+    body='{"error":"unauthorized"}'
+  fi
+fi
 if [[ "$status_only" -eq 1 ]]; then
   if [[ -n "$output" ]]; then printf "%s" "$body" >"$output"; fi
   printf "%s" "$status"
@@ -505,6 +514,10 @@ function seedSuccessfulRuns(fixture: Fixture, count: number, ageDays = 40): stri
   return names;
 }
 
+function modeOf(target: string): number {
+  return statSync(target).mode & 0o777;
+}
+
 function stateOf(fixture: Fixture): string {
   return readFileSync(path.join(latestRun(fixture), 'state'), 'utf8').trim();
 }
@@ -670,6 +683,44 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(output).not.toContain('short-token');
     expect(calls(fixture, 'curl.calls')).not.toContain('/api/config');
   });
+
+  it('fails a dry run when the brain rejects a stale token', async ({ signal }) => {
+    const fixture = createFixture();
+    const tokenPath = path.join(fixture.home, '.agent-process-segments', 'auth-token');
+    const stale = 'stale-token-0123456789';
+    writeFileSync(tokenPath, `${stale}\n`, { mode: 0o600 });
+    chmodSync(tokenPath, 0o600);
+    writeFileSync(path.join(fixture.root, 'reject-stale-token'), '');
+
+    const result = await runScript(fixture, ['--dry-run'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).not.toBe(0);
+    expect(output).toContain('401');
+    expect(output).toContain('APS_AUTH_TOKEN');
+    expect(output).toContain(tokenPath);
+    expect(output).not.toContain(stale);
+  });
+
+  it('redacts a unit-environment token from upgrade evidence', async ({ signal }) => {
+    const fixture = createFixture();
+    writeFileSync(
+      path.join(fixture.root, 'unit-extra-env'),
+      `APS_AUTH_TOKEN=${AUTH_TOKEN}\n`,
+    );
+
+    const result = await runScript(fixture, ['--detach', '--health-timeout', '10'], signal);
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect(result.status).toBe(0);
+    expect(stateOf(fixture)).toBe('success');
+    expect(output).not.toContain(AUTH_TOKEN);
+    for (const name of ['before.json', 'after.json']) {
+      const evidence = readFileSync(path.join(latestRun(fixture), name), 'utf8');
+      expect(evidence).not.toContain(AUTH_TOKEN);
+      expect(evidence).toContain('APS_AUTH_TOKEN=[REDACTED]');
+    }
+  }, 30_000);
 
   it('uses the token created by the new brain after a pre-auth start', async ({ signal }) => {
     const fixture = createFixture();

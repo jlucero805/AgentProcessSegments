@@ -409,7 +409,8 @@ exit path. `/health` remains public.
 
 If the running build requires auth and no token is available, the script stops before
 the protected call and names `APS_AUTH_TOKEN` and the expected token path, never the
-value. A pre-auth build may answer the preflight probes without a token; after the
+value. A token that is present but rejected is also a hard failure naming the `401` and
+the token path. A pre-auth build may answer the preflight probes without a token; after the
 restart the script re-reads the token the new brain writes. A detached run forwards an
 environment-supplied token through a mode-`0600` systemd `EnvironmentFile`, not
 `--setenv`. The scripts never create or rotate the token; see

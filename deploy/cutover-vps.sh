@@ -408,21 +408,41 @@ api_url() {
 }
 
 api_get() {
-  local path="$1" args=()
+  local path="$1" args=() body_file status
   ensure_api_auth "$path" || return 1
   if api_path_needs_auth "$path" && [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
     args=(-H "@$AUTH_HEADER_FILE")
   fi
-  curl -fsS --max-time 10 "${args[@]}" "$(api_url "$path")"
+  ensure_auth_dir
+  body_file="$(mktemp "$AUTH_HEADER_DIR/.api-body.XXXXXX")" || return 1
+  status="$(curl -sS -o "$body_file" -w '%{http_code}' --max-time 10 "${args[@]}" \
+    "$(api_url "$path")" 2>/dev/null || true)"
+  if [[ "$status" == "401" ]]; then
+    auth_error "authentication failed (401) at $path: check APS_AUTH_TOKEN/SBOX_AUTH_TOKEN or $AUTH_TOKEN_PATH"
+    rm -f "$body_file"
+    return 1
+  fi
+  if [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
+    rm -f "$body_file"
+    return 22
+  fi
+  cat "$body_file"
+  rm -f "$body_file"
 }
 
 api_patch_config() {
-  local args=(-X PATCH -H 'content-type: application/json')
+  local args=(-X PATCH -H 'content-type: application/json') status
   ensure_api_auth /api/config || return 1
   if [[ -n "$AUTH_HEADER_FILE" && -f "$AUTH_HEADER_FILE" ]]; then
     args+=(-H "@$AUTH_HEADER_FILE")
   fi
-  curl -fsS --max-time 10 "${args[@]}" -d "$1" "$(api_url /api/config)" >/dev/null
+  status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${args[@]}" \
+    -d "$1" "$(api_url /api/config)" 2>/dev/null || true)"
+  if [[ "$status" == "401" ]]; then
+    auth_error "authentication failed (401) at /api/config: check APS_AUTH_TOKEN/SBOX_AUTH_TOKEN or $AUTH_TOKEN_PATH"
+    return 1
+  fi
+  [[ "$status" =~ ^2[0-9][0-9]$ ]] || return 22
 }
 
 json_get() {

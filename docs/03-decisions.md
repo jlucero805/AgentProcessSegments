@@ -4095,6 +4095,9 @@ so wall and active time stay segment-wide while cost, tokens, and turns follow t
 the table says so, and the budget card remains overall/per-cell. This supersedes only
 D154's **By model** sentence.
 
+**Superseded in part (D162).** Segment cycle time now follows the model too; the sentence
+above about wall and active time staying segment-wide no longer holds.
+
 **Cost.** One optional filter field, one SQL predicate, one query-schema field, one shell
 route key, and one row control; no database migration, rollup, pricing, or dependency
 change. Model-attributed cycle time would need new data capture and remains separate
@@ -4212,14 +4215,38 @@ runners still scrub inherited `APS_*`, so the override does not reach them yet.
 **Cost.** One helper, one guard test, and documentation. No CI workflow, dependency,
 pool, isolation, or `package.json` script change.
 
-## D162. Documented test totals are verified against a real run in CI
+## D162. Segment cycle time is attributed to the models that ran in the visit
+
+**Context.** D157 scoped the Usage page by model for cost, tokens, turns, and the
+cell/segment usage columns, but `request_segment_visits` and `request_segment_turns` had
+no model evidence. Wall and active time therefore stayed segment-wide and the table had to
+say so. A visit spans a request state and can contain zero, one, or several model turns;
+the effective model is only resolved when a turn starts, so a visit-level model would be a
+guess.
+
+**Decision.** `request_segment_turns` stores the effective model of each turn (`''` when
+none was reported); visits stay model-less. A model-filtered segment query allocates each
+visit's clipped wall time across its overlapping turns in proportion to their clipped
+active time, and idle time inside the visit follows the same shares. A visit with no turn
+belongs to the `''` unknown bucket. Shares are integer milliseconds and add back to the
+visit's wall time, so omitted-model queries keep today's totals. Active time is filtered
+exactly per turn. Old turn rows are backfilled best-effort from the matching
+`usage_events` row when it survived retention and otherwise stay unknown. No new index is
+needed: the existing time/cell indexes bound the same scans. The segment ledgers remain
+unpruned; they have no daily rollup, so retention is separate work.
+
+**Cost.** One column, one idempotent migration/backfill, one allocation branch in
+`durations()`, and focused tests; no new table, rollup, index, UI control, pricing change,
+or dependency.
+
+## D163. Documented test totals are verified against a real run in CI
 
 **Context.** The Vitest case totals quoted in `AGENTS.md`, `README.md`, and
 `docs/02-status.md` were refreshed by hand. They drifted (the docs quoted 651 web cases
 while the suite ran 659), and `src/server/test/doc-counts.test.ts` could only catch the
 three files disagreeing with each other, not with the suite. `vitest list --json` is not
 a substitute: it lists only statically enumerable cases, so on the tree that introduced
-this gate it reports 1258 server and 634 web cases against 1348 and 658 actual.
+this gate it reports 1261 server and 634 web cases against 1351 and 658 actual.
 
 **Decision.** `scripts/check-test-counts.mjs` re-runs both suites with Vitest's JSON
 reporter, reads `numTotalTests`, and compares the five quoted numbers (total, server
@@ -4229,9 +4256,10 @@ the suites and checks only cross-doc agreement, the sum, disk file counts, and t
 comment; `scripts/check-test-counts.test.mjs` runs that mode inside `npm test` through
 the existing `scripts/**/*.test.mjs` discovery. `npm run check:test-counts -- --update`
 runs both suites and rewrites all five numbers and the comment while preserving the
-surrounding prose, so a refresh is one command. A CI step after `npm test` runs the full check in both workflow files. The
-existing unit test keeps its five cross-doc assertions and remains the first line of
-defence during `npm test`; the new script owns the case counts.
+surrounding prose, so a refresh is one command. A CI step after `npm test` runs the
+full check in both workflow files. The existing unit test keeps its five cross-doc
+assertions and remains the first line of defence during `npm test`; the new script
+owns the case counts.
 
 **Cost.** One script, one `node:test` guard, one package script, one CI step (about four
 extra minutes for a second real run), and documentation. No Vitest case is added, so the

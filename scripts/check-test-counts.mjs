@@ -10,7 +10,7 @@
 //
 // `src/server/test/doc-counts.test.ts` cannot know case counts without running Vitest,
 // and `vitest list --json` undercounts because runtime-generated cases are not listed
-// (1258 server / 634 web on the tree that introduced this script), so the case half of
+// (1261 server / 634 web on the tree that introduced this script), so the case half of
 // the guard lives here and runs as a CI step. `--docs-only` stays cheap enough for the
 // node:test guard that `npm test` already runs.
 import { spawnSync } from 'node:child_process';

@@ -177,8 +177,9 @@ built and vended by the brain; real-CLI verification is still pending.
   scope, so a renamed request shows its new label; opening still does not refetch.
   The **By model** rows scope the page to that model; an empty key is the
   `Unknown model` bucket, and the scope line's **Clear model filter** control preserves the
-  cell/segment scope. Cycle time stays segment-wide because segment visits carry no model,
-  while cost, tokens, and turns follow the model; budgets stay overall/per-cell. Segment
+  cell/segment scope. Cycle time follows the model too: a visit's wall time is split across
+  the models whose turns overlapped it, and a visit with no turn stays in the unknown
+  bucket. The budget card stays overall/per-cell. Segment
   names follow the effective process: the
   cell's own policy, or the global template for a cell that inherits it, in the selector,
   scope line, and each table row. It shows reported-versus-estimated cost
@@ -593,7 +594,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2006 vitest cases (one environmental root-skip): 1348 server across 68 files and 658 web across 42 files.
+- 2009 vitest cases (one environmental root-skip): 1351 server across 68 files and 658 web across 42 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. The server
   suite caps Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact
   count; `0` or `off` uncaps). Also runs `scripts/smoke.sh` (built brain),

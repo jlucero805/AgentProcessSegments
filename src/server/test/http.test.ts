@@ -4004,6 +4004,64 @@ describe('http api', () => {
     expect(missing.json().totals.turns).toBe(0);
   });
 
+  it('scopes segment cycle time by model over HTTP', async () => {
+    const { h } = await makeApp();
+    const base = Date.UTC(2026, 0, 1, 10);
+    const minute = 60 * 1000;
+    const cell = h.cells.create('Cycle cell');
+    const request = h.repo.create({ title: 'Cycle request', cellId: cell.id });
+
+    h.usage.segments.enter(request.id, cell.id, 'implement', base);
+    h.usage.segments.recordTurn({
+      turnId: 'cycle-turn-a',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-a',
+      startedAt: base + minute,
+      endedAt: base + 2 * minute,
+    });
+    h.usage.segments.recordTurn({
+      turnId: 'cycle-turn-b',
+      requestId: request.id,
+      cellId: cell.id,
+      segment: 'implement',
+      model: 'model-b',
+      startedAt: base + 3 * minute,
+      endedAt: base + 4 * minute,
+    });
+    h.usage.segments.enter(request.id, cell.id, 'review', base + 5 * minute);
+    const range = `from=${base}&to=${base + 10 * minute}`;
+
+    const all = await call('GET', `/api/usage?${range}`);
+    expect(all.status).toBe(200);
+    const allRows = all.json().byCellSegment as Array<{
+      segment: string;
+      wallMs: number;
+      activeMs: number;
+    }>;
+    expect(allRows.find((row) => row.segment === 'implement')).toMatchObject({
+      wallMs: 5 * minute,
+      activeMs: 2 * minute,
+    });
+    expect(allRows.find((row) => row.segment === 'review')).toMatchObject({
+      wallMs: 5 * minute,
+      activeMs: 0,
+    });
+
+    const modelA = await call('GET', `/api/usage?model=model-a&${range}`);
+    expect(modelA.status).toBe(200);
+    expect(modelA.json().byCellSegment).toMatchObject([
+      { segment: 'implement', wallMs: 2.5 * minute, activeMs: minute },
+    ]);
+
+    const unknown = await call('GET', `/api/usage?model=&${range}`);
+    expect(unknown.status).toBe(200);
+    expect(unknown.json().byCellSegment).toMatchObject([
+      { segment: 'review', wallMs: 5 * minute, activeMs: 0 },
+    ]);
+  });
+
   it('manages effective-dated model pricing and estimates unreported usage', async () => {
     const { h } = await makeApp();
     const empty = await call('GET', '/api/pricing');

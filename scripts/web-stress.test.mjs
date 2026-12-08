@@ -251,6 +251,15 @@ test('buildStressEnv forwards every value the server resolver accepts', () => {
   }
 });
 
+test('the stress env helper reuses the shared worker-cap parser', () => {
+  const source = readFileSync(new URL('./web-stress/env.mjs', import.meta.url), 'utf8');
+
+  assert.match(source, /import \{ parseMaxWorkers \} from '\.\.\/vitest-workers\.mjs';/);
+  assert.equal(source.includes('invalidValue'), false, 'no local error helper');
+  assert.equal(source.includes('expected a positive integer'), false, 'no copied message');
+  assert.equal(source.includes('/^\\d+$/'), false, 'no copied accepted-form regex');
+});
+
 test('parseSupervisorArgs accepts the runner contract and rejects malformed input', () => {
   assert.deepEqual(parseSupervisorArgs(['--parent-pid', '42', '--', 'npm', 'test']), {
     parentPid: 42,

@@ -4207,8 +4207,8 @@ and the accepted forms. Each config spreads the key only when defined, so the op
 true opt-out. The caps live in the configs rather than the root `test` script so the script
 guards stay untouched and direct `vitest run`, the umask re-runs, and the stress runners
 all see them. The manual stress runners forward `APS_TEST_MAX_WORKERS` through their pinned
-child env (validated before the suite starts), while still scrubbing every other inherited
-`APS_*` name. `src/server/test/vitest-workers.test.ts` and
+child env, validated by the same module's `parseMaxWorkers` before the suite starts, while
+still scrubbing every other inherited `APS_*` name. `src/server/test/vitest-workers.test.ts` and
 `src/web/src/viteConfig.test.ts` cover the resolver and each config's wiring;
 `AGENTS.md`/`README.md`/`docs/02-status.md` document the override.
 

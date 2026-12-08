@@ -964,8 +964,10 @@ temp directory. The JavaScript proof scripts build their child env with
 `ANTHROPIC_*`/`CLAUDE_*`/`OPENAI_*` credentials are dropped, then each script's paths,
 port, harness, and mock binary are pinned. The Claude and MCP smokes keep deliberate
 `SBOX_*` pins so the legacy aliases stay under test; the MCP smoke also pins
-`XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `OPENCODE_CONFIG_DIR` under its temp dir. A
-shell that exports harness overrides therefore still exercises the mock.
+`XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `OPENCODE_CONFIG_DIR` under its temp dir. The
+stress runner forwards one inherited value on purpose: `APS_TEST_MAX_WORKERS`, resolved
+by `scripts/web-stress/env.mjs`; every other host `APS_*`/`SBOX_*` name is dropped there
+too. A shell that exports harness overrides therefore still exercises the mock.
 
 CI runs the E2E, MCP stdio, and Claude mock smoke steps with hostile overrides exported
 (`SBOX_HARNESS_BIN=/bin/false`, `APS_HARNESS=opencode`, `APS_CLAUDE_BIN=/bin/false`,

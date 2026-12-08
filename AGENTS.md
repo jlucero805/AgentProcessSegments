@@ -144,7 +144,8 @@ npm run check:github-scope     # token scopes for pushes under .github/workflows
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
 npm run e2e                    # build + isolated API workflow (mock agent, dedicated E2E cell)
 npm run test:web-stress        # manual: web suite 3x under 4 CPU hogs; fails on a failed
-                               # iteration, a dead hog, or a missing result report
+                               # iteration, a dead hog, or a missing result report;
+                               # forwards APS_TEST_MAX_WORKERS to the suite
 npm run test:server-stress     # same contract for the server suite (`--suite server`)
 npm run build                  # vite into src/web/dist, then tsc into src/server/dist
 npm run dev                    # brain plus the Vite dev server (proxies /api and /ws)
@@ -234,7 +235,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   builder: `scrubEnv` drops every inherited `APS_*`, `SBOX_*`, `ANTHROPIC_*`, `CLAUDE_*`,
   and `OPENAI_*` variable, then `buildPinnedEnv` applies validated pins so a pin always
   wins. `scripts/e2e.mjs`, `scripts/claude-mock-smoke.mjs`, `scripts/mcp-smoke.mjs`, and
-  `scripts/screenshots.mjs` all spawn through it; none spreads `process.env`. Without
+  `scripts/screenshots.mjs` all spawn through it; none spreads `process.env`. The stress
+  runner (`scripts/web-stress.mjs`, via `scripts/web-stress/env.mjs`) is the deliberate
+  exception: it forwards `APS_TEST_MAX_WORKERS` — the Vitest worker cap — over the
+  scrubbed env and drops every other inherited `APS_*` name. Without
   that, a host `APS_TURN_TIMEOUT_MS`, `APS_PLUGINS_DIR`, or legacy `SBOX_HARNESS_BIN`
   silently changes what a proof proves. The screenshot tool also pins its capture
   browser (`SCREENSHOT_BROWSER_PINS`, `--lang=en-US`): the master drawer formats clock
@@ -930,7 +934,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     own group when its parent disappears, so a `SIGKILL` of the runner cannot leave npm,
     its shell, or the Vitest workers running. Hogs are stopped on every exit path and
     each hog exits by itself when the runner dies; the `aps-web-stress-hog` and
-    `aps-server-stress-hog` markers keep a leak findable. Keep all three layers. It is
+    `aps-server-stress-hog` markers keep a leak findable. The suite child env comes from
+    `scripts/web-stress/env.mjs`: `NODE_ENV=test` plus a validated
+    `APS_TEST_MAX_WORKERS` when the operator set one (unset or empty keeps the config
+    default; an invalid value exits 2 before any hog or npm starts), with every other
+    inherited `APS_*`/`SBOX_*` name scrubbed. Keep all three layers. It is
     manual only: do not add it to `npm test` or CI, and keep its `node:test` guard in
     `test:e2e-env`.
 49. **The three maintenance permission repairs share one engine.** `PermissionRepair` in

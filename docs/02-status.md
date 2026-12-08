@@ -615,8 +615,9 @@ built and vended by the brain; real-CLI verification is still pending.
   mock Claude in an isolated temp DB, all work inside a dedicated `E2E` cell).
   `npm run test:web-stress` and `npm run test:server-stress` run the web or server suite
   three times under four CPU hogs on demand; they fail closed on a failed iteration, a
-  dead hog, or a missing report, leave no hog or suite processes behind, and are manual
-  (not part of `npm test` or CI).
+  dead hog, or a missing report, leave no hog or suite processes behind, forward
+  `APS_TEST_MAX_WORKERS` from the invoking shell while still scrubbing every other
+  inherited `APS_*` setting, and are manual (not part of `npm test` or CI).
   The web suite also resolves every local documentation link, image, and Help `#anchor`,
   checks links on Help-served pages against the manifest in
   `src/server/src/docs/manifest.ts`, requires served images and non-Markdown links to

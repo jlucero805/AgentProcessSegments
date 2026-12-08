@@ -131,6 +131,9 @@ npm run probe:sandbox           # manual: boot the brain under one candidate sys
 npm test                       # 1348 server + 658 web, the umask 077 re-run, and the e2e env guard
                                # server suite caps vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
+npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
+                               # pass -- --docs-only to check the docs without running
+                               # suites, or -- --update to rewrite the five numbers and comment
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -1038,5 +1041,8 @@ by mutating the global file.
   of an effect. Do not add a suppression to dodge these rules.
 - Update `docs/02-status.md` in the same commit that changes what is built.
 - The suite totals in `AGENTS.md`, `README.md`, and `docs/02-status.md` (cases, files,
-  total) are guarded by `test/doc-counts.test.ts`; update all three and the `npm test`
-  comment when the totals change.
+  total) are guarded in two places: `test/doc-counts.test.ts` checks during `npm test`
+  that the three docs agree, add up, and match the test files on disk, while
+  `npm run check:test-counts` re-runs both suites and compares the case counts in CI.
+  Refresh all five numbers and the `npm test` comment with
+  `npm run check:test-counts -- --update` when the totals change.

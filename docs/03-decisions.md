@@ -4211,3 +4211,28 @@ runners still scrub inherited `APS_*`, so the override does not reach them yet.
 
 **Cost.** One helper, one guard test, and documentation. No CI workflow, dependency,
 pool, isolation, or `package.json` script change.
+
+## D162. Documented test totals are verified against a real run in CI
+
+**Context.** The Vitest case totals quoted in `AGENTS.md`, `README.md`, and
+`docs/02-status.md` were refreshed by hand. They drifted (the docs quoted 651 web cases
+while the suite ran 659), and `src/server/test/doc-counts.test.ts` could only catch the
+three files disagreeing with each other, not with the suite. `vitest list --json` is not
+a substitute: it lists only statically enumerable cases, so on the tree that introduced
+this gate it reports 1258 server and 634 web cases against 1348 and 658 actual.
+
+**Decision.** `scripts/check-test-counts.mjs` re-runs both suites with Vitest's JSON
+reporter, reads `numTotalTests`, and compares the five quoted numbers (total, server
+cases, server files, web cases, web files) plus the `AGENTS.md` `npm test` comment. It
+exits 1 with one line per mismatch and 2 on a usage or tool failure. `--docs-only` skips
+the suites and checks only cross-doc agreement, the sum, disk file counts, and the
+comment; `scripts/check-test-counts.test.mjs` runs that mode inside `npm test` through
+the existing `scripts/**/*.test.mjs` discovery. `npm run check:test-counts -- --update`
+runs both suites and rewrites all five numbers and the comment while preserving the
+surrounding prose, so a refresh is one command. A CI step after `npm test` runs the full check in both workflow files. The
+existing unit test keeps its five cross-doc assertions and remains the first line of
+defence during `npm test`; the new script owns the case counts.
+
+**Cost.** One script, one `node:test` guard, one package script, one CI step (about four
+extra minutes for a second real run), and documentation. No Vitest case is added, so the
+documented totals do not move.

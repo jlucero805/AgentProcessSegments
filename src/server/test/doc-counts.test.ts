@@ -8,10 +8,10 @@ import { walkFiles } from '../src/util/files.js';
 // places and must never drift apart. This guard cannot know how many cases Vitest
 // will run without running the suite, so it checks what a test can own: every doc
 // quotes the same five numbers, the total adds up, and the quoted file counts match
-// the test files on disk. Case counts are refreshed by hand in the commit that
-// changes them; verify with `vitest run` in `src/server` and `src/web` and use the
-// `Tests` line (collected cases include skipped ones). `vitest list --json` omits
-// runtime-skipped cases such as the root-only harness permission test.
+// the test files on disk. Case counts are verified by `npm run check:test-counts`,
+// which re-runs both suites in CI and refreshes the docs with `-- --update`; its
+// `-- --docs-only` mode is exercised by scripts/check-test-counts.test.mjs. Do not use
+// `vitest list --json`: it omits cases generated at runtime.
 
 const repo = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 

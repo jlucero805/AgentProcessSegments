@@ -828,13 +828,18 @@ permission-repair suites under `umask 0077` (`scripts/test-repair-umask.mjs`); i
 part of `npm test` and skips on Windows, where those mode assertions do not run.
 
 Those totals are collected Vitest cases, so skipped cases still count toward them.
-When a case or test file is added or removed, refresh all five numbers from a clean
-`vitest run` in `src/server` and `src/web` and use the `Tests` line (passed + skipped).
-Do not derive the server total from `vitest list --json` alone: it omits cases skipped at
-runtime, such as the root-only harness permission test, so it reports one fewer case
-than the suite runs. The totals are quoted identically in this file, `AGENTS.md`, and
-`docs/02-status.md`, and `src/server/test/doc-counts.test.ts` fails when they drift
-apart.
+When a case or test file is added or removed, refresh all five numbers with
+`npm run check:test-counts -- --update`, which runs both suites with Vitest's JSON reporter
+and rewrites this file, `AGENTS.md`, `docs/02-status.md`, and the `npm test` comment.
+`npm run check:test-counts` re-runs the same comparison in CI, and
+`src/server/test/doc-counts.test.ts` keeps the three files agreeing and the file counts
+matching disk during `npm test`.
+
+Do not derive the totals from `vitest list --json`: it lists only the cases it can
+enumerate statically, so on this tree it reports 1258 server cases instead of 1348 and
+634 web cases instead of 658. A case generated at runtime, such as the root-only harness
+permission test, never appears in that list, which is why the case count is checked by a
+real run.
 
 The root `npm test` script re-runs the full server suite under `umask 077`
 (`test:server-umask`), so a fixture that inherits permissive creation defaults fails on

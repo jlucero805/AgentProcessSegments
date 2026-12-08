@@ -131,6 +131,28 @@ function killQuietly(pid) {
   }
 }
 
+/** The permission bits of `target` (owner, group, and other). */
+function modeOf(target) {
+  return statSync(target).mode & 0o777;
+}
+
+test('keeps permission masks inside the local modeOf helper', () => {
+  const source = readFileSync(new URL(import.meta.url), 'utf8');
+  const helper = /function modeOf\(target\) \{[\s\S]*?\n\}/.exec(source);
+  assert.ok(helper, 'modeOf helper must exist');
+  // Build the literal in pieces so this guard does not match its own source.
+  const maskNeedle = ['.mode', '&', '0o777'].join(' ');
+  assert.ok(helper[0].includes(maskNeedle), 'modeOf must read the permission bits');
+
+  const rest = source.slice(0, helper.index) + source.slice(helper.index + helper[0].length);
+  assert.doesNotMatch(rest, /\.mode\s*&\s*(?:0o777|0x1ff|511)\b/);
+
+  const definitions = source
+    .split('\n')
+    .filter((line) => /^\s*(?:function|const|let|var)\s+modeOf\b/.test(line));
+  assert.equal(definitions.length, 1, 'keep exactly one local modeOf helper');
+});
+
 test('decide separates ok, refresh, manual, and blocked', async () => {
   assert.equal(decide(classic('gist, read:org, repo, workflow'), false), 'ok');
   assert.equal(decide(classic('gist, read:org, repo'), false), 'manual');
@@ -495,8 +517,8 @@ test('startHandoff writes a 0600 handoff and leaves gh polling', posixOnly, asyn
     assert.deepEqual(handoff.scopes, ['workflow']);
     assert.equal(handoff.log, `${target}.log`);
     assert.match(handoff.startedAt, /^\d{4}-\d{2}-\d{2}T/);
-    assert.equal(statSync(target).mode & 0o777, 0o600);
-    assert.equal(statSync(handoff.log).mode & 0o777, 0o600);
+    assert.equal(modeOf(target), 0o600);
+    assert.equal(modeOf(handoff.log), 0o600);
     assert.deepEqual(JSON.parse(readFileSync(target, 'utf8')), handoff);
     assert.deepEqual(readdirSync(work).sort(), ['device.json', 'device.json.log']);
     assert.doesNotThrow(() => process.kill(handoff.pid, 0));
@@ -521,8 +543,8 @@ test('startHandoff repairs a pre-existing 0644 handoff and log', posixOnly, asyn
     });
     assert.equal(result.ok, true);
     handoff = result.handoff;
-    assert.equal(statSync(target).mode & 0o777, 0o600);
-    assert.equal(statSync(`${target}.log`).mode & 0o777, 0o600);
+    assert.equal(modeOf(target), 0o600);
+    assert.equal(modeOf(`${target}.log`), 0o600);
   } finally {
     killQuietly(handoff?.pid);
   }

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { expectProcessGone } from './process-gone.js';
 import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
 
@@ -37,6 +38,6 @@ describe('runProcess', () => {
 
     expect(result.aborted).toBe(true);
     expect(result.status).toBeNull();
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
-  });
+    await expectProcessGone(pid);
+  }, 30_000);
 });

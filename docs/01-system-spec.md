@@ -1302,8 +1302,8 @@ npm run build               # web (vite) then server (tsc) into src/*/dist
 npm run typecheck           # tsc --noEmit for server src + tests + vitest config and both web projects
 npm test                    # vitest: server at the inherited umask, the full server suite
                             # again under umask 077, web, and the e2e env guard;
-                            # server workers capped at 4 (APS_TEST_MAX_WORKERS=<n>
-                            # overrides, 0/off uncaps)
+                            # workers capped at 4 in both suites
+                            # (APS_TEST_MAX_WORKERS=<n> overrides, 0/off uncaps)
 npm run check:docs          # local Markdown links, images, Help anchors, manifest pages,
                             # served screenshots, and SPA Help targets
 npm run check:docs:external # manual: fetch external Markdown links (never a gate)

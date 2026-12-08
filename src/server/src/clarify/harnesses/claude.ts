@@ -229,6 +229,49 @@ export class ClaudeHarness implements AgentHarness {
   ) {}
 
   async prepare(session: HarnessSession): Promise<HarnessCommand> {
+    const common = await this.prepareCommon(session);
+    const args = [
+      '-p',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--include-partial-messages',
+      '--verbose',
+      ...common.mcpArgs,
+    ];
+    this.applySessionArgs(args, session);
+    return {
+      cmd: this.bin,
+      args,
+      env: common.env,
+      cwd: session.cwd,
+      sessionId: session.sessionId,
+    };
+  }
+
+  /**
+   * The native TUI for the same conversation. Drop every print-mode flag, keep
+   * the generated MCP config, tools, plugins, model/effort and compaction, and
+   * pin the saved session so a later headless turn resumes the same history.
+   */
+  async prepareInteractive(session: HarnessSession): Promise<HarnessCommand> {
+    const common = await this.prepareCommon(session);
+    const args = [...common.mcpArgs];
+    this.applySessionArgs(args, session);
+    return {
+      cmd: this.bin,
+      args,
+      env: common.env,
+      cwd: session.cwd,
+      sessionId: session.sessionId,
+    };
+  }
+
+  private async prepareCommon(session: HarnessSession): Promise<{
+    mcpArgs: string[];
+    env: Record<string, string>;
+  }> {
     // The KB and master sessions are read-only: no user servers, no plugins.
     const requestScope = session.scope === 'request';
     const loaded = requestScope ? claudeUserMcpServers(this.home, session.cwd) : null;
@@ -277,25 +320,13 @@ export class ClaudeHarness implements AgentHarness {
     // Claude Code owns provider prompt caching. The CLI exposes no
     // cache_control switch, so the harness only keeps the shared prompt prefix
     // stable across sessions.
-    const args = [
-      '-p',
-      '--input-format',
-      'stream-json',
-      '--output-format',
-      'stream-json',
-      '--include-partial-messages',
-      '--verbose',
+    const mcpArgs = [
       '--allowedTools',
       allowedTools.join(','),
       '--mcp-config',
       configPath,
       '--strict-mcp-config',
     ];
-    if (session.model) args.push('--model', session.model);
-    if (session.effort) args.push('--effort', session.effort);
-    if (session.sessionId) args.push('--resume', session.sessionId);
-    for (const dir of session.pluginDirs) args.push('--plugin-dir', dir);
-
     const env: Record<string, string> = { CLAUDE_CODE_FORCE_SESSION_PERSISTENCE: '1' };
     if (
       requestScope &&
@@ -305,16 +336,20 @@ export class ClaudeHarness implements AgentHarness {
       // Claude can lower its auto-compact threshold but cannot raise it above
       // its own default; the UI states that limitation.
       env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(session.autocompactPercent);
-      args.push('--settings', JSON.stringify({ autoCompactEnabled: true }));
+      mcpArgs.push('--settings', JSON.stringify({ autoCompactEnabled: true }));
     }
+    return { mcpArgs, env };
+  }
 
-    return {
-      cmd: this.bin,
-      args,
-      env,
-      cwd: session.cwd,
-      sessionId: session.sessionId,
-    };
+  private applySessionArgs(args: string[], session: HarnessSession): void {
+    if (session.model) args.push('--model', session.model);
+    if (session.effort) args.push('--effort', session.effort);
+    if (session.sessionId) {
+      // A generated id has not been written by Claude yet. `--session-id`
+      // creates it; `--resume` continues one that already exists.
+      args.push(session.sessionStarted === false ? '--session-id' : '--resume', session.sessionId);
+    }
+    for (const dir of session.pluginDirs) args.push('--plugin-dir', dir);
   }
 
   spawn(command: HarnessCommand): AgentProcess {

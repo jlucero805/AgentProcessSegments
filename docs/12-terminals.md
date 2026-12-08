@@ -88,9 +88,10 @@ including after the brain restarts.
   focused browser window owns resizing. Switching tabs or windows transfers ownership on
   focus; a tab in a visible but unfocused window is a passive viewer and never resizes the
   PTY. See [Resize ownership](#resize-ownership).
-- **Limit:** up to four sessions total. At the cap, exited sessions are evicted
-  oldest-first; creation is refused only when all four are alive, with
-  `all 4 terminal sessions are running; close a terminal tab before opening another`.
+- **Limit:** up to four desktop shells and, separately, up to four request harness
+  terminals. At each cap, exited sessions are evicted oldest-first; creation is refused
+  only when all four in that pool are alive. Request terminals cannot consume a desktop
+  slot, and closing one never evicts a shell.
 
 ## Daemon and socket
 
@@ -167,11 +168,42 @@ Hiding is intentionally not the same as closing a tab. The session remains on th
 is visible when you reopen the panel or reload the SPA; reload restores the panel and the
 tab you were on rather than starting from a blank strip.
 
-The request and cell-master chats also offer a **Terminal** view, but that is a rendering
-mode over the agent transcript. It does not create, attach to, or send input to a PTY
-session described in this document.
+The request drawer's **Thread** pane is a native harness terminal: a real PTY running
+`claude` or `opencode` in the request worktree, with the same generated MCP config,
+model/effort, plugins, and saved harness session id the structured turn path uses. It
+supports typing, approvals, slash commands, scrollback replay, resize/focus ownership,
+and reattach across reloads. Closing it keeps the harness conversation; reopening resumes
+the same session. The cell-master and KB chats still use the structured
+Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript renderer and
+does not attach to a PTY.
 
-The same toolbar offers an **Agent log** view: a live, read-only feed of the adapter's
+### Request harness terminals and the single-driver lease
+
+- **One owner at a time.** A request conversation is either human-owned (a browser is
+  attached to its harness PTY) or master-owned (the structured turn is running). The
+  server enforces the lease; the browser cannot type into a master-owned session.
+- **Master handoff.** Before `start`/`send` the engine asks the terminal service for the
+  conversation. With no attached terminal it stops any detached harness TUI, then runs
+  the existing headless turn (`claude -p … --resume` / `opencode run --session`). With an
+  attached terminal it waits only when the TUI has been quiet for 60 seconds; an actively
+  used terminal defers the master candidate to a later cycle (counted as skipped) rather
+  than interrupting a human. Preemption is bounded: Ctrl-C, then SIGTERM, then SIGKILL,
+  and the headless turn starts only after the PTY is gone.
+- **While the master runs.** The request terminal WebSocket closes, the pane shows
+  “master working” and disables input, and it re-ensures the TUI when the turn is idle.
+  The harness conversation is resumed, not restarted; PTY scrollback is not preserved.
+- **Pools.** Request harness sessions are tagged `kind: 'harness'` with a request key,
+  harness, conversation id, and config fingerprint. They are excluded from the desktop
+  terminal list, sidebar badge, and four-shell cap. They have their own cap of four with
+  oldest detached/exited eviction; a create is refused only when all four are attached.
+- **Config changes.** Harness/model/effort/plugin/cwd changes alter the fingerprint, so
+  the next attach recreates the TUI. Changing only the model or effort keeps the session
+  id; changing the harness gets a fresh one.
+- **Fallback.** A missing/version-mismatched daemon or `APS_TERMINAL=0` shows an actionable
+  notice with Retry and mounts the legacy request text chat, so the request stays usable.
+  A missing or crashing harness binary shows the exit plus Reopen.
+
+The cell-master and KB chats also offer an **Agent log** view: a live, read-only feed of the adapter's
 raw stdout/stderr lines for the current turn, with a bounded scrollback. It strips ANSI
 and control sequences, adds no PTY, color emulation, or agent input, and is cleared when
 the turn ends. Unlike the server terminal panel, nothing in Agent log is persisted.
@@ -188,6 +220,9 @@ DELETE /api/terminals/:id     close/kill a session
 DELETE /api/terminals/:id?onlyIfUnattached=1
                               204 closed / 409 attached / 404 missing
 GET    /ws/terminal?sessionId=…&cols=…&rows=…
+POST   /api/requests/:id/harness-terminal/ensure  {cols?, rows?} -> request TUI
+GET    /api/requests/:id/harness-terminal         available, owner, session, agentStatus
+DELETE /api/requests/:id/harness-terminal         close the request TUI
 ```
 
 The attach `cols`/`rows` are optional and ownership-aware: they size the PTY only when no

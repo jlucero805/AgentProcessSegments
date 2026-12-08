@@ -1,0 +1,258 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RequestHarnessTerminal } from './RequestHarnessTerminal';
+import { jsonResponse } from './test/fixtures';
+
+const xtermMock = vi.hoisted(() => ({
+  terminals: [] as Array<{ writes: string[]; type: (data: string) => void }>,
+}));
+
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    cols = 80;
+    rows = 24;
+    writes: string[] = [];
+    dataHandler: ((data: string) => void) | null = null;
+
+    constructor() {
+      xtermMock.terminals.push(this);
+    }
+    loadAddon(): void {}
+    open(): void {}
+    write(data: string): void {
+      this.writes.push(data);
+    }
+    focus(): void {}
+    dispose(): void {}
+    onData(handler: (data: string) => void): { dispose: () => void } {
+      this.dataHandler = handler;
+      return { dispose: () => {} };
+    }
+    type(data: string): void {
+      this.dataHandler?.(data);
+    }
+  },
+}));
+
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    fit(): void {}
+  },
+}));
+
+class FakeWebSocket {
+  static instances: FakeWebSocket[] = [];
+  readyState = 1;
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  sent: string[] = [];
+
+  constructor(readonly url: string) {
+    FakeWebSocket.instances.push(this);
+  }
+  send(data: string): void {
+    this.sent.push(data);
+  }
+  close(): void {
+    this.readyState = 3;
+  }
+  message(value: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(value) });
+  }
+}
+
+function session(id = 'harness-1') {
+  return {
+    id,
+    pid: 1,
+    shell: 'opencode',
+    cwd: '/tmp/request',
+    createdAt: 1,
+    lastActivityAt: 1,
+    attached: 1,
+    alive: true,
+    exitCode: null,
+    kind: 'harness',
+  };
+}
+
+function ensureResponse(id = 'harness-1'): Response {
+  return jsonResponse({ session: session(id), created: true, sessions: [session(id)] });
+}
+
+function stubFetch(handler: (url: string, init?: RequestInit) => Response | undefined) {
+  const calls: Array<{ url: string; method: string }> = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET' });
+      return handler(url, init) ?? jsonResponse({ error: 'not_found' }, 404);
+    }),
+  );
+  return calls;
+}
+
+function renderPane(fallback?: ReactNode) {
+  return render(
+    <RequestHarnessTerminal
+      requestId="req-1"
+      harnessLabel="OpenCode"
+      modelLabel="model-a"
+      effortLabel=""
+      onError={() => {}}
+      fallback={fallback}
+    />,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  FakeWebSocket.instances = [];
+  xtermMock.terminals = [];
+});
+
+describe('RequestHarnessTerminal', () => {
+  it('ensures, attaches, writes output, and sends typed input', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const calls = stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    renderPane();
+
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    expect(calls.some((call) => call.url.endsWith('/harness-terminal/ensure'))).toBe(true);
+    expect(FakeWebSocket.instances[0]?.url).toContain('sessionId=harness-1');
+
+    act(() => FakeWebSocket.instances[0]?.message({ t: 'ready', session: session() }));
+    act(() => FakeWebSocket.instances[0]?.message({ t: 'data', data: 'hello' }));
+    expect(xtermMock.terminals[0]?.writes).toContain('hello');
+    expect(screen.getByTestId('request-terminal-status').className).toContain('emerald');
+
+    act(() => xtermMock.terminals[0]?.type('ls'));
+    expect(FakeWebSocket.instances[0]?.sent).toContain(
+      JSON.stringify({ type: 'input', data: 'ls' }),
+    );
+  });
+
+  it('shows the master-working notice, disables the terminal, and re-ensures when idle', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let ensures = 0;
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) {
+        ensures += 1;
+        return ensures === 1
+          ? jsonResponse({ error: 'session_busy', message: 'The master is working.' }, 409)
+          : ensureResponse();
+      }
+      if (url.endsWith('/harness-terminal')) {
+        return jsonResponse({
+          available: true,
+          owner: 'none',
+          session: null,
+          agentStatus: 'idle',
+        });
+      }
+      return undefined;
+    });
+
+    renderPane();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(/The master is running this request/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Request terminal output')).not.toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(ensures).toBe(2);
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(0);
+  });
+
+  it('shows an actionable notice and the legacy fallback when the daemon is unavailable', async () => {
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure')
+        ? jsonResponse({ error: 'terminal_unavailable', message: 'daemon down' }, 503)
+        : undefined,
+    );
+
+    renderPane(<div data-testid="fallback-chat">legacy chat</div>);
+
+    expect(await screen.findByText(/daemon down/i)).toBeInTheDocument();
+    expect(screen.getByText('Retry terminal')).toBeInTheDocument();
+    expect(screen.getByTestId('fallback-chat')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Request terminal output')).not.toBeInTheDocument();
+  });
+
+  it('re-ensures once when the attached session vanished', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let ensures = 0;
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) {
+        ensures += 1;
+        return ensureResponse(ensures === 1 ? 'harness-1' : 'harness-2');
+      }
+      return undefined;
+    });
+
+    renderPane();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.instances[0]?.message({ t: 'error', message: 'terminal session not found' }));
+    await waitFor(() => expect(ensures).toBe(2));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(1));
+  });
+
+  it('re-ensures when the harness/model/effort fingerprint changes', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let ensures = 0;
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) {
+        ensures += 1;
+        return ensureResponse();
+      }
+      return undefined;
+    });
+
+    const { rerender } = renderPane();
+    await waitFor(() => expect(ensures).toBe(1));
+    rerender(
+      <RequestHarnessTerminal
+        requestId="req-1"
+        harnessLabel="OpenCode"
+        modelLabel="model-b"
+        effortLabel=""
+        onError={() => {}}
+      />,
+    );
+    await waitFor(() => expect(ensures).toBe(2));
+  });
+
+  it('closes the terminal and offers reopen', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const calls = stubFetch((url, init) => {
+      if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+      if (url.endsWith('/harness-terminal') && init?.method === 'DELETE') {
+        return jsonResponse({ closed: true });
+      }
+      return undefined;
+    });
+
+    renderPane();
+    await screen.findByRole('button', { name: 'Close request terminal' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close request terminal' }));
+
+    expect(await screen.findByText(/Terminal closed/i)).toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+  });
+});

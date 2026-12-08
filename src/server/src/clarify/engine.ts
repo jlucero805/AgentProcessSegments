@@ -45,7 +45,9 @@ import { isRecord } from '../util/json.js';
 import { warnOnce } from '../util/warn-once.js';
 import type {
   AgentHarness,
+  HarnessCommand,
   HarnessRegistry,
+  HarnessSession,
   TurnParserLike,
   TurnUsage,
 } from './harness.js';
@@ -114,6 +116,8 @@ interface StoredSession {
   sessionId: string;
   /** The adapter that owns the session id; a mismatch must not be resumed. */
   harness?: string;
+  /** False while an interactive launcher has generated an id but not used it yet. */
+  started?: boolean;
   /** Claude reports cumulative usage for a resumed session; keep the last total. */
   usage?: StoredUsage;
 }
@@ -178,6 +182,15 @@ export interface EngineDeps {
   onUsageRecorded?: () => void;
   /** Advisory. A callback failure is logged and never changes the turn. */
   onTurnFailure?: (event: TurnFailureNotification) => void;
+  /**
+   * Acquire exclusive use of a request conversation before a structured turn.
+   * Throws when a human is actively driving the interactive terminal.
+   */
+  beforeTurn?: (id: string) => Promise<void>;
+  /** Release the request conversation after a turn (including failure/timeout). */
+  afterTurn?: (id: string) => void;
+  /** Close the interactive harness terminal for a conversation, if one lives. */
+  closeTerminal?: (id: string) => Promise<void> | void;
 }
 
 export class Engine {
@@ -224,6 +237,26 @@ export class Engine {
 
   private assertNotDiscarded(id: string): void {
     if (this.discarded.has(id)) throw new Error(`session ${id} was discarded`);
+  }
+
+  private async enterTurn(id: string): Promise<void> {
+    await this.deps.beforeTurn?.(id);
+  }
+
+  private leaveTurn(id: string): void {
+    try {
+      this.deps.afterTurn?.(id);
+    } catch (error) {
+      this.deps.errors?.error('engine.afterTurn', error, { session: id });
+    }
+  }
+
+  private closeInteractive(id: string): Promise<void> {
+    try {
+      return Promise.resolve(this.deps.closeTerminal?.(id)).catch(() => {});
+    } catch {
+      return Promise.resolve();
+    }
   }
 
   hasLive(id: string): boolean {
@@ -286,6 +319,7 @@ export class Engine {
     this.cancel(id);
     const run = this.runs.get(id);
     if (run) await run.catch(() => {});
+    await this.closeInteractive(id);
     await rm(requestDir(this.config, id), {
       recursive: true,
       force: true,
@@ -310,6 +344,91 @@ export class Engine {
   }
 
   /**
+   * Resolve the exact native-TUI launch for a request: the same worktree,
+   * generated MCP config, harness/model/effort, plugins, and saved session id
+   * the headless turn path uses. The returned fingerprint changes whenever the
+   * launch config changes, so the daemon can recreate a stale terminal.
+   */
+  async prepareInteractive(id: string): Promise<{
+    command: HarnessCommand;
+    harnessId: HarnessId;
+    sessionId: string;
+    fingerprint: string;
+  }> {
+    const request = this.repo.require(id);
+    const meta = this.turnMeta(id, request, null);
+    const harnessId = meta.harnessId;
+    const dir = this.privateDir(id);
+    const scratch = path.join(dir, 'cwd');
+    ensurePrivateDir(scratch);
+
+    let cwd = scratch;
+    if (request.targetRepo) {
+      const worktree = await ensureWorktree({
+        targetRepo: request.targetRepo,
+        requestId: id,
+        dataDir: this.config.dataDir,
+        scratchDir: scratch,
+        errors: this.deps.errors,
+      });
+      cwd = worktree.cwd;
+      if (worktree.branch !== request.branch) this.repo.setBranch(id, worktree.branch);
+    }
+
+    const stored = this.readStoredSession(id);
+    const existingId =
+      stored &&
+      stored.harness === harnessId &&
+      typeof stored.sessionId === 'string' &&
+      stored.sessionId !== ''
+        ? stored.sessionId
+        : null;
+    const reusable = existingId !== null;
+    const sessionId =
+      existingId ??
+      (harnessId === 'opencode'
+        ? `ses_${randomUUID().replace(/-/g, '')}`
+        : randomUUID());
+    const sessionStarted = reusable ? stored?.started !== false : false;
+    if (!reusable) this.writeSessionRecord(id, harnessId, sessionId, false);
+
+    const pluginDirs = this.deps.pluginDirs?.() ?? [];
+    const session: HarnessSession = {
+      scope: 'request',
+      requestId: id,
+      dir,
+      cwd,
+      sessionId,
+      model: meta.model,
+      effort: meta.effort,
+      autocompactPercent: meta.autocompactPercent,
+      pluginDirs,
+      sessionStarted,
+    };
+    const command = await this.harnessFor(harnessId).prepareInteractive(session);
+    const fingerprint = JSON.stringify({
+      harnessId,
+      model: meta.model,
+      effort: meta.effort,
+      autocompactPercent: meta.autocompactPercent,
+      cwd,
+      sessionId,
+      pluginDirs,
+    });
+    return { command, harnessId, sessionId, fingerprint };
+  }
+
+  /** Mark a generated session id as written by the harness, enabling `--resume`. */
+  markSessionStarted(id: string): void {
+    const state = this.sessionState(id);
+    if (state.status !== 'ok' || typeof state.value.sessionId !== 'string') return;
+    if (state.value.started === true) return;
+    const file = this.stateFile(id, 'session.json');
+    if (!this.preserveState(id, 'session', file, state)) return;
+    writePrivateFile(file, JSON.stringify({ ...state.value, started: true }, null, 2));
+  }
+
+  /**
    * Forget the saved harness session id and drop the process that held it,
    * keeping the transcript, usage, and adapter pin. The next turn starts a
    * fresh harness session. Used when a harness refuses to resume a session
@@ -325,6 +444,10 @@ export class Engine {
       return false;
     }
     if (typeof state.value.sessionId !== 'string') return false;
+
+    // The interactive terminal still holds the old conversation. Close it before
+    // the next turn starts a fresh one.
+    void this.closeInteractive(id);
 
     // A finished turn can leave its child alive for a moment. Dropping only the
     // saved id would reuse that child, which still holds the stale session id,
@@ -356,20 +479,28 @@ export class Engine {
     if (existing) return existing;
 
     this.assertSpend(this.repo.require(id).cellId);
-    const request = this.repo.setClarifyStarted(id, true);
-    const savedSession = this.readSession(id, this.resolveHarness(id, request));
-    const extra = extraPrompt.trim();
-    // An enabled intake segment contributes its prompt to the first turn. This
-    // is how a cell can add repo identity and standing context after the shared
-    // prefix and the ticket.
-    const message = savedSession
-      ? 'Continue grooming this ticket. Ask the next question you need answered.'
-      : joinPrompt(buildFirstPrompt({
-          kind: 'groom',
-          request,
-          ...(extra !== '' ? { extra } : {}),
-        }));
-    return this.beginTurn(id, message, request, segment);
+    await this.enterTurn(id);
+    const live = this.turns.get(id);
+    if (live) return live;
+    try {
+      const request = this.repo.setClarifyStarted(id, true);
+      const savedSession = this.readSession(id, this.resolveHarness(id, request));
+      const extra = extraPrompt.trim();
+      // An enabled intake segment contributes its prompt to the first turn. This
+      // is how a cell can add repo identity and standing context after the shared
+      // prefix and the ticket.
+      const message = savedSession
+        ? 'Continue grooming this ticket. Ask the next question you need answered.'
+        : joinPrompt(buildFirstPrompt({
+            kind: 'groom',
+            request,
+            ...(extra !== '' ? { extra } : {}),
+          }));
+      return this.beginTurn(id, message, request, segment);
+    } catch (error) {
+      this.leaveTurn(id);
+      throw error;
+    }
   }
 
   async send(id: string, text: string, segment?: SegmentId): Promise<LiveTurn> {
@@ -377,36 +508,60 @@ export class Engine {
     if (existing) return existing;
     // Sending the first message is starting clarify, even if `/start` was skipped.
     this.assertSpend(this.repo.require(id).cellId);
-    const request = this.repo.setClarifyStarted(id, true);
-    return this.beginTurn(id, text, request, segment);
+    await this.enterTurn(id);
+    const live = this.turns.get(id);
+    if (live) return live;
+    try {
+      const request = this.repo.setClarifyStarted(id, true);
+      return this.beginTurn(id, text, request, segment);
+    } catch (error) {
+      this.leaveTurn(id);
+      throw error;
+    }
   }
 
   async kickoffDispatch(id: string): Promise<LiveTurn> {
     const existing = this.turns.get(id);
     if (existing) return existing;
-    const current = this.repo.require(id);
-    this.assertSpend(current.cellId);
-    const request = current.state === 'dispatch' ? current : this.repo.transition(id, 'dispatch');
-    return this.beginTurn(
-      id,
-      joinPrompt(buildFirstPrompt({ kind: 'dispatch', request })),
-      request,
-      'implement',
-    );
+    await this.enterTurn(id);
+    const live = this.turns.get(id);
+    if (live) return live;
+    try {
+      const current = this.repo.require(id);
+      this.assertSpend(current.cellId);
+      const request = current.state === 'dispatch' ? current : this.repo.transition(id, 'dispatch');
+      return this.beginTurn(
+        id,
+        joinPrompt(buildFirstPrompt({ kind: 'dispatch', request })),
+        request,
+        'implement',
+      );
+    } catch (error) {
+      this.leaveTurn(id);
+      throw error;
+    }
   }
 
   async kickoffFinalize(id: string): Promise<LiveTurn> {
     const existing = this.turns.get(id);
     if (existing) return existing;
-    const current = this.repo.require(id);
-    this.assertSpend(current.cellId);
-    const request = current.state === 'finalize' ? current : this.repo.transition(id, 'finalize');
-    return this.beginTurn(
-      id,
-      joinPrompt(buildFirstPrompt({ kind: 'finalize', request })),
-      request,
-      'finalize',
-    );
+    await this.enterTurn(id);
+    const live = this.turns.get(id);
+    if (live) return live;
+    try {
+      const current = this.repo.require(id);
+      this.assertSpend(current.cellId);
+      const request = current.state === 'finalize' ? current : this.repo.transition(id, 'finalize');
+      return this.beginTurn(
+        id,
+        joinPrompt(buildFirstPrompt({ kind: 'finalize', request })),
+        request,
+        'finalize',
+      );
+    } catch (error) {
+      this.leaveTurn(id);
+      throw error;
+    }
   }
 
   async startKb(text: string): Promise<LiveTurn> {
@@ -636,8 +791,10 @@ export class Engine {
   }
 
   private finishTurn(id: string, turn: LiveTurn, request: Request | null): void {
+    let owned = false;
     try {
       if (turn.done) return;
+      owned = true;
       this.clearWatchdog(id);
       const parser = this.parsers.get(id);
       const transcript = parser ? parser.finalize() : this.loadTranscript(id);
@@ -708,6 +865,7 @@ export class Engine {
       // Every completion path settles the turn promise here, including a
       // `runTurn` throw that never reached a parser or exit resolve.
       turn.resolve();
+      if (owned) this.leaveTurn(id);
     }
   }
 
@@ -1017,6 +1175,7 @@ export class Engine {
       effort: turn.effort,
       autocompactPercent: turn.autocompactPercent,
       pluginDirs: request ? (this.deps.pluginDirs?.() ?? []) : [],
+      sessionStarted: this.readSessionStarted(id, harnessId),
     });
     const proc = harness.spawn(command);
 
@@ -1160,13 +1319,49 @@ export class Engine {
     return typeof parsed?.sessionId === 'string' ? parsed.sessionId : null;
   }
 
+  private readSessionStarted(id: string, expectedHarness: HarnessId): boolean {
+    const parsed = this.readStoredSession(id);
+    if (parsed?.harness !== expectedHarness) return true;
+    return parsed.started !== false;
+  }
+
   private writeSession(id: string, harness: HarnessId, sessionId: string): void {
+    const current = this.readStoredSession(id);
+    this.writeSessionRecord(
+      id,
+      harness,
+      sessionId,
+      true,
+      current?.harness === harness ? current.usage : undefined,
+    );
+  }
+
+  private writeSessionRecord(
+    id: string,
+    harness: HarnessId,
+    sessionId: string,
+    started: boolean,
+    usage?: StoredUsage,
+  ): void {
     const dir = this.privateDir(id);
     const file = path.join(dir, 'session.json');
     const state = this.sessionState(id);
     if (!this.preserveState(id, 'session', file, state)) return;
     const current = state.status === 'ok' ? state.value : null;
-    writePrivateFile(file, JSON.stringify({ ...current, harness, sessionId }, null, 2));
+    writePrivateFile(
+      file,
+      JSON.stringify(
+        {
+          ...current,
+          harness,
+          sessionId,
+          started,
+          ...(usage !== undefined ? { usage } : {}),
+        },
+        null,
+        2,
+      ),
+    );
   }
 
   private readStoredUsage(id: string): StoredUsage {
@@ -1233,6 +1428,8 @@ export class Engine {
       this.turns.delete(id);
       this.parsers.delete(id);
     }
+
+    await this.closeInteractive(id);
 
     await removeWorktree({
       targetRepo: request?.targetRepo ?? null,

@@ -81,6 +81,21 @@ function installFetch(
       if (url === '/api/requests/req-1/clarify') {
         return jsonResponse({ started: false, transcript: [] });
       }
+      if (url === '/api/requests/req-1/harness-terminal/ensure') {
+        const session = {
+          id: 'harness-1',
+          pid: 1,
+          shell: 'opencode',
+          cwd: '/tmp/harness',
+          createdAt: 1,
+          lastActivityAt: 1,
+          attached: 1,
+          alive: true,
+          exitCode: null,
+          kind: 'harness',
+        };
+        return jsonResponse({ session, created: true, sessions: [session] });
+      }
       if (url === '/api/requests/req-1/seen') return jsonResponse(request);
       if (url.startsWith('/api/usage')) {
         if (options.usage) return jsonResponse(options.usage);
@@ -122,8 +137,8 @@ describe('RequestDetail harness override', () => {
     const harness = await screen.findByRole('combobox', { name: /harness/i }, { timeout: ASYNC_TIMEOUT_MS });
     expect(await screen.findByText('Opus 5.5', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
     expect(screen.getByText('harness: Claude Code (cell Alpha)')).toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'Chat view' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Agent log' })).toBeInTheDocument();
+    expect(await screen.findByTestId('request-harness-terminal')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Chat view' })).not.toBeInTheDocument();
     expect(harness).toHaveValue('');
 
     fireEvent.change(harness, { target: { value: 'opencode' } });

@@ -4359,3 +4359,43 @@ retention behavior changes; turns whose raw row D165 already pruned stay unknown
 
 **Cost.** One additive state table and one indexed join once at startup. Databases D162
 already backfilled are a no-op, and the retained window still bounds what can be recovered.
+
+## D168. Request chats are a native harness TUI behind an exclusive lease
+
+**Context.** The request chat rendered structured clarify events through `ClarifyChat`.
+That kept automation's transcript, markers, status, and usage understandable, but it
+could not provide the harness's native slash commands, approval prompts, model picker, or
+tool rendering without reimplementing them. A bare interactive PTY emits none of the
+structured results the master depends on, and running the TUI and a headless turn against
+one harness session at the same time would corrupt the conversation.
+
+**Decision.** Keep the existing structured headless turn as the only automation driver
+and run the native TUI in a request-scoped PTY while a human owns the conversation. Both
+drivers share the saved harness session id (`--session-id`/`--resume` for Claude,
+`--session` for OpenCode) and the generated MCP config, env, worktree, model, effort, and
+plugin set. A server-side per-request lease allows one driver at a time: before a turn,
+the service stops any detached TUI with a bounded Ctrl-C/SIGTERM/SIGKILL sequence; an
+attached TUI that has been quiet for 60 seconds is stopped; an actively used TUI defers
+the master candidate to a later cycle rather than interrupting the human. The pane shows
+“master working”, disables input, and re-ensures the TUI with the same session id after
+the turn. Request terminals are tagged and kept in a separate four-session pool, outside
+the desktop shell list, badge, and cap. If the terminal daemon is missing, version
+mismatched, or disabled, the pane shows Retry and mounts the legacy text chat.
+
+**Alternatives.** Driving the TUI for automated turns and deriving status/markers/usage
+from harness-internal transcripts was rejected for v1: it depends on undocumented log
+formats and TUI input injection, and a permission prompt can stall a master turn. Making
+the terminal a read-only mirror preserved automation but did not deliver the native input
+and approvals that motivated the change. Always preempting the TUI was rejected because
+it discards a human's in-flight line; blocking the master until a human releases control
+was rejected because a forgotten pane can stall a request.
+
+**Cost and limits.** Human TUI turns are not mirrored into the APS transcript/agent log
+and do not set `agentStatus`; the harness session itself carries that context into the
+next structured turn. Human TUI token usage is not recorded in the usage ledger in v1
+(Claude's next resumed delta can include it; OpenCode TUI usage is unrecorded). PTY
+scrollback is lost across a master handoff, though harness history is restored. Native
+approval prompts can leave a human TUI waiting indefinitely, which is expected until the
+idle window lets a later master turn preempt it. The daemon protocol was bumped for the
+command-bearing harness create, so an older daemon must be restarted and reports
+`terminal_unavailable` until then.

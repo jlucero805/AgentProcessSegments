@@ -34,7 +34,7 @@ digests.
    caps, and estimated pricing are built.
 10. `docs/10-error-log.md` is the error-only log contract: path, format, rotation, sites.
 11. `docs/11-skills.md` is slash-command/skill discovery and invocation in chats.
-12. `docs/12-terminals.md` is the daemon-owned PTY lifecycle, session list, and API.
+12. `docs/12-terminals.md` is the daemon-owned PTY lifecycle, request harness terminal lease, session list, and API.
 13. `docs/13-cell-wizard.md` is the cell creation chat and policy setup workflow.
 14. `docs/14-webhook-payloads.md` is the receiver-facing webhook payload reference:
     budget alerts and event notifications, their discriminators, fields, and ids.
@@ -367,6 +367,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `available:false`, never a silent fallback. It is desktop-only in the UI, but the
   session API is live. Never expose the brain beyond loopback without auth/proxy
   controls, because the terminal is a direct shell.
+- **Request chats are leased harness terminals.** The request drawer mounts a PTY running
+  the selected harness TUI; the browser never supplies its command, args, env, or cwd.
+  `Engine.prepareInteractive` derives them from the request worktree and generated MCP
+  config. `HarnessTerminalService` owns the single-driver lease: before a structured turn
+  it stops an idle TUI or defers the candidate when a human is active. Never run the TUI
+  and a headless turn against one harness session at once. Request terminals are tagged
+  `kind: harness` with a request key and config fingerprint, live in their own cap of
+  four, and stay out of the desktop shell list, badge, and cap. Human TUI turns are not
+  mirrored into the APS transcript or usage ledger in v1; document that trade-off instead
+  of deriving automation from harness-internal logs.
 - **Puppeteer is not a project dependency.** `scripts/ui-smoke.mjs` and
   `scripts/screenshots.mjs` both fail without it unless `--allow-missing-puppeteer`
   is passed.

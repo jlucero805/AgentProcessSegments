@@ -3,6 +3,7 @@ import type {
   TerminalAttachment,
   TerminalBackend,
   TerminalEnsureResult,
+  TerminalHarnessSpec,
   TerminalOpenOptions,
   TerminalSessionInfo,
   TerminalStatus,
@@ -34,6 +35,18 @@ export class InProcessTerminal implements TerminalBackend {
 
   async ensure(options: TerminalOpenOptions = {}): Promise<TerminalEnsureResult> {
     return this.store.ensure(options);
+  }
+
+  async ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
+    return this.store.ensureHarness(spec);
+  }
+
+  async listHarness(key?: string): Promise<TerminalSessionInfo[]> {
+    return this.store.listHarness(key);
+  }
+
+  async stopHarness(key: string): Promise<boolean> {
+    return this.store.stopHarness(key);
   }
 
   async attach(

@@ -876,6 +876,11 @@ object per line.
 - `GET /api/requests/:id/clarify/stream` reattaches to an in-flight turn: it replays the
   event buffer, then streams live events, or returns `{active:false}` when idle
 - `GET /api/requests/:id/clarify` returns `{started, transcript[]}`
+- `POST /api/requests/:id/harness-terminal/ensure {cols?, rows?}` derives the request
+  worktree, harness config, and saved session server-side and ensures one native TUI
+  PTY; `GET` reports `{available, owner, session, agentStatus}`, and `DELETE` closes it.
+  A master-owned turn returns `409 session_busy`; a missing/disabled daemon returns
+  `503 terminal_unavailable` and the client mounts the legacy text chat.
 - `POST /api/requests/:id/index {digest?, index?}` stores the digest to the KB when
   `index && kbDigest`, then transitions `finalize → done`
 - `POST /api/requests/index-all {cellId?}` is the Finalize column's bulk close. It
@@ -1268,15 +1273,17 @@ carried in the `done` event:
   `Thread.tsx` holds assistant-ui primitives, markdown, tool cards, and code diffs.
   `Composer.tsx` is a custom input with a `/` slash-command autocomplete from
   `/api/commands`, disabled for the KB chat. KB chat is `ClarifyChat` against `__kb__`.
-  The request and cell-master chats opt into a layout toolbar: a **Chat/Terminal/Agent
-  log** renderer switch, a session-only fullscreen mode, and a desktop height resize. The
-  view and height persist under `aps-chat-layout:v1`; `chatLayout.ts` validates and
-  clamps them. `TerminalTranscript.tsx` renders the same `messages` as `$` prompts,
+  The request drawer mounts `RequestHarnessTerminal`, a real xterm attached to the
+  request harness PTY; the cell-master chat keeps the **Chat/Terminal/Agent log** renderer
+  switch, a session-only fullscreen mode, and a desktop height resize. The chat view and
+  height persist under `aps-chat-layout:v1`; `chatLayout.ts` validates and clamps them.
+  `TerminalTranscript.tsx` renders the same `messages` as `$` prompts,
   terminal output, dim tool lines, and red/amber error/pause lines with bounded
   scrollback. `AgentLogTranscript.tsx` renders the live raw `agent_log` stream through
   `agentLog.ts`, which strips ANSI/control sequences, pretty-prints JSON, and mirrors the
-  server's line/byte caps. Both are renderers over live data, not the server-owned PTY in
-  `docs/12-terminals.md`, and Agent log clears at `done`.
+  server's line/byte caps. The cell-master/KB Terminal and Agent log views are renderers
+  over live data, not the server-owned request PTY in `docs/12-terminals.md`, and Agent
+  log clears at `done`.
   The KB and setup chats keep the plain fixed-height layout.
 - **SkillsPage** installs, lists, and removes plugins. **CellBar** creates, switches,
   renames, and deletes cells, filtering the board by `cellId`. `App` owns the one cell

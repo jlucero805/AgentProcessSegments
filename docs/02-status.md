@@ -326,10 +326,11 @@ built and vended by the brain; real-CLI verification is still pending.
   `?model=` scopes restore the view on reload, as do the Scorecards period and
   `?view=flat` layout;
   `GET /clarify` reports `active`;
-  the chat hydrates the snapshot and reattaches to a live turn, showing a working
-  indicator and streaming text. Verified by reloading Chromium mid-turn and seeing the
-  same turn continue.
-- Chat controls: composing while a turn runs queues the message under the per-request
+  a structured chat (cell master, KB, or the request fallback) hydrates the snapshot and
+  reattaches to a live turn, showing a working indicator and streaming text. Verified by
+  reloading Chromium mid-turn and seeing the same turn continue.
+- Structured chat controls (cell master, KB, and the request fallback): composing while a
+  turn runs queues the message under the per-request
   `aps-queue:<requestId>` localStorage key and drains in order when the turn ends. A
   restored queue waits for `GET /clarify` to report whether a turn is live, so a reload
   mid-turn does not push it into the running turn; `POST /clarify/send` refuses with
@@ -344,13 +345,17 @@ built and vended by the brain; real-CLI verification is still pending.
   `sbox-queue:<id>` key is migrated on first load and the legacy key is removed. Stop
   calls `POST /clarify/stop`, kills the child, saves the partial transcript, keeps the
   saved session for the next message, and clears the queue so the human can interject.
-  The request and cell-master chats also expose a Chat/Terminal/Agent log renderer
-  switch, a session-only fullscreen mode, and a desktop height resize. The view and
-  height persist under `aps-chat-layout:v1`; the Terminal view is a renderer over the
-  same transcript, not the PTY described in `docs/12-terminals.md`. Agent log is a
-  live-only raw CLI stream with a bounded scrollback; it is never persisted and is
-  empty once the turn ends.
-- One thread across segments: the drawer renders the same chat for clarify, dispatch,
+  The request drawer's Thread pane is a real harness PTY (`claude` or `opencode`) in the
+  request worktree, with the same generated MCP config, model/effort, plugins, and saved
+  conversation as the structured turns. A server-side lease keeps one driver at a time:
+  an idle TUI is stopped before a master turn, an actively used TUI defers that candidate
+  to a later cycle, and the pane disables input and reattaches after the turn. Request
+  harness sessions live in their own pool (capped at four) and are excluded from the
+  desktop terminal list, badge, and four-shell cap. When the daemon is unavailable or
+  `APS_TERMINAL=0`, the pane shows Retry and falls back to the legacy request text chat.
+  The cell-master and KB chats keep the Chat/Terminal/Agent log renderer switch, fullscreen,
+  and height resize; their Terminal view is still a transcript renderer, not a PTY.
+- One thread across segments: the drawer renders the same terminal for clarify, dispatch,
   review, and finalize (terminal states stay read-only), so the human can interject at
   any point in the workflow.
 - One cell list: `App` owns the SPA's cell list through the `useCells` feed and shares it

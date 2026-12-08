@@ -130,6 +130,7 @@ export type {
   TerminalEnsureResult,
   TerminalSessionInfo,
 } from '../../server/src/terminal/types';
+import type { TerminalSessionInfo } from '../../server/src/terminal/types';
 export type { ModelOption } from '../../server/src/clarify/models';
 export type { UsageSettings } from '../../server/src/usage/settings';
 export {
@@ -359,6 +360,15 @@ export interface TerminalStatus {
   /** True when a detached daemon owns the sessions. */
   persistent?: boolean;
   /** Why the terminal is unavailable; absent when available or from an older server. */
+  unavailableReason?: 'disabled' | 'daemon-unavailable';
+}
+
+/** Request-scoped harness terminal state; the browser never sees its command/env. */
+export interface RequestTerminalStatus {
+  available: boolean;
+  owner: 'human' | 'master' | 'none';
+  session: TerminalSessionInfo | null;
+  agentStatus: 'idle' | 'working';
   unavailableReason?: 'disabled' | 'daemon-unavailable';
 }
 

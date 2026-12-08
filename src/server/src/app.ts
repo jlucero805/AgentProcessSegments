@@ -44,6 +44,8 @@ import { SpendCapOverrideRepository } from './usage/spend-cap-overrides.js';
 import { UsageRepository } from './usage/repository.js';
 import { UsageRetention } from './usage/retention.js';
 import { SpendCapEnforcer } from './usage/spend-cap-enforcer.js';
+import { createTerminalBackend } from './terminal/service.js';
+import { HarnessTerminalService } from './terminal/harness-service.js';
 
 export async function main(): Promise<void> {
   const config = loadConfig();
@@ -114,6 +116,9 @@ export async function main(): Promise<void> {
       onEvaluated: () => enforcement?.check(),
     });
     const harnesses = createHarnessRegistry(config, errors);
+    // Late-bound so the engine's turn hooks can reach the service that needs the
+    // engine to resolve a request's interactive launch.
+    let harnessTerminals: HarnessTerminalService | null = null;
     const engine = new Engine({
       repo,
       harnesses,
@@ -124,6 +129,11 @@ export async function main(): Promise<void> {
       spendCap: (cellId) => budgets.admission(cellId),
       onUsageRecorded: () => enforcement?.check(),
       onTurnFailure: (event) => notifications.observeTurnFailure(event),
+      beforeTurn: async (id) => {
+        await harnessTerminals?.beforeTurn(id);
+      },
+      afterTurn: (id) => harnessTerminals?.afterTurn(id),
+      closeTerminal: (id) => harnessTerminals?.closeForRequest(id),
       cellConfig: (cellId) => {
         const cell = cells.get(cellId);
         return cell
@@ -145,6 +155,13 @@ export async function main(): Promise<void> {
     const models = new HarnessModelCatalog({
       claude: harnesses.get('claude'),
       opencode: harnesses.get('opencode'),
+    });
+    const terminalBackend = createTerminalBackend(config, errors);
+    harnessTerminals = new HarnessTerminalService({
+      repo,
+      engine,
+      terminal: terminalBackend,
+      errors,
     });
     const skills = new SkillCatalog();
     const docs = new DocsService(config.docsDir);
@@ -219,6 +236,8 @@ export async function main(): Promise<void> {
       docs,
       errorLog: errors,
       config,
+      terminal: terminalBackend,
+      harnessTerminals,
     });
     master.start();
     await app.listen({ host: config.host, port: config.port });

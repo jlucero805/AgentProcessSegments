@@ -198,6 +198,10 @@ export class FakeHarness implements AgentHarness {
     return command;
   }
 
+  async prepareInteractive(session: HarnessSession): Promise<HarnessCommand> {
+    return this.prepare(session);
+  }
+
   spawn(_command: HarnessCommand): AgentProcess {
     this.process = new FakeAgentProcess(this.respond);
     return this.process;

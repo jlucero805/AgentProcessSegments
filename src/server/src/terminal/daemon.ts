@@ -10,7 +10,7 @@ import {
   type TerminalResponse,
 } from './protocol.js';
 import { SessionStore, TerminalError, type SessionAttachment } from './store.js';
-import type { TerminalStreamEvent } from './types.js';
+import type { TerminalHarnessSpec, TerminalStreamEvent } from './types.js';
 
 const MAX_SOCKET_PATH_BYTES = 107;
 const PROBE_TIMEOUT_MS = 250;
@@ -70,6 +70,61 @@ function prepareSocketPath(socketPath: string): void {
     );
   }
   mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
+}
+
+/**
+ * The browser never reaches this parser: the brain builds the launch spec from
+ * the request. Still validate every field before spawning a PTY so a malformed
+ * client or a version skew cannot turn into a shell with an empty command.
+ */
+function parseHarnessSpec(value: unknown): TerminalHarnessSpec | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const meta = record['meta'];
+  if (typeof meta !== 'object' || meta === null) return null;
+  const metaRecord = meta as Record<string, unknown>;
+  if (
+    typeof record['key'] !== 'string' ||
+    typeof record['cwd'] !== 'string' ||
+    typeof record['command'] !== 'string' ||
+    record['command'] === '' ||
+    !Array.isArray(record['args']) ||
+    !record['args'].every((arg) => typeof arg === 'string') ||
+    (record['unsetEnv'] !== undefined &&
+      (!Array.isArray(record['unsetEnv']) ||
+        !record['unsetEnv'].every((entry) => typeof entry === 'string'))) ||
+    typeof record['env'] !== 'object' ||
+    record['env'] === null ||
+    Object.values(record['env'] as Record<string, unknown>).some(
+      (entry) => typeof entry !== 'string',
+    ) ||
+    metaRecord['scope'] !== 'request' ||
+    typeof metaRecord['requestId'] !== 'string' ||
+    typeof metaRecord['harness'] !== 'string' ||
+    typeof metaRecord['sessionId'] !== 'string' ||
+    typeof metaRecord['fingerprint'] !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    key: record['key'],
+    cwd: record['cwd'],
+    command: record['command'],
+    args: record['args'] as string[],
+    env: record['env'] as Record<string, string>,
+    ...(Array.isArray(record['unsetEnv'])
+      ? { unsetEnv: record['unsetEnv'] as string[] }
+      : {}),
+    ...(typeof record['cols'] === 'number' ? { cols: record['cols'] } : {}),
+    ...(typeof record['rows'] === 'number' ? { rows: record['rows'] } : {}),
+    meta: {
+      scope: 'request',
+      requestId: metaRecord['requestId'],
+      harness: metaRecord['harness'],
+      sessionId: metaRecord['sessionId'],
+      fingerprint: metaRecord['fingerprint'],
+    },
+  };
 }
 
 function attachStream(
@@ -174,6 +229,46 @@ function handleConnection(
       }
       if (frame.op === 'list') {
         ok(socket, id, store.list());
+        return;
+      }
+      if (frame.op === 'listHarness') {
+        const key = typeof frame.key === 'string' ? frame.key : undefined;
+        ok(socket, id, store.listHarness(key));
+        return;
+      }
+      if (frame.op === 'ensureHarness') {
+        const spec = parseHarnessSpec(frame.spec);
+        if (!spec) {
+          fail(socket, id, { code: 'bad_request', message: 'invalid harness terminal spec' });
+          return;
+        }
+        try {
+          ok(socket, id, store.ensureHarness(spec));
+        } catch (error) {
+          if (error instanceof TerminalError) {
+            fail(socket, id, { code: 'terminal', message: error.message });
+          } else {
+            log(`terminal ensureHarness failed: ${String(error)}`);
+            fail(socket, id, {
+              code: 'unavailable',
+              message: 'terminal harness ensure failed',
+            });
+          }
+        }
+        return;
+      }
+      if (frame.op === 'stopHarness') {
+        const key = typeof frame.key === 'string' ? frame.key : '';
+        void store
+          .stopHarness(key)
+          .then((stopped) => ok(socket, id, stopped))
+          .catch((error: unknown) => {
+            log(`terminal stopHarness failed: ${String(error)}`);
+            fail(socket, id, {
+              code: 'unavailable',
+              message: 'terminal harness stop failed',
+            });
+          });
         return;
       }
       if (frame.op === 'close') {

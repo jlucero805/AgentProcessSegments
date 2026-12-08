@@ -702,7 +702,7 @@ internal-only notes below stay out of Help.
   ack, hard-cap refinements, pricing maintenance)
 - `docs/10-error-log.md` error-only NDJSON log: path, format, rotation, sites
 - `docs/11-skills.md` chat slash-command and skill discovery
-- `docs/12-terminals.md` daemon-owned PTY sessions, reattach, restart survival, and close
+- `docs/12-terminals.md` daemon-owned PTY sessions, request harness terminals, lease, reattach, restart survival, and close
 - `docs/13-cell-wizard.md` cell creation chat and policy setup
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
 - `docs/15-security-model.md` the delegated-authentication decision, the exact Host

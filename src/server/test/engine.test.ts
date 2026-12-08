@@ -2342,3 +2342,31 @@ describe('terminal legacy branch cleanup', () => {
     expect(h.repo.require(request.id).branch).toBe(`sbox/${request.id}`);
   });
 });
+
+describe('interactive harness session resolution', () => {
+  it('generates one request session id, pins it, and flips from new to resumable', async () => {
+    const h = fresh();
+    const request = h.repo.create({ title: 'Interactive request' });
+
+    const first = await h.engine.prepareInteractive(request.id);
+    expect(first.harnessId).toBe('claude');
+    expect(first.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(first.command.cwd).toBe(path.join(requestDir(h.config, request.id), 'cwd'));
+    expect(h.harness.sessions.at(-1)).toMatchObject({
+      scope: 'request',
+      requestId: request.id,
+      sessionId: first.sessionId,
+      sessionStarted: false,
+    });
+
+    const second = await h.engine.prepareInteractive(request.id);
+    expect(second.sessionId).toBe(first.sessionId);
+    expect(second.fingerprint).toBe(first.fingerprint);
+    expect(h.harness.sessions.at(-1)?.sessionStarted).toBe(false);
+
+    h.engine.markSessionStarted(request.id);
+    const third = await h.engine.prepareInteractive(request.id);
+    expect(third.sessionId).toBe(first.sessionId);
+    expect(h.harness.sessions.at(-1)?.sessionStarted).toBe(true);
+  });
+});

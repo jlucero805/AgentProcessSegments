@@ -129,6 +129,79 @@ describe('SessionStore', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('reuses one harness session per request and keeps it out of the shell pool', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const spec = {
+      key: 'request:req-1',
+      cwd: tmpDir('harness-cwd'),
+      command: process.execPath,
+      args: [
+        '-e',
+        "process.stdout.write('harness ready\\n'); setInterval(() => {}, 1000);",
+      ],
+      env: { APS_TEST_MARKER: 'one' },
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-1',
+        harness: 'opencode',
+        sessionId: 'ses_123',
+        fingerprint: 'config-one',
+      },
+    };
+
+    const first = store.ensureHarness(spec);
+    expect(first.created).toBe(true);
+    expect(first.session).toMatchObject({
+      kind: 'harness',
+      key: 'request:req-1',
+      harness: spec.meta,
+    });
+    expect(store.list()).toEqual([]);
+    expect(store.status()).toMatchObject({ sessions: 0, alive: 0 });
+    expect(store.listHarness('request:req-1')).toHaveLength(1);
+
+    const again = store.ensureHarness(spec);
+    expect(again.created).toBe(false);
+    expect(again.session.id).toBe(first.session.id);
+
+    const changed = store.ensureHarness({
+      ...spec,
+      meta: { ...spec.meta, fingerprint: 'config-two' },
+    });
+    expect(changed.created).toBe(true);
+    expect(changed.session.id).not.toBe(first.session.id);
+    expect(store.listHarness('request:req-1')).toHaveLength(1);
+
+    await expect(store.stopHarness('request:req-1')).resolves.toBe(true);
+    expect(store.listHarness('request:req-1')).toEqual([]);
+    store.closeAll();
+  });
+
+  it('does not let harness sessions consume the desktop shell cap', () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    for (let index = 0; index < 4; index += 1) {
+      store.ensureHarness({
+        key: `request:r${index}`,
+        cwd: tmpDir('harness-cwd'),
+        command: process.execPath,
+        args: ['-e', 'setInterval(() => {}, 1000);'],
+        env: {},
+        meta: {
+          scope: 'request',
+          requestId: `r${index}`,
+          harness: 'opencode',
+          sessionId: `ses_${index}`,
+          fingerprint: 'one',
+        },
+      });
+    }
+    expect(store.list()).toEqual([]);
+    const shell = store.ensure();
+    expect(shell.created).toBe(true);
+    expect(store.list()).toHaveLength(1);
+    store.closeAll();
+  });
+
   it('lets a single attachment resize without a focus claim', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
     const created = store.create({ cols: 80, rows: 24 });

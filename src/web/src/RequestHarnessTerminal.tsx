@@ -372,6 +372,7 @@ export function RequestHarnessTerminal({
       setPhase('closed');
       setSession(null);
     } catch (error) {
+      closing.current = false;
       onError(describeError(error));
     }
   };

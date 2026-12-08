@@ -48,6 +48,28 @@ export function buildPinnedEnv(hostEnv, pins) {
 export const buildE2eEnv = buildPinnedEnv;
 
 /**
+ * Test-infrastructure overrides the manual stress runners intentionally inherit.
+ * These are not harness settings or credentials: the worker cap only changes how
+ * many Vitest workers a suite starts. Every other inherited APS_* name stays
+ * scrubbed by buildPinnedEnv.
+ */
+export const STRESS_FORWARDED_ENV = Object.freeze(['APS_TEST_MAX_WORKERS']);
+
+/**
+ * Child env for one stress iteration: the normal scrub-then-pin contract plus the
+ * explicit test-infrastructure overrides from the host. Only names in
+ * STRESS_FORWARDED_ENV are copied back, and pins still win.
+ */
+export function buildStressEnv(hostEnv, pins) {
+  const forwarded = {};
+  for (const name of STRESS_FORWARDED_ENV) {
+    const value = hostEnv[name];
+    if (typeof value === 'string' && value !== '') forwarded[name] = value;
+  }
+  return buildPinnedEnv(hostEnv, { ...forwarded, ...pins });
+}
+
+/**
  * Choose the Claude binary for the mock smoke from script-scoped inputs only.
  *
  * Inherited `APS_*` / `SBOX_*` settings must never choose the binary under test, so

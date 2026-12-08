@@ -472,6 +472,12 @@ function writeNpmShim(dir, { report = null, exitCode = 0, delayMs = 0, stdout = 
     `#!/usr/bin/env node
 const { writeFileSync } = require('node:fs');
 if (process.env.SHIM_ARGS_FILE) writeFileSync(process.env.SHIM_ARGS_FILE, JSON.stringify(process.argv.slice(2)));
+if (process.env.SHIM_ENV_FILE) writeFileSync(process.env.SHIM_ENV_FILE, JSON.stringify({
+  NODE_ENV: process.env.NODE_ENV,
+  APS_TEST_MAX_WORKERS: process.env.APS_TEST_MAX_WORKERS,
+  APS_HARNESS: process.env.APS_HARNESS,
+  APS_AUTH_TOKEN: process.env.APS_AUTH_TOKEN,
+}));
 const prefix = '--outputFile.json=';
 const arg = process.argv.slice(2).find((candidate) => candidate.startsWith(prefix));
 if (${payload} !== 'null' && arg) writeFileSync(arg.slice(prefix.length), ${JSON.stringify(payload)});
@@ -492,12 +498,14 @@ function shimHarness(t, behavior) {
   writeNpmShim(bin, behavior);
   const logDir = path.join(dir, 'logs');
   const argsFile = path.join(dir, 'argv.json');
+  const envFile = path.join(dir, 'child-env.json');
   const env = {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
     SHIM_ARGS_FILE: argsFile,
+    SHIM_ENV_FILE: envFile,
   };
-  return { env, logDir, argsFile };
+  return { env, logDir, argsFile, envFile };
 }
 
 function runEntry(args, env) {
@@ -797,6 +805,28 @@ test(
     assert.equal(path.isAbsolute(reportPath), true);
     assert.match(reportPath, /run-1\/results\.json$/);
     assert.deepEqual(await waitForPidsGone(hogPids(result.stdout)), []);
+  },
+);
+
+test(
+  'the stress runner forwards APS_TEST_MAX_WORKERS and still scrubs other APS_* settings',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { env, logDir, envFile } = shimHarness(t, { report: passingReport() });
+
+    const result = runEntry(['--runs', '1', '--hogs', '0', '--log-dir', logDir], {
+      ...env,
+      APS_TEST_MAX_WORKERS: '2',
+      APS_HARNESS: 'opencode',
+      APS_AUTH_TOKEN: 'host-secret',
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    const childEnv = JSON.parse(readFileSync(envFile, 'utf8'));
+    assert.equal(childEnv.APS_TEST_MAX_WORKERS, '2');
+    assert.equal(childEnv.NODE_ENV, 'test');
+    assert.equal(childEnv.APS_HARNESS, undefined);
+    assert.equal(childEnv.APS_AUTH_TOKEN, undefined);
   },
 );
 

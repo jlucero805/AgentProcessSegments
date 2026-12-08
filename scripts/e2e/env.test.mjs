@@ -12,12 +12,14 @@ import {
   buildPinnedEnv,
   buildProbePins,
   buildScreenshotPins,
+  buildStressEnv,
   probeLayout,
   probePinProblems,
   resolveClaudeBin,
   SCREENSHOT_BROWSER_PINS,
   SCRUB_PREFIXES,
   scrubEnv,
+  STRESS_FORWARDED_ENV,
 } from './env.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -360,6 +362,53 @@ test('buildPinnedEnv applies pins after the scrub', () => {
   assert.equal(env.HOME, '/pin/home');
   assert.equal(Object.hasOwn(env, 'APS_DB'), false);
   assert.equal(env.PATH, '/usr/bin:/bin');
+});
+
+test('STRESS_FORWARDED_ENV is only the test worker override', () => {
+  assert.deepEqual([...STRESS_FORWARDED_ENV], ['APS_TEST_MAX_WORKERS']);
+  // The exception lives in the stress builder, not in the shared scrubber.
+  assert.equal(
+    Object.hasOwn(scrubEnv({ APS_TEST_MAX_WORKERS: '2' }), 'APS_TEST_MAX_WORKERS'),
+    false,
+  );
+});
+
+test('buildStressEnv forwards the worker override and still scrubs the rest', () => {
+  const env = buildStressEnv({ ...proofHostile, APS_TEST_MAX_WORKERS: '2' }, { NODE_ENV: 'test' });
+
+  assert.equal(env.APS_TEST_MAX_WORKERS, '2');
+  assert.equal(env.NODE_ENV, 'test');
+  for (const name of [
+    'APS_HARNESS',
+    'APS_AUTH_TOKEN',
+    'APS_BRAIN_URL',
+    'APS_DB',
+    'SBOX_AUTH_TOKEN',
+    'ANTHROPIC_API_KEY',
+  ]) {
+    assert.equal(Object.hasOwn(env, name), false, `${name} should be dropped`);
+  }
+  assert.equal(env.PATH, '/usr/bin:/bin');
+});
+
+test('buildStressEnv omits an unset or empty worker override', () => {
+  for (const hostEnv of [{}, { APS_TEST_MAX_WORKERS: '' }]) {
+    const env = buildStressEnv(hostEnv, { NODE_ENV: 'test' });
+    assert.equal(Object.hasOwn(env, 'APS_TEST_MAX_WORKERS'), false);
+    assert.equal(env.NODE_ENV, 'test');
+  }
+});
+
+test('buildStressEnv forwards whitespace verbatim and lets a pin win', () => {
+  assert.equal(
+    buildStressEnv({ APS_TEST_MAX_WORKERS: '  ' }, {}).APS_TEST_MAX_WORKERS,
+    '  ',
+  );
+  assert.equal(
+    buildStressEnv({ APS_TEST_MAX_WORKERS: '2' }, { APS_TEST_MAX_WORKERS: '4' })
+      .APS_TEST_MAX_WORKERS,
+    '4',
+  );
 });
 
 test('buildClaudeSmokePins keeps the legacy aliases and drops host APS_* names', () => {
@@ -730,6 +779,9 @@ test('every proof script builds child env through the shared helper', () => {
     ['scripts/mcp-smoke.mjs', 'buildPinnedEnv', 2],
     // brain, terminal daemon, and capture browser
     ['scripts/screenshots.mjs', 'buildPinnedEnv', 3],
+    // both stress suites share the runner; the worker cap is the only inherited
+    // APS_* value it forwards.
+    ['scripts/web-stress.mjs', 'buildStressEnv', 1],
   ];
 
   for (const [file, builder, count] of expected) {

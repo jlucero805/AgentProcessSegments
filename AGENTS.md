@@ -197,7 +197,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `NODE_ENV=production npm test --workspace src/web`, which the published CI workflow
   (`.github/workflows/ci.yml`) runs as its own step. The manual stress runners
   (`npm run test:web-stress`, `npm run test:server-stress`) pin `NODE_ENV=test` through
-  `buildPinnedEnv` for the same reason, independent of the config pin.
+  `buildStressEnv` for the same reason, independent of the config pin.
 - **The web suite runs in `pool: 'vmThreads'`.** It creates one jsdom environment per
   worker instead of one per test file (35 files), which roughly halves wall time while
   keeping per-file isolation. A VM context has no `ReadableStream`/`TransformStream`, so
@@ -212,9 +212,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   as `min(4, availableParallelism())`; the guard is `src/server/test/vitest-workers.test.ts`.
   `APS_TEST_MAX_WORKERS=<positive integer>` sets an exact count (it may exceed the core
   count), while `APS_TEST_MAX_WORKERS=0` or `off` leaves `maxWorkers` unset. Any other value
-  fails config load. The manual stress runners scrub inherited `APS_*` through
-  `buildPinnedEnv`, so the override does not reach `npm run test:web-stress` or
-  `npm run test:server-stress` yet.
+  fails config load. The manual stress runners forward `APS_TEST_MAX_WORKERS` through
+  `buildStressEnv` in `scripts/e2e/env.mjs` (every other inherited `APS_*` name is still
+  scrubbed), so the override reaches the stress-run child for
+  `npm run test:web-stress` and `npm run test:server-stress`.
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair
@@ -921,7 +922,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     own group when its parent disappears, so a `SIGKILL` of the runner cannot leave npm,
     its shell, or the Vitest workers running. Hogs are stopped on every exit path and
     each hog exits by itself when the runner dies; the `aps-web-stress-hog` and
-    `aps-server-stress-hog` markers keep a leak findable. Keep all three layers. It is
+    `aps-server-stress-hog` markers keep a leak findable. Each iteration forwards the
+    invoking shell's `APS_TEST_MAX_WORKERS` (and only that inherited `APS_*` name)
+    through `buildStressEnv`, so the manual proof uses the same worker cap as a direct
+    suite run. Keep all three layers. It is
     manual only: do not add it to `npm test` or CI, and keep its `node:test` guard in
     `test:e2e-env`.
 49. **The three maintenance permission repairs share one engine.** `PermissionRepair` in

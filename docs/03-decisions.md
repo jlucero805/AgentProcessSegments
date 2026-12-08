@@ -4205,7 +4205,9 @@ accepted forms. The cap lives in the config rather than the root `test` script s
 script guards stay untouched and direct `vitest run`, the umask re-runs, and the stress
 runners all see it. `src/server/test/vitest-workers.test.ts` covers the resolver, and
 `AGENTS.md`/`README.md`/`docs/02-status.md` document the override. The manual stress
-runners still scrub inherited `APS_*`, so the override does not reach them yet.
+runners forward only `APS_TEST_MAX_WORKERS` through `buildStressEnv` in
+`scripts/e2e/env.mjs` while still scrubbing every other inherited `APS_*` name, so the
+override reaches the stress-run child.
 
 **Cost.** One helper, one guard test, and documentation. No CI workflow, dependency,
 pool, isolation, or `package.json` script change.

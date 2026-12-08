@@ -28,7 +28,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPinnedEnv } from './e2e/env.mjs';
+import { buildStressEnv } from './e2e/env.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 import { parseArgs, USAGE, UsageError } from './web-stress/args.mjs';
 import { checkHogs, startHogs, stopHogs } from './web-stress/hogs.mjs';
@@ -221,7 +221,7 @@ function runSuite({ resultsPath, outputPath }) {
         : npmArgs,
       {
         cwd: root,
-        env: buildPinnedEnv(process.env, { NODE_ENV: 'test' }),
+        env: buildStressEnv(process.env, { NODE_ENV: 'test' }),
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: useSupervisor,
       },

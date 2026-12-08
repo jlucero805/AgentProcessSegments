@@ -871,8 +871,10 @@ children). The runner exits 0 only when every iteration passed and every hog sta
 alive (1 on a failed run, 2 on a usage error, 130/143 on interrupt), reaps its hogs and
 the npm/Vitest process group on every path including `SIGKILL` (a group-leader
 supervisor kills its own group when the runner disappears), and is not part of
-`npm test` or CI. The server suite normally reports one root-only case as skipped; zero
-failures is the pass condition.
+`npm test` or CI. Both runners forward `APS_TEST_MAX_WORKERS` from the invoking shell
+through `buildStressEnv`; every other inherited `APS_*` setting is still scrubbed. The
+server suite normally reports one root-only case as skipped; zero failures is the pass
+condition.
 
 Server test fixtures live under one `sbox-tests-*` root per test file in the OS temp
 directory and that root is removed when the file finishes, including after a failing

@@ -146,6 +146,11 @@ function liveHandoff(target, overrides = {}) {
   };
 }
 
+/** The permission bits of `target` (owner, group, and other). */
+function modeOf(target) {
+  return statSync(target).mode & 0o777;
+}
+
 test('decide separates ok, refresh, manual, and blocked', async () => {
   assert.equal(decide(classic('gist, read:org, repo, workflow'), false), 'ok');
   assert.equal(decide(classic('gist, read:org, repo'), false), 'manual');
@@ -510,8 +515,8 @@ test('startHandoff writes a 0600 handoff and leaves gh polling', posixOnly, asyn
     assert.deepEqual(handoff.scopes, ['workflow']);
     assert.equal(handoff.log, `${target}.log`);
     assert.match(handoff.startedAt, /^\d{4}-\d{2}-\d{2}T/);
-    assert.equal(statSync(target).mode & 0o777, 0o600);
-    assert.equal(statSync(handoff.log).mode & 0o777, 0o600);
+    assert.equal(modeOf(target), 0o600);
+    assert.equal(modeOf(handoff.log), 0o600);
     assert.deepEqual(JSON.parse(readFileSync(target, 'utf8')), handoff);
     assert.deepEqual(readdirSync(work).sort(), ['device.json', 'device.json.log']);
     assert.doesNotThrow(() => process.kill(handoff.pid, 0));
@@ -536,8 +541,8 @@ test('startHandoff repairs a pre-existing 0644 handoff and log', posixOnly, asyn
     });
     assert.equal(result.ok, true);
     handoff = result.handoff;
-    assert.equal(statSync(target).mode & 0o777, 0o600);
-    assert.equal(statSync(`${target}.log`).mode & 0o777, 0o600);
+    assert.equal(modeOf(target), 0o600);
+    assert.equal(modeOf(`${target}.log`), 0o600);
   } finally {
     killQuietly(handoff?.pid);
   }

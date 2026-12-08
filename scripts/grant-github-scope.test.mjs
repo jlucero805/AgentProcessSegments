@@ -151,6 +151,23 @@ function modeOf(target) {
   return statSync(target).mode & 0o777;
 }
 
+test('keeps permission masks inside the local modeOf helper', () => {
+  const source = readFileSync(new URL(import.meta.url), 'utf8');
+  const helper = /function modeOf\(target\) \{[\s\S]*?\n\}/.exec(source);
+  assert.ok(helper, 'modeOf helper must exist');
+  // Build the literal in pieces so this guard does not match its own source.
+  const maskNeedle = ['.mode', '&', '0o777'].join(' ');
+  assert.ok(helper[0].includes(maskNeedle), 'modeOf must read the permission bits');
+
+  const rest = source.slice(0, helper.index) + source.slice(helper.index + helper[0].length);
+  assert.doesNotMatch(rest, /\.mode\s*&\s*(?:0o777|0x1ff|511)\b/);
+
+  const definitions = source
+    .split('\n')
+    .filter((line) => /^\s*(?:function|const|let|var)\s+modeOf\b/.test(line));
+  assert.equal(definitions.length, 1, 'keep exactly one local modeOf helper');
+});
+
 test('decide separates ok, refresh, manual, and blocked', async () => {
   assert.equal(decide(classic('gist, read:org, repo, workflow'), false), 'ok');
   assert.equal(decide(classic('gist, read:org, repo'), false), 'manual');

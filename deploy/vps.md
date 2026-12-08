@@ -85,9 +85,12 @@ another id from `GET /api/models`. Request and cell model settings still win.
 
 Turn safety is configurable:
 
-- `APS_TURN_TIMEOUT_MS` (default `600000`, ten minutes) caps one agent turn. A child
-  that stays alive but silent is killed, the turn emits an error and `done`, and
-  `engine.timeout` is written to the error log.
+- `APS_TURN_TIMEOUT_MS` (default `1800000`, thirty minutes; allowed `1000`–`14400000`)
+  caps one agent turn. A child that stays alive but silent is killed, the turn emits an
+  error naming the value and the request or session, and `engine.timeout` is written to the
+  error log. A value outside those bounds fails startup instead of falling back. A cell can
+  set its own ceiling with `turnTimeoutMs` (or the editor's **Turn timeout (seconds)**
+  field); blank inherits this default.
 - `APS_MCP_TIMEOUT_MS` (default `15000`, fifteen seconds) caps one harness MCP call to
   the brain. A stalled call returns an MCP error result so the agent can recover.
 

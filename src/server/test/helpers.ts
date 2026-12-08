@@ -236,6 +236,7 @@ export function createHarness(
         effort: Effort | null;
         harness: HarnessId | null;
         autocompactPercent?: number;
+        turnTimeoutMs?: number | null;
       }
     | null,
   spendCap?: (cellId: string | null) => SpendPause | null,
@@ -277,6 +278,7 @@ export function createHarness(
               effort: cell.effort,
               harness: cell.harness,
               autocompactPercent: cell.autocompactPercent,
+              turnTimeoutMs: cell.turnTimeoutMs,
             }
           : null;
       }),

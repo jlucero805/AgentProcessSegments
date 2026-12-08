@@ -27,6 +27,7 @@ function makeCell(id: string, name: string) {
     pauseOnExceeded: false,
     pauseOnUnknownCost: false,
     autocompactPercent: 80,
+    turnTimeoutMs: null,
     process: null,
     createdAt: 1,
   };

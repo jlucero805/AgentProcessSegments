@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2009 vitest cases: 1351 server across 68 files (one environmental root-skip) and 658 web across 42 files, all green.
+- 2015 vitest cases: 1357 server across 68 files (one environmental root-skip) and 658 web across 42 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1351 server + 658 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1357 server + 658 web, the umask 077 re-run, and the e2e env guard
                                # server suite caps vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
@@ -591,8 +591,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 26. **Brain agent runs are non-interactive.** Never allow a harness to wait for a UI
     question. OpenCode's `question` tool is denied in every scope; prompts must ask in
     plain text. The setup chat answers simple messages directly instead of touring tools.
-27. **Waits are bounded.** Every turn has `config.turnTimeoutMs`; a timeout must emit
-    `error`, finish with `done`, kill the child, and log `engine.timeout`. Harness MCP
+27. **Waits are bounded.** Every turn has a ceiling: the cell's `turnTimeoutMs` when set,
+    otherwise `config.turnTimeoutMs` (`APS_TURN_TIMEOUT_MS`, default 30 minutes, shared
+    1 s–4 h bounds). A timeout must emit `error` naming the value and the request or
+    session, finish with `done`, kill the child, and log `engine.timeout`. Harness MCP
     calls must time out with an `isError` result. Wizard draft sync failures belong inline
     in the modal, not only in the page-level banner.
 28. **NDJSON POSTs must declare JSON.** `streamNdjson` sets

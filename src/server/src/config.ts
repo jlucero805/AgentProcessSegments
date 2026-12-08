@@ -2,6 +2,11 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HARNESS_IDS, isHarnessId, type HarnessId } from './domain/harness.js';
+import {
+  DEFAULT_TURN_TIMEOUT_MS,
+  MAX_TURN_TIMEOUT_MS,
+  MIN_TURN_TIMEOUT_MS,
+} from './domain/request.js';
 import { readEnv, readNonBlankEnv, readNonEmptyEnv } from './env.js';
 import { normalizeHostEntry } from './http/host.js';
 
@@ -21,6 +26,27 @@ function parseHarness(raw: string | undefined): HarnessId {
     );
   }
   return raw;
+}
+
+/**
+ * The brain-wide turn ceiling. A malformed or out-of-range value is a startup
+ * error instead of a silent fallback, so an operator who mistypes a unit sees it
+ * immediately rather than after a ten-minute surprise.
+ */
+export function parseTurnTimeoutMs(raw: string | undefined): number {
+  if (raw === undefined) return DEFAULT_TURN_TIMEOUT_MS;
+  const value = Number(raw);
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_TURN_TIMEOUT_MS ||
+    value > MAX_TURN_TIMEOUT_MS
+  ) {
+    throw new Error(
+      `invalid APS_TURN_TIMEOUT_MS "${raw}": expected an integer number of milliseconds ` +
+        `between ${MIN_TURN_TIMEOUT_MS} and ${MAX_TURN_TIMEOUT_MS}`,
+    );
+  }
+  return value;
 }
 
 /** Opt-in flags accept `1` or `true`; an unset, blank, or other value is off. */
@@ -188,7 +214,7 @@ export interface Config {
   processPath: string;
   errorLogPath: string;
   errorLogMaxBytes: number;
-  /** Hard ceiling for one agent turn; a silent child is killed with an error. */
+  /** Hard ceiling for one agent turn; a cell override wins over this default. */
   turnTimeoutMs: number;
   /** Default model per adapter; APS_DEFAULT_MODEL only overrides the default adapter. */
   defaultModels: Record<HarnessId, string | null>;
@@ -387,12 +413,10 @@ export function loadConfig(
       const value = Number(readEnv(env, 'ERROR_LOG_MAX_BYTES') ?? 2 * 1024 * 1024);
       return Number.isFinite(value) && value > 0 ? value : 2 * 1024 * 1024;
     })(),
-    // A live but silent CLI must not hold a request open forever. Ten minutes
-    // is the default; override with APS_TURN_TIMEOUT_MS.
-    turnTimeoutMs: (() => {
-      const value = Number(readEnv(env, 'TURN_TIMEOUT_MS') ?? 10 * 60 * 1000);
-      return Number.isFinite(value) && value > 0 ? value : 10 * 60 * 1000;
-    })(),
+    // A live but silent CLI must not hold a request open forever. Thirty minutes
+    // clears a full gate plus a review/rebase sequence; a cell can raise its own
+    // ceiling, and APS_TURN_TIMEOUT_MS sets the brain-wide default.
+    turnTimeoutMs: parseTurnTimeoutMs(readEnv(env, 'TURN_TIMEOUT_MS')),
     defaultModels,
     // The browser terminal is a direct shell, separate from agent sessions.
     // Disable with APS_TERMINAL=0 when the brain is exposed beyond loopback.

@@ -104,6 +104,7 @@ function makeCell(id = 'c1', name = 'Alpha'): CellDetail {
     pauseOnExceeded: false,
     pauseOnUnknownCost: false,
     autocompactPercent: 80,
+    turnTimeoutMs: null,
     process: { version: process.version, segments: process.segments },
     createdAt: 1,
   };
@@ -726,6 +727,7 @@ describe('App', () => {
     pauseOnExceeded: false,
     pauseOnUnknownCost: false,
       autocompactPercent: 80,
+      turnTimeoutMs: null,
       process: { version: process.version, segments: process.segments },
       createdAt: 1,
     };
@@ -821,6 +823,7 @@ describe('App', () => {
     pauseOnExceeded: false,
     pauseOnUnknownCost: false,
       autocompactPercent: 80,
+      turnTimeoutMs: null,
       process: {
         version: process.version,
         segments: process.segments.map((segment) =>

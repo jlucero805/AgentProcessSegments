@@ -25,6 +25,7 @@ describe('cells', () => {
 
     expect(cells.list().map((cell) => cell.name)).toEqual(['Alpha', 'beta']);
     expect(a.autocompactPercent).toBe(80);
+    expect(a.turnTimeoutMs).toBeNull();
     expect(cells.rename(a.id, 'Gamma').name).toBe('Gamma');
     expect(cells.get(b.id)?.name).toBe('beta');
     expect(cells.get('missing')).toBeNull();
@@ -94,6 +95,7 @@ describe('cells', () => {
       model: 'cell-model',
       effort: 'high',
       autocompactPercent: 55,
+      turnTimeoutMs: 2_400_000,
     });
     expect(cells.get(cell.id)?.process?.segments[0]?.enabled).toBe(true);
     expect(cells.get(cell.id)?.masterIntervalMinutes).toBe(3);
@@ -102,7 +104,10 @@ describe('cells', () => {
     expect(cells.get(cell.id)?.model).toBe('cell-model');
     expect(cells.get(cell.id)?.effort).toBe('high');
     expect(cells.get(cell.id)?.autocompactPercent).toBe(55);
+    expect(cells.get(cell.id)?.turnTimeoutMs).toBe(2_400_000);
     expect(cells.setAutocompactPercent(cell.id, 65).autocompactPercent).toBe(65);
+    expect(cells.setTurnTimeoutMs(cell.id, 3_600_000).turnTimeoutMs).toBe(3_600_000);
+    expect(cells.setTurnTimeoutMs(cell.id, null).turnTimeoutMs).toBeNull();
     expect(cells.getProcess(cell.id)?.segments[0]?.enabled).toBe(true);
 
     expect(cells.setHarness(cell.id, 'claude').harness).toBe('claude');

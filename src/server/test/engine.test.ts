@@ -1857,6 +1857,8 @@ describe('turn engine', () => {
       expect(error?.t).toBe('error');
       if (error?.t === 'error') {
         expect(error.message).toContain('timed out after');
+        expect(error.message).toContain('25 ms');
+        expect(error.message).toContain(`request ${request.id}`);
         expect(error.message).toContain('stuck in MCP handshake');
       }
       expect(turn.events.some((event) => event.t === 'done')).toBe(true);
@@ -1873,6 +1875,91 @@ describe('turn engine', () => {
         h.engine.transcript(request.id).some((message) => message.text.includes('timed out after')),
       ).toBe(true);
       expect(h.usage.query({}).totals.turns).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('honors a per-cell turn ceiling and names the request and value', async () => {
+    let cellId = '';
+    const h = createHarness(() => [], (id) =>
+      id === cellId
+        ? { model: null, effort: null, harness: null, turnTimeoutMs: 4_000 }
+        : null,
+    );
+    harness = h;
+    h.config.turnTimeoutMs = 600_000;
+    const cell = h.cells.create('Slow cell');
+    cellId = cell.id;
+    const request = h.repo.create({ title: 'Slow cell work', cellId: cell.id });
+
+    vi.useFakeTimers();
+    try {
+      const turn = await h.engine.start(request.id);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(3_999);
+      expect(turn.events.some((event) => event.t === 'error')).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await turn.promise;
+      await vi.advanceTimersByTimeAsync(0);
+
+      const error = turn.events.find((event) => event.t === 'error');
+      expect(error?.t === 'error' ? error.message : '').toContain('4000 ms (4s)');
+      expect(error?.t === 'error' ? error.message : '').toContain(`request ${request.id}`);
+      expect(h.harness.process?.killed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back to the brain-wide ceiling when a cell has no override', async () => {
+    const h = fresh(() => []);
+    h.config.turnTimeoutMs = 12_000;
+    const request = h.repo.create({ title: 'Default ceiling' });
+
+    vi.useFakeTimers();
+    try {
+      const turn = await h.engine.start(request.id);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(turn.events.some((event) => event.t === 'error')).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await turn.promise;
+      await vi.advanceTimersByTimeAsync(0);
+
+      const error = turn.events.find((event) => event.t === 'error');
+      expect(error?.t === 'error' ? error.message : '').toContain('12000 ms (12s)');
+      expect(error?.t === 'error' ? error.message : '').toContain(`request ${request.id}`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('names a cell session when a master turn times out under its cell ceiling', async () => {
+    let cellId = '';
+    const h = createHarness(() => [], (id) =>
+      id === cellId
+        ? { model: null, effort: null, harness: null, turnTimeoutMs: 3_000 }
+        : null,
+    );
+    harness = h;
+    h.config.turnTimeoutMs = 600_000;
+    const cell = h.cells.create('Master cell');
+    cellId = cell.id;
+    const session = masterSessionId(cell.id);
+
+    vi.useFakeTimers();
+    try {
+      const turn = await h.engine.startMaster('status', session);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await turn.promise;
+      await vi.advanceTimersByTimeAsync(0);
+
+      const error = turn.events.find((event) => event.t === 'error');
+      expect(error?.t === 'error' ? error.message : '').toContain('3000 ms (3s)');
+      expect(error?.t === 'error' ? error.message : '').toContain(`session ${session}`);
     } finally {
       vi.useRealTimers();
     }

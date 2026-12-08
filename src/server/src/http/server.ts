@@ -25,6 +25,8 @@ import { EVENT_NOTIFICATION_KINDS } from '../domain/notifications.js';
 import { cellSessionIds } from '../domain/sessions.js';
 import {
   EFFORT_LEVELS,
+  MAX_TURN_TIMEOUT_MS,
+  MIN_TURN_TIMEOUT_MS,
   STATES,
   isTerminal,
   type ClarifyEvent,
@@ -156,6 +158,13 @@ const pluginSchema = z.object({
   subdir: z.string().optional(),
   name: z.string().optional(),
 });
+/** Per-cell turn ceiling; null inherits the brain-wide `APS_TURN_TIMEOUT_MS`. */
+const turnTimeoutSchema = z
+  .number()
+  .int()
+  .min(MIN_TURN_TIMEOUT_MS)
+  .max(MAX_TURN_TIMEOUT_MS)
+  .nullable();
 const cellSchema = z.object({
   name: z.string().min(1),
   process: processSchema.optional(),
@@ -168,6 +177,7 @@ const cellSchema = z.object({
   pauseOnExceeded: z.boolean().optional(),
   pauseOnUnknownCost: z.boolean().optional(),
   autocompactPercent: z.number().int().min(1).max(99).optional(),
+  turnTimeoutMs: turnTimeoutSchema.optional(),
 });
 const cellDraftSchema = z.object({
   name: z.string().min(1),
@@ -178,6 +188,7 @@ const cellDraftSchema = z.object({
   model: z.string().nullable(),
   effort: z.enum(EFFORT_LEVELS).nullable(),
   autocompactPercent: z.number().int().min(1).max(99),
+  turnTimeoutMs: turnTimeoutSchema.optional(),
 });
 const followUpUpdateSchema = z.object({
   enabled: z.boolean().optional(),
@@ -202,6 +213,7 @@ const cellDraftPatchSchema = z
     model: z.string().nullable().optional(),
     effort: z.enum(EFFORT_LEVELS).nullable().optional(),
     autocompactPercent: z.number().int().min(1).max(99).optional(),
+    turnTimeoutMs: turnTimeoutSchema.optional(),
   })
   .refine(
     (value) =>
@@ -221,6 +233,7 @@ const cellPatchSchema = z
     pauseOnExceeded: z.boolean().optional(),
     pauseOnUnknownCost: z.boolean().optional(),
     autocompactPercent: z.number().int().min(1).max(99).optional(),
+    turnTimeoutMs: turnTimeoutSchema.optional(),
     process: processSchema.nullable().optional(),
   })
   .refine(
@@ -236,10 +249,11 @@ const cellPatchSchema = z
       value.pauseOnExceeded !== undefined ||
       value.pauseOnUnknownCost !== undefined ||
       value.autocompactPercent !== undefined ||
+      value.turnTimeoutMs !== undefined ||
       value.process !== undefined,
     {
       message:
-        'name, masterEnabled, masterIntervalMinutes, maxConcurrent, harness, model, effort, monthlyBudgetUsd, pauseOnExceeded, pauseOnUnknownCost, autocompactPercent, or process is required',
+        'name, masterEnabled, masterIntervalMinutes, maxConcurrent, harness, model, effort, monthlyBudgetUsd, pauseOnExceeded, pauseOnUnknownCost, autocompactPercent, turnTimeoutMs, or process is required',
     },
   );
 const spendCapOverrideSchema = z
@@ -1050,7 +1064,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.put('/api/cell-drafts/:id', async (request) => {
     const { id } = request.params as { id: string };
     const input = cellDraftSchema.parse(request.body);
-    return drafts.put({ id, ...input, harness: input.harness ?? null });
+    return drafts.put({
+      id,
+      ...input,
+      harness: input.harness ?? null,
+      turnTimeoutMs: input.turnTimeoutMs ?? null,
+    });
   });
 
   app.patch('/api/cell-drafts/:id', async (request, reply) => {
@@ -1090,6 +1109,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       ...(input.autocompactPercent !== undefined
         ? { autocompactPercent: input.autocompactPercent }
         : {}),
+      ...(input.turnTimeoutMs !== undefined
+        ? { turnTimeoutMs: input.turnTimeoutMs }
+        : {}),
       process,
     });
   });
@@ -1120,6 +1142,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         pauseOnExceeded: input.pauseOnExceeded,
         pauseOnUnknownCost: input.pauseOnUnknownCost,
         autocompactPercent: input.autocompactPercent,
+        turnTimeoutMs: input.turnTimeoutMs,
       },
     );
     master.refresh();
@@ -1163,6 +1186,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     }
     if (body.autocompactPercent !== undefined) {
       cells.setAutocompactPercent(id, body.autocompactPercent);
+    }
+    if (body.turnTimeoutMs !== undefined) {
+      cells.setTurnTimeoutMs(id, body.turnTimeoutMs);
     }
     if (body.process !== undefined) cells.setProcess(id, body.process);
     master.refresh();

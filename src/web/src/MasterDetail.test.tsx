@@ -24,6 +24,7 @@ function makeCell(): CellDetail {
     pauseOnExceeded: false,
     pauseOnUnknownCost: false,
     autocompactPercent: 80,
+    turnTimeoutMs: null,
     process: { version: process.version, segments: process.segments },
     createdAt: 1,
   };

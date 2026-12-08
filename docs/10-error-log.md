@@ -52,7 +52,7 @@ stderr; that is diagnostic output, not a prompt or transcript.
 | `engine.turn` | An agent turn throws or fails |
 | `engine.result` | The harness reports an error result or parser error event; includes `session`, `harness`, and `request` when present. The message is the capped result text, never the transcript. |
 | `engine.exit` | An agent process exits before completing a turn (includes recent stderr) |
-| `engine.timeout` | A turn exceeds `APS_TURN_TIMEOUT_MS`; the child is killed and the turn is closed |
+| `engine.timeout` | A turn exceeds its cell's turn ceiling or `APS_TURN_TIMEOUT_MS` (default thirty minutes); includes `session`, `timeoutMs`, and `request`/`cellId` when present. The child is killed and the turn is closed. |
 | `engine.worktree` | A request has a target repo but its per-request checkout cannot be created: the path is missing, the target is not a git work tree, or a git command fails. Includes `request`, `targetRepo`, and `stage` (`target-missing`, `not-a-repo`, `inspect`, `worktree-add`) plus the git message when a command threw. The turn continues in the scratch workdir; a request with no target repo logs nothing. |
 | `engine.session.unreadable` / `engine.transcript.unreadable` | A conversation-state file exists but cannot be read or parsed. Includes `session`, `file`, a short `reason` (`unreadable: <code>`, `invalid JSON`, `not a JSON object\|array`), and `preserved` (the quarantine path) when known. Missing files are silent, each file is recorded once per process, and the message/context never include file contents, prompts, or raw parser text. |
 | `master.turn` | A master turn fails for a request (cell, request, segment) |

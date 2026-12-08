@@ -26,7 +26,10 @@ export {
   AGENT_LOG_MAX_BYTES,
   AGENT_LOG_MAX_LINES,
   AGENT_LOG_MAX_LINE_CHARS,
+  DEFAULT_TURN_TIMEOUT_MS,
   EFFORT_LEVELS,
+  MAX_TURN_TIMEOUT_MS,
+  MIN_TURN_TIMEOUT_MS,
   STATES,
   TERMINAL_STATES,
   canTransition,
@@ -341,6 +344,7 @@ export interface CellDraft {
   model: string | null;
   effort: Effort | null;
   autocompactPercent: number;
+  turnTimeoutMs: number | null;
   process: ProcessConfig;
   updatedAt: number;
 }

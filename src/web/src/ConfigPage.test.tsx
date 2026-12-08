@@ -61,6 +61,7 @@ const cell: Cell = {
   pauseOnExceeded: false,
   pauseOnUnknownCost: false,
   autocompactPercent: 80,
+  turnTimeoutMs: null,
   createdAt: 1,
 };
 

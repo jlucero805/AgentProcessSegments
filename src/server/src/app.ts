@@ -132,6 +132,7 @@ export async function main(): Promise<void> {
               effort: cell.effort,
               harness: cell.harness,
               autocompactPercent: cell.autocompactPercent,
+              turnTimeoutMs: cell.turnTimeoutMs,
             }
           : null;
       },

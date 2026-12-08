@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS cells (
   pause_on_exceeded        INTEGER NOT NULL DEFAULT 0,
   pause_on_unknown_cost    INTEGER NOT NULL DEFAULT 0,
   autocompact_percent      INTEGER NOT NULL DEFAULT 80,
+  turn_timeout_ms          INTEGER,
   process_json             TEXT,
   created_at               INTEGER NOT NULL
 );
@@ -291,6 +292,7 @@ const COLUMNS: ReadonlyArray<readonly [table: string, column: string, ddl: strin
   ['cells', 'pause_on_exceeded', 'INTEGER NOT NULL DEFAULT 0'],
   ['cells', 'pause_on_unknown_cost', 'INTEGER NOT NULL DEFAULT 0'],
   ['cells', 'autocompact_percent', 'INTEGER NOT NULL DEFAULT 80'],
+  ['cells', 'turn_timeout_ms', 'INTEGER'],
   ['cells', 'process_json', 'TEXT'],
   ['notification_event_deliveries', 'cell_id', 'TEXT'],
   ['spend_cap_overrides', 'extended_at', 'INTEGER'],

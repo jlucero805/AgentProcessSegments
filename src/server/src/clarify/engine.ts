@@ -66,6 +66,16 @@ export {
   setupSessionId,
 } from '../domain/sessions.js';
 
+/**
+ * Human-readable form of the configured ceiling: `1800000 ms (30m)` for whole
+ * minutes, `5000 ms (5s)` otherwise, and plain milliseconds under one second.
+ */
+function formatTurnTimeout(ms: number): string {
+  if (ms >= 60_000 && ms % 60_000 === 0) return `${ms} ms (${ms / 60_000}m)`;
+  if (ms >= 1_000) return `${ms} ms (${Math.round(ms / 1_000)}s)`;
+  return `${ms} ms`;
+}
+
 export interface LiveTurn {
   readonly events: ClarifyEvent[];
   /** Bounded raw CLI lines for live Agent log subscribers; never persisted. */
@@ -156,6 +166,8 @@ export interface EngineDeps {
         effort: Effort | null;
         harness: HarnessId | null;
         autocompactPercent?: number;
+        /** Per-cell turn ceiling; null or undefined inherits the config default. */
+        turnTimeoutMs?: number | null;
       }
     | null;
   /** Error-only sink; ordinary transcript/turn logs are not persisted here. */
@@ -834,11 +846,21 @@ export class Engine {
   }
 
   private armWatchdog(id: string, turn: LiveTurn, request: Request | null): void {
-    const timeoutMs = this.config.turnTimeoutMs;
+    const timeoutMs = this.turnTimeoutMs(turn);
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return;
     const timer = setTimeout(() => this.timeoutTurn(id, turn, request, timeoutMs), timeoutMs);
     timer.unref();
     this.watchdogs.set(id, timer);
+  }
+
+  /**
+   * The effective ceiling for one turn: the cell's override when it has one,
+   * otherwise the brain-wide `APS_TURN_TIMEOUT_MS` default. Resolved once when
+   * the turn starts so a mid-turn settings change cannot move the deadline.
+   */
+  private turnTimeoutMs(turn: LiveTurn): number {
+    const cell = turn.cellId ? (this.deps.cellConfig?.(turn.cellId) ?? null) : null;
+    return cell?.turnTimeoutMs ?? this.config.turnTimeoutMs;
   }
 
   private clearWatchdog(id: string): void {
@@ -857,15 +879,22 @@ export class Engine {
     if (turn.done || turn.cancelled) return;
     const active = this.procs.get(id);
     const stderr = active?.proc.recentStderr().trim() ?? '';
-    const label = timeoutMs < 1_000 ? `${timeoutMs}ms` : `${Math.round(timeoutMs / 1_000)}s`;
-    const message = `agent turn timed out after ${label}${stderr ? `\nstderr:\n${stderr}` : ''}`;
+    const value = formatTurnTimeout(timeoutMs);
+    // Name the ceiling and the session so an operator can tell a timeout from a
+    // crash without opening the error log.
+    const target = turn.requestId ? `request ${turn.requestId}` : `session ${id}`;
+    const message = `agent turn timed out after ${value} (${target})${
+      stderr ? `\nstderr:\n${stderr}` : ''
+    }`;
     turn.failure = message;
-    turn.failureEvent = { source: 'engine.timeout', reason: `timeout after ${label}` };
+    turn.failureEvent = { source: 'engine.timeout', reason: `timeout after ${value}` };
     // Mark it cancelled so `runTurn` does not broadcast the same failure twice.
     turn.cancelled = true;
     this.deps.errors?.error('engine.timeout', new Error(message), {
       session: id,
       timeoutMs,
+      ...(turn.requestId ? { request: turn.requestId } : {}),
+      ...(turn.cellId ? { cellId: turn.cellId } : {}),
       ...(stderr ? { stderr } : {}),
     });
     this.broadcast(turn, { t: 'error', message });

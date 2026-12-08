@@ -19,6 +19,7 @@ interface CellRow {
   pause_on_exceeded: number;
   pause_on_unknown_cost: number;
   autocompact_percent: number;
+  turn_timeout_ms: number | null;
   process_json: string | null;
   created_at: number;
 }
@@ -54,6 +55,7 @@ function toCell(row: CellRow): CellDetail {
     pauseOnExceeded: row.pause_on_exceeded === 1,
     pauseOnUnknownCost: row.pause_on_unknown_cost === 1,
     autocompactPercent: row.autocompact_percent ?? DEFAULT_AUTOCOMPACT_PERCENT,
+    turnTimeoutMs: row.turn_timeout_ms ?? null,
     process: parseProcess(row.process_json),
     createdAt: row.created_at,
   };
@@ -91,6 +93,7 @@ export class CellRepository {
       pauseOnExceeded?: boolean;
       pauseOnUnknownCost?: boolean;
       autocompactPercent?: number;
+      turnTimeoutMs?: number | null;
     } = {},
   ): CellDetail {
     const id = randomUUID();
@@ -99,8 +102,8 @@ export class CellRepository {
         `INSERT INTO cells
            (id, name, master_enabled, master_interval_minutes, max_concurrent, harness, model,
             effort, monthly_budget_usd, pause_on_exceeded, pause_on_unknown_cost,
-            autocompact_percent, process_json, created_at)
-         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            autocompact_percent, turn_timeout_ms, process_json, created_at)
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -114,6 +117,7 @@ export class CellRepository {
         options.pauseOnExceeded ? 1 : 0,
         options.pauseOnUnknownCost ? 1 : 0,
         options.autocompactPercent ?? DEFAULT_AUTOCOMPACT_PERCENT,
+        options.turnTimeoutMs ?? null,
         process ? JSON.stringify(process) : null,
         Date.now(),
       );
@@ -188,6 +192,15 @@ export class CellRepository {
     const result = this.db
       .prepare('UPDATE cells SET autocompact_percent = ? WHERE id = ?')
       .run(percent, id);
+    if (result.changes === 0) throw new CellNotFoundError(id);
+    return this.require(id);
+  }
+
+  /** Null restores the brain-wide `APS_TURN_TIMEOUT_MS` default for this cell. */
+  setTurnTimeoutMs(id: string, turnTimeoutMs: number | null): CellDetail {
+    const result = this.db
+      .prepare('UPDATE cells SET turn_timeout_ms = ? WHERE id = ?')
+      .run(turnTimeoutMs, id);
     if (result.changes === 0) throw new CellNotFoundError(id);
     return this.require(id);
   }

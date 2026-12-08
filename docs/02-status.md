@@ -64,15 +64,21 @@ built and vended by the brain; real-CLI verification is still pending.
   have no master chat and stay manual until assigned. Segment
   caps are enforced in addition to the cell cap. Cells also
   store a max-concurrency cap (default 3, pauses new work while that many requests are
-  `working`), default model/effort (a request’s own values win), and an auto-compaction
-  threshold. The Cell master drawer shows the selected cell’s ticker, policy, activity,
-  and chat.
+  `working`), default model/effort (a request’s own values win), an auto-compaction
+  threshold, and an optional turn-timeout override. The Cell master drawer shows the
+  selected cell’s ticker, policy, activity, and chat.
 - Per-cell auto-compaction: `cells.autocompact_percent` defaults to 80 and accepts 1–99.
   Every request session passes it to the harness: OpenCode gets `compaction.auto` plus a
   percentage `buffer`, and Claude gets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` plus
   `autoCompactEnabled`. Unassigned requests use 80; KB, master, setup, and summary
   sessions keep the harness/global behavior. No brain-side transcript summarization or
   token accounting is involved.
+- Turn ceilings: `APS_TURN_TIMEOUT_MS` defaults to 30 minutes (1,800,000 ms) and accepts
+  1 second to 4 hours; an invalid value fails startup instead of falling back. A cell can
+  raise or lower its own ceiling with `cells.turn_timeout_ms`, which applies to its
+  request, master, and summary turns; KB, setup, and unassigned sessions use the
+  brain-wide default. A timeout emits an error naming the value and the request or
+  session, writes `engine.timeout`, kills the child, and still finishes with `done`.
 - Desktop terminal: a sidebar **Terminal** action attaches to a PTY (`node-pty`) owned by
   `agent-process-segments-terminal.service`, independent of every agent session. Hiding
   the panel only detaches; sessions stay listed with a status dot, the sidebar shows live
@@ -143,9 +149,11 @@ built and vended by the brain; real-CLI verification is still pending.
 - Engine: one persistent child per request, buffered live turns with reattach,
   transcript and session persistence, `--resume` on later spawns, agent status
   transitions, `done`/`error` events, KB session with read-only tools, dispose on
-  terminal transitions. Every turn has an `APS_TURN_TIMEOUT_MS` watchdog (default 10
-  minutes) that emits an error, kills a silent child, records `engine.timeout`, and
-  finishes with `done`. Early exits and timeouts include capped child stderr. A
+  terminal transitions. Every turn arms one watchdog for its total lifetime: the cell's
+  `turn_timeout_ms` when set, otherwise `APS_TURN_TIMEOUT_MS` (default 30 minutes, range
+  1 second to 4 hours; an invalid value fails startup). A timeout emits an error naming
+  the value and the request or session, kills a silent child, records `engine.timeout`,
+  and finishes with `done`. Early exits and timeouts include capped child stderr. A
   harness-reported error result fails the turn once: one `error` event, one persisted
   `⚠` line, and one `engine.result` log entry; a parser-emitted error is never dropped
   from the saved transcript. The turn model falls back to `APS_DEFAULT_MODEL`; OpenCode
@@ -594,7 +602,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2009 vitest cases (one environmental root-skip): 1351 server across 68 files and 658 web across 42 files.
+- 2015 vitest cases (one environmental root-skip): 1357 server across 68 files and 658 web across 42 files.
   The server suite caps Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact
   count; `0` or `off` uncaps). Also runs `scripts/smoke.sh` (built brain),
   `scripts/mcp-smoke.mjs` (built brain plus built

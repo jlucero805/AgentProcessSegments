@@ -303,6 +303,8 @@ export const api = {
     monthlyBudgetUsd?: number | null;
     pauseOnExceeded?: boolean;
     pauseOnUnknownCost?: boolean;
+    autocompactPercent?: number;
+    turnTimeoutMs?: number | null;
   }): Promise<CellDetail> {
     return request('/api/cells', {
       method: 'POST',
@@ -322,6 +324,8 @@ export const api = {
       monthlyBudgetUsd?: number | null;
       pauseOnExceeded?: boolean;
       pauseOnUnknownCost?: boolean;
+      autocompactPercent?: number;
+      turnTimeoutMs?: number | null;
       process?: ProcessConfig | null;
     },
   ): Promise<CellDetail> {

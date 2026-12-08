@@ -7,6 +7,8 @@ import {
   HARNESS_IDS,
   HARNESS_LABELS,
   MAX_BUDGET_USD,
+  MAX_TURN_TIMEOUT_MS,
+  MIN_TURN_TIMEOUT_MS,
   setupSessionId,
   type CellDetail,
   type CommandInfo,
@@ -64,6 +66,9 @@ function CellModalEditor({ open, cell, commands, onClose, onSaved, onError }: Ce
   const [effort, setEffort] = useState<Effort | ''>(cell?.effort ?? '');
   const [autocompactPercent, setAutocompactPercent] = useState(
     String(cell?.autocompactPercent ?? 80),
+  );
+  const [turnTimeoutSeconds, setTurnTimeoutSeconds] = useState(
+    cell?.turnTimeoutMs ? String(cell.turnTimeoutMs / 1000) : '',
   );
   const [models, setModels] = useState<ModelOption[]>([]);
   const [efforts, setEfforts] = useState<readonly string[]>(EFFORT_LEVELS);
@@ -181,6 +186,8 @@ function CellModalEditor({ open, cell, commands, onClose, onSaved, onError }: Ce
     const minutes = interval.trim() === '' ? null : Number(interval);
     const concurrency = Number(maxConcurrent);
     const compact = Number(autocompactPercent);
+    const turnTimeout =
+      turnTimeoutSeconds.trim() === '' ? null : Number(turnTimeoutSeconds);
 
     const timer = window.setTimeout(() => {
       setDraftStatus((current) => (current === 'ready' ? current : 'syncing'));
@@ -213,6 +220,13 @@ function CellModalEditor({ open, cell, commands, onClose, onSaved, onError }: Ce
           effort: effort || null,
           autocompactPercent:
             Number.isInteger(compact) && compact >= 1 && compact <= 99 ? compact : 80,
+          turnTimeoutMs:
+            turnTimeout !== null &&
+            Number.isInteger(turnTimeout) &&
+            turnTimeout >= 1 &&
+            turnTimeout <= MAX_TURN_TIMEOUT_MS / 1000
+              ? turnTimeout * 1000
+              : null,
         }),
         timeout,
       ])
@@ -255,6 +269,7 @@ function CellModalEditor({ open, cell, commands, onClose, onSaved, onError }: Ce
     model,
     effort,
     autocompactPercent,
+    turnTimeoutSeconds,
     syncAttempt,
   ]);
 
@@ -271,6 +286,7 @@ function CellModalEditor({ open, cell, commands, onClose, onSaved, onError }: Ce
       setModel(draft.model ?? '');
       setEffort(draft.effort ?? '');
       setAutocompactPercent(String(draft.autocompactPercent ?? 80));
+      setTurnTimeoutSeconds(draft.turnTimeoutMs ? String(draft.turnTimeoutMs / 1000) : '');
       setProcess(draft.process);
     } catch {
       // The draft may already be gone if the modal closed during the turn.
@@ -364,6 +380,21 @@ function CellModalEditor({ open, cell, commands, onClose, onSaved, onError }: Ce
       onError('Auto-compact must be a whole number from 1 to 99.');
       return;
     }
+    const turnTimeoutText = turnTimeoutSeconds.trim();
+    const turnTimeout = turnTimeoutText === '' ? null : Number(turnTimeoutText);
+    if (
+      turnTimeout !== null &&
+      (!Number.isInteger(turnTimeout) ||
+        turnTimeout < MIN_TURN_TIMEOUT_MS / 1000 ||
+        turnTimeout > MAX_TURN_TIMEOUT_MS / 1000)
+    ) {
+      onError(
+        `The turn timeout must be a whole number of seconds from ${
+          MIN_TURN_TIMEOUT_MS / 1000
+        } to ${MAX_TURN_TIMEOUT_MS / 1000}, or empty to inherit.`,
+      );
+      return;
+    }
     setSaving(true);
     try {
       const fields = {
@@ -379,6 +410,7 @@ function CellModalEditor({ open, cell, commands, onClose, onSaved, onError }: Ce
         model: model || null,
         effort: effort || null,
         autocompactPercent: compact,
+        turnTimeoutMs: turnTimeout === null ? null : turnTimeout * 1000,
       };
       const saved = cell
         ? await api.patchCell(cell.id, fields)
@@ -520,6 +552,20 @@ function CellModalEditor({ open, cell, commands, onClose, onSaved, onError }: Ce
             max={99}
             value={autocompactPercent}
             onChange={(event) => setAutocompactPercent(event.target.value)}
+          />
+        </Field>
+
+        <Field
+          label="Turn timeout (seconds)"
+          hint="blank inherits the brain default from APS_TURN_TIMEOUT_MS"
+        >
+          <Input
+            type="number"
+            min={MIN_TURN_TIMEOUT_MS / 1000}
+            max={MAX_TURN_TIMEOUT_MS / 1000}
+            value={turnTimeoutSeconds}
+            onChange={(event) => setTurnTimeoutSeconds(event.target.value)}
+            placeholder="brain default"
           />
         </Field>
 

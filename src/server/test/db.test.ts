@@ -36,6 +36,7 @@ describe('db migrations', () => {
     expect(columns(db, 'cells')).toContain('pause_on_exceeded');
     expect(columns(db, 'cells')).toContain('pause_on_unknown_cost');
     expect(columns(db, 'cells')).toContain('autocompact_percent');
+    expect(columns(db, 'cells')).toContain('turn_timeout_ms');
     expect(columns(db, 'notification_event_deliveries')).toContain('cell_id');
     expect(columns(db, 'usage_events')).toContain('cache_read_reported');
     expect(columns(db, 'usage_events')).toContain('cache_write_reported');
@@ -185,16 +186,19 @@ describe('db migrations', () => {
     expect(columns(db, 'cells')).toContain('pause_on_exceeded');
     expect(columns(db, 'cells')).toContain('pause_on_unknown_cost');
     expect(columns(db, 'cells')).toContain('autocompact_percent');
+    expect(columns(db, 'cells')).toContain('turn_timeout_ms');
     const migrated = db
       .prepare(
-        'SELECT autocompact_percent, pause_on_exceeded, pause_on_unknown_cost FROM cells WHERE id = ?',
+        'SELECT autocompact_percent, turn_timeout_ms, pause_on_exceeded, pause_on_unknown_cost FROM cells WHERE id = ?',
       )
       .get('c1') as {
         autocompact_percent: number;
+        turn_timeout_ms: number | null;
         pause_on_exceeded: number;
         pause_on_unknown_cost: number;
       };
     expect(migrated.autocompact_percent).toBe(80);
+    expect(migrated.turn_timeout_ms).toBeNull();
     expect(migrated.pause_on_exceeded).toBe(0);
     expect(migrated.pause_on_unknown_cost).toBe(0);
     const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as Array<{ name: string }>).map(

@@ -59,9 +59,10 @@ The wizard never leaves the chat spinner running forever.
 - A chat transport error shows an inline **Retry**. A failed send is replayed with the
   same text, without appending a duplicate user bubble; if events had already arrived,
   Retry rehydrates instead so the server does not process the message twice.
-- A live driver turn is capped by `APS_TURN_TIMEOUT_MS` (default ten minutes). The
-  engine emits `error`, appends the error to the transcript, kills the child, emits
-  `done`, and writes `engine.timeout` with capped stderr.
+- A live driver turn is capped by its cell's `turnTimeoutMs` or `APS_TURN_TIMEOUT_MS`
+  (default thirty minutes). The engine emits `error` with the configured value and the
+  request or session, appends the error to the transcript, kills the child, emits `done`,
+  and writes `engine.timeout` with capped stderr.
 - Setup turns use the normal default-model chain, so they start from
   `APS_DEFAULT_MODEL` (OpenCode defaults to `opencode-go/deepseek-v4.1-flash`) unless the
   wizard's model field or the CLI overrides it.

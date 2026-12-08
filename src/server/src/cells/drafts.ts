@@ -12,6 +12,7 @@ export interface CellDraft {
   model: string | null;
   effort: Effort | null;
   autocompactPercent: number;
+  turnTimeoutMs: number | null;
   process: ProcessConfig;
   updatedAt: number;
 }

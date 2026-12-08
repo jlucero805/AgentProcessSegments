@@ -13,6 +13,7 @@ import {
   loadConfig,
   parseAllowedHosts,
   parseAllowedOrigins,
+  parseTurnTimeoutMs,
   requestDir,
 } from '../src/config.js';
 
@@ -789,8 +790,36 @@ describe('host allowlist config', () => {
   });
 });
 
-describe('loadConfig environment precedence', () => {
-  it('still reads every legacy SBOX_* variable', () => {
+describe('turn timeout config', () => {
+  it('defaults to thirty minutes when the variable is unset', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({}, base, home);
+
+    expect(config.turnTimeoutMs).toBe(1_800_000);
+    expect(parseTurnTimeoutMs(undefined)).toBe(1_800_000);
+  });
+
+  it('honors an in-range value above the old ten-minute default', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({ APS_TURN_TIMEOUT_MS: '3600000' }, base, home);
+
+    expect(config.turnTimeoutMs).toBe(3_600_000);
+    expect(parseTurnTimeoutMs('1000')).toBe(1_000);
+    expect(parseTurnTimeoutMs('14400000')).toBe(14_400_000);
+  });
+
+  it('rejects a malformed or out-of-range value instead of falling back', () => {
+    const { base, home } = workspace();
+
+    for (const value of ['', 'abc', '0', '-1', '1.5', '999', '14400001']) {
+      expect(() => loadConfig({ APS_TURN_TIMEOUT_MS: value }, base, home)).toThrowError(
+        /invalid APS_TURN_TIMEOUT_MS/,
+      );
+    }
+  });
+});
+
+describe('loadConfig environment precedence', () => {  it('still reads every legacy SBOX_* variable', () => {
     const { base, home } = workspace();
 
     const config = loadConfig(

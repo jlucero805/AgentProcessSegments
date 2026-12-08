@@ -604,12 +604,12 @@ can call the brain through MCP with no deadline. Both look like an eternal “Ag
 working…” in the wizard, and neither writes an error because nothing has failed yet.
 
 **Decision.** Apply three bounded waits. The engine arms a per-turn watchdog
-(`APS_TURN_TIMEOUT_MS`, default ten minutes) that emits an error, kills the child, writes
-`engine.timeout`, and finishes with `done` even if the harness is still inside
-`prepare()`. The MCP client races every brain call against `APS_MCP_TIMEOUT_MS`
-(default 15 seconds) and returns an `isError` tool result. The cell wizard gives draft
-sync five seconds and renders an inline error with Retry instead of an indefinite
-spinner; chat transport errors also get an inline retry.
+(`APS_TURN_TIMEOUT_MS`, default ten minutes; later raised to thirty minutes by D163) that
+emits an error, kills the child, writes `engine.timeout`, and finishes with `done` even if
+the harness is still inside `prepare()`. The MCP client races every brain call against
+`APS_MCP_TIMEOUT_MS` (default 15 seconds) and returns an `isError` tool result. The cell
+wizard gives draft sync five seconds and renders an inline error with Retry instead of an
+indefinite spinner; chat transport errors also get an inline retry.
 
 **Cost.** A genuinely slow turn must raise the timeout; the default is intentionally
 long. Captured stderr is capped to the last 20 lines and included in the exit/timeout
@@ -4233,3 +4233,33 @@ unpruned; they have no daily rollup, so retention is separate work.
 **Cost.** One column, one idempotent migration/backfill, one allocation branch in
 `durations()`, and focused tests; no new table, rollup, index, UI control, pricing change,
 or dependency.
+
+## D163. The turn ceiling defaults to thirty minutes and a cell can override it
+
+**Context.** D35 bounded one agent turn at ten minutes. That bound was set before the
+implement and merge segments ran full gates inside a single turn, and before the live
+brain was asked to rebase, run the whole suite, and review in one turn. Turns that were
+actively working were killed at ten minutes, which read as a crash rather than a timeout:
+the message named only the duration and the request id was nowhere in it. Config parsing
+also fell back silently to ten minutes for any malformed value, so a mistyped unit looked
+like a hang.
+
+**Decision.** Raise the brain-wide default to `1_800_000` ms (thirty minutes) and add a
+nullable `cells.turn_timeout_ms` override, resolved through the same per-cell config seam
+that already supplies model, effort, harness, and auto-compaction. One pair of exported
+bounds (`MIN_TURN_TIMEOUT_MS` 1,000 and `MAX_TURN_TIMEOUT_MS` 14,400,000) is shared by the
+env parser, the HTTP/cell schema, and the MCP draft tool, so there is no second ceiling.
+Thirty minutes clears a cold lint + typecheck + server/web suite run plus a rebase and
+review sequence, while still bounding a hung child to half an hour; the old value remains
+reachable by setting the variable. The minimum stays at one second because the e2e env
+builder already floors there and the systemd probe passes small `--timeout` values. Four
+hours is the maximum so a stuck turn cannot pin a session for most of a day. An invalid
+env value now fails startup naming the variable, the value, and the range, and an invalid
+cell value is a 400. A timeout now names the effective value and the request or session.
+Env-only configuration and a single global runtime setting were rejected: the former
+needs a restart and cannot tune a heavy cell, the latter gives every cell one value and
+would make the engine read the settings store at turn start.
+
+**Cost.** One additive column and migration, a cell-editor field, a draft/API field, and
+a wider timeout message. Cell policy is still a snapshot; an operator who wants one cell
+to run longer edits that cell instead of the brain default.

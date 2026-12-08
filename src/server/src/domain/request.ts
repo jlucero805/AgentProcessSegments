@@ -36,6 +36,15 @@ export const DEFAULT_MAX_CONCURRENT = 3;
 /** Default context-window percentage at which a request session auto-compacts. */
 export const DEFAULT_AUTOCOMPACT_PERCENT = 80;
 
+/** Brain-wide turn ceiling when `APS_TURN_TIMEOUT_MS` is unset. */
+export const DEFAULT_TURN_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** Lowest allowed turn ceiling for the env override and the per-cell override. */
+export const MIN_TURN_TIMEOUT_MS = 1_000;
+
+/** Highest allowed turn ceiling; longer would pin a stuck turn for most of a day. */
+export const MAX_TURN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+
 export interface Request {
   id: string;
   title: string;
@@ -84,6 +93,8 @@ export interface Cell {
   pauseOnUnknownCost: boolean;
   /** Context-window percentage at which a request session auto-compacts. */
   autocompactPercent: number;
+  /** Turn ceiling in milliseconds; null inherits `APS_TURN_TIMEOUT_MS`. */
+  turnTimeoutMs: number | null;
   createdAt: number;
 }
 

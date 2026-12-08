@@ -31,6 +31,7 @@ describe('CellModal', () => {
           pauseOnExceeded?: boolean;
           pauseOnUnknownCost?: boolean;
           autocompactPercent?: number;
+          turnTimeoutMs?: number | null;
         }
       | undefined;
     let draft: Record<string, unknown> | undefined;
@@ -73,6 +74,7 @@ describe('CellModal', () => {
             pauseOnExceeded: false,
             pauseOnUnknownCost: false,
             autocompactPercent: 80,
+            turnTimeoutMs: null,
             process: baseProcess(),
             createdAt: 2,
           };
@@ -131,6 +133,10 @@ describe('CellModal', () => {
     fireEvent.change(screen.getByRole('spinbutton', { name: /auto-compact/i }), {
       target: { value: '70' },
     });
+    expect(screen.getByRole('spinbutton', { name: /turn timeout/i })).toHaveValue(null);
+    fireEvent.change(screen.getByRole('spinbutton', { name: /turn timeout/i }), {
+      target: { value: '900' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Create cell' }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled(), {
@@ -146,6 +152,7 @@ describe('CellModal', () => {
     expect(created?.pauseOnExceeded).toBe(true);
     expect(created?.pauseOnUnknownCost).toBe(true);
     expect(created?.autocompactPercent).toBe(70);
+    expect(created?.turnTimeoutMs).toBe(900_000);
     expect(created?.process?.segments).toHaveLength(6);
     if (draft) expect(draft).not.toHaveProperty('monthlyBudgetUsd');
   }, CELL_MODAL_TEST_TIMEOUT_MS);
@@ -353,6 +360,7 @@ describe('CellModal', () => {
     pauseOnExceeded: false,
     pauseOnUnknownCost: false,
       autocompactPercent: 80,
+      turnTimeoutMs: 900_000,
       process: stale,
       createdAt: 1,
     };
@@ -380,11 +388,15 @@ describe('CellModal', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/cells/c1')).toBe(true);
 
     fireEvent.change(name, { target: { value: 'Renamed' } });
+    expect(screen.getByRole('spinbutton', { name: /turn timeout/i })).toHaveValue(900);
+    fireEvent.change(screen.getByRole('spinbutton', { name: /turn timeout/i }), {
+      target: { value: '1800' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Save cell' }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled(), { timeout: ASYNC_TIMEOUT_MS });
     expect(patched).not.toBeNull();
-    expect(patched).toMatchObject({ autocompactPercent: 80 });
+    expect(patched).toMatchObject({ autocompactPercent: 80, turnTimeoutMs: 1_800_000 });
   }, CELL_MODAL_TEST_TIMEOUT_MS);
 
   it('resets the form and starts a fresh draft when reopened', async () => {
@@ -401,6 +413,7 @@ describe('CellModal', () => {
       pauseOnExceeded: false,
       pauseOnUnknownCost: false,
       autocompactPercent: 80,
+      turnTimeoutMs: null,
       process: baseProcess(),
       createdAt: 1,
     };

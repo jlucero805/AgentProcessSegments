@@ -232,7 +232,8 @@ Indexes: `idx_requests_state`, `idx_requests_cell`, the second created **after**
 `id` (uuid PK), `name`, `master_enabled`, `master_interval_minutes`, `max_concurrent`
 (default 3), `harness` (null inherits the process default), `model`, `effort`, nullable
 `monthly_budget_usd`, `pause_on_exceeded` (default 0), `pause_on_unknown_cost` (default 0),
-`autocompact_percent` (default 80, range 1–99), `process_json`, `created_at`. A request
+`autocompact_percent` (default 80, range 1–99), nullable `turn_timeout_ms` (the cell's turn
+ceiling; NULL inherits `APS_TURN_TIMEOUT_MS`), `process_json`, `created_at`. A request
 inherits its cell's harness unless it sets its own `requests.harness`; a cell master and
 summary use its cell's harness. `monthly_budget_usd` is the monthly spend budget in USD;
 NULL means no cell budget. `pause_on_exceeded` makes that budget a hard cap for the cell;
@@ -818,8 +819,8 @@ price stays unknown, never zero.
 - `cells/repository.ts`: `list` by name, `get`, `create`, `rename`, `delete` in a
   transaction that nulls requests' `cell_id`, deletes `cell_summaries`, and deletes
   non-followup `master_events` before deleting the cell, plus policy, harness,
-  model/effort, monthly budget, and auto-compaction percentage updates. No cascade delete
-  of requests. The DELETE route then discards the reserved `__master__:<id>` and
+  model/effort, monthly budget, auto-compaction percentage, and turn-timeout updates. No
+  cascade delete of requests. The DELETE route then discards the reserved `__master__:<id>` and
   `__summary__:<id>` session directories. Deleting a cell also reconciles its
   unacknowledged budget alerts away.
 - `kb/repository.ts`: `store({requestId,title,content})` replaces the prior entry for
@@ -887,7 +888,9 @@ object per line.
   `[{command, description, plugin}]`
 - `GET /api/cells`, `POST /api/cells {name, harness?, model?, effort?, process?}`,
   `PATCH /api/cells/:id {…}`, `DELETE /api/cells/:id`. Cell writes also accept
-  `autocompactPercent`, an integer 1–99.
+  `autocompactPercent`, an integer 1–99, and `turnTimeoutMs`, an integer from
+  `MIN_TURN_TIMEOUT_MS` (1,000) to `MAX_TURN_TIMEOUT_MS` (14,400,000) or `null` to inherit
+  the brain-wide default.
 - When `webDir` exists, `@fastify/static` serves the SPA at `/`, and non-`/api`,
   non-`/ws`, non-`/assets/` GETs fall back to `index.html` while it exists. Any other
   unknown route returns 404 `{ "error": "not_found" }`, with or without a build.
@@ -1026,6 +1029,17 @@ defaults.
   `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and `autoCompactEnabled: true`. Claude cannot raise
   its built-in threshold, so higher cell values fall back to Claude's default. KB,
   master, setup, and summary sessions keep their own compaction behavior.
+- **Turn ceiling:** every turn arms one watchdog for its total lifetime, not for
+  inactivity. The effective value is the turn's cell `turn_timeout_ms` when set,
+  otherwise `APS_TURN_TIMEOUT_MS` (default `1800000`, thirty minutes; allowed
+  `1000`–`14400000`). It is resolved once at turn start, so a later settings change does
+  not move a running deadline. Request turns use their request's cell; master and
+  summary turns use their own cell; KB, setup, and unassigned sessions use the
+  brain-wide default. On expiry the engine broadcasts one `error` naming the configured
+  value and the request or session id, appends the same `⚠` line to the transcript,
+  writes `engine.timeout`, SIGTERMs the child (SIGKILL after two seconds), and finishes
+  with `done`. An invalid `APS_TURN_TIMEOUT_MS` fails startup with the variable, value,
+  and accepted range instead of falling back silently.
 - **Agent status:** `working` on turn start, `idle` on end, `unchecked` when a turn
   finishes, cleared by `/seen`. Boot reconciles a stale `working` to `idle`.
 - **Per-request git worktree:** `agentCwd` resolves the session cwd to a worktree off
@@ -1353,6 +1367,7 @@ interface Cell {
   pauseOnExceeded: boolean; // hard cap; default false
   pauseOnUnknownCost: boolean; // strict cap; default false
   autocompactPercent: number; // 1–99, default 80
+  turnTimeoutMs: number | null; // null inherits APS_TURN_TIMEOUT_MS (default 30 min)
   createdAt: number;
 }
 
@@ -1379,7 +1394,7 @@ interface EditInput {
 // POST /api/requests/:id/index        { digest?: string | null; index?: boolean }
 // POST /api/kb                        { requestId: string; title: string; content: string }
 // POST /api/plugins                   { url: string; subdir?: string; name?: string }
-// POST /api/cells {name, harness?, model?, effort?, autocompactPercent?}
+// POST /api/cells {name, harness?, model?, effort?, autocompactPercent?, turnTimeoutMs?}
 // PATCH /api/cells/:id {…}
 
 interface ModelOption { id: string; label: string; }

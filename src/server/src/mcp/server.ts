@@ -5,7 +5,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { HARNESS_IDS, isHarnessId, type HarnessId } from '../domain/harness.js';
-import { EFFORT_LEVELS, STATES } from '../domain/request.js';
+import { EFFORT_LEVELS, MAX_TURN_TIMEOUT_MS, MIN_TURN_TIMEOUT_MS, STATES } from '../domain/request.js';
 import { readEnv } from '../env.js';
 import { SEGMENT_FLOW_GUIDE } from '../process/definition.js';
 import { errorMessage } from '../util/errors.js';
@@ -245,7 +245,7 @@ function registerDraftTools(server: McpServer, api: BrainApi, draftId: string): 
     {
       title: 'Update the cell draft',
       description:
-        'Change the draft name, limits, harness, model/effort, auto-compaction percentage, or its process. For a few segment edits, send `segmentUpdates` with only the ids and fields to change; use the complete `segments` array only for a wholesale rewrite. Process flow contract:\n' +
+        'Change the draft name, limits, harness, model/effort, auto-compaction percentage, per-cell turn timeout, or its process. For a few segment edits, send `segmentUpdates` with only the ids and fields to change; use the complete `segments` array only for a wholesale rewrite. Process flow contract:\n' +
         SEGMENT_FLOW_GUIDE,
       inputSchema: {
         name: z.string().min(1).optional(),
@@ -255,6 +255,13 @@ function registerDraftTools(server: McpServer, api: BrainApi, draftId: string): 
         model: z.string().nullable().optional(),
         effort: z.enum(EFFORT_LEVELS).nullable().optional(),
         autocompactPercent: z.number().int().min(1).max(99).optional(),
+        turnTimeoutMs: z
+          .number()
+          .int()
+          .min(MIN_TURN_TIMEOUT_MS)
+          .max(MAX_TURN_TIMEOUT_MS)
+          .nullable()
+          .optional(),
         segmentUpdates: z.array(z.unknown()).optional(),
         segments: z.array(z.unknown()).optional(),
         process: z.unknown().optional(),

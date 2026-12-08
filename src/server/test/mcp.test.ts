@@ -196,17 +196,24 @@ describe('bundled aps mcp server', () => {
       body: { autocompactPercent: 65 },
     });
 
+    await call('update_cell_draft', { turnTimeoutMs: 2_700_000 });
+    expect(calls[3]).toMatchObject({
+      method: 'PATCH',
+      path: '/api/cell-drafts/draft-1',
+      body: { turnTimeoutMs: 2_700_000 },
+    });
+
     await call('update_cell_draft', {
       segmentUpdates: [{ id: 'review', enabled: true }],
     });
-    expect(calls[3]).toMatchObject({
+    expect(calls[4]).toMatchObject({
       method: 'PATCH',
       path: '/api/cell-drafts/draft-1',
       body: { segmentUpdates: [{ id: 'review', enabled: true }] },
     });
 
     await call('update_cell_draft', { harness: 'opencode' });
-    expect(calls[4]).toMatchObject({
+    expect(calls[5]).toMatchObject({
       method: 'PATCH',
       path: '/api/cell-drafts/draft-1',
       body: { harness: 'opencode' },

@@ -142,10 +142,10 @@ test('every scrub-prefixed name in the result comes from a pin', () => {
 test('drops inherited empty strings too', () => {
   const env = buildE2eEnv(
     { PATH: '/usr/bin:/bin', APS_HARNESS: '', SBOX_HARNESS_BIN: '', APS_TURN_TIMEOUT_MS: '' },
-    { APS_HARNESS: 'claude', APS_TURN_TIMEOUT_MS: '600000' },
+    { APS_HARNESS: 'claude', APS_TURN_TIMEOUT_MS: '1800000' },
   );
   assert.equal(env.APS_HARNESS, 'claude');
-  assert.equal(env.APS_TURN_TIMEOUT_MS, '600000');
+  assert.equal(env.APS_TURN_TIMEOUT_MS, '1800000');
   assert.equal(Object.hasOwn(env, 'SBOX_HARNESS_BIN'), false);
   assert.equal(env.PATH, '/usr/bin:/bin');
 });

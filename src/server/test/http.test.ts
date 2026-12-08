@@ -4171,6 +4171,7 @@ describe('http api', () => {
       effort: 'high',
       monthlyBudgetUsd: 75.5,
       autocompactPercent: 60,
+      turnTimeoutMs: 2_400_000,
     });
     expect(created.status).toBe(201);
     expect(created.json().masterIntervalMinutes).toBe(3);
@@ -4179,6 +4180,7 @@ describe('http api', () => {
     expect(created.json().effort).toBe('high');
     expect(created.json().monthlyBudgetUsd).toBe(75.5);
     expect(created.json().autocompactPercent).toBe(60);
+    expect(created.json().turnTimeoutMs).toBe(2_400_000);
     expect(
       created
         .json()
@@ -4198,11 +4200,34 @@ describe('http api', () => {
     });
     expect(invalid.status).toBe(400);
 
+    const editedTimeout = await call('PATCH', `/api/cells/${created.json().id}`, {
+      turnTimeoutMs: 3_600_000,
+    });
+    expect(editedTimeout.json().turnTimeoutMs).toBe(3_600_000);
+
+    const inheritedTimeout = await call('PATCH', `/api/cells/${created.json().id}`, {
+      turnTimeoutMs: null,
+    });
+    expect(inheritedTimeout.json().turnTimeoutMs).toBeNull();
+
+    for (const turnTimeoutMs of [0, 999, 14_400_001, 1.5, 'soon']) {
+      const badTimeout = await call('PATCH', `/api/cells/${created.json().id}`, {
+        turnTimeoutMs,
+      });
+      expect(badTimeout.status).toBe(400);
+    }
+
     const invalidCreate = await call('POST', '/api/cells', {
       name: 'Bad threshold',
       autocompactPercent: 0,
     });
     expect(invalidCreate.status).toBe(400);
+
+    const invalidTimeoutCreate = await call('POST', '/api/cells', {
+      name: 'Bad timeout',
+      turnTimeoutMs: 0,
+    });
+    expect(invalidTimeoutCreate.status).toBe(400);
 
     const cleared = await call('PATCH', `/api/cells/${created.json().id}`, { process: null });
     expect(cleared.json().process).toBeNull();
@@ -4239,6 +4264,7 @@ describe('http api', () => {
     const created = await call('POST', '/api/cells', { name: 'Mastered' });
     expect(created.json().masterEnabled).toBe(true);
     expect(created.json().autocompactPercent).toBe(80);
+    expect(created.json().turnTimeoutMs).toBeNull();
 
     const patched = await call('PATCH', `/api/cells/${created.json().id}`, {
       masterEnabled: false,
@@ -4847,11 +4873,21 @@ describe('http api', () => {
       model: null,
       effort: null,
       autocompactPercent: 70,
+      turnTimeoutMs: 2_700_000,
     });
     expect(created.status).toBe(200);
     expect(created.json().name).toBe('Draft cell');
     expect(created.json().harness).toBeNull();
     expect(created.json().autocompactPercent).toBe(70);
+    expect(created.json().turnTimeoutMs).toBe(2_700_000);
+
+    const withTimeout = await call('PATCH', `/api/cell-drafts/${id}`, {
+      turnTimeoutMs: 3_600_000,
+    });
+    expect(withTimeout.json().turnTimeoutMs).toBe(3_600_000);
+    expect(
+      (await call('PATCH', `/api/cell-drafts/${id}`, { turnTimeoutMs: 0 })).status,
+    ).toBe(400);
 
     const segments = created.json().process.segments as Array<{ id: string; enabled: boolean }>;
     const intake = segments.find((segment) => segment.id === 'intake');

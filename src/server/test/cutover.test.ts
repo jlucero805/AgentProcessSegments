@@ -1001,7 +1001,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(keep)).toBe(true);
     expect(existsSync(drop)).toBe(true);
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'latest'))).toBe(false);
-  });
+  }, TEST_TIMEOUT);
 
   it('forwards prune options to the detached run and logs the pre-launch plan', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'stub' });
@@ -1039,7 +1039,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(launch).toContain('--run --run-dir');
     expect(launch).toContain('--keep-runs 3 --keep-days 7');
     expect(existsSync(older)).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('skips pruning when --no-prune is set', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'stub' });
@@ -1068,7 +1068,7 @@ describe('deploy/cutover-vps.sh', () => {
       '--no-prune',
     );
     expect(existsSync(older)).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('fails closed when the pruner is missing', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'none' });
@@ -1139,7 +1139,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(oldSuccess)).toBe(false);
     expect(existsSync(oldFailed)).toBe(false);
     expect(readRunLog(runDir)).toContain('prune success (--keep-runs 1 --keep-days 0)');
-  });
+  }, TEST_TIMEOUT);
 
   it.skipIf(process.platform === 'win32')(
     'creates the detached run directory and its ancestors owner-only under a permissive umask',

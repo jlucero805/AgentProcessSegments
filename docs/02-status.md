@@ -594,7 +594,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2015 vitest cases (one environmental root-skip): 1351 server across 68 files and 664 web across 43 files.
+- 2011 vitest cases (one environmental root-skip): 1351 server across 68 files and 660 web across 42 files.
   Both suites cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact
   count; `0` or `off` uncaps). Also runs `scripts/smoke.sh` (built brain),
   `scripts/mcp-smoke.mjs` (built brain plus built
@@ -692,12 +692,13 @@ built and vended by the brain; real-CLI verification is still pending.
   server suite under `umask 077` via the root `test:server-umask` script), the build, the
   E2E workflow, `scripts/smoke.sh`, and `scripts/mcp-smoke.mjs` on pushes to `main` and
   on pull requests. It also re-runs the web suite with `NODE_ENV=production` to exercise
-  the inherited-production React resolution. The web suite caps Vitest at
-  `min(4, availableParallelism())` workers by default; `APS_TEST_MAX_WORKERS` sets another
-  count, and `0`/`off` restores Vitest's default. The cap keeps a high-core,
-  memory-constrained host from oversubscribing its jsdom workers while a 4-core CI
-  runner runs four workers (Vitest's own default there is three); the manual stress
-  runners scrub `APS_*`, so they use the capped default. The narrower `npm run test:umask`
+  the inherited-production React resolution. Both suites cap Vitest through the shared
+  `scripts/vitest-workers.mjs` (`min(4, availableParallelism())` by default;
+  `APS_TEST_MAX_WORKERS` sets another count, and `0`/`off` restores Vitest's default).
+  The cap keeps a high-core, memory-constrained host from oversubscribing its jsdom
+  workers while a 4-core CI runner runs four workers (Vitest's own default there is
+  three); the manual stress runners scrub `APS_*`, so they use the capped default. The
+  narrower `npm run test:umask`
   remains available for targeted local runs of the fixture and four permission-repair
   suites under `umask 0077`, but it is not part of the `npm test` chain. Edit the template,
   copy it over

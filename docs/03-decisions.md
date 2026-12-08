@@ -4196,8 +4196,9 @@ spawn/git/exec errors (838 failed tests) even though the tree was green at
 `--maxWorkers=2`. The failure mode is environmental oversubscription, not a bad test.
 
 **Decision.** `src/server/vitest.config.mts` resolves `test.maxWorkers` as
-`min(4, availableParallelism())` through the pure `resolveMaxWorkers` helper in
-`src/server/vitest-workers.ts`. A 4-core CI runner stays at four workers and a 65-core
+`min(4, availableParallelism())` through the pure `resolveMaxWorkers` helper, originally
+in `src/server/vitest-workers.ts` and shared from `scripts/vitest-workers.mjs` in D164.
+A 4-core CI runner stays at four workers and a 65-core
 host is bounded. `APS_TEST_MAX_WORKERS=<positive integer>` sets an exact count (it may
 exceed the core count); `0` or `off` leaves `maxWorkers` unset so Vitest uses its own
 default; any other value fails config load with a message naming the variable and the
@@ -4258,5 +4259,24 @@ runners scrub inherited `APS_*` variables, so they always use the capped default
 forwarding the override is a separate follow-up.
 
 **Cost.** One pure helper, one guard test, one extended config test, and one config
-expression. No runtime, API, dependency, pool, or CI change. The helper duplicates the
-server resolver until both caps can share one module.
+expression. No runtime, API, dependency, pool, or CI change. The helper duplicated the
+server resolver until D164 replaced both copies with one shared module.
+
+## D164. One shared resolver caps workers for both Vitest suites
+
+**Context.** D161 capped the server suite through `src/server/vitest-workers.ts`; D163
+capped the web suite through a duplicate `src/web/src/test/vitest-workers.ts`. The
+contract and the matrix were identical, so the copies could drift, and the docs described
+one `APS_TEST_MAX_WORKERS` variable with two implementations.
+
+**Decision.** Both `src/server/vitest.config.mts` and `src/web/vite.config.ts` resolve
+`maxWorkers` through the pure `scripts/vitest-workers.mjs`, typed by
+`scripts/vitest-workers.d.mts`. The resolver takes `(raw, cpus)`, so each config imports
+`availableParallelism()` and the module stays dependency-free. The server matrix test is
+the single resolver guard; `src/web/src/viteConfig.test.ts` checks the shared import and
+the live wiring. The workspace-local helpers and the duplicate web resolver test are
+deleted. The `.d.mts` declaration keeps TypeScript consumers typed without widening
+`src/server/tsconfig.test.json`'s `rootDir`.
+
+**Cost.** One shared JavaScript helper and a hand-maintained declaration instead of two
+TypeScript copies. No package, dependency, pool, CI, or behavior change.

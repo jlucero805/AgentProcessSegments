@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
-import { resolveMaxWorkers } from './src/test/vitest-workers.js';
+import { resolveMaxWorkers } from '../../scripts/vitest-workers.mjs';
 
 const maxWorkers = resolveMaxWorkers(
   process.env.APS_TEST_MAX_WORKERS,

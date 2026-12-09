@@ -4532,3 +4532,27 @@ owns the case counts.
 **Cost.** One script, one `node:test` guard, one package script, one CI step (about four
 extra minutes for a second real run), and documentation. No Vitest case is added, so the
 documented totals do not move.
+
+## D174. Screenshot captures report their rendering environment and hash churn
+
+**Context.** Pinning the fixture clock, `TZ`/`LANG`/`LC_ALL`, the data dir, and the
+terminal daemon still left the committed PNGs vulnerable to silent churn: a capture on a
+different host changed ten of eleven images because the Chrome build, OS, or host font
+fallback rendered text differently. The capture had no record of that environment and no
+comparison against the committed bytes, so the only signal was an unexplained diff.
+
+**Decision.** `scripts/screenshots.mjs` keeps its four Chromium launch arguments in the
+frozen `CAPTURE_BROWSER_ARGS` constant and prints one environment block before the first
+shot: the exact `browser.version()`, `process.platform`/`process.arch`, viewport scale,
+pinned locale/timezone, the platform fonts Chromium used for the brand title's visible
+text (via CDP, or `unavailable`), and the flags. Before publishing it compares every staged PNG's SHA-256
+with the committed file and prints `unchanged`, `changed`, or `new` per image. The default
+run remains an atomic full-set refresh; the opt-in `--check-unchanged` mode validates the
+same captures but writes nothing and exits non-zero on any difference. The README states
+that the committed images are a rendering baseline and that a deliberate recapture must
+replace the full set.
+
+**Cost.** This reports and detects cross-host rendering drift; it does not eliminate it.
+No new Chromium flags, font bundle, exact Chrome pin, or committed environment manifest is
+added here. Those stronger reproducibility changes each require a deliberate full
+recapture and remain separate work.

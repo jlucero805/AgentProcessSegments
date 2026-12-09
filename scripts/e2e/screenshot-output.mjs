@@ -7,6 +7,7 @@
 // the previous files aside and renames every staged file into place
 // synchronously, restoring the previous set if any rename fails.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -19,6 +20,10 @@ import path from 'node:path';
 
 const defaultFs = Object.freeze({ existsSync, mkdirSync, renameSync, rmSync });
 
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
 export function pngSize(file) {
   const bytes = readFileSync(file);
   assert(bytes.length > 24, `${file} is not a PNG`);
@@ -29,6 +34,61 @@ export function pngSize(file) {
 /** Assert the staged copy of one screenshot has the expected pixel dimensions. */
 export function assertPngSize(target, expected) {
   assert.deepEqual(pngSize(target.staged), expected, `${target.label} has the wrong size`);
+}
+
+/**
+ * Hash every staged capture and compare it with the committed file. A missing
+ * committed file is a `new` capture, not an error; any other read failure is a
+ * real filesystem problem and propagates.
+ */
+export function compareScreenshotHashes({ targets, readFile = readFileSync }) {
+  return targets.map((target) => {
+    const committedFile = target.final ?? target.file;
+    const staged = sha256(readFile(target.staged));
+    let committed = null;
+    try {
+      committed = sha256(readFile(committedFile));
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    return {
+      name: target.name,
+      label: target.label ?? committedFile,
+      status: committed === null ? 'new' : committed === staged ? 'unchanged' : 'changed',
+      committed,
+      staged,
+    };
+  });
+}
+
+/** Print one line per image plus a summary; the default capture keeps publishing. */
+export function describeScreenshotHashReport(comparisons) {
+  const lines = ['screenshots: capture hash report'];
+  for (const comparison of comparisons) {
+    lines.push(`  ${comparison.label}: ${comparison.status}`);
+  }
+  const changed = comparisons.filter((comparison) => comparison.status !== 'unchanged').length;
+  if (changed === 0) {
+    lines.push(`screenshots: all ${comparisons.length} captures match the committed bytes.`);
+    return lines;
+  }
+  lines.push(
+    `screenshots: ${changed} of ${comparisons.length} captures differ from the committed bytes.`,
+  );
+  lines.push(
+    '  A different Chrome build, OS, or host font fallback can change these bytes even with the clock pinned.',
+  );
+  lines.push(
+    '  Run `node scripts/screenshots.mjs --check-unchanged` to verify without writing, or recapture the full set deliberately.',
+  );
+  return lines;
+}
+
+/** Failures for --check-unchanged; every non-unchanged image is a mismatch. */
+export function screenshotHashProblems(comparisons) {
+  return comparisons
+    .filter((comparison) => comparison.status !== 'unchanged')
+    .map((comparison) => `${comparison.label}: ${comparison.status}`);
 }
 
 /**

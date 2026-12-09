@@ -14,9 +14,12 @@ import test from 'node:test';
 import {
   assertPngSize,
   commitScreenshots,
+  compareScreenshotHashes,
   createScreenshotStage,
+  describeScreenshotHashReport,
   pngSize,
   removeScreenshotStage,
+  screenshotHashProblems,
 } from './screenshot-output.mjs';
 
 const DESKTOP = Object.freeze({ width: 2880, height: 1900 });
@@ -156,4 +159,75 @@ test('a publish failure restores every previous image and removes new files', (t
   assert.equal(existsSync(path.join(stage.dir, 'previous')), false);
   removeScreenshotStage(stage.dir);
   assert.equal(existsSync(stage.dir), false);
+});
+
+test('hash comparison reports unchanged, changed, and new captures', (t) => {
+  const { shotsDir } = fixture(t);
+  const stage = createScreenshotStage({
+    shotsDir,
+    targets: targetsFor(shotsDir, ['board', 'master', 'help']),
+  });
+  const stagedBytes = new Map(
+    stage.targets.map((target, index) => {
+      const bytes = fakePng(DESKTOP.width, DESKTOP.height, index + 1);
+      writeFileSync(target.staged, bytes);
+      return [target.name, bytes];
+    }),
+  );
+  writeFileSync(stage.targets[0].final, stagedBytes.get('board'));
+  writeFileSync(stage.targets[1].final, fakePng(DESKTOP.width, DESKTOP.height, 0xee));
+
+  const comparisons = compareScreenshotHashes({ targets: stage.targets });
+
+  assert.deepEqual(
+    comparisons.map(({ name, label, status }) => ({ name, label, status })),
+    [
+      { name: 'board', label: 'docs/screenshots/board.png', status: 'unchanged' },
+      { name: 'master', label: 'docs/screenshots/master.png', status: 'changed' },
+      { name: 'help', label: 'docs/screenshots/help.png', status: 'new' },
+    ],
+  );
+  for (const comparison of comparisons) {
+    assert.match(comparison.staged, /^[a-f0-9]{64}$/);
+  }
+  assert.equal(comparisons[2].committed, null);
+});
+
+test('hash report names every image and explains changed bytes', () => {
+  const comparisons = [
+    { label: 'docs/screenshots/board.png', status: 'unchanged' },
+    { label: 'docs/screenshots/master.png', status: 'changed' },
+    { label: 'docs/screenshots/help.png', status: 'new' },
+  ];
+
+  const lines = describeScreenshotHashReport(comparisons);
+  const text = lines.join('\n');
+  assert.match(text, /capture hash report/);
+  assert.match(text, /board\.png: unchanged/);
+  assert.match(text, /master\.png: changed/);
+  assert.match(text, /help\.png: new/);
+  assert.match(text, /2 of 3 captures differ from the committed bytes/);
+  assert.match(text, /--check-unchanged/);
+});
+
+test('hash report says every image matches when all are unchanged', () => {
+  const lines = describeScreenshotHashReport([
+    { label: 'docs/screenshots/board.png', status: 'unchanged' },
+  ]);
+
+  assert.match(lines.join('\n'), /all 1 captures match the committed bytes/);
+  assert.doesNotMatch(lines.join('\n'), /differ from the committed bytes/);
+});
+
+test('check-mode problems list only changed or new captures', () => {
+  const problems = screenshotHashProblems([
+    { label: 'docs/screenshots/board.png', status: 'unchanged' },
+    { label: 'docs/screenshots/master.png', status: 'changed' },
+    { label: 'docs/screenshots/help.png', status: 'new' },
+  ]);
+
+  assert.deepEqual(problems, [
+    'docs/screenshots/master.png: changed',
+    'docs/screenshots/help.png: new',
+  ]);
 });

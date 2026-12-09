@@ -705,7 +705,8 @@ built and vended by the brain; real-CLI verification is still pending.
   its skill catalog cannot read host config. `npm run test:e2e-env` auto-discovers
   `scripts/**/*.test.mjs` and guards the builders, their call sites, the screenshot
   script's missing-Puppeteer policy, its paint freeze before each capture, its stale
-  screenshot artifact sweep, its hook/slug contract, its interrupt cleanup, the
+  screenshot artifact sweep, its environment report and staged-vs-committed
+  hash/`--check-unchanged` mode, its hook/slug contract, its interrupt cleanup, the
   clean-host screenshot-smoke wiring, the GitHub credential-scope preflight, the repair
   umask runner, and the offline external-link classifier. CI
   runs the E2E and MCP stdio smoke steps with the same hostile `SBOX_*`/`APS_*`

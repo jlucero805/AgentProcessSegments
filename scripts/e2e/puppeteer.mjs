@@ -8,16 +8,21 @@
 import { statSync } from 'node:fs';
 
 export const ALLOW_MISSING_PUPPETEER = '--allow-missing-puppeteer';
+export const CHECK_UNCHANGED = '--check-unchanged';
 
 const SCREENSHOTS_PROFILE = {
   name: 'screenshots',
-  usage: 'usage: node scripts/screenshots.mjs [--allow-missing-puppeteer]',
+  usage: 'usage: node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged]',
   missingHeadline:
     'screenshots: puppeteer is not installed, so the screenshots were NOT refreshed:',
   skipHeadline: 'screenshots: SKIPPED - puppeteer is not installed, so nothing was captured.',
   skipAction: 'the capture',
   skipTail: ['  the committed images stay stale until the capture runs with puppeteer installed.'],
   listOutputs: true,
+  flags: Object.freeze({
+    [ALLOW_MISSING_PUPPETEER]: 'allowMissing',
+    [CHECK_UNCHANGED]: 'checkUnchanged',
+  }),
 };
 
 const UI_SMOKE_PROFILE = {
@@ -28,6 +33,9 @@ const UI_SMOKE_PROFILE = {
   skipAction: 'the smoke',
   skipTail: ['  no browser was launched and no UI checks ran; this skip is not a pass.'],
   listOutputs: false,
+  flags: Object.freeze({
+    [ALLOW_MISSING_PUPPETEER]: 'allowMissing',
+  }),
 };
 
 function usageError(profile, line) {
@@ -35,17 +43,19 @@ function usageError(profile, line) {
 }
 
 /**
- * Accept no arguments or exactly one --allow-missing-puppeteer. Anything else is
- * a typo, which must fail loudly rather than degrade into a skipped run.
+ * Accept only the flags in the profile, each at most once and in any order.
+ * Anything else is a typo, which must fail loudly rather than degrade into a
+ * skipped or wrong-mode run.
  */
 function parseGuardArgs(argv, profile) {
-  if (argv.length === 0) return { ok: true, allowMissing: false };
-  if (argv.length === 1 && argv[0] === ALLOW_MISSING_PUPPETEER) {
-    return { ok: true, allowMissing: true };
+  const parsed = { allowMissing: false, checkUnchanged: false };
+  for (const arg of argv) {
+    const field = profile.flags?.[arg];
+    if (field === undefined) return usageError(profile, `unknown argument "${arg}"`);
+    if (parsed[field]) return usageError(profile, `${arg} given more than once`);
+    parsed[field] = true;
   }
-  const unknown = argv.find((arg) => arg !== ALLOW_MISSING_PUPPETEER);
-  if (unknown !== undefined) return usageError(profile, `unknown argument "${unknown}"`);
-  return usageError(profile, `${ALLOW_MISSING_PUPPETEER} given more than once`);
+  return { ok: true, ...parsed };
 }
 
 export function parseScreenshotArgs(argv) {
@@ -135,7 +145,7 @@ function describeBrokenPuppeteer(profile, error) {
 
 /**
  * Parse args, then load Puppeteer, then decide: run, skip loudly, or fail.
- * Returns { ok: true, puppeteer } or { ok: false, exitCode, lines }.
+ * Returns { ok: true, puppeteer, checkUnchanged } or { ok: false, exitCode, lines }.
  */
 export async function resolvePuppeteer({
   argv,
@@ -148,7 +158,13 @@ export async function resolvePuppeteer({
   if (!parsed.ok) return parsed;
 
   const loaded = await classifyPuppeteerLoad(load);
-  if (loaded.ok) return { ok: true, puppeteer: loaded.puppeteer };
+  if (loaded.ok) {
+    return {
+      ok: true,
+      puppeteer: loaded.puppeteer,
+      checkUnchanged: parsed.checkUnchanged,
+    };
+  }
   if (!loaded.missing) return describeBrokenPuppeteer(profile, loaded.error);
   return describeMissing({ profile, allowMissing: parsed.allowMissing, outputs, stat });
 }

@@ -144,7 +144,8 @@ npm run check:docs:external    # manual/periodic: fetch external Markdown links;
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
                                # missing-Puppeteer policy, screenshot paint freeze,
-                               # stale screenshot artifacts, interrupt cleanup,
+                               # stale screenshot artifacts, screenshot environment/
+                               # hash-report and --check-unchanged guards, interrupt cleanup,
                                # clean-host screenshot-smoke wiring, native-module
                                # preflight, repair umask runner, GitHub scope
                                # preflight/grant, external-link classifier
@@ -173,6 +174,8 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # stages every capture, validates, then replaces
                                # SIGINT/SIGTERM close the browser, brain, daemon,
                                # and temp dir
+node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without
+                               # writing; exits non-zero on Chrome/font drift
 ./scripts/screenshot-smoke.sh  # clean-host proof after build + Puppeteer/Chrome;
                                # fails on an active terminal unit and requires the
                                # persistent-daemon proof plus a fresh terminal.png
@@ -265,13 +268,18 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshots.mjs` all spawn through it; none spreads `process.env`. Without
   that, a host `APS_TURN_TIMEOUT_MS`, `APS_PLUGINS_DIR`, or legacy `SBOX_HARNESS_BIN`
   silently changes what a proof proves. The screenshot tool also pins its capture
-  browser (`SCREENSHOT_BROWSER_PINS`, `--lang=en-US`): the master drawer formats clock
-  text in the browser, so an inherited `LANG`/`TZ` would otherwise change the committed
-  image. It starts its own terminal daemon from the built `daemon-main.js` with the same
-  pins, so the terminal capture stays on the daemon backend and never attaches to the
-  host's socket. Before staging the demo board it asserts the pins still require that
-  daemon and keep the socket inside the throwaway data dir; a host service or inherited
-  setting cannot satisfy the capture. It also runs the seed, the spawned server (through the
+  browser (`SCREENSHOT_BROWSER_PINS`, `CAPTURE_BROWSER_ARGS`, `--lang=en-US`): the master
+  drawer formats clock text in the browser, so an inherited `LANG`/`TZ` would otherwise
+  change the committed image. It prints the exact Chrome build, OS/arch, viewport scale,
+  locale/timezone, platform fonts, and launch flags before the first shot, then reports
+  each staged capture as unchanged, changed, or new against the committed file.
+  `--check-unchanged` writes nothing and exits non-zero on any difference, so a
+  cross-host Chrome or font change is evidence to explain rather than silent churn. It
+  starts its own terminal daemon from the built `daemon-main.js` with the same pins, so
+  the terminal capture stays on the daemon backend and never attaches to the host's
+  socket. Before staging the demo board it asserts the pins still require that daemon and
+  keep the socket inside the throwaway data dir; a host service or inherited setting
+  cannot satisfy the capture. It also runs the seed, the spawned server (through the
   `scripts/e2e/pinned-clock-preload.mjs` `--import` hook), and the capture browser at
   one fixture instant from `scripts/e2e/pinned-clock.mjs`, and derives fixture ids from
   stable labels, so a real date change or a fresh UUID cannot alter the images. The
@@ -447,12 +455,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   a synchronous rename/rollback transaction. Before every shot it blurs the active
   element, clears the selection, and disables carets, animations, and transitions through
   `scripts/e2e/screenshot-stability.mjs`; that helper's unit test runs without Puppeteer,
-  Chrome, or a build. `scripts/screenshots.test.mjs` fails when a hook or slug it uses
-  disappears, when `clickText`/body-copy matching returns, when the README paragraph that
-  documents the capture tool stops naming every committed capture, or when a capture
-  stops writing through the staging path. The capture also refuses a missing, corrupt, or
-  mismatched `src/web/dist/.build.json` or `src/server/dist/.build.json` before any image
-  is written; `scripts/e2e/build-freshness.test.mjs` proves that policy and
+  Chrome, or a build. Before publishing it also prints the browser environment and a
+  staged-vs-committed hash report. `scripts/screenshots.test.mjs` fails when a hook or
+  slug it uses disappears, when `clickText`/body-copy matching returns, when the README
+  paragraph that documents the capture tool stops naming every committed capture, when
+  the environment report/check mode stops being wired, or when a capture stops writing
+  through the staging path. The capture also refuses a missing, corrupt, or mismatched
+  `src/web/dist/.build.json` or `src/server/dist/.build.json` before any image is
+  written; `scripts/e2e/build-freshness.test.mjs` proves that policy and
   `scripts/e2e/build-manifest.test.mjs` proves the writer without a build, Puppeteer, or
   Chrome. The manual byte-stability proof is two consecutive captures whose non-Help
   SHA-256 sums match, because Help text includes README test counts. Before capture,

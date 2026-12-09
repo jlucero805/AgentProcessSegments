@@ -921,6 +921,10 @@ export function UsagePage({
   const [globalProcess, setGlobalProcess] = useState<ProcessConfig | null>(null);
 
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
+  // A restored `?cell=` id has no option until the shared list loads. Show the id
+  // so the select never reports "All cells" for a scoped view; the real name
+  // replaces it once the feed lands.
+  const pendingCellId = cellId !== null && selectedCell === null ? cellId : null;
   const inheritsProcess = selectedCell !== null && selectedCell.process === null;
   // The all-cells table can show inherited cells too, so load the global
   // template as soon as any known cell needs it, not only when one is focused.
@@ -1055,6 +1059,7 @@ export function UsagePage({
             }}
           >
             <option value="">All cells</option>
+            {pendingCellId !== null ? <option value={pendingCellId}>{pendingCellId}</option> : null}
             {cellsFeed.cells.map((cell) => (
               <option key={cell.id} value={cell.id}>
                 {cell.name}

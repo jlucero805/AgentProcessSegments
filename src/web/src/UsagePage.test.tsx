@@ -16,6 +16,7 @@ import type {
   UsageSegment,
 } from './types';
 import type { BudgetFeed } from './useBudgets';
+import type { CellsFeed } from './useCells';
 
 // The page loads usage and budgets before rendering. Give its slow async cases room
 // under full-suite load while keeping them bounded.
@@ -128,11 +129,11 @@ function renderUsage(
   const onSelectModel = scope.onSelectModel ?? vi.fn();
   const onSelectRequest = scope.onSelectRequest ?? vi.fn();
   const refreshToken = scope.refreshToken ?? 0;
-  const element = (token: number) => (
+  const element = (token: number, feed: CellsFeed) => (
     <UsagePage
       onError={onError}
       budgetFeed={budgetFeed}
-      cellsFeed={cellsFeed}
+      cellsFeed={feed}
       cellId={scope.cellId ?? null}
       onSelectCell={onSelectCell}
       segment={scope.segment ?? null}
@@ -143,7 +144,7 @@ function renderUsage(
       refreshToken={token}
     />
   );
-  const view = render(element(refreshToken));
+  const view = render(element(refreshToken, cellsFeed));
   return {
     ...view,
     budgetFeed,
@@ -154,7 +155,8 @@ function renderUsage(
     onSelectModel,
     onSelectRequest,
     refreshToken,
-    rerenderUsage: (token: number) => view.rerender(element(token)),
+    rerenderUsage: (token: number) => view.rerender(element(token, cellsFeed)),
+    rerenderCellFeed: (feed: CellsFeed) => view.rerender(element(refreshToken, feed)),
   };
 }
 
@@ -816,6 +818,27 @@ describe('UsagePage', () => {
     expect(screen.getByRole('option', { name: 'All cells' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Alpha' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();
+  });
+
+  it('shows a restored cell id until the shared list supplies the name', async () => {
+    installFetch();
+    const view = renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false }), {
+      cellId: 'cell-1',
+    });
+    await screen.findByText('Effective cost');
+
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveDisplayValue('cell-1');
+    expect(screen.getAllByRole('option', { name: 'cell-1' })).toHaveLength(1);
+    expect(screen.queryByRole('option', { name: 'Alpha' })).not.toBeInTheDocument();
+
+    view.rerenderCellFeed(makeCellsFeed({ cells: CELLS }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Filter usage by cell')).toHaveDisplayValue('Alpha'),
+    );
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
+    expect(screen.queryByRole('option', { name: 'cell-1' })).not.toBeInTheDocument();
   });
 
   it('labels an inherited cell from the global process template', async () => {

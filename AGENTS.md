@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2027 vitest cases: 1361 server across 68 files (one environmental root-skip) and 666 web across 42 files, all green.
+- 2029 vitest cases: 1361 server across 68 files (one environmental root-skip) and 668 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1361 server + 666 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1361 server + 668 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
@@ -210,6 +210,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   guards the pool, the `NODE_ENV=test` pin, and the worker cap. Do not switch to
   `isolate: false`: it shares one environment across files and breaks the HelpPanel
   Mermaid and ClarifyChat queue suites.
+- **Fake timers defeat Testing Library's `waitFor`.** `@testing-library/dom` only
+  recognizes Jest fake timers, so under Vitest a case that fakes `setInterval` (the
+  terminal reconciliation poll) or `setTimeout` (the reconnect backoff) never retries,
+  and `findBy*` fails the same way. Wait through `src/web/src/test/waitFor.ts`
+  (`waitForUi`, backed by `vi.waitFor`) instead: its retry and timeout use the real
+  timers captured before `vi.useFakeTimers()`, and it advances the fake clock by
+  `interval` per retry, so assert exact timer or poll counts only after an explicit
+  `advance(...)`.
 - **The server suite caps Vitest at 4 workers by default.** Vitest's own default is
   `availableParallelism() - 1`, which oversubscribes a high-core, memory-constrained host
   and turns the suite into spawn/git/exec failures instead of assertion failures.

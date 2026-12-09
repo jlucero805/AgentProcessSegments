@@ -765,7 +765,16 @@ test('the screenshot browser launch pins its env and leaves signals to the scrip
     /env:\s*buildPinnedEnv\(process\.env,\s*SCREENSHOT_BROWSER_PINS\)/,
     'the browser must get the pinned env',
   );
-  assert.match(source, /'--lang=en-US'/, 'the browser locale must be pinned');
+  assert.match(
+    source,
+    /args:\s*\[\.\.\.CAPTURE_BROWSER_ARGS\]/,
+    'the browser must use the shared launch args',
+  );
+  const captureEnvironment = readFileSync(
+    path.join(repoRoot, 'scripts', 'e2e', 'capture-environment.mjs'),
+    'utf8',
+  );
+  assert.match(captureEnvironment, /'--lang=en-US'/, 'the browser locale must be pinned');
   // Puppeteer's own signal handlers exit immediately and bypass the shared
   // cleanup; the script's coordinator must own SIGINT/SIGTERM.
   assert.match(source, /handleSIGINT:\s*false/, 'Puppeteer must not handle SIGINT');

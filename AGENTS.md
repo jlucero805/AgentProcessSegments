@@ -136,7 +136,8 @@ npm run check:docs             # local Markdown links, images, Help anchors, man
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
-                               # missing-Puppeteer policy, interrupt cleanup, native-module
+                               # missing-Puppeteer policy, screenshot environment/hash-report
+                               # and --check-unchanged guards, interrupt cleanup, native-module
                                # preflight, repair umask runner, GitHub scope preflight/grant,
                                # external-link classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
@@ -164,6 +165,8 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # stages every capture, validates, then replaces
                                # SIGINT/SIGTERM close the browser, brain, daemon,
                                # and temp dir
+node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without
+                               # writing; exits non-zero on Chrome/font drift
 node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to delete
 npm run migrate:paths           # move legacy paths; refuses while a brain unit, process,
                                 # answering health endpoint, or fresh brain lock is present
@@ -240,11 +243,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshots.mjs` all spawn through it; none spreads `process.env`. Without
   that, a host `APS_TURN_TIMEOUT_MS`, `APS_PLUGINS_DIR`, or legacy `SBOX_HARNESS_BIN`
   silently changes what a proof proves. The screenshot tool also pins its capture
-  browser (`SCREENSHOT_BROWSER_PINS`, `--lang=en-US`): the master drawer formats clock
-  text in the browser, so an inherited `LANG`/`TZ` would otherwise change the committed
-  image. It starts its own terminal daemon from the built `daemon-main.js` with the same
-  pins, so the terminal capture stays on the daemon backend and never attaches to the
-  host's socket. It also runs the seed, the spawned server (through the
+  browser (`SCREENSHOT_BROWSER_PINS`, `CAPTURE_BROWSER_ARGS`): the master drawer formats
+  clock text in the browser, so an inherited `LANG`/`TZ` would otherwise change the
+  committed image. It prints the exact Chrome build, OS/arch, viewport scale,
+  locale/timezone, platform fonts, and launch flags before the first shot, then reports
+  each staged capture as unchanged, changed, or new against the committed file.
+  `--check-unchanged` writes nothing and exits non-zero on any difference, so a
+  cross-host Chrome or font change is evidence to explain rather than silent churn. It
+  starts its own terminal daemon from the built `daemon-main.js` with the same pins, so
+  the terminal capture stays on the daemon backend and never attaches to the host's
+  socket. It also runs the seed, the spawned server (through the
   `scripts/e2e/pinned-clock-preload.mjs` `--import` hook), and the capture browser at
   one fixture instant from `scripts/e2e/pinned-clock.mjs`, and derives fixture ids from
   stable labels, so a real date change or a fresh UUID cannot alter the images. The
@@ -384,10 +392,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
   the brand identity as text. It captures every page into `docs/screenshots/.staging-*`,
   validates the staged PNG dimensions, and only then replaces the committed images with
-  a synchronous rename/rollback transaction. `scripts/screenshots.test.mjs` fails when a
-  hook or slug it uses disappears, when `clickText`/body-copy matching returns, when the
-  README paragraph that documents the capture tool stops naming every committed capture,
-  or when a capture stops writing through the staging path. The capture also refuses a
+  a synchronous rename/rollback transaction. Before publishing it prints the browser
+  environment and a staged-vs-committed hash report. `scripts/screenshots.test.mjs`
+  fails when a hook or slug it uses disappears, when `clickText`/body-copy matching
+  returns, when the README paragraph that documents the capture tool stops naming every
+  committed capture, when the environment report/check mode stops being wired, or when a
+  capture stops writing through the staging path. The capture also refuses a
   missing, corrupt, or mismatched `src/web/dist/.build.json` or
   `src/server/dist/.build.json` before any image is written;
   `scripts/e2e/build-freshness.test.mjs` proves that policy and

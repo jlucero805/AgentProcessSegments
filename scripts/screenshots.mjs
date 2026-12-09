@@ -7,12 +7,18 @@
 //   npm run build
 //   npm install --no-save puppeteer
 //   npx puppeteer browsers install chrome
-//   node scripts/screenshots.mjs [--allow-missing-puppeteer]
+//   node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged]
 //
 // A missing Puppeteer fails the run: a skipped capture is not a refresh of the
 // committed images. --allow-missing-puppeteer is the deliberate opt-out and
 // prints the current image timestamps instead. A missing, corrupt, or out-of-date
 // build also fails before anything is captured; rerun `npm run build` after changing code.
+//
+// Every run prints the browser build, OS/arch, viewport scale, locale/timezone,
+// platform fonts, and launch flags before the first shot, then reports whether
+// each staged PNG is unchanged, changed, or new against the committed file.
+// --check-unchanged writes nothing and exits non-zero on any difference, which
+// is how a maintainer proves a host reproduces the committed rendering baseline.
 //
 // Captures go to a throwaway .staging-* directory under docs/screenshots. The
 // committed PNGs are replaced only after every image is captured and its size
@@ -43,6 +49,10 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { checkBuildFreshness } from './e2e/build-freshness.mjs';
 import {
+  CAPTURE_BROWSER_ARGS,
+  formatCaptureEnvironment,
+} from './e2e/capture-environment.mjs';
+import {
   buildPinnedEnv,
   buildScreenshotPins,
   SCREENSHOT_BROWSER_PINS,
@@ -52,8 +62,11 @@ import { resolvePuppeteer } from './e2e/puppeteer.mjs';
 import {
   assertPngSize,
   commitScreenshots,
+  compareScreenshotHashes,
   createScreenshotStage,
+  describeScreenshotHashReport,
   removeScreenshotStage,
+  screenshotHashProblems,
 } from './e2e/screenshot-output.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 
@@ -1252,6 +1265,59 @@ async function fitHelpViewport(page) {
   throw new Error(`Help diagrams did not fit within ${HELP_MAX_HEIGHT}px after resizing`);
 }
 
+/**
+ * Ask Chromium which platform fonts it actually used for visible UI text. The
+ * brand title carries the shared UI font stack and direct glyphs; a container
+ * like body can return no fonts because CDP reports the text it owns. This is
+ * diagnostic only: an unavailable probe must not fail an otherwise valid
+ * capture, and the selector is just a locator, never content matching.
+ */
+async function platformFontsForPage(page) {
+  let session;
+  try {
+    session = await page.createCDPSession();
+    await session.send('DOM.enable');
+    await session.send('CSS.enable');
+    const { root } = await session.send('DOM.getDocument', { depth: 0 });
+    const { nodeId } = await session.send('DOM.querySelector', {
+      nodeId: root.nodeId,
+      selector: '[data-testid="brand-title"]',
+    });
+    if (!nodeId) return null;
+    const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
+    return [
+      ...new Set(
+        (fonts ?? [])
+          .filter((font) => (font.glyphCount ?? 0) > 0 && font.familyName)
+          .map((font) => font.familyName),
+      ),
+    ].sort();
+  } catch {
+    return null;
+  } finally {
+    if (session) {
+      try {
+        await session.detach();
+      } catch {
+        // The page or browser is already gone; nothing left to detach.
+      }
+    }
+  }
+}
+
+async function readCaptureEnvironment(page) {
+  return formatCaptureEnvironment({
+    chromeVersion: await browser.version(),
+    platform: process.platform,
+    arch: process.arch,
+    viewport: page.viewport(),
+    locale: SCREENSHOT_BROWSER_PINS.LANG,
+    timezone: SCREENSHOT_BROWSER_PINS.TZ,
+    platformFonts: await platformFontsForPage(page),
+    flags: CAPTURE_BROWSER_ARGS,
+  });
+}
+
 async function capture() {
   rmSync(demoRoot, { recursive: true, force: true });
   mkdirSync(terminalCwd, { recursive: true });
@@ -1297,7 +1363,7 @@ async function capture() {
     handleSIGINT: false,
     handleSIGTERM: false,
     env: buildPinnedEnv(process.env, SCREENSHOT_BROWSER_PINS),
-    args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--lang=en-US'],
+    args: [...CAPTURE_BROWSER_ARGS],
   }).catch((error) => {
     throw new Error(
       `${error.message}\n  hint: run \`npx puppeteer browsers install chrome\` ` +
@@ -1340,6 +1406,10 @@ async function capture() {
       page.evaluate(() => document.querySelectorAll('[data-testid="request-card"]').length === 12),
     'the twelve staged cards',
   );
+
+  // Record what rendered these bytes before the first shot. A cross-host Chrome
+  // or font change is then visible next to the changed-file report below.
+  console.log(await readCaptureEnvironment(page));
 
   await page.waitForSelector('[data-testid="sidebar"]', { timeout: 10_000 });
   await page.waitForSelector('[data-testid="new-request"]', { visible: true, timeout: 10_000 });
@@ -1533,22 +1603,38 @@ try {
   const targets = stage.targets;
   const helpTarget = targets.find((target) => target.name === 'help');
   assert(helpTarget, 'the Help capture target is missing');
-  commitScreenshots({
-    stageDir: stage.dir,
-    targets,
-    validate: () => {
-      for (const target of targets) {
-        if (target === helpTarget) continue;
-        assertPngSize(target, DESKTOP_SHOT_SIZE);
-      }
-      assertPngSize(helpTarget, {
-        width: DESKTOP_SHOT_SIZE.width,
-        height: helpCaptureHeight * 2,
-      });
-    },
-  });
-  for (const shot of COMMITTED_SHOTS) {
-    console.log(`wrote ${path.relative(root, shot.file)}`);
+  const validateStaged = () => {
+    for (const target of targets) {
+      if (target === helpTarget) continue;
+      assertPngSize(target, DESKTOP_SHOT_SIZE);
+    }
+    assertPngSize(helpTarget, {
+      width: DESKTOP_SHOT_SIZE.width,
+      height: helpCaptureHeight * 2,
+    });
+  };
+  validateStaged();
+
+  const comparisons = compareScreenshotHashes({ targets });
+  for (const line of describeScreenshotHashReport(comparisons)) console.log(line);
+
+  if (guard.checkUnchanged) {
+    const problems = screenshotHashProblems(comparisons);
+    if (problems.length > 0) {
+      console.error('screenshots: --check-unchanged failed; nothing was written.');
+      process.exitCode = 1;
+    } else {
+      console.log('screenshots: nothing was written (--check-unchanged).');
+    }
+  } else {
+    commitScreenshots({
+      stageDir: stage.dir,
+      targets,
+      validate: validateStaged,
+    });
+    for (const shot of COMMITTED_SHOTS) {
+      console.log(`wrote ${path.relative(root, shot.file)}`);
+    }
   }
 } catch (error) {
   console.error('screenshot capture failed:', error.message);

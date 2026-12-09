@@ -168,6 +168,47 @@ test('screenshots capture writes only staged paths, then validates and publishes
   );
 });
 
+test('screenshots capture pins and reports its browser environment', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /from '\.\/e2e\/capture-environment\.mjs'/);
+  assert.match(source, /args: \[\.\.\.CAPTURE_BROWSER_ARGS\]/);
+  assert.match(source, /await browser\.version\(\)/);
+  assert.match(source, /createCDPSession\(/);
+  assert.match(source, /CSS\.getPlatformFontsForNode/);
+  assert.match(source, /selector: '\[data-testid="brand-title"\]'/);
+  assert.match(source, /formatCaptureEnvironment\(/);
+
+  const environmentIndex = source.indexOf('console.log(await readCaptureEnvironment(page))');
+  const firstShotIndex = source.indexOf('page.screenshot({');
+  assert.ok(environmentIndex > 0, 'the capture must print its environment block');
+  assert.ok(firstShotIndex > environmentIndex, 'the environment block must print before the first shot');
+});
+
+test('screenshots capture compares staged bytes and supports --check-unchanged', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /compareScreenshotHashes\(\{ targets \}\)/);
+  assert.match(source, /describeScreenshotHashReport\(comparisons\)/);
+  assert.match(source, /screenshotHashProblems\(comparisons\)/);
+  assert.match(source, /guard\.checkUnchanged/);
+  assert.match(source, /process\.exitCode = 1/);
+  assert.match(source, /nothing was written/);
+
+  const compareIndex = source.indexOf('compareScreenshotHashes({ targets })');
+  const commitIndex = source.indexOf('commitScreenshots({');
+  assert.ok(compareIndex > 0, 'the capture must compare staged hashes');
+  assert.ok(compareIndex < commitIndex, 'the hash report must run before a publish');
+});
+
+test('the README documents the capture environment and check mode', () => {
+  const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
+
+  assert.match(readme, /--check-unchanged/);
+  assert.match(readme, /platform fonts/);
+  assert.match(readme, /Chrome build/);
+});
+
 function productionWebSource() {
   const webRoot = path.join(repoRoot, 'src', 'web', 'src');
   const files = readdirSync(webRoot, { recursive: true }).filter(

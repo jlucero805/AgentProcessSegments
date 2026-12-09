@@ -12,6 +12,7 @@ import {
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import { TERMINAL_SYNC_INTERVAL_MS } from './terminalSync';
 import { jsonResponse } from './test/fixtures';
+import { waitForUi } from './test/waitFor';
 import type { TerminalSessionInfo, TerminalStatus } from './types';
 
 const xtermMock = vi.hoisted(() => ({
@@ -195,33 +196,16 @@ async function flush(): Promise<void> {
   });
 }
 
-// These cases fake setInterval (the reconciliation poll) or setTimeout (reconnect), which
-// also disables Testing Library's timer-based waitFor polling. Flush React work instead so
-// readiness never depends on a real timer or the 1 s default under `test:web-stress`.
-async function waitForTerminal<T>(assertion: () => T): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    try {
-      return assertion();
-    } catch (error) {
-      lastError = error;
-      await flush();
-    }
-  }
-  throw lastError ?? new Error('terminal condition was not met');
-}
-
 // The toolbar `+` exists while the initial ensure is still pending, but it is
 // disabled until `loading` clears. Clicking it before then is a no-op, so wait
 // for an actionable button (the colon suffix excludes the body "New terminal").
 async function newTerminalButton(): Promise<HTMLElement> {
-  return waitForTerminal(() => {
+  return waitForUi(() => {
     const button = screen.getByRole('button', { name: /^New terminal:/ });
     expect(button).toBeEnabled();
     return button;
   });
 }
-
 async function advance(ms: number): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -319,7 +303,7 @@ describe('TerminalPanel', () => {
 
     renderPanel();
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=session-2'))).toBe(true),
     );
   });
@@ -336,11 +320,11 @@ describe('TerminalPanel', () => {
 
     renderPanel();
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live-old'))).toBe(true),
     );
     expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=dead-new'))).toBe(false);
-    await waitForTerminal(() => expect(readTerminalLayout().activeId).toBe('live-old'));
+    await waitForUi(() => expect(readTerminalLayout().activeId).toBe('live-old'));
   });
 
   it('replaces a stale stored id with the one ensured session', async () => {
@@ -351,7 +335,7 @@ describe('TerminalPanel', () => {
 
     renderPanel();
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=replacement'))).toBe(true),
     );
     expect(readTerminalLayout().activeId).toBe('replacement');
@@ -372,7 +356,7 @@ describe('TerminalPanel', () => {
     renderPanel();
     fireEvent.click(await screen.findByTitle('/bin/bash · /tmp/two · pid 2'));
 
-    await waitForTerminal(() => expect(readTerminalLayout().activeId).toBe('session-2'));
+    await waitForUi(() => expect(readTerminalLayout().activeId).toBe('session-2'));
   });
 
   it('opens through ensure without posting a bare create', async () => {
@@ -380,7 +364,7 @@ describe('TerminalPanel', () => {
 
     renderPanel();
 
-    await waitForTerminal(() => expect(FakeWebSocket.urls.length).toBeGreaterThan(0));
+    await waitForUi(() => expect(FakeWebSocket.urls.length).toBeGreaterThan(0));
     expect(
       calls.filter((call) => call.url === '/api/terminals/ensure' && call.method === 'POST'),
     ).toHaveLength(1);
@@ -404,7 +388,7 @@ describe('TerminalPanel', () => {
 
     resolveEnsure(ensureResponse([session('shared', 1)], true));
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
     );
     expect(
@@ -423,7 +407,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument(),
     );
 
@@ -433,7 +417,7 @@ describe('TerminalPanel', () => {
       add.click();
     });
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(screen.getByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument(),
     );
     expect(
@@ -447,7 +431,7 @@ describe('TerminalPanel', () => {
     const { calls } = stubFetch({ ensure: () => ensureResponse([session('shared', 2)]) });
 
     const view = renderPanel({ onError });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
     );
     view.unmount();
@@ -464,14 +448,14 @@ describe('TerminalPanel', () => {
     const { calls } = stubFetch({ ensure: () => pendingEnsure });
 
     const view = renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(calls.some((call) => call.url === '/api/terminals/ensure')).toBe(true),
     );
     view.unmount();
 
     resolveEnsure(ensureResponse([session('orphan', 5)], true));
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         calls.some(
           (call) =>
@@ -495,14 +479,14 @@ describe('TerminalPanel', () => {
     });
 
     const view = renderPanel({ onError });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(calls.some((call) => call.url === '/api/terminals/ensure')).toBe(true),
     );
     view.unmount();
 
     resolveEnsure(ensureResponse([session('shared', 5)], true));
 
-    await waitForTerminal(() => expect(calls.some((call) => call.method === 'DELETE')).toBe(true));
+    await waitForUi(() => expect(calls.some((call) => call.method === 'DELETE')).toBe(true));
     expect(onError).not.toHaveBeenCalled();
   });
 
@@ -512,9 +496,9 @@ describe('TerminalPanel', () => {
 
     renderPanel({ onSessionsChanged });
 
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalled());
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalled());
     fireEvent.click(await screen.findByRole('button', { name: 'Close terminal 1' }));
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
   });
 
   it('hides Close exited when every session is alive', async () => {
@@ -555,7 +539,7 @@ describe('TerminalPanel', () => {
 
     renderPanel({ onSessionsChanged });
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live-new'))).toBe(true),
     );
     const beforeSignal = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
@@ -570,13 +554,13 @@ describe('TerminalPanel', () => {
     );
     fireEvent.click(closeExited);
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2),
     );
     const deletes = calls.filter((call) => call.method === 'DELETE').map((call) => call.url);
     expect(deletes).toEqual(['/api/terminals/dead-old', '/api/terminals/dead-new']);
     expect(deletes.some((url) => url.includes('live'))).toBe(false);
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         screen.queryByRole('button', { name: 'Close all exited terminals' }),
       ).not.toBeInTheDocument(),
@@ -609,7 +593,7 @@ describe('TerminalPanel', () => {
     });
     fireEvent.click(closeExited);
 
-    await waitForTerminal(() => expect(closeExited).toBeDisabled());
+    await waitForUi(() => expect(closeExited).toBeDisabled());
     fireEvent.click(closeExited);
     expect(deletes).toHaveLength(1);
 
@@ -618,7 +602,7 @@ describe('TerminalPanel', () => {
       await Promise.resolve();
     });
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         screen.queryByRole('button', { name: 'Close all exited terminals' }),
       ).not.toBeInTheDocument(),
@@ -636,17 +620,17 @@ describe('TerminalPanel', () => {
 
     renderPanel();
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         FakeWebSocket.urls.some((url) => url.includes('sessionId=dead-active')),
       ).toBe(true),
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=live'))).toBe(true),
     );
-    await waitForTerminal(() => expect(readTerminalLayout().activeId).toBe('live'));
+    await waitForUi(() => expect(readTerminalLayout().activeId).toBe('live'));
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
     expect(calls.filter((call) => call.method === 'DELETE')[0]?.url).toBe(
       '/api/terminals/dead-active',
@@ -664,7 +648,7 @@ describe('TerminalPanel', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
 
-    await waitForTerminal(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    await waitForUi(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'New terminal' })).toBeInTheDocument();
     expect(readTerminalLayout().activeId).toBeNull();
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(2);
@@ -694,7 +678,7 @@ describe('TerminalPanel', () => {
     onSessionsChanged.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Close all exited terminals' }));
 
-    await waitForTerminal(() => expect(onError).toHaveBeenCalledWith('boom'));
+    await waitForUi(() => expect(onError).toHaveBeenCalledWith('boom'));
     expect(deletes).toEqual(['/api/terminals/dead-old', '/api/terminals/dead-new']);
     expect(
       calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET'),
@@ -724,7 +708,7 @@ describe('TerminalPanel', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Close all exited terminals' }));
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         screen.queryByRole('button', { name: 'Close all exited terminals' }),
       ).not.toBeInTheDocument(),
@@ -744,17 +728,17 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=gone'))).toBe(true),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Close terminal 2' }));
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(screen.queryByTitle('/bin/bash · /tmp · pid 2')).not.toBeInTheDocument(),
     );
     expect(screen.getByTitle('/bin/bash · /tmp/keep · pid 1')).toBeInTheDocument();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=keep'))).toBe(true),
     );
     expect(readTerminalLayout().activeId).toBe('keep');
@@ -772,13 +756,13 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=only'))).toBe(true),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Close terminal 1' }));
 
-    await waitForTerminal(() => expect(onError).toHaveBeenCalledWith('internal'));
+    await waitForUi(() => expect(onError).toHaveBeenCalledWith('internal'));
     expect(screen.getByTitle('/bin/bash · /tmp · pid 1')).toBeInTheDocument();
     expect(readTerminalLayout().activeId).toBe('only');
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
@@ -792,13 +776,13 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=only'))).toBe(true),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Close terminal 1' }));
 
-    await waitForTerminal(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    await waitForUi(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
     expect(readTerminalLayout().activeId).toBeNull();
     expect(onError).not.toHaveBeenCalled();
   });
@@ -811,11 +795,11 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onSessionsChanged });
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole('button', { name: 'Close terminal 2' }));
 
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
   });
 
   it('creates an explicit terminal through the create route', async () => {
@@ -826,14 +810,14 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
+    await waitForUi(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
       }),
     );
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         calls.some((call) => call.url === '/api/terminals' && call.method === 'POST'),
       ).toBe(true),
@@ -854,14 +838,14 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
+    await waitForUi(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
       }),
     );
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(true),
     );
     expect(calls.some((call) => call.url === '/api/terminals' && call.method === 'GET')).toBe(
@@ -883,7 +867,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
+    await waitForUi(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
@@ -893,7 +877,7 @@ describe('TerminalPanel', () => {
     expect(await screen.findByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2);
     expect(onError).toHaveBeenCalledWith('list failed');
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(true),
     );
   });
@@ -908,14 +892,14 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
+    await waitForUi(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
       }),
     );
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2),
     );
     expect(screen.getAllByTitle('/bin/bash · /tmp/manual · pid 20')).toHaveLength(1);
@@ -932,14 +916,14 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
+    await waitForUi(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
       }),
     );
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         calls.some((call) => call.url === '/api/terminals' && call.method === 'GET'),
       ).toBe(true),
@@ -960,10 +944,10 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onSessionsChanged });
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
     fireEvent.click(await newTerminalButton());
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
     await flush();
     expect(onSessionsChanged).toHaveBeenCalledTimes(2);
   });
@@ -1023,7 +1007,7 @@ describe('TerminalPanel', () => {
     renderPanel({ onError });
     fireEvent.click(await newTerminalButton());
 
-    await waitForTerminal(() => expect(onError).toHaveBeenCalledWith(message));
+    await waitForUi(() => expect(onError).toHaveBeenCalledWith(message));
   });
 });
 
@@ -1032,7 +1016,7 @@ describe('TerminalPanel resize ownership', () => {
     setVisibility('visible');
     setHasFocus(true);
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     expect(current().url).toContain('cols=80');
     expect(current().url).toContain('rows=24');
@@ -1049,7 +1033,7 @@ describe('TerminalPanel resize ownership', () => {
     setVisibility('hidden');
     setHasFocus(false);
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     expect(current().url).not.toContain('cols=');
     expect(current().url).not.toContain('rows=');
@@ -1073,7 +1057,7 @@ describe('TerminalPanel resize ownership', () => {
     setVisibility('visible');
     setHasFocus(false);
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     expect(current().url).not.toContain('cols=');
     expect(current().url).not.toContain('rows=');
@@ -1096,7 +1080,7 @@ describe('TerminalPanel resize ownership', () => {
     setVisibility('visible');
     setHasFocus(true);
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     current().open();
     current().message({ t: 'ready', session: session() });
@@ -1126,7 +1110,7 @@ describe('TerminalPanel resize ownership', () => {
     setHasFocus(false);
 
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
     current().open();
     current().message({ t: 'ready', session: session() });
     expect(observers).toHaveLength(1);
@@ -1143,7 +1127,7 @@ describe('TerminalPanel resize ownership', () => {
     setVisibility('visible');
     setHasFocus(true);
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     current().open();
     current().message({ t: 'ready', session: session() });
@@ -1157,7 +1141,7 @@ describe('TerminalPanel resize ownership', () => {
     setVisibility('visible');
     setHasFocus(true);
     const view = renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     const socket = current();
     socket.open();
@@ -1184,14 +1168,14 @@ describe('TerminalPanel cross-tab sync', () => {
         ]),
     });
     renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=existing'))).toBe(true),
     );
     expect(screen.queryByTitle('/bin/bash · /tmp/two · pid 2')).not.toBeInTheDocument();
 
     await remoteSessionsChanged();
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(screen.getByTitle('/bin/bash · /tmp/two · pid 2')).toBeInTheDocument(),
     );
     expect(
@@ -1210,13 +1194,13 @@ describe('TerminalPanel cross-tab sync', () => {
       list: () => jsonResponse([session('new', 2)]),
     });
     renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=old'))).toBe(true),
     );
 
     await remoteSessionsChanged();
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=new'))).toBe(true),
     );
     expect(readTerminalLayout().activeId).toBe('new');
@@ -1229,13 +1213,13 @@ describe('TerminalPanel cross-tab sync', () => {
       list: () => jsonResponse([]),
     });
     renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=only'))).toBe(true),
     );
 
     await remoteSessionsChanged();
 
-    await waitForTerminal(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
+    await waitForUi(() => expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument());
     expect(readTerminalLayout().activeId).toBeNull();
     expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
     expect(
@@ -1250,19 +1234,19 @@ describe('TerminalPanel cross-tab sync', () => {
       list: () => jsonResponse([session('initial', 1), session('manual', 20)]),
     });
     renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).toBeTruthy(),
     );
     const afterEnsure = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
 
     fireEvent.click(await newTerminalButton());
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).not.toBe(afterEnsure),
     );
     const afterCreate = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Close terminal 1' }));
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).not.toBe(afterCreate),
     );
   });
@@ -1270,7 +1254,7 @@ describe('TerminalPanel cross-tab sync', () => {
   it('ignores unrelated storage keys', async () => {
     const { calls } = stubFetch({});
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     await act(async () => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'other-key', newValue: 'x' }));
@@ -1292,7 +1276,7 @@ describe('TerminalPanel cross-tab sync', () => {
         }),
     });
     renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=old'))).toBe(true),
     );
 
@@ -1304,13 +1288,13 @@ describe('TerminalPanel cross-tab sync', () => {
         new StorageEvent('storage', { key: TERMINAL_SESSIONS_SYNC_KEY, newValue: 'two' }),
       );
     });
-    await waitForTerminal(() => expect(resolvers).toHaveLength(2));
+    await waitForUi(() => expect(resolvers).toHaveLength(2));
 
     await act(async () => {
       resolvers[1]?.(jsonResponse([session('keep', 2)]));
       await Promise.resolve();
     });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=keep'))).toBe(true),
     );
 
@@ -1334,7 +1318,7 @@ describe('TerminalPanel cross-tab sync', () => {
       throw new Error('quota');
     });
     renderPanel({ onError });
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     fireEvent.click(
       await screen.findByRole('button', {
@@ -1342,7 +1326,7 @@ describe('TerminalPanel cross-tab sync', () => {
       }),
     );
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(screen.getByTitle('/bin/bash · /tmp · pid 20')).toBeInTheDocument(),
     );
     expect(onError).not.toHaveBeenCalled();
@@ -1363,10 +1347,10 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse([one]), list: () => jsonResponse(list) });
 
     renderPanel({ onSessionsChanged });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true),
     );
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
     list = [one, two];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
@@ -1387,15 +1371,15 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
 
     renderPanel({ onSessionsChanged });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true),
     );
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
     list = [one, session('two', 2, { cwd: '/tmp/two', alive: false })];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
 
-    await waitForTerminal(() => {
+    await waitForUi(() => {
       const tab = screen.getByTitle('/bin/bash · /tmp/two · pid 2');
       expect(tab.querySelector('span')?.className).toContain('bg-zinc-600');
       expect(onSessionsChanged).toHaveBeenCalledTimes(2);
@@ -1414,7 +1398,7 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=two'))).toBe(true),
     );
 
@@ -1424,7 +1408,7 @@ describe('TerminalPanel polling fallback', () => {
 
     // Prove the fallback came from the poll, not from an unrelated refresh.
     expect(listCalls(calls)).toBe(1);
-    await waitForTerminal(() => expect(readTerminalLayout().activeId).toBe('one'));
+    await waitForUi(() => expect(readTerminalLayout().activeId).toBe('one'));
     expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=one'))).toBe(true);
     expect(FakeWebSocket.instances).toHaveLength(2);
   });
@@ -1436,7 +1420,7 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse(list), list: () => jsonResponse(list) });
 
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     list = [];
     await advance(TERMINAL_SYNC_INTERVAL_MS);
@@ -1460,7 +1444,7 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await flush();
@@ -1489,7 +1473,7 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
     expect(listCalls(calls)).toBe(0);
 
     setVisibility('hidden');
@@ -1532,7 +1516,7 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await advance(TERMINAL_SYNC_INTERVAL_MS * 3);
@@ -1555,7 +1539,7 @@ describe('TerminalPanel polling fallback', () => {
     stubFetch({ ensure: () => ensureResponse([one]), list: () => jsonResponse(list) });
 
     renderPanel({ onSessionsChanged });
-    await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await flush();
@@ -1576,7 +1560,7 @@ describe('TerminalPanel polling fallback', () => {
     });
 
     const view = renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
     const before = listCalls(calls);
 
     view.unmount();
@@ -1603,14 +1587,14 @@ describe('TerminalPanel missing session recovery', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
     );
 
     current().message(NOT_FOUND);
     current().drop(1008);
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         FakeWebSocket.urls.some((url) => url.includes('sessionId=replacement')),
       ).toBe(true),
@@ -1627,7 +1611,7 @@ describe('TerminalPanel missing session recovery', () => {
     expect(xtermMock.terminals.flatMap((term) => term.writes).join('')).not.toContain(
       'terminal session not found',
     );
-    await waitForTerminal(() => expect(readTerminalLayout().activeId).toBe('replacement'));
+    await waitForUi(() => expect(readTerminalLayout().activeId).toBe('replacement'));
   });
 
   it('does not loop when the replacement session also disappears', async () => {
@@ -1643,13 +1627,13 @@ describe('TerminalPanel missing session recovery', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
     );
 
     current().message(NOT_FOUND);
     current().drop(1008);
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         FakeWebSocket.urls.some((url) => url.includes('sessionId=replacement')),
       ).toBe(true),
@@ -1658,7 +1642,7 @@ describe('TerminalPanel missing session recovery', () => {
 
     current().message(NOT_FOUND);
     current().drop(1008);
-    await waitForTerminal(() => expect(screen.getByText('error')).toBeInTheDocument());
+    await waitForUi(() => expect(screen.getByText('error')).toBeInTheDocument());
 
     expect(ensures).toBe(2);
     expect(FakeWebSocket.instances).toHaveLength(2);
@@ -1682,14 +1666,14 @@ describe('TerminalPanel missing session recovery', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=restored'))).toBe(true),
     );
 
     current().message(NOT_FOUND);
     current().drop(1008);
 
-    await waitForTerminal(() => expect(onError).toHaveBeenCalledTimes(1));
+    await waitForUi(() => expect(onError).toHaveBeenCalledTimes(1));
     expect(onError).toHaveBeenCalledWith('offline');
     expect(ensures).toBe(2);
     expect(screen.getByText(/No terminal sessions/)).toBeInTheDocument();
@@ -1713,18 +1697,18 @@ describe('TerminalPanel missing session recovery', () => {
     });
 
     const view = renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
     );
 
     current().message(NOT_FOUND);
     current().drop(1008);
-    await waitForTerminal(() => expect(ensures).toBe(2));
+    await waitForUi(() => expect(ensures).toBe(2));
 
     view.unmount();
     resolveRecovery(ensureResponse([session('replacement', 3)], true));
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         calls.some(
           (call) =>
@@ -1750,13 +1734,13 @@ describe('TerminalPanel missing session recovery', () => {
     });
 
     const view = renderPanel();
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=shared'))).toBe(true),
     );
 
     current().message(NOT_FOUND);
     current().drop(1008);
-    await waitForTerminal(() => expect(ensures).toBe(2));
+    await waitForUi(() => expect(ensures).toBe(2));
 
     view.unmount();
     resolveRecovery(ensureResponse([session('adopted', 3)], false));
@@ -1784,22 +1768,22 @@ describe('TerminalPanel missing session recovery', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=first'))).toBe(true),
     );
 
     current().message(NOT_FOUND);
     current().drop(1008);
-    await waitForTerminal(() => expect(ensures).toBe(2));
+    await waitForUi(() => expect(ensures).toBe(2));
 
     fireEvent.click(screen.getByTitle('/bin/bash · /tmp/other · pid 1'));
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=other'))).toBe(true),
     );
 
     resolveRecovery(ensureResponse([session('orphan', 5)], true));
 
-    await waitForTerminal(() =>
+    await waitForUi(() =>
       expect(
         calls.some(
           (call) =>
@@ -1824,7 +1808,7 @@ describe('TerminalPanel missing session recovery', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     current().message({ t: 'error', message: 'pty failed' });
     current().drop(1011);
@@ -1838,7 +1822,7 @@ describe('TerminalPanel missing session recovery', () => {
 describe('TerminalPanel reconnect', () => {
   it('reconnects after a transient close with the first backoff delay', async () => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(1006);
@@ -1862,7 +1846,7 @@ describe('TerminalPanel reconnect', () => {
 
   it('backs off 1 s, then 2 s, then 4 s while the socket never becomes ready', async () => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
@@ -1888,7 +1872,7 @@ describe('TerminalPanel reconnect', () => {
 
   it('resets the backoff only after a ready frame', async () => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
@@ -1931,7 +1915,7 @@ describe('TerminalPanel reconnect', () => {
     ['a normal close', () => current().drop(1_000)],
   ])('does not reconnect after %s', async (_name, finish) => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     finish();
@@ -1942,7 +1926,7 @@ describe('TerminalPanel reconnect', () => {
 
   it.each([1008, 1011])('does not reconnect after close code %i', async (code) => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     if (code === 1011) current().message({ t: 'error', message: 'pty failed' });
@@ -1956,7 +1940,7 @@ describe('TerminalPanel reconnect', () => {
 
   it('surfaces an oversized paste, keeps the session, and waits for manual reconnect', async () => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(TERMINAL_INPUT_TOO_LARGE_CODE);
@@ -1981,7 +1965,7 @@ describe('TerminalPanel reconnect', () => {
 
   it('cancels a pending reconnect when the panel unmounts', async () => {
     const view = renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(1006);
@@ -1996,7 +1980,7 @@ describe('TerminalPanel reconnect', () => {
     stubFetch({ list: () => jsonResponse([]) });
 
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(1006);
@@ -2015,7 +1999,7 @@ describe('TerminalPanel reconnect', () => {
     });
 
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(1006);
@@ -2039,7 +2023,7 @@ describe('TerminalPanel reconnect', () => {
     });
 
     renderPanel({ onError });
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(1006);
@@ -2056,7 +2040,7 @@ describe('TerminalPanel reconnect', () => {
 
   it('reuses the terminal and resets it before replaying the daemon buffer', async () => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     current().message({ t: 'buffer', data: 'old output' });
     await flush();
@@ -2079,7 +2063,7 @@ describe('TerminalPanel reconnect', () => {
 
   it('reconnects immediately when the user clicks Reconnect during a pending retry', async () => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().drop(1006);
@@ -2097,7 +2081,7 @@ describe('TerminalPanel reconnect', () => {
 
   it('does not paint the red connection error for retryable attempts', async () => {
     renderPanel();
-    await waitForTerminal(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     current().onerror?.();

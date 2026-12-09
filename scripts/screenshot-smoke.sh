@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Clean-host proof for the real screenshot capture.
+#
+# Run this after `npm run build` and a Puppeteer/Chrome install on a host that is
+# not already running agent-process-segments-terminal.service. It invokes
+# scripts/screenshots.mjs without the deliberate skip flag and fails unless the
+# run proved the persistent daemon backend and published a fresh terminal.png.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+if command -v systemctl >/dev/null 2>&1; then
+  if systemctl --user is-active --quiet agent-process-segments-terminal.service 2>/dev/null; then
+    echo "screenshot smoke: agent-process-segments-terminal.service is running; stop it and rerun on a clean host" >&2
+    exit 1
+  fi
+  echo "screenshot smoke: no active agent-process-segments-terminal.service"
+else
+  echo "screenshot smoke: systemctl unavailable; relying on the daemon process check"
+fi
+
+if command -v pgrep >/dev/null 2>&1; then
+  if pgrep -f 'dist/terminal/daemon-main\.js' >/dev/null 2>&1; then
+    echo "screenshot smoke: a terminal daemon is already running; stop it and rerun on a clean host" >&2
+    exit 1
+  fi
+fi
+
+marker=$(mktemp -t aps-screenshot-smoke-marker.XXXXXX)
+log=$(mktemp -t aps-screenshot-smoke-log.XXXXXX)
+cleanup() {
+  rm -f "$marker" "$log"
+}
+trap cleanup EXIT
+touch "$marker"
+
+# tee keeps the capture output visible; pipefail makes the pipeline fail with
+# screenshots.mjs instead of tee.
+node scripts/screenshots.mjs 2>&1 | tee "$log"
+
+grep -Fq 'terminal screenshot: persistent daemon backend' "$log" || {
+  echo "screenshot smoke: the capture did not prove the persistent daemon backend" >&2
+  exit 1
+}
+grep -Fq 'wrote docs/screenshots/terminal.png' "$log" || {
+  echo "screenshot smoke: the capture did not publish docs/screenshots/terminal.png" >&2
+  exit 1
+}
+
+if [[ ! -s docs/screenshots/terminal.png ]]; then
+  echo "screenshot smoke: docs/screenshots/terminal.png is missing or empty" >&2
+  exit 1
+fi
+if [[ ! docs/screenshots/terminal.png -nt "$marker" ]]; then
+  echo "screenshot smoke: docs/screenshots/terminal.png was not rewritten by this run" >&2
+  exit 1
+fi
+
+echo "screenshot smoke: terminal.png was refreshed from the persistent daemon backend"

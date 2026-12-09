@@ -686,8 +686,9 @@ built and vended by the brain; real-CLI verification is still pending.
   its skill catalog cannot read host config. `npm run test:e2e-env` auto-discovers
   `scripts/**/*.test.mjs` and guards the builders, their call sites, the screenshot
   script's missing-Puppeteer policy, its
-  hook/slug contract, its interrupt cleanup, the GitHub credential-scope preflight, the
-  repair umask runner, and the offline external-link classifier. CI
+  hook/slug contract, its interrupt cleanup, the clean-host screenshot-smoke wiring, the
+  GitHub credential-scope preflight, the repair umask runner, and the offline
+  external-link classifier. CI
   runs the E2E and MCP stdio smoke steps with the same hostile `SBOX_*`/`APS_*`
   overrides (including `APS_REQUEST_ID`/`SBOX_REQUEST_ID`) exported, so a regression
   that leaks the host env into either proof fails the build;
@@ -696,7 +697,7 @@ built and vended by the brain; real-CLI verification is still pending.
   `deploy/ci-workflow.yml` template) installs the build toolchain plus
   `shellcheck` and the pinned actionlint binary, then runs `npm ci`, an
   `npm audit --omit=dev --audit-level=high` runtime dependency gate, lint (ESLint, the
-  bash/ShellCheck shell gate, actionlint over the template and the published workflow,
+  bash/ShellCheck shell gate, actionlint over the templates and the published workflow,
   the systemd unit check, and Markdown), typecheck, the full test suite (which re-runs the
   server suite under `umask 077` via the root `test:server-umask` script), the build, the
   E2E workflow, `scripts/smoke.sh`, and `scripts/mcp-smoke.mjs` on pushes to `main` and
@@ -716,6 +717,15 @@ built and vended by the brain; real-CLI verification is still pending.
   non-interactive caller can add `--device-code-file <path>` to start the refresh as a
   detached child: the helper writes the 0600 code/URL handoff, exits 3 while approval is
   pending, and the result is verified later with `npm run check:github-scope`.
+- Clean-host screenshot smoke: `deploy/screenshot-smoke-workflow.yml` is the source
+  template for `.github/workflows/screenshot-smoke.yml`; publish it byte-for-byte with a
+  `workflow`-scoped credential. Once published it runs daily, on manual
+  `workflow_dispatch`, and on a pull request labeled `screenshot-smoke`. It installs a
+  pinned Puppeteer and its matching Chrome for Testing, refuses an active
+  `agent-process-segments-terminal.service`, and runs `scripts/screenshot-smoke.sh`. The
+  smoke fails unless the capture logs the persistent-daemon proof and rewrites
+  `docs/screenshots/terminal.png` during the run; no capture is added to the normal
+  push/PR CI job.
 
 ## Deviations from the spec
 

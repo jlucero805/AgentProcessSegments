@@ -382,7 +382,11 @@ describe('gate isolation', () => {
     assert.ok(specifiers.length > 0);
     for (const specifier of specifiers) assert.match(specifier, /^(node:|\.)/, specifier);
 
-    for (const workflow of ['.github/workflows/ci.yml', 'deploy/ci-workflow.yml']) {
+    for (const workflow of [
+      '.github/workflows/ci.yml',
+      'deploy/ci-workflow.yml',
+      'deploy/screenshot-smoke-workflow.yml',
+    ]) {
       const text = readFileSync(path.join(repoRoot, workflow), 'utf8');
       assert.doesNotMatch(text, /check:docs:external/);
       assert.doesNotMatch(text, /scripts\/check-external-links\.mjs/);

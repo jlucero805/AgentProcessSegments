@@ -439,6 +439,13 @@ test('screenshots capture starts its own daemon and proves the persistent backen
     /terminal-persistence/,
     'the capture must assert the daemon-backed status line',
   );
+  const persistentProof = source.indexOf(
+    "console.log('terminal screenshot: persistent daemon backend')",
+  );
+  const terminalStatus = source.indexOf('terminal-persistence');
+  const terminalShot = source.indexOf('page.screenshot({ path: staged.terminal');
+  assert.ok(persistentProof > terminalStatus, 'the proof must follow the persistent status');
+  assert.ok(terminalShot > persistentProof, 'the proof must precede the terminal capture');
   assert.match(
     source,
     /\['terminal daemon', stopDaemon\]/,

@@ -102,7 +102,8 @@ contains merged global user settings) applies.
   `check:docs:external` (manual external-link fetch; never a gate), `lint` (eslint
   over `src`, the JS tooling, and `.opencode` plugin sources, plus `bash -n` and
   `shellcheck --severity=warning` over the deploy and `scripts/` shell scripts,
-  `actionlint` over `deploy/ci-workflow.yml` and `.github/workflows/ci.yml`,
+  `actionlint` over `deploy/ci-workflow.yml`, `.github/workflows/ci.yml`, and
+  `deploy/screenshot-smoke-workflow.yml`,
   `systemd-analyze verify` plus the reviewed sandboxing directives and the offline
   security exposure ceiling on the deploy unit, and `markdownlint-cli2` over every
   tracked `*.md`; zero warnings), `dev` (both). `npm run test:umask` remains an optional

@@ -128,11 +128,12 @@ function renderUsage(
   const onSelectModel = scope.onSelectModel ?? vi.fn();
   const onSelectRequest = scope.onSelectRequest ?? vi.fn();
   const refreshToken = scope.refreshToken ?? 0;
+  let activeCellsFeed = cellsFeed;
   const element = (token: number) => (
     <UsagePage
       onError={onError}
       budgetFeed={budgetFeed}
-      cellsFeed={cellsFeed}
+      cellsFeed={activeCellsFeed}
       cellId={scope.cellId ?? null}
       onSelectCell={onSelectCell}
       segment={scope.segment ?? null}
@@ -155,6 +156,10 @@ function renderUsage(
     onSelectRequest,
     refreshToken,
     rerenderUsage: (token: number) => view.rerender(element(token)),
+    rerenderUsageWithFeed: (feed: typeof cellsFeed) => {
+      activeCellsFeed = feed;
+      view.rerender(element(refreshToken));
+    },
   };
 }
 
@@ -816,6 +821,44 @@ describe('UsagePage', () => {
     expect(screen.getByRole('option', { name: 'All cells' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Alpha' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();
+  });
+
+  it('shows the restored cell before the shared list loads', async () => {
+    installFetch();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false }), {
+      cellId: 'cell-1',
+    });
+    await screen.findByText('Effective cost');
+
+    const filter = screen.getByLabelText('Filter usage by cell');
+    expect(filter).toHaveValue('cell-1');
+    expect(screen.getByRole('option', { name: 'Loading cell…' })).toBeInTheDocument();
+  });
+
+  it('keeps the restored cell selected when the shared list arrives', async () => {
+    installFetch();
+    const view = renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false }), {
+      cellId: 'cell-1',
+    });
+    await screen.findByText('Effective cost');
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
+
+    view.rerenderUsageWithFeed(makeCellsFeed({ cells: CELLS }));
+
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
+    expect(screen.getByRole('option', { name: 'Alpha' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Loading cell…' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Unknown cell (cell-1)' })).not.toBeInTheDocument();
+  });
+
+  it('keeps an unknown restored cell selected after the shared list loads', async () => {
+    installFetch();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [] }), { cellId: 'gone' });
+    await screen.findByText('Effective cost');
+
+    const filter = screen.getByLabelText('Filter usage by cell');
+    expect(filter).toHaveValue('gone');
+    expect(screen.getByRole('option', { name: 'Unknown cell (gone)' })).toBeInTheDocument();
   });
 
   it('labels an inherited cell from the global process template', async () => {

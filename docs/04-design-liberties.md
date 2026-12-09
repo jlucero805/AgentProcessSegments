@@ -104,9 +104,12 @@ recall, and a space-separated query is AND of terms rather than one phrase.
 
 ## 7. Deployment and CI
 
-**Chosen.** A systemd **user** unit with `loginctl enable-linger` (deploy/vps.md), and a
+**Chosen.** A systemd **user** unit with `loginctl enable-linger` (deploy/vps.md), a
 CI workflow published at `.github/workflows/ci.yml` from the `deploy/ci-workflow.yml`
-template.
+template, and a separate scheduled/PR-label screenshot-smoke workflow sourced from
+`deploy/screenshot-smoke-workflow.yml` and published to
+`.github/workflows/screenshot-smoke.yml` with a `workflow`-scoped credential, exercising
+the real browser capture against the persistent terminal daemon.
 
 **Alternatives.** A system-wide unit; keeping the workflow only as an unpublished
 template.

@@ -1526,6 +1526,7 @@ async function capture() {
       )) === TERMINAL_PERSISTENT_TEXT,
     'the persistent terminal status line',
   );
+  console.log('terminal screenshot: persistent daemon backend');
   await settle(500);
   await captureStableShot(page, staged.terminal);
 

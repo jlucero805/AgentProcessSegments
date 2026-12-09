@@ -1,0 +1,127 @@
+// Source guard for the clean-host screenshot smoke. It proves the workflow is
+// opt-in, uses a pinned browser install, and runs the real capture through the
+// shell postconditions without requiring Chrome, Puppeteer, or a built tree.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const workflowPath = path.join(repoRoot, 'deploy/screenshot-smoke-workflow.yml');
+const publishedPath = path.join(repoRoot, '.github/workflows/screenshot-smoke.yml');
+const smokePath = path.join(repoRoot, 'scripts/screenshot-smoke.sh');
+const capturePath = path.join(repoRoot, 'scripts/screenshots.mjs');
+
+function read(file) {
+  return readFileSync(path.isAbsolute(file) ? file : path.join(repoRoot, file), 'utf8');
+}
+
+function jobBlock(name) {
+  const workflow = read(workflowPath);
+  const start = workflow.indexOf(`\n  ${name}:\n`);
+  assert.ok(start >= 0, `deploy/screenshot-smoke-workflow.yml must define the ${name} job`);
+  const body = workflow.slice(start + 1);
+  const next = body.search(/\n {2}[a-z0-9][a-z0-9-]*:\n/);
+  return next === -1 ? body : body.slice(0, next);
+}
+
+test('screenshot smoke is scheduled, manual, or opted in by a PR label', () => {
+  const workflow = read(workflowPath);
+
+  assert.match(workflow, /^ {2}workflow_dispatch:$/m);
+  assert.match(workflow, /^ {2}schedule:$/m);
+  assert.match(workflow, /^ {4}- cron: '\d+ \d+ \* \* \*'$/m);
+  assert.match(workflow, /^ {2}pull_request:\n {4}types: \[labeled\]$/m);
+  assert.doesNotMatch(workflow, /^ {2}push:$/m, 'the smoke must not run on every push');
+  assert.doesNotMatch(workflow, /pull_request_target/);
+  assert.match(workflow, /^permissions:\n {2}contents: read$/m);
+
+  const job = jobBlock('screenshot-smoke');
+  assert.match(job, /^ {4}if: github\.event_name != 'pull_request' \|\| /m);
+  assert.match(job, /github\.event\.label\.name == 'screenshot-smoke'/);
+  assert.match(job, /^ {4}runs-on: ubuntu-latest$/m);
+  assert.match(job, /^ {4}timeout-minutes: \d+$/m);
+});
+
+test('screenshot smoke installs a pinned browser and builds before the capture', () => {
+  const job = jobBlock('screenshot-smoke');
+
+  assert.match(job, /node-version: 24/);
+  assert.match(job, /cache: npm/);
+  assert.match(job, /make g\+\+ python3/);
+  assert.match(job, /PUPPETEER_VERSION: '\d+\.\d+\.\d+'/);
+  assert.match(job, /PUPPETEER_SKIP_DOWNLOAD: 'true'/);
+  assert.match(
+    job,
+    /npm install --no-save --no-package-lock "puppeteer@\$PUPPETEER_VERSION"/,
+  );
+  assert.match(job, /npx --no-install puppeteer browsers install chrome/);
+  assert.match(job, /npm run build/);
+  assert.match(job, /\.\/scripts\/screenshot-smoke\.sh/);
+  assert.doesNotMatch(job, /--allow-missing-puppeteer/);
+
+  const expectedOrder = [
+    'npm ci',
+    'npm install --no-save --no-package-lock',
+    'npx --no-install puppeteer browsers install chrome',
+    'npm run build',
+    './scripts/screenshot-smoke.sh',
+  ];
+  const positions = expectedOrder.map((needle) => job.indexOf(needle));
+  for (let index = 1; index < positions.length; index += 1) {
+    assert.ok(
+      positions[index] > positions[index - 1],
+      `${expectedOrder[index - 1]} must precede ${expectedOrder[index]}`,
+    );
+  }
+});
+
+test('the smoke fails on a dirty host and proves a fresh persistent terminal capture', () => {
+  const smoke = read(smokePath);
+
+  assert.match(smoke, /^set -euo pipefail$/m);
+  assert.match(smoke, /systemctl --user is-active --quiet agent-process-segments-terminal\.service/);
+  assert.match(smoke, /pgrep -f 'dist\/terminal\/daemon-main\\\.js'/);
+  assert.match(smoke, /node scripts\/screenshots\.mjs/);
+  assert.match(smoke, /terminal screenshot: persistent daemon backend/);
+  assert.match(smoke, /wrote docs\/screenshots\/terminal\.png/);
+  assert.match(smoke, /docs\/screenshots\/terminal\.png -nt "\$marker"/);
+  assert.doesNotMatch(smoke, /--allow-missing-puppeteer/);
+
+  const serviceCheck = smoke.indexOf('systemctl --user is-active --quiet');
+  const daemonCheck = smoke.indexOf("pgrep -f 'dist/terminal/daemon-main");
+  const capture = smoke.indexOf('node scripts/screenshots.mjs');
+  const persistentProof = smoke.indexOf('terminal screenshot: persistent daemon backend');
+  const wroteProof = smoke.indexOf('wrote docs/screenshots/terminal.png');
+  const freshCheck = smoke.indexOf('docs/screenshots/terminal.png -nt');
+  assert.ok(serviceCheck >= 0 && daemonCheck > serviceCheck, 'check the unit before the daemon');
+  assert.ok(capture > daemonCheck, 'run the capture after both host checks');
+  assert.ok(persistentProof > capture, 'check the persistent proof after the capture');
+  assert.ok(wroteProof > capture, 'check the published terminal capture after the capture');
+  assert.ok(freshCheck > capture, 'check the terminal mtime after the capture');
+
+  assert.notEqual(statSync(smokePath).mode & 0o111, 0, 'screenshot-smoke.sh must be executable');
+});
+
+test('the published screenshot workflow matches the deploy template when present', (t) => {
+  const template = read(workflowPath);
+  assert.match(template, /Publish this file byte-for-byte/);
+
+  if (!existsSync(publishedPath)) {
+    t.skip('the published workflow is not present yet');
+    return;
+  }
+  assert.equal(readFileSync(publishedPath, 'utf8'), template);
+});
+
+test('the capture logs the persistent proof before the terminal screenshot', () => {
+  const source = read(capturePath);
+  const status = source.indexOf('terminal-persistence');
+  const proof = source.indexOf("console.log('terminal screenshot: persistent daemon backend')");
+  const terminalShot = source.indexOf('captureStableShot(page, staged.terminal)');
+
+  assert.ok(status >= 0, 'the capture must assert the persistent status line');
+  assert.ok(proof > status, 'the proof must follow the persistent status');
+  assert.ok(terminalShot > proof, 'the proof must precede the terminal screenshot');
+});

@@ -1,0 +1,59 @@
+# Source template for `.github/workflows/screenshot-smoke.yml`.
+# Publish this file byte-for-byte with a credential that has the `workflow` scope.
+name: Screenshot smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Daily clean-host capture; a scheduled run is best-effort, not a release gate.
+    - cron: '17 3 * * *'
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshot-smoke-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshot-smoke:
+    name: clean-host screenshot capture
+    # A pull request opts in by adding the screenshot-smoke label. Schedule and
+    # manual runs do not have a label, so they run unconditionally.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'screenshot-smoke'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # better-sqlite3 has no Node 24 prebuild, so it compiles from source.
+      - name: Install build toolchain
+        run: sudo apt-get update && sudo apt-get install -y make g++ python3
+
+      - run: npm ci
+
+      # Keep the browser deterministic: an exact Puppeteer release pins the
+      # Chrome for Testing build downloaded in the next step. Bump both together.
+      - name: Install pinned Puppeteer
+        env:
+          PUPPETEER_VERSION: '26.0.0'
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm install --no-save --no-package-lock "puppeteer@$PUPPETEER_VERSION"
+
+      # The ubuntu-latest image already carries Chrome's shared libraries. If the
+      # launch reports a missing library, install that package here; never ignore
+      # the failure or pass the capture's skip flag.
+      - name: Install Chrome for Testing
+        run: npx --no-install puppeteer browsers install chrome
+
+      - run: npm run build
+
+      - name: Clean-host screenshot capture
+        run: ./scripts/screenshot-smoke.sh

@@ -47,12 +47,13 @@ digests.
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
 - 2080 vitest cases: 1396 server across 70 files (one environmental root-skip) and 684 web across 45 files, all green.
-- Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
+- Six proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
   `scripts/e2e.mjs` (built brain + deterministic mock Claude, isolated DB, dedicated E2E
-  cell, no KB indexing), and `scripts/systemd-sandbox-probe.mjs` (manual transient-unit
-  sandbox exercise; never in lint or CI).
+  cell, no KB indexing), `scripts/screenshot-smoke.sh` (real capture on a clean host;
+  scheduled/opt-in CI only, never in `npm test`), and `scripts/systemd-sandbox-probe.mjs`
+  (manual transient-unit sandbox exercise; never in lint or CI).
 - Built: db and migrations, domain, request/cells/KB repositories, HTTP surface with
   NDJSON streams, engine with reattach and resume, stream parsers, worktrees, MCP server,
   plugin manager, models with fallback, the SPA (board, drawer, chat, cells, skills,
@@ -103,8 +104,11 @@ digests.
   activity and reserved master/summary session directories,
   configurable retention for terminal request workdirs and leftover worktrees,
   effective-dated operator-maintained model pricing with reported-versus-estimated cost
-  accounting, and a GitHub Actions CI workflow published at `.github/workflows/ci.yml`
-  from the `deploy/ci-workflow.yml` template. User MCP servers are merged into request sessions for both.
+  accounting, a GitHub Actions CI workflow published at `.github/workflows/ci.yml`
+  from the `deploy/ci-workflow.yml` template, and a scheduled/opt-in clean-host
+  screenshot workflow source at `deploy/screenshot-smoke-workflow.yml` (publish it to
+  `.github/workflows/screenshot-smoke.yml` with a `workflow`-scoped credential). User MCP
+  servers are merged into request sessions for both.
   OpenCode and Claude are both verified end to end (turn, MCP tools, resume across a
   brain restart); Claude runs against a local mock API, OpenCode against its live CLI.
 - Not built: KB embeddings, fan-out to multiple chat
@@ -141,8 +145,9 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # proof-script spawn env, webhook receiver example,
                                # missing-Puppeteer policy, screenshot paint freeze,
                                # stale screenshot artifacts, interrupt cleanup,
-                               # native-module preflight, repair umask runner,
-                               # GitHub scope preflight/grant, external-link classifier
+                               # clean-host screenshot-smoke wiring, native-module
+                               # preflight, repair umask runner, GitHub scope
+                               # preflight/grant, external-link classifier
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
@@ -168,6 +173,9 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # stages every capture, validates, then replaces
                                # SIGINT/SIGTERM close the browser, brain, daemon,
                                # and temp dir
+./scripts/screenshot-smoke.sh  # clean-host proof after build + Puppeteer/Chrome;
+                               # fails on an active terminal unit and requires the
+                               # persistent-daemon proof plus a fresh terminal.png
 node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to delete
 npm run migrate:paths           # move legacy paths; refuses while a brain unit, process,
                                 # answering health endpoint, or fresh brain lock is present
@@ -418,7 +426,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshots.mjs` both fail without it unless `--allow-missing-puppeteer`
   is passed.
   A headless Chromium on this host needs the usual shared libraries (`libnss3`,
-  `libnspr4`, `libatk*`, `libgbm1`, `libasound2`, …).
+  `libnspr4`, `libatk*`, `libgbm1`, `libasound2`, …). The scheduled/opt-in
+  `screenshot-smoke` workflow source pins Puppeteer 26.0.0, downloads its matching Chrome
+  for Testing, and runs `scripts/screenshot-smoke.sh` after it is published; the smoke
+  refuses an active `agent-process-segments-terminal.service` and requires the capture's
+  persistent-daemon proof plus a fresh `terminal.png`.
+  `scripts/screenshot-smoke.test.mjs` guards that wiring without a browser.
 - **The UI proofs assert structure, not copy.** `scripts/ui-smoke.mjs` locates
   elements through `data-testid` hooks, accessible `aria-label`s, and Help `data-slug`s;
   `scripts/ui-smoke.test.mjs` fails when one it uses is missing from `src/web/src` or
@@ -836,7 +849,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 39. **The lint gate is zero-warning and guarded.** `npm run lint` composes
     `eslint . --max-warnings=0`, `bash -n` plus `shellcheck --severity=warning` over
     `deploy/*.sh` and `scripts/*.sh`,
-    `actionlint deploy/ci-workflow.yml .github/workflows/ci.yml`,
+    `actionlint deploy/ci-workflow.yml .github/workflows/ci.yml deploy/screenshot-smoke-workflow.yml`,
     the unit gate over `deploy/agent-process-segments.service` (`systemd-analyze verify`,
     the reviewed sandboxing directives, and the offline `systemd-analyze security`
     exposure ceiling), and

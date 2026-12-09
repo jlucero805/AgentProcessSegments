@@ -148,6 +148,19 @@ checked for the expected dimensions. Only after all eleven images pass does the 
 replace the committed files; a failure or interrupt before that point leaves the old
 images untouched, and a failure during the replace restores the previous set.
 
+The clean-host proof runs from the `deploy/screenshot-smoke-workflow.yml` source template,
+published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
+`workflow`-scoped credential. It runs daily, on manual `workflow_dispatch`, and on a pull
+request labeled `screenshot-smoke`; installs a pinned Puppeteer and its matching Chrome for
+Testing; refuses an active `agent-process-segments-terminal.service`; then runs
+`scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs its
+persistent-daemon proof and rewrites the terminal capture during the run. Reproduce it
+locally after the build and Puppeteer install above:
+
+```bash
+./scripts/screenshot-smoke.sh
+```
+
 ![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
 
 *Floor: six process columns, cell filters, agent status, and unchecked-work markers.*
@@ -806,6 +819,7 @@ deploy
   agent-process-segments-terminal.service  detached PTY daemon unit
   vps.md                   install, tunnel, update, and restart runbook
   ci-workflow.yml          CI workflow source template (copied to .github/workflows/ci.yml)
+  screenshot-smoke-workflow.yml  clean-host screenshot smoke source (publish to .github/workflows/screenshot-smoke.yml)
 ```
 
 ## API
@@ -888,8 +902,9 @@ rejects local copies of that helper and inline `mode & 0o777` masks.
 `npm test` also runs `npm run test:e2e-env`, a `node:test` guard auto-discovered from
 `scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their
 children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the
-interrupt cleanup coordinator, the GitHub credential-scope preflight, and the offline
-external-link classifier; it is not counted in the vitest totals.
+interrupt cleanup coordinator, the clean-host screenshot-smoke wiring, the GitHub
+credential-scope preflight, and the offline external-link classifier; it is not counted
+in the vitest totals.
 
 `npm run test:web-stress` and `npm run test:server-stress` are the manual parallel-load
 proofs for the web and server suites. They share one runner
@@ -923,9 +938,9 @@ an hour, and add `--apply` to delete them.
 TypeScript sources, `scripts/**/*.mjs`, the root and web config files, and `.opencode`
 plugin sources when present, with the `react-hooks` `recommended-latest` preset for the
 SPA. It also runs `bash -n` and `shellcheck --severity=warning` over `deploy/*.sh` and
-`scripts/*.sh`, `actionlint` over `deploy/ci-workflow.yml` and
-`.github/workflows/ci.yml`, and the unit gate over
-`deploy/agent-process-segments.service`, and fails on any warning, shell syntax
+`scripts/*.sh`, `actionlint` over `deploy/ci-workflow.yml`,
+`.github/workflows/ci.yml`, and `deploy/screenshot-smoke-workflow.yml`, and the unit gate
+over `deploy/agent-process-segments.service`, and fails on any warning, shell syntax
 error, workflow error, or unit diagnostic. It runs `markdownlint-cli2` over every tracked
 `*.md` (the root docs, `docs/`, `deploy/vps.md`, and `.opencode/skills`) with a
 120-column prose cap and tables, fences, and headings exempt from MD013, and a Markdown
@@ -1045,7 +1060,9 @@ get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_
 settings, credentials, `LANG`, and `TZ` cannot change the staged board;
 `npm run test:e2e-env` guards the pins. Interrupting the run with `SIGINT` or `SIGTERM`
 closes the capture browser, stops the spawned brain and daemon, and removes the temp
-board.
+board. The `deploy/screenshot-smoke-workflow.yml` source template runs the same capture
+through `scripts/screenshot-smoke.sh` on a clean host once published; see
+[Screens](#screens).
 
 CI (`.github/workflows/ci.yml`, published byte-for-byte from the
 `deploy/ci-workflow.yml` template) runs an `npm audit --omit=dev --audit-level=high`
@@ -1054,6 +1071,13 @@ workflow, and the HTTP/MCP smoke scripts on pushes to `main` and on pull request
 also re-runs the web suite with `NODE_ENV=production`, exercising the inherited-production
 React-resolution path. Edit the template, copy it over the published file, and let
 `src/server/test/ci-workflow.test.ts` fail if the two diverge.
+
+The clean-host screenshot smoke is a separate, opt-in workflow sourced from
+`deploy/screenshot-smoke-workflow.yml`. Publish it byte-for-byte to
+`.github/workflows/screenshot-smoke.yml` with a `workflow`-scoped credential. Once
+published, it runs the real capture daily, on manual dispatch, and on a PR labeled
+`screenshot-smoke`, using a pinned Puppeteer/Chrome install so the clean-host PTY path is
+exercised instead of only source-checked.
 
 A push that adds or edits a file under `.github/workflows/` also needs a `workflow`-scoped
 credential. Run `npm run check:github-scope` before such a push: exit 0 is the only green

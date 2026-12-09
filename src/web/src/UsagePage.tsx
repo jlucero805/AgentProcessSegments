@@ -921,6 +921,10 @@ export function UsagePage({
   const [globalProcess, setGlobalProcess] = useState<ProcessConfig | null>(null);
 
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
+  // A scope restored from the URL renders before the shared cell list lands, so
+  // keep the select's value valid with a pending option until the real one exists.
+  const hasSelectedCellOption =
+    cellId !== null && cellId !== '' && cellsFeed.cells.some((cell) => cell.id === cellId);
   const inheritsProcess = selectedCell !== null && selectedCell.process === null;
   // The all-cells table can show inherited cells too, so load the global
   // template as soon as any known cell needs it, not only when one is focused.
@@ -1060,6 +1064,9 @@ export function UsagePage({
                 {cell.name}
               </option>
             ))}
+            {cellId !== null && cellId !== '' && !hasSelectedCellOption ? (
+              <option value={cellId}>Loading cell…</option>
+            ) : null}
           </Select>
           {cellId ? (
             <Select

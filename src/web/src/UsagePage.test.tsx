@@ -128,11 +128,11 @@ function renderUsage(
   const onSelectModel = scope.onSelectModel ?? vi.fn();
   const onSelectRequest = scope.onSelectRequest ?? vi.fn();
   const refreshToken = scope.refreshToken ?? 0;
-  const element = (token: number) => (
+  const element = (token: number, feed = cellsFeed) => (
     <UsagePage
       onError={onError}
       budgetFeed={budgetFeed}
-      cellsFeed={cellsFeed}
+      cellsFeed={feed}
       cellId={scope.cellId ?? null}
       onSelectCell={onSelectCell}
       segment={scope.segment ?? null}
@@ -154,7 +154,7 @@ function renderUsage(
     onSelectModel,
     onSelectRequest,
     refreshToken,
-    rerenderUsage: (token: number) => view.rerender(element(token)),
+    rerenderUsage: (token: number, feed = cellsFeed) => view.rerender(element(token, feed)),
   };
 }
 
@@ -817,6 +817,57 @@ describe('UsagePage', () => {
     expect(screen.queryByRole('option', { name: 'Alpha' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();
   });
+
+  it('shows the scoped cell option before the shared cell list loads', async () => {
+    installFetch();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false }), {
+      cellId: 'cell-1',
+    });
+
+    const select = screen.getByLabelText('Filter usage by cell') as HTMLSelectElement;
+    expect(select).toHaveValue('cell-1');
+    expect(select.selectedOptions).toHaveLength(1);
+    expect(select.selectedOptions[0]).toHaveTextContent('Loading cell…');
+    expect(screen.getByRole('option', { name: 'All cells' })).toBeInTheDocument();
+
+    await screen.findByText('Effective cost');
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('treats an empty cell id as no scope', async () => {
+    installFetch();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [] }), { cellId: '' });
+    await screen.findByText('Effective cost');
+
+    const select = screen.getByLabelText('Filter usage by cell') as HTMLSelectElement;
+    expect(select).toHaveValue('');
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option', { name: 'All cells' })).toBeInTheDocument();
+  });
+
+  it('replaces the pending cell option with the loaded name without changing the value', async () => {
+    installFetch();
+    const { rerenderUsage } = renderUsage(
+      {},
+      vi.fn(),
+      makeCellsFeed({ cells: [], loaded: false }),
+      { cellId: 'cell-1' },
+    );
+
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
+
+    rerenderUsage(0, makeCellsFeed({ cells: CELLS }));
+
+    expect(await screen.findByRole('option', { name: 'Alpha' })).toBeInTheDocument();
+    const select = screen.getByLabelText('Filter usage by cell') as HTMLSelectElement;
+    expect(select).toHaveValue('cell-1');
+    expect(select.selectedOptions[0]).toHaveTextContent('Alpha');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .filter((option) => (option as HTMLOptionElement).value === 'cell-1'),
+    ).toHaveLength(1);
+    expect(screen.queryByRole('option', { name: 'Loading cell…' })).not.toBeInTheDocument();
+  }, USAGE_TEST_TIMEOUT_MS);
 
   it('labels an inherited cell from the global process template', async () => {
     const process = makeProcessResponse();

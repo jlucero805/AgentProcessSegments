@@ -211,6 +211,16 @@ async function waitForTerminal<T>(assertion: () => T): Promise<T> {
   throw lastError ?? new Error('terminal condition was not met');
 }
 
+// The toolbar + is disabled until the initial ensure resolves. A role query alone
+// returns it while still disabled, so wait for the button to be actionable.
+async function newTerminalButton(): Promise<HTMLElement> {
+  return waitForTerminal(() => {
+    const button = screen.getByRole('button', { name: /^New terminal:/ });
+    expect(button).toBeEnabled();
+    return button;
+  });
+}
+
 async function advance(ms: number): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -413,7 +423,7 @@ describe('TerminalPanel', () => {
 
     renderPanel();
 
-    const add = await screen.findByRole('button', { name: /^New terminal:/ });
+    const add = await newTerminalButton();
     await act(async () => {
       add.click();
       add.click();
@@ -948,11 +958,7 @@ describe('TerminalPanel', () => {
     renderPanel({ onSessionsChanged });
     await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
-      }),
-    );
+    fireEvent.click(await newTerminalButton());
     await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
     await flush();
     expect(onSessionsChanged).toHaveBeenCalledTimes(2);
@@ -1011,11 +1017,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'New terminal: all 4 terminal sessions are running; close one first',
-      }),
-    );
+    fireEvent.click(await newTerminalButton());
 
     await waitForTerminal(() => expect(onError).toHaveBeenCalledWith(message));
   });
@@ -1249,11 +1251,7 @@ describe('TerminalPanel cross-tab sync', () => {
     );
     const afterEnsure = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
-      }),
-    );
+    fireEvent.click(await newTerminalButton());
     await waitForTerminal(() =>
       expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).not.toBe(afterEnsure),
     );

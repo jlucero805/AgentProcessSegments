@@ -211,6 +211,17 @@ async function waitForTerminal<T>(assertion: () => T): Promise<T> {
   throw lastError ?? new Error('terminal condition was not met');
 }
 
+// The toolbar `+` exists while the initial ensure is still pending, but it is
+// disabled until `loading` clears. Clicking it before then is a no-op, so wait
+// for an actionable button (the colon suffix excludes the body "New terminal").
+async function newTerminalButton(): Promise<HTMLElement> {
+  return waitForTerminal(() => {
+    const button = screen.getByRole('button', { name: /^New terminal:/ });
+    expect(button).toBeEnabled();
+    return button;
+  });
+}
+
 async function advance(ms: number): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -416,7 +427,7 @@ describe('TerminalPanel', () => {
       expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument(),
     );
 
-    const add = await screen.findByRole('button', { name: /^New terminal:/ });
+    const add = await newTerminalButton();
     await act(async () => {
       add.click();
       add.click();
@@ -951,11 +962,7 @@ describe('TerminalPanel', () => {
     renderPanel({ onSessionsChanged });
     await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
-      }),
-    );
+    fireEvent.click(await newTerminalButton());
     await waitForTerminal(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
     await flush();
     expect(onSessionsChanged).toHaveBeenCalledTimes(2);
@@ -1014,11 +1021,7 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel({ onError });
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'New terminal: all 4 terminal sessions are running; close one first',
-      }),
-    );
+    fireEvent.click(await newTerminalButton());
 
     await waitForTerminal(() => expect(onError).toHaveBeenCalledWith(message));
   });
@@ -1252,11 +1255,7 @@ describe('TerminalPanel cross-tab sync', () => {
     );
     const afterEnsure = window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY);
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
-      }),
-    );
+    fireEvent.click(await newTerminalButton());
     await waitForTerminal(() =>
       expect(window.localStorage.getItem(TERMINAL_SESSIONS_SYNC_KEY)).not.toBe(afterEnsure),
     );

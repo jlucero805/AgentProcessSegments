@@ -12,7 +12,7 @@ import {
 import { segmentForState } from '../process/definition.js';
 import { RequestSegmentRepository } from '../usage/segments.js';
 
-export type RequestErrorCode = 'NOT_FOUND' | 'ILLEGAL_TRANSITION';
+export type RequestErrorCode = 'NOT_FOUND' | 'ILLEGAL_TRANSITION' | 'BUSY';
 
 export class RequestError extends Error {
   constructor(
@@ -260,6 +260,27 @@ export class RequestRepository {
       );
     }
     this.write(id, [['state', to]]);
+    const updated = this.require(id);
+    const segment = segmentForState(updated.state, updated.clarifyStarted);
+    if (segment) this.segments.enter(id, updated.cellId, segment);
+    else this.segments.close(id);
+    return updated;
+  }
+
+  /**
+   * Operator move: set the lane directly, bypassing the marker-driven transition
+   * graph. A working request is refused; terminal targets are closed by the route.
+   */
+  moveTo(id: string, to: State, clarifyStarted?: boolean): Request {
+    const request = this.require(id);
+    if (request.agentStatus === 'working') {
+      throw new RequestError('BUSY', 'cannot move a request while its agent is working');
+    }
+    const fields: Array<[string, string | number]> = [['state', to]];
+    if (clarifyStarted !== undefined) {
+      fields.push(['clarify_started', clarifyStarted ? 1 : 0]);
+    }
+    this.write(id, fields);
     const updated = this.require(id);
     const segment = segmentForState(updated.state, updated.clarifyStarted);
     if (segment) this.segments.enter(id, updated.cellId, segment);

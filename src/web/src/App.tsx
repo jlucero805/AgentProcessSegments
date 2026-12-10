@@ -1,4 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { Board } from './Board';
 import { BudgetBanner } from './BudgetBanner';
 import { CellBar } from './CellBar';
@@ -6,6 +15,7 @@ import { CellModal } from './CellModal';
 import { ConfigPage } from './ConfigPage';
 import { CreateModal } from './CreateModal';
 import { HelpPanel } from './HelpPanel';
+import { PanelResizeHandle } from './PanelResizeHandle';
 import { KbEntries } from './KbEntries';
 import { MasterDetail } from './MasterDetail';
 import { RequestDetail } from './RequestDetail';
@@ -26,6 +36,7 @@ import { api } from './api';
 import { GETTING_STARTED_HELP, REPO_URL } from './links';
 import { mergeSlashCommands } from './slash';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
+import { usePanelSize } from './panelSize';
 import { terminalBadge } from './terminalSessions';
 import type { CellDetail, CommandInfo, TerminalStatus, UsageSegment } from './types';
 import { USAGE_SEGMENTS } from './types';
@@ -186,6 +197,13 @@ function OperatorShell() {
   const [error, setError] = useState<string | null>(null);
   const [boardKey, setBoardKey] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
+  const sidebarSize = usePanelSize({
+    axis: 'x',
+    storageKey: 'aps-layout:sidebar-width',
+    defaultSize: 224,
+    min: 180,
+    max: 360,
+  });
   const helpButtonRef = useRef<HTMLButtonElement | null>(null);
   const helpWasOpen = useRef(false);
   const budgetFeed = useBudgets(setError);
@@ -453,8 +471,9 @@ function OperatorShell() {
         id="app-sidebar"
         data-testid="sidebar"
         data-open={navOpen}
+        style={{ '--sidebar-w': `${sidebarSize.size}px` } as CSSProperties}
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col gap-4 border-r border-zinc-900 bg-zinc-950 p-3 transition-transform duration-200 md:static md:z-auto md:w-56 md:translate-x-0',
+          'fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col gap-4 border-r border-zinc-900 bg-zinc-950 p-3 transition-transform duration-200 md:relative md:z-auto md:w-[var(--sidebar-w)] md:translate-x-0',
           navOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
@@ -638,6 +657,15 @@ function OperatorShell() {
             </a>
           </div>
         </div>
+        <PanelResizeHandle
+          orientation="vertical"
+          label="Resize menu"
+          testId="sidebar-resize"
+          className="right-0 hidden md:block"
+          onPointerDown={sidebarSize.onPointerDown}
+          onDoubleClick={sidebarSize.onDoubleClick}
+          onKeyDown={sidebarSize.onKeyDown}
+        />
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">

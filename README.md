@@ -772,7 +772,7 @@ src/web
   src/App.tsx         shell: nav, cell bar, board, usage page, detail drawer, Help route
   src/HelpPanel.tsx   full-height docs overlay: nav rail, markdown, on-this-page
   src/docs.ts         help slugs, relative link/image rewriting, heading anchors
-  src/Board.tsx       six columns, drag-to-advance, agent badges
+  src/Board.tsx       six columns, drag to any lane, agent badges
   src/UsagePage.tsx   overall/cell usage dashboard, reported/estimated cost chart
   src/ScorecardsPage.tsx persisted scorecard history: grouped per cell, flat cross-cell, or latest per cell
   src/Scorecard.tsx   shared markdown renderer for one report
@@ -815,7 +815,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2058 vitest cases: 1385 server cases across 69 files (state machine,
+`npm test` runs 2063 vitest cases: 1386 server cases across 69 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -831,7 +831,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 673 web cases across 43 files (shared contract re-exports, NDJSON
+real socket) and 677 web cases across 44 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,

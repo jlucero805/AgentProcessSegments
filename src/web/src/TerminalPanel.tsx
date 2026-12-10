@@ -3,6 +3,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, describeError } from './api';
+import { PanelResizeHandle } from './PanelResizeHandle';
+import { usePanelSize } from './panelSize';
 import {
   reconnectDelay,
   shouldAutoReconnect,
@@ -124,6 +126,14 @@ export function TerminalPanel({
   onError,
   onSessionsChanged,
 }: TerminalPanelProps) {
+  const panelSize = usePanelSize({
+    axis: 'y',
+    storageKey: 'aps-layout:terminal-height',
+    defaultSize: () => Math.round(window.innerHeight * 0.45),
+    min: 160,
+    max: () => Math.max(220, window.innerHeight - 160),
+    invert: true,
+  });
   const containerRef = useRef<HTMLDivElement>(null);
   // Read the stored id once, but do not make it live until the session list has
   // confirmed it still exists; otherwise the socket would open against a stale id.
@@ -719,10 +729,22 @@ export function TerminalPanel({
       data-testid="terminal-panel"
       className={cn(
         'fixed z-50 hidden flex-col border-t border-zinc-800 bg-zinc-950 shadow-2xl md:flex',
-        maximized ? 'inset-0' : 'inset-x-0 bottom-0 h-[45vh] md:left-56',
+        maximized ? 'inset-0' : 'inset-x-0 bottom-0 md:left-56',
       )}
+      style={maximized ? undefined : { height: panelSize.size }}
       aria-label="Terminal"
     >
+      {!maximized ? (
+        <PanelResizeHandle
+          orientation="horizontal"
+          label="Resize terminal"
+          testId="terminal-resize"
+          className="top-0"
+          onPointerDown={panelSize.onPointerDown}
+          onDoubleClick={panelSize.onDoubleClick}
+          onKeyDown={panelSize.onKeyDown}
+        />
+      ) : null}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-zinc-800 px-2 py-1">
         {sessions.map((session, index) => (
           <div

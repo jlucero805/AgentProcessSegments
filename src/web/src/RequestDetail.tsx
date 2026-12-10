@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api, describeError, streamNdjson } from './api';
 import { ClarifyChat } from './ClarifyChat';
+import { PanelResizeHandle } from './PanelResizeHandle';
 import { RequestHarnessTerminal } from './RequestHarnessTerminal';
 import { TranscriptList } from './TranscriptList';
 import { formFromRequest, patchFromForm, type RequestFormState } from './requestForm';
+import { usePanelSize } from './panelSize';
 import { mergeSlashCommands } from './slash';
 import {
   formatCacheHitRate,
@@ -61,6 +63,14 @@ const STATE_TONES: Record<State, 'purple' | 'blue' | 'amber' | 'green' | 'red' |
 
 /** Right-side request drawer: editable fields, workflow actions, chat, and digest. */
 export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: RequestDetailProps) {
+  const drawerSize = usePanelSize({
+    axis: 'x',
+    storageKey: 'aps-layout:request-width',
+    defaultSize: 736,
+    min: 360,
+    max: () => Math.max(420, Math.min(1100, window.innerWidth - 280)),
+    invert: true,
+  });
   const [request, setRequest] = useState<Request | null>(null);
   const [form, setForm] = useState<RequestFormState | null>(null);
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -364,9 +374,21 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       data-testid="request-detail"
       className={cn(
         'fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl',
-        maximized ? 'max-w-none' : 'max-w-[46rem]',
+        maximized ? 'max-w-none' : 'md:w-[var(--drawer-w)] md:max-w-none',
       )}
+      style={{ '--drawer-w': `${drawerSize.size}px` } as CSSProperties}
     >
+      {!maximized ? (
+        <PanelResizeHandle
+          orientation="vertical"
+          label="Resize request"
+          testId="request-resize"
+          className="left-0 hidden md:block"
+          onPointerDown={drawerSize.onPointerDown}
+          onDoubleClick={drawerSize.onDoubleClick}
+          onKeyDown={drawerSize.onKeyDown}
+        />
+      ) : null}
       <header className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
         {request ? (
           <>

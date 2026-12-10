@@ -4425,3 +4425,27 @@ turn.
 idle pane can be preempted after 60 seconds even if the browser is still attached; active
 typing keeps it. The terminal protocol carries one extra informational field, and the
 idle window adds one validated environment setting.
+
+## D170. Board drag is an operator move and docked panes are drag-resizable
+
+**Context.** The board only allowed a card to move along legal, mostly forward,
+single-step transitions, and moving into Plan/Implement/Finalize started an agent turn.
+Operators wanted to place a card in any lane directly. The left menu, right request
+drawer, and bottom terminal also had fixed widths/heights, so a wide terminal, drawer, or
+menu could not be tuned to the screen.
+
+**Decision.** Add `POST /api/requests/:id/move` backed by `RequestRepository.moveTo`, which
+sets the lane directly instead of walking the marker-driven transition graph. It refuses a
+request whose agent is working, enters or closes the segment row, and the route disposes the
+engine for terminal targets. The board uses it for every column: Requests sets
+`clarifyStarted=false`, Plan sets `true`, and other lanes keep it. A drag changes the lane
+only; it no longer starts a turn, so starting work stays an explicit action or the master's
+job. Add one persisted `usePanelSize` hook and `PanelResizeHandle` for the left menu width,
+right request-drawer width, and bottom terminal height: pointer drag, clamped bounds,
+keyboard arrows, double-click reset, and localStorage per pane. Mobile keeps its existing
+full-width/full-screen behavior; maximized panes ignore the stored size.
+
+**Cost.** A drag can skip or rewind the marker workflow, so lane placement is an explicit
+operator override rather than proof that the segment ran. Dragging to a terminal state
+closes live work through the normal dispose path. Three panes gain persisted layout state
+and a small shared hook; no dependency or server schema change.

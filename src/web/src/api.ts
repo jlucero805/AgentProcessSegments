@@ -196,6 +196,12 @@ export const api = {
   getRequest(id: string): Promise<Request> {
     return request(`/api/requests/${encodeURIComponent(id)}`);
   },
+  moveRequest(id: string, state: State, clarifyStarted?: boolean): Promise<Request> {
+    return request(`/api/requests/${encodeURIComponent(id)}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ state, clarifyStarted }),
+    });
+  },
   createRequest(input: {
     title: string;
     body?: string;

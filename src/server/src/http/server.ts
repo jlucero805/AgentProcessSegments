@@ -143,6 +143,10 @@ const listQuerySchema = z.object({
 });
 
 const transitionSchema = z.object({ to: z.enum(STATES) });
+const moveSchema = z.object({
+  state: z.enum(STATES),
+  clarifyStarted: z.boolean().optional(),
+});
 const sendSchema = z.object({ text: z.string().min(1) });
 const indexSchema = z.object({
   digest: z.string().nullable().optional(),
@@ -851,6 +855,17 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const { to } = transitionSchema.parse(request.body);
     const updated = repo.transition(id, to);
     if (isTerminal(to)) await engine.dispose(id);
+    return updated;
+  });
+
+  app.post('/api/requests/:id/move', async (request) => {
+    const { id } = request.params as { id: string };
+    const body = moveSchema.parse(request.body);
+    if (engine.hasLive(id)) {
+      throw new RequestError('BUSY', 'cannot move a request while its agent is working');
+    }
+    const updated = repo.moveTo(id, body.state, body.clarifyStarted);
+    if (isTerminal(updated.state)) await engine.dispose(id);
     return updated;
   });
 

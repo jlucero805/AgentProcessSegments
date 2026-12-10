@@ -5284,3 +5284,23 @@ describe('request harness terminal routes', () => {
     expect(closed.json()).toEqual({ closed: true });
   });
 });
+
+describe('request lane moves', () => {
+  it('moves directly between lanes and back to intake', async () => {
+    await makeApp();
+    const created = (
+      await call('POST', '/api/requests', { title: 'lane move probe' })
+    ).json() as { id: string };
+
+    const moved = await call('POST', `/api/requests/${created.id}/move`, { state: 'merge' });
+    expect(moved.status).toBe(200);
+    expect(moved.json()).toMatchObject({ state: 'merge' });
+
+    const back = await call('POST', `/api/requests/${created.id}/move`, {
+      state: 'clarify',
+      clarifyStarted: false,
+    });
+    expect(back.status).toBe(200);
+    expect(back.json()).toMatchObject({ state: 'clarify', clarifyStarted: false });
+  });
+});

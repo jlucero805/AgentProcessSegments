@@ -113,18 +113,18 @@ describe('Board', () => {
     fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: transfer });
 
     await waitFor(() => {
-      const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/transition'));
+      const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/move'));
       expect(call).toBeTruthy();
     });
 
-    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/transition'));
-    if (!call) throw new Error('expected a transition call');
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/move'));
+    if (!call) throw new Error('expected a move call');
     const init = call[1]!;
     expect(init.method).toBe('POST');
-    expect(init.body).toBe(JSON.stringify({ to: 'review' }));
+    expect(init.body).toBe(JSON.stringify({ state: 'review' }));
   });
 
-  it('starts a dispatch turn without waiting for the stream', async () => {
+  it('moves a card to Implement without starting a turn', async () => {
     const fetchMock = installFetch([
       makeRequest({ id: 'c', title: 'Kick off', clarifyStarted: true }),
     ]);
@@ -138,13 +138,15 @@ describe('Board', () => {
     fireEvent.drop(screen.getByTestId('column-dispatch'), { dataTransfer: transfer });
 
     await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(([url]) => String(url).endsWith('/dispatch?detach=1')),
-      ).toBe(true);
+      const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/move'));
+      expect(call?.[1]?.body).toBe(JSON.stringify({ state: 'dispatch' }));
     });
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/dispatch')),
+    ).toBe(false);
   });
 
-  it('refuses an illegal workflow jump before calling the API', async () => {
+  it('moves a card directly across lanes', async () => {
     const fetchMock = installFetch([
       makeRequest({ id: 'd', title: 'No shortcuts', clarifyStarted: true }),
     ]);
@@ -158,8 +160,11 @@ describe('Board', () => {
     fireEvent.dragStart(card as HTMLElement, { dataTransfer: transfer });
     fireEvent.drop(screen.getByTestId('column-finalize'), { dataTransfer: transfer });
 
-    expect(onError).toHaveBeenCalled();
-    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/finalize'))).toBe(false);
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/move'));
+      expect(call?.[1]?.body).toBe(JSON.stringify({ state: 'finalize' }));
+    });
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it('shows Index all only in Finalize and requires a second click', async () => {

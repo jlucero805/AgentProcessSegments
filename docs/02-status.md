@@ -613,7 +613,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2058 vitest cases (one environmental root-skip): 1385 server across 69 files and 673 web across 43 files.
+- 2063 vitest cases (one environmental root-skip): 1386 server across 69 files and 677 web across 44 files.
   Both suites cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact
   count; `0` or `off` uncaps). The manual stress runners forward that override to the suite
   child while still scrubbing other inherited `APS_*` names. Also runs `scripts/smoke.sh` (built brain),

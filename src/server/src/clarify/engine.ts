@@ -184,13 +184,20 @@ export interface EngineDeps {
   onTurnFailure?: (event: TurnFailureNotification) => void;
   /**
    * Acquire exclusive use of a request conversation before a structured turn.
-   * Throws when a human is actively driving the interactive terminal.
+   * Throws when a master turn must defer to active human input; a human lane
+   * move passes `preempt` so the TUI is stopped instead.
    */
-  beforeTurn?: (id: string) => Promise<void>;
+  beforeTurn?: (id: string, options?: { preempt?: boolean }) => Promise<void>;
   /** Release the request conversation after a turn (including failure/timeout). */
   afterTurn?: (id: string) => void;
   /** Close the interactive harness terminal for a conversation, if one lives. */
   closeTerminal?: (id: string) => Promise<void> | void;
+}
+
+/** How a turn should treat an attached request terminal. */
+export interface TurnStartOptions {
+  /** A human lane move wins over the TUI; the master leaves this false. */
+  preemptTerminal?: boolean;
 }
 
 export class Engine {
@@ -239,8 +246,10 @@ export class Engine {
     if (this.discarded.has(id)) throw new Error(`session ${id} was discarded`);
   }
 
-  private async enterTurn(id: string): Promise<void> {
-    await this.deps.beforeTurn?.(id);
+  private async enterTurn(id: string, options: TurnStartOptions = {}): Promise<void> {
+    await this.deps.beforeTurn?.(id, {
+      preempt: options.preemptTerminal === true,
+    });
   }
 
   private leaveTurn(id: string): void {
@@ -474,12 +483,13 @@ export class Engine {
     id: string,
     extraPrompt = '',
     segment?: SegmentId,
+    options: TurnStartOptions = {},
   ): Promise<LiveTurn> {
     const existing = this.turns.get(id);
     if (existing) return existing;
 
     this.assertSpend(this.repo.require(id).cellId);
-    await this.enterTurn(id);
+    await this.enterTurn(id, options);
     const live = this.turns.get(id);
     if (live) return live;
     try {
@@ -503,12 +513,17 @@ export class Engine {
     }
   }
 
-  async send(id: string, text: string, segment?: SegmentId): Promise<LiveTurn> {
+  async send(
+    id: string,
+    text: string,
+    segment?: SegmentId,
+    options: TurnStartOptions = {},
+  ): Promise<LiveTurn> {
     const existing = this.turns.get(id);
     if (existing) return existing;
     // Sending the first message is starting clarify, even if `/start` was skipped.
     this.assertSpend(this.repo.require(id).cellId);
-    await this.enterTurn(id);
+    await this.enterTurn(id, options);
     const live = this.turns.get(id);
     if (live) return live;
     try {
@@ -520,10 +535,10 @@ export class Engine {
     }
   }
 
-  async kickoffDispatch(id: string): Promise<LiveTurn> {
+  async kickoffDispatch(id: string, options: TurnStartOptions = {}): Promise<LiveTurn> {
     const existing = this.turns.get(id);
     if (existing) return existing;
-    await this.enterTurn(id);
+    await this.enterTurn(id, options);
     const live = this.turns.get(id);
     if (live) return live;
     try {
@@ -542,10 +557,10 @@ export class Engine {
     }
   }
 
-  async kickoffFinalize(id: string): Promise<LiveTurn> {
+  async kickoffFinalize(id: string, options: TurnStartOptions = {}): Promise<LiveTurn> {
     const existing = this.turns.get(id);
     if (existing) return existing;
-    await this.enterTurn(id);
+    await this.enterTurn(id, options);
     const live = this.turns.get(id);
     if (live) return live;
     try {

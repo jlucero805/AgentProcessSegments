@@ -195,6 +195,10 @@ export class SessionStore {
       const sameConfig =
         existing.info.alive && existing.info.harness?.fingerprint === spec.meta.fingerprint;
       if (sameConfig) {
+        // A fresh pane (or a re-ensure after a master turn) gets one idle window
+        // before the master may preempt; later presence/focus traffic must not
+        // extend it.
+        existing.info.lastInputAt = Date.now();
         return {
           session: this.info(existing),
           created: false,
@@ -256,6 +260,7 @@ export class SessionStore {
         kind: fields.kind,
         createdAt: now,
         lastActivityAt: now,
+        lastInputAt: now,
         alive: true,
         exitCode: null,
         ...(fields.key ? { key: fields.key } : {}),
@@ -364,6 +369,7 @@ export class SessionStore {
     const session = this.sessions.get(id);
     if (!session || !session.info.alive) return;
     session.info.lastActivityAt = Date.now();
+    session.info.lastInputAt = Date.now();
     session.pty.write(data);
   }
 

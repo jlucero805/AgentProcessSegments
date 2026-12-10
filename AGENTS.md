@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2056 vitest cases: 1383 server across 69 files (one environmental root-skip) and 673 web across 43 files, all green.
+- 2058 vitest cases: 1385 server across 69 files (one environmental root-skip) and 673 web across 43 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1383 server + 673 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1385 server + 673 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
@@ -370,13 +370,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **Request chats are leased harness terminals.** The request drawer mounts a PTY running
   the selected harness TUI; the browser never supplies its command, args, env, or cwd.
   `Engine.prepareInteractive` derives them from the request worktree and generated MCP
-  config. `HarnessTerminalService` owns the single-driver lease: before a structured turn
-  it stops an idle TUI or defers the candidate when a human is active. Never run the TUI
-  and a headless turn against one harness session at once. Request terminals are tagged
-  `kind: harness` with a request key and config fingerprint, live in their own cap of
-  four, and stay out of the desktop shell list, badge, and cap. Human TUI turns are not
-  mirrored into the APS transcript or usage ledger in v1; document that trade-off instead
-  of deriving automation from harness-internal logs.
+  config. `HarnessTerminalService` owns the single-driver lease. Only real input
+  (keystroke/paste) refreshes it; attach/focus/resize/replay do not, and `ensure` seeds
+  one idle window (`APS_TERMINAL_IDLE_MS`, default 60 s). A master turn defers while fresh
+  input is inside that window and preempts an idle TUI; a human lane move always preempts,
+  losing half-typed input. Never run the TUI and a headless turn against one harness
+  session at once; a failed stop is `409 handoff_failed` and starts no turn. Request
+  terminals are tagged `kind: harness` with a request key and config fingerprint, live in
+  their own cap of four, and stay out of the desktop shell list, badge, and cap. Human TUI
+  turns are not mirrored into the APS transcript or usage ledger in v1; document that
+  trade-off instead of deriving automation from harness-internal logs.
 - **Puppeteer is not a project dependency.** `scripts/ui-smoke.mjs` and
   `scripts/screenshots.mjs` both fail without it unless `--allow-missing-puppeteer`
   is passed.

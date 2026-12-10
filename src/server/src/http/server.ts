@@ -58,7 +58,11 @@ import {
   type TerminalAttachment,
   type TerminalBackend,
 } from '../terminal/service.js';
-import { SessionBusyError, type HarnessTerminalService } from '../terminal/harness-service.js';
+import {
+  HandoffError,
+  SessionBusyError,
+  type HarnessTerminalService,
+} from '../terminal/harness-service.js';
 import {
   MAX_TERMINAL_FRAME_BYTES,
   MAX_TERMINAL_INPUT_CHARS,
@@ -533,7 +537,8 @@ function sessionTurn(
   if (id === KB_SESSION_ID) return engine.startKb(text ?? '');
   if (isSetupSession(id)) return engine.startSetup(text ?? '', id);
   if (isMasterSession(id)) return engine.startMaster(text ?? '', id, context);
-  return text === undefined ? engine.start(id) : engine.send(id, text);
+  const options = { preemptTerminal: true };
+  return text === undefined ? engine.start(id, '', undefined, options) : engine.send(id, text, undefined, options);
 }
 
 /** `?detach=1` starts a workflow turn without holding the HTTP response open. */
@@ -703,6 +708,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     }
     if (error instanceof SessionBusyError) {
       return reply.code(409).send({ error: 'session_busy', message: error.message });
+    }
+    if (error instanceof HandoffError) {
+      return reply.code(409).send({ error: error.code, message: error.message });
     }
     if (error instanceof TerminalError) {
       return reply.code(400).send({ error: 'terminal', message: error.message });
@@ -962,7 +970,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       reply,
       engine,
       id,
-      engine.kickoffDispatch(id),
+      engine.kickoffDispatch(id, { preemptTerminal: true }),
       () => repo.get(id),
       wantsDetach(request.query),
     );
@@ -974,7 +982,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       reply,
       engine,
       id,
-      engine.kickoffFinalize(id),
+      engine.kickoffFinalize(id, { preemptTerminal: true }),
       () => repo.get(id),
       wantsDetach(request.query),
     );

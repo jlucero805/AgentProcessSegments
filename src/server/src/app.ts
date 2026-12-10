@@ -162,6 +162,7 @@ export async function main(): Promise<void> {
       engine,
       terminal: terminalBackend,
       errors,
+      idleMs: config.terminalIdleMs,
     });
     const skills = new SkillCatalog();
     const docs = new DocsService(config.docsDir);

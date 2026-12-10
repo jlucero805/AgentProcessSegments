@@ -13,6 +13,16 @@ export class SessionBusyError extends Error {
   }
 }
 
+/** A human-requested handoff could not stop the interactive TUI safely. */
+export class HandoffError extends Error {
+  readonly code = 'handoff_failed';
+
+  constructor(message = 'Could not hand this request to the master; close the terminal and retry.') {
+    super(message);
+    this.name = 'HandoffError';
+  }
+}
+
 export interface HarnessTerminalStatus {
   available: boolean;
   owner: 'human' | 'master' | 'none';
@@ -125,8 +135,12 @@ export class HarnessTerminalService {
     return this.withLock(id, () => this.stop(requestKey(id)));
   }
 
-  /** Called by the engine before a structured turn starts. */
-  async beforeTurn(id: string): Promise<void> {
+  /**
+   * Called by the engine before a structured turn starts. A master turn may
+   * defer when real human input is inside the idle window; a human lane move
+   * (`preempt: true`) always wins and stops the TUI.
+   */
+  async beforeTurn(id: string, options: { preempt?: boolean } = {}): Promise<void> {
     if (this.deps.repo.get(id) === null) return;
     await this.withLock(id, async () => {
       this.leased.add(id);
@@ -142,9 +156,14 @@ export class HarnessTerminalService {
       const session = sessions.find((entry) => entry.alive) ?? sessions[0];
       if (!session) return;
 
+      // Only real human input refreshes the lease. Presence, attach, focus,
+      // resize, and replay frames leave `lastInputAt` alone; `ensure` seeds it
+      // once so a freshly opened pane gets the idle window before a takeover.
+      const lastInputAt = session.lastInputAt ?? session.lastActivityAt;
       if (
+        options.preempt !== true &&
         session.attached > 0 &&
-        Date.now() - session.lastActivityAt < this.idleMs
+        Date.now() - lastInputAt < this.idleMs
       ) {
         this.leased.delete(id);
         throw new SessionBusyError();
@@ -161,7 +180,7 @@ export class HarnessTerminalService {
       const remaining = await this.deps.terminal.listHarness(key).catch(() => []);
       if (remaining.some((entry) => entry.alive)) {
         this.leased.delete(id);
-        throw new Error('could not stop the request terminal; no turn was started');
+        throw new HandoffError();
       }
     });
   }

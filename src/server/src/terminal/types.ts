@@ -36,6 +36,8 @@ export interface TerminalSessionInfo {
   cwd: string;
   createdAt: number;
   lastActivityAt: number;
+  /** Last real human keystroke/paste; presence, focus, resize, and replay do not touch it. */
+  lastInputAt?: number;
   attached: number;
   alive: boolean;
   exitCode: number | null;

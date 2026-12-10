@@ -3,6 +3,7 @@ import type { Engine } from '../src/clarify/engine.js';
 import type { Request } from '../src/domain/request.js';
 import type { RequestRepository } from '../src/requests/repository.js';
 import {
+  HandoffError,
   HarnessTerminalService,
   SessionBusyError,
 } from '../src/terminal/harness-service.js';
@@ -161,7 +162,12 @@ describe('HarnessTerminalService', () => {
   });
 
   it('stops an attached but idle harness before a turn', async () => {
-    const old = session({ attached: 1, lastActivityAt: Date.now() - 61_000 });
+    // Recent presence traffic does not count as input; only lastInputAt does.
+    const old = session({
+      attached: 1,
+      lastActivityAt: Date.now(),
+      lastInputAt: Date.now() - 61_000,
+    });
     const { service, terminal } = setup({ sessions: [old] });
 
     await service.beforeTurn('req-1');
@@ -171,7 +177,7 @@ describe('HarnessTerminalService', () => {
   });
 
   it('defers the turn when a human is actively using the terminal', async () => {
-    const active = session({ attached: 1, lastActivityAt: Date.now() });
+    const active = session({ attached: 1, lastActivityAt: Date.now(), lastInputAt: Date.now() });
     const { service, terminal } = setup({ sessions: [active] });
 
     await expect(service.beforeTurn('req-1')).rejects.toBeInstanceOf(SessionBusyError);
@@ -183,11 +189,20 @@ describe('HarnessTerminalService', () => {
     const { service, terminal } = setup({ sessions: [stuck] });
     vi.mocked(terminal.listHarness).mockResolvedValue([stuck]);
 
-    await expect(service.beforeTurn('req-1')).rejects.toThrow(/could not stop/i);
+    await expect(service.beforeTurn('req-1')).rejects.toBeInstanceOf(HandoffError);
+  });
+
+  it('lets a human lane move preempt an actively used terminal', async () => {
+    const active = session({ attached: 1, lastActivityAt: Date.now(), lastInputAt: Date.now() });
+    const { service, terminal } = setup({ sessions: [active] });
+
+    await service.beforeTurn('req-1', { preempt: true });
+
+    expect(terminal.stopHarness).toHaveBeenCalledWith('request:req-1');
   });
 
   it('releases the lease after a turn and reports ownership', async () => {
-    const active = session({ attached: 1, lastActivityAt: Date.now() });
+    const active = session({ attached: 1, lastActivityAt: Date.now(), lastInputAt: Date.now() });
     const { service, current } = setup({ sessions: [active] });
 
     expect((await service.status('req-1')).owner).toBe('human');

@@ -182,13 +182,22 @@ does not attach to a PTY.
 - **One owner at a time.** A request conversation is either human-owned (a browser is
   attached to its harness PTY) or master-owned (the structured turn is running). The
   server enforces the lease; the browser cannot type into a master-owned session.
-- **Master handoff.** Before `start`/`send` the engine asks the terminal service for the
-  conversation. With no attached terminal it stops any detached harness TUI, then runs
-  the existing headless turn (`claude -p … --resume` / `opencode run --session`). With an
-  attached terminal it waits only when the TUI has been quiet for 60 seconds; an actively
-  used terminal defers the master candidate to a later cycle (counted as skipped) rather
-  than interrupting a human. Preemption is bounded: Ctrl-C, then SIGTERM, then SIGKILL,
-  and the headless turn starts only after the PTY is gone.
+- **Real input owns the lease.** Only a keystroke or paste updates the lease clock.
+  Attach, detach, focus, resize, and replay traffic do not. `ensure` seeds the clock once
+  so a newly opened or re-ensured pane gets one idle window before a takeover. The window
+  is 60 seconds by default and configurable with `APS_TERMINAL_IDLE_MS` (1000–3600000 ms,
+  integer).
+- **Human lane moves always win.** Dragging a request to Plan, Implement, or Finalize is
+  explicit consent. The server stops the TUI with the bounded Ctrl-C → SIGTERM → SIGKILL
+  sequence, starts the turn, and any half-typed input is lost (documented). A stop that
+  cannot clear the PTY returns `409 handoff_failed` and starts no turn.
+- **Master handoff.** Before a master `start`/`send`, the engine asks the terminal service
+  for the conversation. With no attached terminal it stops any detached harness TUI, then
+  runs the existing headless turn (`claude -p … --resume` / `opencode run --session`).
+  With an attached terminal it preempts only after the real-input idle window; fresh input
+  defers the master candidate to a later cycle (counted as skipped) rather than
+  interrupting a human. Preemption is the same bounded stop, and the headless turn starts
+  only after the PTY is gone.
 - **While the master runs.** The request terminal WebSocket closes, the pane shows
   “master working” and disables input, and it re-ensures the TUI when the turn is idle.
   The harness conversation is resumed, not restarted; PTY scrollback is not preserved.

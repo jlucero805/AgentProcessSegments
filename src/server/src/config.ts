@@ -49,6 +49,19 @@ export function parseTurnTimeoutMs(raw: string | undefined): number {
   return value;
 }
 
+/** Quiet window before a master turn may preempt an attached request TUI. */
+export function parseTerminalIdleMs(raw: string | undefined): number {
+  if (raw === undefined) return 60_000;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1_000 || value > 3_600_000) {
+    throw new Error(
+      `invalid APS_TERMINAL_IDLE_MS "${raw}": expected an integer number of milliseconds ` +
+        'between 1000 and 3600000',
+    );
+  }
+  return value;
+}
+
 /** Opt-in flags accept `1` or `true`; an unset, blank, or other value is off. */
 function parseEnabledFlag(raw: string | undefined): boolean {
   const value = raw?.trim().toLowerCase();
@@ -220,6 +233,8 @@ export interface Config {
   defaultModels: Record<HarnessId, string | null>;
   terminalEnabled: boolean;
   terminalCwd: string;
+  /** Quiet window before a master turn may preempt an attached request TUI. */
+  terminalIdleMs: number;
   /** Default true; APS_TERMINAL_DAEMON=0 opts into the legacy in-process PTY. */
   terminalDaemon: boolean;
   terminalSocket: string;
@@ -422,6 +437,7 @@ export function loadConfig(
     // Disable with APS_TERMINAL=0 when the brain is exposed beyond loopback.
     terminalEnabled: readEnv(env, 'TERMINAL') !== '0',
     terminalCwd: readNonEmptyEnv(env, 'TERMINAL_CWD') ?? cwd,
+    terminalIdleMs: parseTerminalIdleMs(readEnv(env, 'TERMINAL_IDLE_MS')),
     // Detached PTYs are the default. The in-process path stays behind an explicit
     // opt-out so a missing daemon is visible instead of silently non-persistent.
     terminalDaemon: readEnv(env, 'TERMINAL_DAEMON') !== '0',

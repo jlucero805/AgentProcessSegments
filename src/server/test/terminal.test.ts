@@ -2,7 +2,11 @@ import { tmpDir } from './tmp.js';
 import { describe, expect, it, vi } from 'vitest';
 import { InProcessTerminal } from '../src/terminal/in-process.js';
 import { SessionStore, TerminalError } from '../src/terminal/store.js';
-import type { TerminalEvent, TerminalStreamEvent } from '../src/terminal/types.js';
+import type {
+  TerminalEvent,
+  TerminalHarnessSpec,
+  TerminalStreamEvent,
+} from '../src/terminal/types.js';
 
 // A PTY spends an unpredictable amount of time starting and exiting under load; waits are
 // bounded but generous so a slow host passes and a regression still fails inside the
@@ -127,6 +131,51 @@ describe('SessionStore', () => {
     const store = new SessionStore(false, tmpDir('terminal'));
     expect(() => store.ensure()).toThrowError(TerminalError);
     expect(store.list()).toEqual([]);
+  });
+
+  it('tracks real input separately from attach, focus, and resize traffic', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const spec: TerminalHarnessSpec = {
+      key: 'request:req-input',
+      cwd: tmpDir('harness-cwd'),
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-input',
+        harness: 'opencode',
+        sessionId: 'ses_input',
+        fingerprint: 'config-input',
+      },
+    };
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      const first = store.ensureHarness(spec);
+      expect(first.session.lastInputAt).toBe(1_000);
+
+      clock.mockReturnValue(2_000);
+      const attachment = store.attach(first.session.id, () => {});
+      expect(attachment?.session.lastActivityAt).toBe(2_000);
+      expect(attachment?.session.lastInputAt).toBe(1_000);
+
+      attachment?.resize(100, 30);
+      attachment?.focus(100, 30);
+      expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(1_000);
+
+      clock.mockReturnValue(3_000);
+      store.write(first.session.id, '');
+      expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(3_000);
+
+      clock.mockReturnValue(4_000);
+      const again = store.ensureHarness(spec);
+      expect(again.created).toBe(false);
+      expect(again.session.lastInputAt).toBe(4_000);
+      attachment?.detach();
+      await store.stopHarness(spec.key);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('reuses one harness session per request and keeps it out of the shell pool', async () => {

@@ -4399,3 +4399,29 @@ approval prompts can leave a human TUI waiting indefinitely, which is expected u
 idle window lets a later master turn preempt it. The daemon protocol was bumped for the
 command-bearing harness create, so an older daemon must be restarted and reports
 `terminal_unavailable` until then.
+
+## D169. Human lane moves preempt the request TUI; the master waits for real input
+
+**Context.** D168 gave each request one driver: the native harness TUI or the structured
+headless turn. The lease used the generic activity timestamp, which presence, attach,
+focus, resize, and replay all refreshed, and it treated any attached session inside the
+60-second window as busy. A lane move to Plan, Implement, or Finalize starts a turn, so
+dragging an open request returned a bare 409 lease error instead of moving it, and an
+open pane could keep the master deferring every cycle.
+
+**Decision.** Separate real human input from presence. `TerminalSessionInfo.lastInputAt`
+advances only on a keystroke or paste, and `ensure` seeds it once for a newly opened or
+re-ensured pane; attach/focus/resize/replay never touch it. The quiet window stays 60
+seconds by default and is exposed as `APS_TERMINAL_IDLE_MS` (integer 1000–3600000). Turn
+entry carries an explicit initiator: human lane moves (`dispatch`, `finalize`,
+`clarify/start`, and first-message clarify) pass `preempt: true` and always stop the TUI;
+a master turn leaves it false and defers only while real input is inside the window. The
+stop sequence stays Ctrl-C → SIGTERM → SIGKILL with its bounded budget, and a stop that
+cannot clear the PTY returns `handoff_failed` instead of starting a turn. The pane keeps
+its existing master-working poll and re-ensures the same harness session id after the
+turn.
+
+**Cost.** A drag discards half-typed TUI input and is documented as explicit consent. An
+idle pane can be preempted after 60 seconds even if the browser is still attached; active
+typing keeps it. The terminal protocol carries one extra informational field, and the
+idle window adds one validated environment setting.

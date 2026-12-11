@@ -469,8 +469,8 @@ test('screenshots capture validates daemon pins before staging and shares one en
   assert.ok(serverStart >= 0, 'the brain must start from the shared pinned env');
   assert.ok(daemonStart < serverStart, 'the daemon must start before the brain');
   assert.doesNotMatch(source, /env: buildPinnedEnv\(process\.env, pins\)/, 'child spawns must reuse the validated env');
-  const waitForTerminal = source.indexOf('await waitForTerminal(base, authCookie)');
-  const stageTerminal = source.indexOf('await stageTerminal(base, port, authCookie)');
+  const waitForTerminal = source.indexOf('await waitForTerminal(base)');
+  const stageTerminal = source.indexOf('await stageTerminal(base, port)');
   const launch = source.indexOf('browser = await puppeteer.launch');
   assert.ok(waitForTerminal >= 0 && stageTerminal >= 0 && launch >= 0);
   assert.ok(waitForTerminal < stageTerminal, 'terminal readiness must precede staging');

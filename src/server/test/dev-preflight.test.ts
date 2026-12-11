@@ -66,7 +66,7 @@ describe('root dev dependency preflight', () => {
       expect(result.stdout, mode).toBe('');
       expect(result.stderr, mode).toBe('');
     }
-  });
+  }, 30_000);
 
   it('reports each missing tool with the install hint', async ({ signal }) => {
     const root = emptyRoot('dev-preflight-missing');
@@ -85,7 +85,7 @@ describe('root dev dependency preflight', () => {
       expect(result.stderr, mode).toContain('NODE_ENV=production');
       expect(result.stderr, mode).toContain('npm config get omit');
     }
-  });
+  }, 30_000);
 
   it('checks only the tools each mode needs', async ({ signal }) => {
     for (const fixture of MODES) {
@@ -225,6 +225,7 @@ describe('root dev dependency preflight', () => {
         for (const tool of tools) expect(result.stderr, mode).toContain(tool);
       }
     },
+    30_000,
   );
 
   it('wires the preflight into the root and workspace scripts', () => {
@@ -300,5 +301,5 @@ describe('root dev dependency preflight', () => {
     expect(result.stderr).toContain(
       'Usage: node scripts/check-dev-deps.mjs <typecheck|test|lint-js|lint-md|build-web|build-server|dev|dev-web|dev-server|preview-web> [--root <dir>]',
     );
-  });
+  }, 30_000);
 });

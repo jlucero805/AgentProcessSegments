@@ -869,11 +869,63 @@ describe('UsagePage', () => {
   it('keeps an unknown restored cell selected after the shared list loads', async () => {
     installFetch();
     renderUsage({}, vi.fn(), makeCellsFeed({ cells: [] }), { cellId: 'gone' });
-    await screen.findByText('Effective cost');
+    await screen.findByTestId('usage-missing-cell');
 
     const filter = screen.getByLabelText('Filter usage by cell');
     expect(filter).toHaveValue('gone');
     expect(screen.getByRole('option', { name: 'Unknown cell (gone)' })).toBeInTheDocument();
+  });
+
+  it('shows the deleted state and skips usage for a missing scoped cell', async () => {
+    const onSelectCell = vi.fn();
+    const fetchMock = vi.fn(async () => jsonResponse([]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = renderUsage({}, vi.fn(), makeCellsFeed({ cells: [] }), {
+      cellId: 'gone',
+      onSelectCell,
+    });
+
+    expect(await screen.findByTestId('usage-missing-cell')).toBeInTheDocument();
+    expect(screen.getByText('This cell no longer exists')).toBeInTheDocument();
+    expect(
+      screen.getByText('It was deleted. Show all cells to browse usage for the remaining cells.'),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('usage-scope')).toHaveTextContent('Unknown cell (gone).');
+    expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('gone');
+    expect(screen.getByRole('option', { name: 'Unknown cell (gone)' })).toBeInTheDocument();
+    expect(screen.queryByText('Effective cost')).not.toBeInTheDocument();
+    expect(screen.queryByText('Monthly budgets')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cost over time')).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    view.rerenderUsage(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all cells' }));
+    expect(onSelectCell).toHaveBeenCalledTimes(1);
+    expect(onSelectCell).toHaveBeenCalledWith(null);
+  });
+
+  it('stops fetching when the focused cell is deleted after it rendered', async () => {
+    const fetchMock = installFetch();
+    const view = renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+    });
+
+    await screen.findByText('Effective cost');
+    const usageCalls = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input).startsWith('/api/usage')).length;
+    expect(usageCalls()).toBe(1);
+
+    view.rerenderUsageWithFeed(makeCellsFeed({ cells: [] }));
+
+    expect(await screen.findByTestId('usage-missing-cell')).toBeInTheDocument();
+    expect(screen.queryByText('Monthly budgets')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cost over time')).not.toBeInTheDocument();
+    expect(usageCalls()).toBe(1);
   });
 
   it('labels an inherited cell from the global process template', async () => {

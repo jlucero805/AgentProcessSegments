@@ -929,6 +929,9 @@ export function UsagePage({
   // A restored `?cell=` must stay selected before the shared list arrives, or the
   // select falls back to "All cells" while the scope line already says otherwise.
   const scopedCellMissing = cellId !== null && selectedCell === null;
+  // Only a loaded list can prove the scope was deleted; before that the id may
+  // simply be waiting for the shared feed.
+  const missingCell = cellId !== null && cellsFeed.loaded && selectedCell === null;
   const inheritsProcess = selectedCell !== null && selectedCell.process === null;
   // The all-cells table can show inherited cells too, so load the global
   // template as soon as any known cell needs it, not only when one is focused.
@@ -976,6 +979,8 @@ export function UsagePage({
   };
 
   const load = useCallback(async () => {
+    // A deleted scope has no usage to report; the body renders its own state.
+    if (missingCell) return;
     try {
       const query = rangeQuery(range);
       const result = await api.getUsage({
@@ -990,7 +995,7 @@ export function UsagePage({
     } finally {
       setLoading(false);
     }
-  }, [cellId, model, onError, range, segment]);
+  }, [cellId, missingCell, model, onError, range, segment]);
 
   // `refreshToken` is a deliberate reload trigger from the shell: a drawer
   // close must refetch the current range and scope without remounting the page.
@@ -1016,9 +1021,14 @@ export function UsagePage({
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <p className="text-xs text-zinc-400" data-testid="usage-scope">
-              Showing {cellId ? selectedCell?.name ?? 'focused cell' : 'all cells'}
-              {segment ? ` · ${segmentScopeLabel(selectedCell, globalProcess, segment)}` : ''}
-              {model !== null ? ` · model ${modelScopeLabel(model)}` : ''}.
+              {missingCell
+                ? `Unknown cell (${cellId}).`
+                : `Showing ${cellId ? selectedCell?.name ?? 'focused cell' : 'all cells'}` +
+                  (segment
+                    ? ` · ${segmentScopeLabel(selectedCell, globalProcess, segment)}`
+                    : '') +
+                  (model !== null ? ` · model ${modelScopeLabel(model)}` : '') +
+                  '.'}
             </p>
             {model !== null ? (
               <Button size="sm" variant="secondary" onClick={() => scopeToModel(null)}>
@@ -1074,7 +1084,7 @@ export function UsagePage({
               </option>
             ))}
           </Select>
-          {cellId ? (
+          {cellId && !missingCell ? (
             <Select
               aria-label="Filter usage by process segment"
               value={segment ?? ''}
@@ -1097,7 +1107,29 @@ export function UsagePage({
         </div>
       </div>
 
-      {loading && !data ? (
+      {missingCell ? (
+        <div
+          data-testid="usage-missing-cell"
+          className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-800 p-8 text-center"
+        >
+          <p className="text-sm text-zinc-400">This cell no longer exists</p>
+          <p className="text-xs text-zinc-600">
+            It was deleted. Show all cells to browse usage for the remaining cells.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              // Match the other scope controls: show the loading body instead of
+              // the stale scoped data until the all-cells response lands.
+              setLoading(true);
+              onSelectCell(null);
+            }}
+          >
+            Show all cells
+          </Button>
+        </div>
+      ) : loading && !data ? (
         <div className="flex h-40 items-center justify-center gap-2 text-sm text-zinc-500">
           <Spinner /> Loading usage...
         </div>

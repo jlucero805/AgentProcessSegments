@@ -382,11 +382,15 @@ test('screenshots capture pins one fixture clock and deterministic ids', () => {
     'seed() must read the pinned fixture clock, not the wall clock',
   );
   assert.doesNotMatch(
-    seedBody,
+    source,
     /randomUUID\(/,
-    'seed() must derive fixture ids from stable labels, not a fresh UUID',
+    'the capture must derive fixture ids from stable labels, not a fresh UUID',
   );
-  assert.match(source, /function fixtureId\(label\)/, 'the capture must keep the stable id helper');
+  assert.match(
+    source,
+    /import \{ fixtureId \} from '\.\/e2e\/fixture-id\.mjs';/,
+    'the capture must import the stable id helper',
+  );
   assert.match(seedBody, /fixtureId\(/, 'the seed must use fixtureId()');
   assert.match(
     source,

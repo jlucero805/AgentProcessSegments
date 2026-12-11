@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  ACCEPT_ENVIRONMENT_CHANGE,
   ALLOW_MISSING_PUPPETEER,
   CHECK_UNCHANGED,
   classifyPuppeteerLoad,
@@ -68,31 +69,58 @@ function countingLoader(result) {
 const fakeModule = { default: { launch: async () => {} } };
 
 test('parseScreenshotArgs accepts the documented argument shapes', () => {
-  assert.deepEqual(parseScreenshotArgs([]), {
-    ok: true,
-    allowMissing: false,
-    checkUnchanged: false,
-  });
+  const none = { ok: true, allowMissing: false, checkUnchanged: false, acceptEnvironmentChange: false };
+  assert.deepEqual(parseScreenshotArgs([]), none);
   assert.deepEqual(parseScreenshotArgs([ALLOW_MISSING_PUPPETEER]), {
-    ok: true,
+    ...none,
     allowMissing: true,
-    checkUnchanged: false,
   });
   assert.deepEqual(parseScreenshotArgs([CHECK_UNCHANGED]), {
-    ok: true,
-    allowMissing: false,
+    ...none,
     checkUnchanged: true,
   });
   assert.deepEqual(parseScreenshotArgs([CHECK_UNCHANGED, ALLOW_MISSING_PUPPETEER]), {
-    ok: true,
+    ...none,
     allowMissing: true,
     checkUnchanged: true,
   });
   assert.deepEqual(parseScreenshotArgs([ALLOW_MISSING_PUPPETEER, CHECK_UNCHANGED]), {
-    ok: true,
+    ...none,
     allowMissing: true,
     checkUnchanged: true,
   });
+});
+
+test('parseScreenshotArgs accepts the environment opt-in in any order', () => {
+  for (const argv of [
+    [ACCEPT_ENVIRONMENT_CHANGE],
+    [ALLOW_MISSING_PUPPETEER, ACCEPT_ENVIRONMENT_CHANGE],
+    [ACCEPT_ENVIRONMENT_CHANGE, ALLOW_MISSING_PUPPETEER],
+  ]) {
+    const parsed = parseScreenshotArgs(argv);
+    assert.equal(parsed.ok, true, argv.join(' '));
+    assert.equal(parsed.acceptEnvironmentChange, true, argv.join(' '));
+  }
+  const usage = parseScreenshotArgs(['--unknown-flag']);
+  assert.match(usage.lines.join('\n'), /\[--accept-environment-change\]/);
+});
+
+test('parseScreenshotArgs rejects accepting an environment while checking it', () => {
+  for (const argv of [
+    [ACCEPT_ENVIRONMENT_CHANGE, CHECK_UNCHANGED],
+    [CHECK_UNCHANGED, ACCEPT_ENVIRONMENT_CHANGE],
+  ]) {
+    const parsed = parseScreenshotArgs(argv);
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.exitCode, 1);
+    const text = parsed.lines.join('\n');
+    assert.match(text, /--accept-environment-change cannot be combined with --check-unchanged/);
+    assert.match(text, /--accept-environment-change/);
+  }
+
+  const repeated = parseScreenshotArgs([ACCEPT_ENVIRONMENT_CHANGE, ACCEPT_ENVIRONMENT_CHANGE]);
+  assert.equal(repeated.ok, false);
+  assert.match(repeated.lines.join('\n'), /--accept-environment-change given more than once/);
 });
 
 test('parseScreenshotArgs rejects unknown and repeated flags', () => {
@@ -320,4 +348,52 @@ test('ui smoke: a successful load runs even with the opt-out flag', async () => 
 
   assert.equal(result.ok, true);
   assert.equal(result.puppeteer, fakeModule.default);
+});
+
+test('a successful load propagates --accept-environment-change', async () => {
+  const result = await resolvePuppeteer({
+    argv: [ACCEPT_ENVIRONMENT_CHANGE],
+    outputs,
+    load: async () => fakeModule,
+    stat: statWith(knownOutputs),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.acceptEnvironmentChange, true);
+  assert.equal(result.checkUnchanged, false);
+});
+
+test('the pinned install hint replaces the generic chrome install line', async () => {
+  const pinned = 'npx puppeteer browsers install chrome@159.0.8154.59';
+  const missing = await resolvePuppeteer({
+    argv: [],
+    outputs,
+    load: missingPuppeteer,
+    stat: statWith(knownOutputs),
+    installHint: pinned,
+  });
+  assert.match(missing.lines.join('\n'), new RegExp(pinned.replace(/\./g, '\\.')));
+  assert.doesNotMatch(missing.lines.join('\n'), /browsers install chrome$/m);
+
+  const broken = await resolvePuppeteer({
+    argv: [],
+    outputs,
+    load: brokenLoader,
+    stat: statWith(knownOutputs),
+    installHint: pinned,
+  });
+  assert.match(broken.lines.join('\n'), new RegExp(pinned.replace(/\./g, '\\.')));
+});
+
+test('ui smoke rejects --accept-environment-change', async () => {
+  const loader = countingLoader({ error: new Error('should not load') });
+  const result = await resolveUiSmokePuppeteer({
+    argv: [ACCEPT_ENVIRONMENT_CHANGE],
+    load: loader.load,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.exitCode, 1);
+  assert.equal(loader.count, 0);
+  assert.match(result.lines.join('\n'), /unknown argument "--accept-environment-change"/);
 });

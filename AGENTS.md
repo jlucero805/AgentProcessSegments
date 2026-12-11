@@ -247,10 +247,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   browser (`SCREENSHOT_BROWSER_PINS`, `CAPTURE_BROWSER_ARGS`): the master drawer formats
   clock text in the browser, so an inherited `LANG`/`TZ` would otherwise change the
   committed image. It prints the exact Chrome build, OS/arch, viewport scale,
-  locale/timezone, platform fonts, and launch flags before the first shot, then reports
-  each staged capture as unchanged, changed, or new against the committed file.
-  `--check-unchanged` writes nothing and exits non-zero on any difference, so a
-  cross-host Chrome or font change is evidence to explain rather than silent churn. It
+  locale/timezone, platform fonts, launch flags, and recorded host details before the
+  first shot, then reports each staged capture as unchanged, changed, or new against the
+  committed file. `--check-unchanged` writes nothing and exits non-zero on any
+  difference, so a cross-host Chrome or font change is evidence to explain rather than
+  silent churn. The capture browser and fonts are pinned by
+  `scripts/e2e/capture-environment.json`; a mismatch refuses the run before the first
+  shot and names each expected/actual value, the pinned install command, and the required
+  font packages, while `--accept-environment-change` republishes every image and then
+  rewrites the record. It
   starts its own terminal daemon from the built `daemon-main.js` with the same pins, so
   the terminal capture stays on the daemon backend and never attaches to the host's
   socket. Before staging the demo board it asserts the pins still require that daemon
@@ -407,6 +412,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   is passed.
   A headless Chromium on this host needs the usual shared libraries (`libnss3`,
   `libnspr4`, `libatk*`, `libgbm1`, `libasound2`, …).
+  The screenshot capture additionally pins one exact Chrome for Testing build and its
+  Linux font set in `scripts/e2e/capture-environment.json` (currently
+  `chrome@159.0.8154.59` with the `DejaVu Sans`/`DejaVu Sans Mono` families from
+  `fonts-dejavu-core`/`fonts-dejavu-mono`). It resolves that build from the Puppeteer
+  cache or `APS_SCREENSHOT_CHROME_PATH`, and refuses to capture or publish when the
+  Chrome build, OS family/arch, viewport, locale/timezone, font families, or flags differ
+  from the record; `--accept-environment-change` is the deliberate opt-in that
+  republishes every image and then rewrites the record. Keep the record free of host
+  names, paths, and identifiers, and never add the browser or fonts to `package.json`.
 - **The UI proofs assert structure, not copy.** `scripts/ui-smoke.mjs` locates
   elements through `data-testid` hooks, accessible `aria-label`s, and Help `data-slug`s;
   `scripts/ui-smoke.test.mjs` fails when one it uses is missing from `src/web/src` or

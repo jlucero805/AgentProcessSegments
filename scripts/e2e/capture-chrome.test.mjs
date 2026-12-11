@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  CHROME_PATH_ENV,
+  DEFAULT_ENVIRONMENT_FILE,
+  describeApprovedEnvironmentFailure,
+  describeChromeResolutionFailure,
+  loadApprovedEnvironment,
+  readHostExtras,
+  resolveCaptureChrome,
+  writeApprovedEnvironment,
+} from './capture-chrome.mjs';
+
+const PINNED = '159.0.8154.59';
+const OS_RELEASE = [
+  'PRETTY_NAME="Ubuntu 26.04.1 LTS"',
+  'NAME="Ubuntu"',
+  'VERSION_ID="26.04"',
+  'ID=ubuntu',
+].join('\n');
+
+function tempDir(t) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'aps-capture-chrome-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('the committed record loads through the default path-less reader', () => {
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.record.chromeVersion, PINNED);
+  assert.equal(DEFAULT_ENVIRONMENT_FILE.endsWith('scripts/e2e/capture-environment.json'), true);
+});
+
+test('a missing, unreadable, or invalid record reports its own reason', () => {
+  const missing = loadApprovedEnvironment({
+    readFile: () => {
+      throw Object.assign(new Error('nope'), { code: 'ENOENT' });
+    },
+  });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.reason, 'missing');
+
+  const unreadable = loadApprovedEnvironment({
+    readFile: () => {
+      throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    },
+  });
+  assert.equal(unreadable.reason, 'unreadable');
+
+  const invalid = loadApprovedEnvironment({ readFile: () => '{"schemaVersion": 99}' });
+  assert.equal(invalid.reason, 'invalid');
+  assert.match(invalid.error.message, /schemaVersion/);
+});
+
+test('the record failure descriptions name the restore and the opt-in', () => {
+  const missing = describeApprovedEnvironmentFailure({ reason: 'missing' }).join('\n');
+  assert.match(missing, /scripts\/e2e\/capture-environment\.json is missing/);
+  assert.match(missing, /git checkout -- scripts\/e2e\/capture-environment\.json/);
+  assert.match(missing, /--accept-environment-change/);
+
+  const invalid = describeApprovedEnvironmentFailure({
+    reason: 'invalid',
+    error: new Error('chromeVersion must match'),
+  }).join('\n');
+  assert.match(invalid, /is not a usable approved environment/);
+  assert.match(invalid, /chromeVersion must match/);
+  assert.match(invalid, /will not overwrite it/);
+
+  const unreadable = describeApprovedEnvironmentFailure({
+    reason: 'unreadable',
+    error: Object.assign(new Error('denied'), { code: 'EACCES' }),
+  }).join('\n');
+  assert.match(unreadable, /EACCES/);
+  assert.doesNotMatch(unreadable, /denied/);
+});
+
+test('an explicit APS_SCREENSHOT_CHROME_PATH wins over the cache', async () => {
+  const explicitPath = path.join('/fake/cache', 'chrome-linux64', 'chrome');
+  const resolved = await resolveCaptureChrome({
+    version: PINNED,
+    explicitPath,
+    exists: () => true,
+    computeExecutablePath: () => {
+      throw new Error('must not resolve the cache when a path is set');
+    },
+  });
+
+  assert.deepEqual(resolved, {
+    ok: true,
+    source: 'explicit',
+    version: PINNED,
+    executablePath: explicitPath,
+  });
+});
+
+test('a missing explicit path fails with the pointing override named', async () => {
+  const resolved = await resolveCaptureChrome({
+    version: PINNED,
+    explicitPath: '/missing/chrome',
+    exists: () => false,
+  });
+
+  assert.equal(resolved.ok, false);
+  assert.equal(resolved.reason, 'explicit-missing');
+  const text = describeChromeResolutionFailure(resolved).join('\n');
+  assert.match(text, new RegExp(CHROME_PATH_ENV));
+  assert.match(text, /\/missing\/chrome/);
+});
+
+test('the pinned build resolves from the Puppeteer cache', async () => {
+  const calls = [];
+  const resolved = await resolveCaptureChrome({
+    version: PINNED,
+    cacheDir: '/fake/cache',
+    exists: (file) => file === `/fake/cache/chrome/linux-${PINNED}/chrome-linux64/chrome`,
+    computeExecutablePath: async ({ version, cacheDir }) => {
+      calls.push({ version, cacheDir });
+      return `/fake/cache/chrome/linux-${version}/chrome-linux64/chrome`;
+    },
+  });
+
+  assert.deepEqual(calls, [{ version: PINNED, cacheDir: '/fake/cache' }]);
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.source, 'cache');
+  assert.equal(
+    resolved.executablePath,
+    `/fake/cache/chrome/linux-${PINNED}/chrome-linux64/chrome`,
+  );
+});
+
+test('a pinned build that is not installed names the exact install command', async () => {
+  const resolved = await resolveCaptureChrome({
+    version: PINNED,
+    cacheDir: '/fake/cache',
+    exists: () => false,
+    computeExecutablePath: async ({ version }) =>
+      `/fake/cache/chrome/linux-${version}/chrome-linux64/chrome`,
+  });
+
+  assert.equal(resolved.ok, false);
+  assert.equal(resolved.reason, 'not-installed');
+  const text = describeChromeResolutionFailure(resolved).join('\n');
+  assert.match(text, new RegExp(`npx puppeteer browsers install chrome@${PINNED.replace(/\./g, '\\.')}`));
+  assert.match(text, /pinned download: https:\/\/storage\.googleapis\.com\/chrome-for-testing-public\//);
+  assert.match(text, new RegExp(CHROME_PATH_ENV));
+});
+
+test('an unresolvable cache and a versionless request stay distinct', async () => {
+  const failed = await resolveCaptureChrome({
+    version: PINNED,
+    computeExecutablePath: async () => {
+      throw new Error('Cannot find package @puppeteer/browsers');
+    },
+  });
+  assert.equal(failed.reason, 'resolve-failed');
+  assert.match(describeChromeResolutionFailure(failed).join('\n'), /npm install --no-save puppeteer/);
+
+  const bootstrap = await resolveCaptureChrome({});
+  assert.deepEqual(bootstrap, { ok: false, reason: 'no-pinned-version' });
+});
+
+test('the record is written atomically and round-trips through the loader', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+
+  writeApprovedEnvironment(loaded.record, { file });
+  assert.deepEqual(readdirSync(dir), ['capture-environment.json']);
+  const reread = loadApprovedEnvironment({ file });
+  assert.equal(reread.ok, true);
+  assert.deepEqual(reread.record, loaded.record);
+});
+
+test('an invalid record fails before any file is written', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'capture-environment.json');
+  const before = readdirSync(dir);
+
+  assert.throws(() => writeApprovedEnvironment({ schemaVersion: 99 }, { file }), /schemaVersion/);
+  assert.deepEqual(readdirSync(dir), before);
+  assert.equal(existsSync(file), false);
+});
+
+test('host extras record the distro, pinned font packages, and Puppeteer version', () => {
+  const extras = readHostExtras({
+    platform: 'linux',
+    readFile: (file) => {
+      assert.equal(file, '/etc/os-release');
+      return OS_RELEASE;
+    },
+    exec: (command, args) => {
+      assert.equal(command, 'dpkg-query');
+      assert.deepEqual(args.slice(-2), ['fonts-dejavu-core', 'fonts-dejavu-mono']);
+      return {
+        status: 0,
+        stdout: 'fonts-dejavu-core 2.37-8build1\nfonts-dejavu-mono 2.37-8build1\n',
+      };
+    },
+    resolvePuppeteerVersion: () => '26.0.0',
+  });
+
+  assert.deepEqual(extras, {
+    osRelease: 'ubuntu-26.04',
+    fontPackages: ['fonts-dejavu-core 2.37-8build1', 'fonts-dejavu-mono 2.37-8build1'],
+    puppeteerVersion: '26.0.0',
+  });
+  assert.equal(JSON.stringify(extras).includes(os.homedir()), false);
+});
+
+test('host extras degrade instead of failing the capture', () => {
+  const extras = readHostExtras({
+    platform: 'linux',
+    readFile: () => {
+      throw Object.assign(new Error('no os-release'), { code: 'ENOENT' });
+    },
+    exec: () => ({ status: 1, stdout: '', stderr: 'no dpkg' }),
+    resolvePuppeteerVersion: () => null,
+  });
+  assert.deepEqual(extras, { osRelease: null, fontPackages: [], puppeteerVersion: null });
+
+  const mac = readHostExtras({
+    platform: 'darwin',
+    readFile: () => {
+      throw new Error('not linux');
+    },
+    exec: () => {
+      throw new Error('dpkg-query must not run on darwin');
+    },
+    resolvePuppeteerVersion: () => null,
+  });
+  assert.deepEqual(mac, { osRelease: null, fontPackages: [], puppeteerVersion: null });
+});
+
+test('the record includes the font package set the capture prints', () => {
+  const file = readFileSync(DEFAULT_ENVIRONMENT_FILE, 'utf8');
+  assert.match(file, /fonts-dejavu-core 2\.37-8build1/);
+  assert.match(file, /fonts-dejavu-mono 2\.37-8build1/);
+  assert.doesNotMatch(file, /\/root|\/Users|@/);
+});

@@ -6,19 +6,29 @@
 // deliberately not a project dependency:
 //   npm run build
 //   npm install --no-save puppeteer
-//   npx puppeteer browsers install chrome
+//   npx puppeteer browsers install chrome@<the version in capture-environment.json>
 //   node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged]
+//                                [--accept-environment-change]
 //
 // A missing Puppeteer fails the run: a skipped capture is not a refresh of the
 // committed images. --allow-missing-puppeteer is the deliberate opt-out and
 // prints the current image timestamps instead. A missing, corrupt, or out-of-date
 // build also fails before anything is captured; rerun `npm run build` after changing code.
 //
-// Every run prints the browser build, OS/arch, viewport scale, locale/timezone,
-// platform fonts, and launch flags before the first shot, then reports whether
-// each staged PNG is unchanged, changed, or new against the committed file.
-// --check-unchanged writes nothing and exits non-zero on any difference, which
-// is how a maintainer proves a host reproduces the committed rendering baseline.
+// The browser and font set are pinned by scripts/e2e/capture-environment.json.
+// The capture resolves that exact Chrome for Testing build from the Puppeteer
+// cache (or APS_SCREENSHOT_CHROME_PATH), prints the browser build, OS/arch,
+// viewport scale, locale/timezone, platform fonts, flags, and host details
+// before the first shot, and compares them with the record. A different Chrome
+// build, OS family/arch, viewport, locale/timezone, font family, or flag set
+// refuses the run before anything is captured and names every differing field.
+// --accept-environment-change is the deliberate opt-in: it captures and
+// republishes every image and then rewrites the record, in that order.
+//
+// Every run then reports whether each staged PNG is unchanged, changed, or new
+// against the committed file. --check-unchanged writes nothing and exits
+// non-zero on any difference, which is how a maintainer proves a host reproduces
+// the committed rendering baseline.
 //
 // Captures go to a throwaway .staging-* directory under docs/screenshots. The
 // committed PNGs are replaced only after every image is captured and its size
@@ -53,8 +63,23 @@ import { WebSocket } from 'ws';
 import { checkBuildFreshness } from './e2e/build-freshness.mjs';
 import {
   CAPTURE_BROWSER_ARGS,
+  CAPTURE_ENVIRONMENT_FILE_LABEL,
+  chromeInstallCommand,
+  compareCaptureFingerprints,
+  createCaptureFingerprint,
+  describeEnvironmentMismatches,
   formatCaptureEnvironment,
 } from './e2e/capture-environment.mjs';
+import {
+  CHROME_PATH_ENV,
+  DEFAULT_ENVIRONMENT_FILE,
+  describeApprovedEnvironmentFailure,
+  describeChromeResolutionFailure,
+  loadApprovedEnvironment,
+  readHostExtras,
+  resolveCaptureChrome,
+  writeApprovedEnvironment,
+} from './e2e/capture-chrome.mjs';
 import {
   assertScreenshotTerminalPins,
   buildPinnedEnv,
@@ -62,7 +87,7 @@ import {
   SCREENSHOT_BROWSER_PINS,
 } from './e2e/env.mjs';
 import { installPinnedDate, PINNED_NOW } from './e2e/pinned-clock.mjs';
-import { resolvePuppeteer } from './e2e/puppeteer.mjs';
+import { parseScreenshotArgs, resolvePuppeteer } from './e2e/puppeteer.mjs';
 import {
   assertPngSize,
   commitScreenshots,
@@ -134,17 +159,63 @@ const PLUGIN_SEEDS = Object.freeze([
   },
 ]);
 
+// The approved environment record names the exact browser this tool pins. It is
+// read before the Puppeteer guard so a first-run install hint names the pinned
+// build instead of "latest".
+const parsedArgs = parseScreenshotArgs(process.argv.slice(2));
+const approvedEnvironment = loadApprovedEnvironment();
+const approvedRecord = approvedEnvironment.ok ? approvedEnvironment.record : null;
+const acceptsEnvironmentChange = parsedArgs.ok && parsedArgs.acceptEnvironmentChange;
+
 // The guard runs before the build check so --allow-missing-puppeteer also works
 // on an unbuilt tree; a deliberate skip wins over "run npm run build first".
 const guard = await resolvePuppeteer({
   argv: process.argv.slice(2),
   outputs: COMMITTED_SHOTS.map(({ label, file }) => ({ label, file })),
+  installHint: chromeInstallCommand(approvedRecord?.chromeVersion),
 });
 if (!guard.ok) {
   for (const line of guard.lines) console.error(line);
   process.exit(guard.exitCode);
 }
 const puppeteer = guard.puppeteer;
+
+// A missing record may be bootstrapped by --accept-environment-change; an
+// unreadable or invalid one is always a restore, never an overwrite.
+if (!approvedEnvironment.ok) {
+  const bootstrapable =
+    acceptsEnvironmentChange && approvedEnvironment.reason === 'missing';
+  if (!bootstrapable) {
+    for (const line of describeApprovedEnvironmentFailure(approvedEnvironment)) {
+      console.error(line);
+    }
+    process.exit(1);
+  }
+}
+
+const chromeResolution = await resolveCaptureChrome({
+  version: approvedRecord?.chromeVersion,
+  explicitPath: process.env[CHROME_PATH_ENV],
+});
+let executablePath = chromeResolution.ok ? chromeResolution.executablePath : undefined;
+if (!chromeResolution.ok) {
+  const bootstrapable =
+    acceptsEnvironmentChange && chromeResolution.reason === 'no-pinned-version';
+  if (!bootstrapable) {
+    for (const line of describeChromeResolutionFailure(chromeResolution)) console.error(line);
+    process.exit(1);
+  }
+  // Bootstrap only: there is no record to name a build, so adopt the browser
+  // Puppeteer itself resolves and let --accept-environment-change write it.
+  try {
+    executablePath = puppeteer.executablePath();
+  } catch (error) {
+    console.error('screenshots: cannot bootstrap the environment record without a browser');
+    console.error(`  ${error.message}`);
+    for (const line of describeChromeResolutionFailure(chromeResolution)) console.error(line);
+    process.exit(1);
+  }
+}
 
 const freshness = checkBuildFreshness({ root });
 const problems = freshness.ok ? [] : freshness.problems;
@@ -1311,7 +1382,7 @@ async function platformFontsForPage(page) {
 }
 
 async function readCaptureEnvironment(page) {
-  return formatCaptureEnvironment({
+  return {
     chromeVersion: await browser.version(),
     platform: process.platform,
     arch: process.arch,
@@ -1320,7 +1391,8 @@ async function readCaptureEnvironment(page) {
     timezone: SCREENSHOT_BROWSER_PINS.TZ,
     platformFonts: await platformFontsForPage(page),
     flags: CAPTURE_BROWSER_ARGS,
-  });
+    ...readHostExtras(),
+  };
 }
 
 async function capture() {
@@ -1367,6 +1439,9 @@ async function capture() {
 
   browser = await puppeteer.launch({
     headless: true,
+    // The pinned build, not whatever Puppeteer would pick from its own cache;
+    // its version is checked against the approved record below.
+    executablePath,
     // Puppeteer's default handlers call process.exit(130/143) as soon as the
     // signal arrives, which would skip our async cleanup. Let the coordinator
     // own both signals instead.
@@ -1376,8 +1451,8 @@ async function capture() {
     args: [...CAPTURE_BROWSER_ARGS],
   }).catch((error) => {
     throw new Error(
-      `${error.message}\n  hint: run \`npx puppeteer browsers install chrome\` ` +
-        '(or set PUPPETEER_EXECUTABLE_PATH)',
+      `${error.message}\n  hint: run \`${chromeInstallCommand(approvedRecord?.chromeVersion)}\` ` +
+        `(or set ${CHROME_PATH_ENV})`,
     );
   });
   const page = await browser.newPage();
@@ -1402,7 +1477,15 @@ async function capture() {
   assert.notEqual(tagline, OLD_BRAND_TAGLINE, 'old tagline is still rendered');
 
   await waitFor(
-    () => page.evaluate(() => document.querySelectorAll('[data-testid^="column-"]').length === 6),
+    // The drag handle on each column also starts with "column-", so count only
+    // the lane elements themselves.
+    () =>
+      page.evaluate(
+        () =>
+          document.querySelectorAll(
+            '[data-testid^="column-"]:not([data-testid^="column-handle-"])',
+          ).length === 6,
+      ),
     'the six board columns',
   );
 
@@ -1417,9 +1500,40 @@ async function capture() {
     'the twelve staged cards',
   );
 
-  // Record what rendered these bytes before the first shot. A cross-host Chrome
-  // or font change is then visible next to the changed-file report below.
-  console.log(await readCaptureEnvironment(page));
+  // Record what rendered these bytes before the first shot, then hold the run to
+  // the approved record: a different Chrome build, OS family, or font set must
+  // not silently rewrite the committed images.
+  const environment = await readCaptureEnvironment(page);
+  const fingerprint = createCaptureFingerprint(environment);
+  console.log(formatCaptureEnvironment(environment));
+  const mismatches = approvedRecord ? compareCaptureFingerprints(approvedRecord, fingerprint) : [];
+  if (!approvedRecord) {
+    console.log(
+      `screenshots: no approved environment record yet; this run will create ${CAPTURE_ENVIRONMENT_FILE_LABEL}`,
+    );
+  } else if (mismatches.length === 0) {
+    console.log(`screenshots: capture environment matches ${CAPTURE_ENVIRONMENT_FILE_LABEL}`);
+  } else if (!guard.acceptEnvironmentChange) {
+    for (const line of describeEnvironmentMismatches({ approved: approvedRecord, mismatches })) {
+      console.error(line);
+    }
+    process.exitCode = 1;
+    return { refused: true };
+  } else {
+    console.log('screenshots: accepting a new capture environment');
+    for (const mismatch of mismatches) {
+      console.log(`  ${mismatch.field}: expected ${mismatch.expected}, actual ${mismatch.actual}`);
+    }
+    if (fingerprint.fonts === null) {
+      console.error(
+        'screenshots: the platform-font probe failed, so this environment cannot be recorded;',
+      );
+      console.error('  fix the font probe (or install the pinned fonts) and rerun.');
+      process.exitCode = 1;
+      return { refused: true };
+    }
+    console.log('  every committed image will be republished and the record rewritten');
+  }
 
   await page.waitForSelector('[data-testid="sidebar"]', { timeout: 10_000 });
   await page.waitForSelector('[data-testid="new-request"]', { visible: true, timeout: 10_000 });
@@ -1470,17 +1584,36 @@ async function capture() {
   );
   await page.waitForSelector('[data-testid="request-detail"]', { timeout: 15_000 });
   await page.waitForSelector('[data-testid="request-title"]', { visible: true, timeout: 10_000 });
-  await page.waitForSelector('[data-testid="chat-panel"]', { visible: true, timeout: 15_000 });
+  // The request thread is a harness terminal. Show its structured transcript so
+  // the seeded conversation is visible and byte-stable; a live TUI is not.
+  await page.waitForSelector('[data-testid="request-harness-terminal"]', {
+    visible: true,
+    timeout: 15_000,
+  });
+  // Toggle through the DOM so a stray overlay or a mid-render handler cannot
+  // swallow the click; only press when the transcript is still closed.
+  await waitFor(
+    () =>
+      page.evaluate(() => {
+        const toggle = document.querySelector('[aria-label="Show structured transcript"]');
+        if (!toggle) return false;
+        if (toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+        return toggle.getAttribute('aria-pressed') === 'true';
+      }),
+    'the staged request transcript to open',
+  );
   await page.waitForFunction(
     ({ selector, message }) =>
       document.querySelector(selector)?.textContent?.includes(message) ?? false,
     { timeout: 20_000 },
-    { selector: '[data-testid="chat-panel"]', message: SEED_REQUEST_MESSAGE },
+    { selector: '[data-testid="request-harness-terminal"]', message: SEED_REQUEST_MESSAGE },
   );
   // The drawer header stays pinned; scroll to the thread so the staged
   // transcript is visible instead of only the metadata form.
   await page.evaluate(() => {
-    document.querySelector('[data-testid="chat-panel"]')?.scrollIntoView({ block: 'center' });
+    document
+      .querySelector('[data-testid="request-harness-terminal"]')
+      ?.scrollIntoView({ block: 'center' });
   });
   await settle(500);
   await captureStableShot(page, staged.request);
@@ -1597,6 +1730,8 @@ async function capture() {
   await captureStableShot(page, staged.help);
 
   if (pageErrors.length > 0) throw new Error(`browser errors:\n${pageErrors.join('\n')}`);
+
+  return { fingerprint, mismatches };
 }
 
 const deadline = new Promise((_, reject) => {
@@ -1608,42 +1743,58 @@ const deadline = new Promise((_, reject) => {
 });
 
 try {
-  await Promise.race([capture(), deadline]);
-  assert(stage, 'capture did not create a staging directory');
-  const targets = stage.targets;
-  const helpTarget = targets.find((target) => target.name === 'help');
-  assert(helpTarget, 'the Help capture target is missing');
-  const validateStaged = () => {
-    for (const target of targets) {
-      if (target === helpTarget) continue;
-      assertPngSize(target, DESKTOP_SHOT_SIZE);
-    }
-    assertPngSize(helpTarget, {
-      width: DESKTOP_SHOT_SIZE.width,
-      height: helpCaptureHeight * 2,
-    });
-  };
-  validateStaged();
+  const outcome = await Promise.race([capture(), deadline]);
+  // A fingerprint refusal exits 1 without capturing or publishing anything, so
+  // it must not fall through to the publish path.
+  if (!outcome?.refused) {
+    assert(stage, 'capture did not create a staging directory');
+    const targets = stage.targets;
+    const helpTarget = targets.find((target) => target.name === 'help');
+    assert(helpTarget, 'the Help capture target is missing');
+    const validateStaged = () => {
+      for (const target of targets) {
+        if (target === helpTarget) continue;
+        assertPngSize(target, DESKTOP_SHOT_SIZE);
+      }
+      assertPngSize(helpTarget, {
+        width: DESKTOP_SHOT_SIZE.width,
+        height: helpCaptureHeight * 2,
+      });
+    };
+    validateStaged();
 
-  const comparisons = compareScreenshotHashes({ targets });
-  for (const line of describeScreenshotHashReport(comparisons)) console.log(line);
+    const comparisons = compareScreenshotHashes({ targets });
+    for (const line of describeScreenshotHashReport(comparisons)) console.log(line);
 
-  if (guard.checkUnchanged) {
-    const problems = screenshotHashProblems(comparisons);
-    if (problems.length > 0) {
-      console.error('screenshots: --check-unchanged failed; nothing was written.');
-      process.exitCode = 1;
+    if (guard.checkUnchanged) {
+      const problems = screenshotHashProblems(comparisons);
+      if (problems.length > 0) {
+        console.error('screenshots: --check-unchanged failed; nothing was written.');
+        process.exitCode = 1;
+      } else {
+        console.log('screenshots: nothing was written (--check-unchanged).');
+      }
     } else {
-      console.log('screenshots: nothing was written (--check-unchanged).');
-    }
-  } else {
-    commitScreenshots({
-      stageDir: stage.dir,
-      targets,
-      validate: validateStaged,
-    });
-    for (const shot of COMMITTED_SHOTS) {
-      console.log(`wrote ${path.relative(root, shot.file)}`);
+      commitScreenshots({
+        stageDir: stage.dir,
+        targets,
+        validate: validateStaged,
+      });
+      for (const shot of COMMITTED_SHOTS) {
+        console.log(`wrote ${path.relative(root, shot.file)}`);
+      }
+      // The record follows the image commit: a failed capture can never leave a
+      // fingerprint that describes images nobody published.
+      if (guard.acceptEnvironmentChange) {
+        if (approvedRecord && outcome.mismatches.length === 0) {
+          console.log(
+            `screenshots: ${CAPTURE_ENVIRONMENT_FILE_LABEL} already matches this environment`,
+          );
+        } else {
+          writeApprovedEnvironment(outcome.fingerprint);
+          console.log(`updated ${path.relative(root, DEFAULT_ENVIRONMENT_FILE)}`);
+        }
+      }
     }
   }
 } catch (error) {

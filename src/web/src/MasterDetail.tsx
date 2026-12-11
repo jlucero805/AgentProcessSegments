@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { api, describeError } from './api';
 import { ClarifyChat } from './ClarifyChat';
+import { PanelResizeHandle } from './PanelResizeHandle';
+import { usePanelSize } from './panelSize';
 import { ACTION_TONES, eventDetail, resultSummary } from './masterView';
 import { Scorecard } from './Scorecard';
 import {
@@ -69,6 +77,14 @@ export function MasterDetail({
   commands,
   cellsFeed,
 }: MasterDetailProps) {
+  const drawerSize = usePanelSize({
+    axis: 'x',
+    storageKey: 'aps-layout:master-width',
+    defaultSize: 672,
+    min: 360,
+    max: () => Math.max(420, Math.min(1100, window.innerWidth - 280)),
+    invert: true,
+  });
   const [process, setProcess] = useState<ProcessConfig | null>(null);
   const [status, setStatus] = useState<MasterStatus | null>(null);
   const [events, setEvents] = useState<MasterEvent[]>([]);
@@ -215,8 +231,18 @@ export function MasterDetail({
     return (
       <aside
         data-testid="master-detail"
-        className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[42rem] flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl"
+        className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl md:w-[var(--master-w)] md:max-w-none"
+      style={{ '--master-w': `${drawerSize.size}px` } as CSSProperties}
       >
+        <PanelResizeHandle
+          orientation="vertical"
+          label="Resize master drawer"
+          testId="master-resize"
+          className="left-0 hidden md:block"
+          onPointerDown={drawerSize.onPointerDown}
+          onDoubleClick={drawerSize.onDoubleClick}
+          onKeyDown={drawerSize.onKeyDown}
+        />
         <header className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
           <Badge tone="purple">cell master</Badge>
           <span
@@ -252,8 +278,18 @@ export function MasterDetail({
     return (
       <aside
         data-testid="master-detail"
-        className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[42rem] flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl"
+        className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl md:w-[var(--master-w)] md:max-w-none"
+      style={{ '--master-w': `${drawerSize.size}px` } as CSSProperties}
       >
+        <PanelResizeHandle
+          orientation="vertical"
+          label="Resize master drawer"
+          testId="master-resize"
+          className="left-0 hidden md:block"
+          onPointerDown={drawerSize.onPointerDown}
+          onDoubleClick={drawerSize.onDoubleClick}
+          onKeyDown={drawerSize.onKeyDown}
+        />
         <header className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
           <Badge tone="purple">cell master</Badge>
           <span
@@ -294,8 +330,18 @@ export function MasterDetail({
   return (
     <aside
       data-testid="master-detail"
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[42rem] flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl"
+      className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl md:w-[var(--master-w)] md:max-w-none"
+      style={{ '--master-w': `${drawerSize.size}px` } as CSSProperties}
     >
+      <PanelResizeHandle
+        orientation="vertical"
+        label="Resize master drawer"
+        testId="master-resize"
+        className="left-0 hidden md:block"
+        onPointerDown={drawerSize.onPointerDown}
+        onDoubleClick={drawerSize.onDoubleClick}
+        onKeyDown={drawerSize.onKeyDown}
+      />
       <header className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
         <Badge tone="purple">cell master</Badge>
         <span

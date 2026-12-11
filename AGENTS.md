@@ -387,7 +387,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `POST /api/requests/:id/move`, which sets the state outside the marker transition graph
   (refusing a working request) and starts no turn. Requests vs Plan sets `clarifyStarted`.
   Keep the master/segment marker flow as the automation authority. The left menu, request
-  drawer, and bottom terminal resize through `usePanelSize`/`PanelResizeHandle`: clamped,
+  drawer, cell-master drawer, and bottom terminal resize through `usePanelSize`/`PanelResizeHandle`: clamped,
   keyboard-adjustable, double-click reset, persisted per pane, mobile and maximized
   behavior unchanged.
 - **Puppeteer is not a project dependency.** `scripts/ui-smoke.mjs` and

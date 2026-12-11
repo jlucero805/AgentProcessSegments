@@ -4441,7 +4441,7 @@ engine for terminal targets. The board uses it for every column: Requests sets
 `clarifyStarted=false`, Plan sets `true`, and other lanes keep it. A drag changes the lane
 only; it no longer starts a turn, so starting work stays an explicit action or the master's
 job. Add one persisted `usePanelSize` hook and `PanelResizeHandle` for the left menu width,
-right request-drawer width, and bottom terminal height: pointer drag, clamped bounds,
+right request-drawer width, cell-master drawer width, and bottom terminal height: pointer drag, clamped bounds,
 keyboard arrows, double-click reset, and localStorage per pane. Mobile keeps its existing
 full-width/full-screen behavior; maximized panes ignore the stored size.
 

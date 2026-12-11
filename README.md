@@ -117,7 +117,8 @@ Regenerate them against the built SPA with the optional Puppeteer tool:
 ```bash
 npm run build
 npm install --no-save puppeteer
-npx puppeteer browsers install chrome
+sudo apt-get install -y fonts-dejavu-core fonts-dejavu-mono   # Debian/Ubuntu
+npx puppeteer browsers install chrome@159.0.8154.59
 node scripts/screenshots.mjs
 ```
 
@@ -151,8 +152,9 @@ images untouched, and a failure during the replace restores the previous set.
 The clean-host proof runs from the `deploy/screenshot-smoke-workflow.yml` source template,
 published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
 `workflow`-scoped credential. It runs daily, on manual `workflow_dispatch`, and on a pull
-request labeled `screenshot-smoke`; installs a pinned Puppeteer and its matching Chrome for
-Testing; refuses an active `agent-process-segments-terminal.service`; then runs
+request labeled `screenshot-smoke`; installs a pinned Puppeteer, the Chrome for Testing
+build and DejaVu font packages recorded in `scripts/e2e/capture-environment.json`, refuses
+an active `agent-process-segments-terminal.service`, then runs
 `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs its
 persistent-daemon proof and rewrites the terminal capture during the run. Reproduce it
 locally after the build and Puppeteer install above:
@@ -160,6 +162,23 @@ locally after the build and Puppeteer install above:
 ```bash
 ./scripts/screenshot-smoke.sh
 ```
+
+The browser and fonts are pinned by `scripts/e2e/capture-environment.json`. It records
+the approved Chrome for Testing build (`159.0.8154.59`, linux64 archive SHA-256
+`90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423`), the resolved
+`DejaVu Sans`/`DejaVu Sans Mono` families, the Debian/Ubuntu packages and versions that
+provide them (`fonts-dejavu-core`, `fonts-dejavu-mono`), and the host details used to
+reproduce the baseline. The run resolves that exact build from the Puppeteer cache, or
+from `APS_SCREENSHOT_CHROME_PATH` when you point it at an existing copy. Before the first
+shot it compares the Chrome build, OS family and architecture, viewport scale,
+locale/timezone, font families, and launch flags with the record; a mismatch prints every
+differing value plus the pinned install command, the required font packages, and the
+deliberate opt-ins, then refuses to capture or publish anything.
+`--accept-environment-change` is the deliberate opt-in: it recaptures and publishes every
+image in one run and only then rewrites the record, so a failed run cannot leave a
+fingerprint that describes unpublished images. Adopting a new environment makes the new
+images the baseline, so review them and include the printed environment in the change
+description.
 
 ![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
 
@@ -1060,14 +1079,20 @@ image timestamps). The spawned brain, its terminal daemon, and the capture brows
 get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*`
 settings, credentials, `LANG`, and `TZ` cannot change the staged board. The run also
 prints the Chrome build, OS/arch, viewport scale, locale/timezone, the platform fonts
-Chromium used, and its launch flags, then reports each staged capture as unchanged,
-changed, or new against the committed file. The committed PNGs are a rendering baseline:
-a different Chrome major, OS, or host font fallback can change bytes even with the clock
-pinned. Run `node scripts/screenshots.mjs --check-unchanged` before committing a refresh;
-it captures and validates without writing and exits non-zero on any difference. Treat a
-non-zero result as environment drift, not automatically a bug. For a deliberate refresh,
-recapture every image in one run and include the printed environment in the change
-description. `npm run test:e2e-env` guards the pins and the new report/check helpers.
+Chromium used, its launch flags, and the recorded host details, then reports each staged
+capture as unchanged, changed, or new against the committed file. The committed PNGs are
+a rendering baseline: a different Chrome major, OS, or host font fallback can change bytes
+even with the clock pinned. Chrome and the font families are pinned in
+`scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`,
+`fonts-dejavu-core`/`fonts-dejavu-mono`); the run refuses to capture or publish when the
+environment does not match that record, and names each differing value with the pinned
+install command and font packages. Run `node scripts/screenshots.mjs --check-unchanged`
+before committing a refresh; it captures and validates without writing and exits non-zero
+on any difference. Treat a non-zero result as environment drift, not automatically a bug.
+A deliberate environment change uses `--accept-environment-change`, which republishes
+every image and rewrites the record in that order; otherwise recapture every image in one
+run and include the printed environment in the change description.
+`npm run test:e2e-env` guards the pins and the report/check helpers.
 Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the
 spawned brain and daemon, and removes the temp board. The
 `deploy/screenshot-smoke-workflow.yml` source template runs the same capture through

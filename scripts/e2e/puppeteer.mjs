@@ -9,10 +9,13 @@ import { statSync } from 'node:fs';
 
 export const ALLOW_MISSING_PUPPETEER = '--allow-missing-puppeteer';
 export const CHECK_UNCHANGED = '--check-unchanged';
+export const ACCEPT_ENVIRONMENT_CHANGE = '--accept-environment-change';
 
 const SCREENSHOTS_PROFILE = {
   name: 'screenshots',
-  usage: 'usage: node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged]',
+  usage:
+    'usage: node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged] ' +
+    '[--accept-environment-change]',
   missingHeadline:
     'screenshots: puppeteer is not installed, so the screenshots were NOT refreshed:',
   skipHeadline: 'screenshots: SKIPPED - puppeteer is not installed, so nothing was captured.',
@@ -22,6 +25,7 @@ const SCREENSHOTS_PROFILE = {
   flags: Object.freeze({
     [ALLOW_MISSING_PUPPETEER]: 'allowMissing',
     [CHECK_UNCHANGED]: 'checkUnchanged',
+    [ACCEPT_ENVIRONMENT_CHANGE]: 'acceptEnvironmentChange',
   }),
 };
 
@@ -48,12 +52,25 @@ function usageError(profile, line) {
  * skipped or wrong-mode run.
  */
 function parseGuardArgs(argv, profile) {
-  const parsed = { allowMissing: false, checkUnchanged: false };
+  const parsed = { allowMissing: false, checkUnchanged: false, acceptEnvironmentChange: false };
   for (const arg of argv) {
     const field = profile.flags?.[arg];
     if (field === undefined) return usageError(profile, `unknown argument "${arg}"`);
     if (parsed[field]) return usageError(profile, `${arg} given more than once`);
     parsed[field] = true;
+  }
+  // One mode verifies without writing, the other deliberately rewrites every
+  // image; asking for both is a mistake, not a preference.
+  if (
+    profile.flags?.[ACCEPT_ENVIRONMENT_CHANGE] &&
+    profile.flags?.[CHECK_UNCHANGED] &&
+    parsed.acceptEnvironmentChange &&
+    parsed.checkUnchanged
+  ) {
+    return usageError(
+      profile,
+      `${ACCEPT_ENVIRONMENT_CHANGE} cannot be combined with ${CHECK_UNCHANGED}`,
+    );
   }
   return { ok: true, ...parsed };
 }
@@ -93,7 +110,15 @@ function describeOutput({ label, file }, stat) {
  * with it the run is skipped, but the current outputs are printed so a stale
  * result cannot be mistaken for a fresh one.
  */
-function describeMissing({ profile, allowMissing, outputs = [], stat = statSync }) {
+const DEFAULT_INSTALL_HINT = 'npx puppeteer browsers install chrome';
+
+function describeMissing({
+  profile,
+  allowMissing,
+  outputs = [],
+  stat = statSync,
+  installHint = DEFAULT_INSTALL_HINT,
+}) {
   if (!allowMissing) {
     return {
       ok: false,
@@ -105,7 +130,7 @@ function describeMissing({ profile, allowMissing, outputs = [], stat = statSync 
           : []),
         '  install it (optional dev tool, not a project dependency):',
         '    npm install --no-save puppeteer',
-        '    npx puppeteer browsers install chrome',
+        `    ${installHint}`,
         `  to skip ${profile.skipAction} on purpose, rerun with ${ALLOW_MISSING_PUPPETEER}`,
       ],
     };
@@ -121,16 +146,22 @@ function describeMissing({ profile, allowMissing, outputs = [], stat = statSync 
   };
 }
 
-export function describeMissingPuppeteer({ allowMissing, outputs, stat = statSync }) {
+export function describeMissingPuppeteer({
+  allowMissing,
+  outputs,
+  stat = statSync,
+  installHint = DEFAULT_INSTALL_HINT,
+}) {
   return describeMissing({
     profile: SCREENSHOTS_PROFILE,
     allowMissing,
     outputs,
     stat,
+    installHint,
   });
 }
 
-function describeBrokenPuppeteer(profile, error) {
+function describeBrokenPuppeteer(profile, error, installHint = DEFAULT_INSTALL_HINT) {
   return {
     ok: false,
     exitCode: 1,
@@ -138,14 +169,15 @@ function describeBrokenPuppeteer(profile, error) {
       `${profile.name}: puppeteer is installed but failed to load: ${error?.message ?? error}`,
       '  fix or reinstall it:',
       '    npm install --no-save puppeteer',
-      '    npx puppeteer browsers install chrome',
+      `    ${installHint}`,
     ],
   };
 }
 
 /**
  * Parse args, then load Puppeteer, then decide: run, skip loudly, or fail.
- * Returns { ok: true, puppeteer, checkUnchanged } or { ok: false, exitCode, lines }.
+ * Returns { ok: true, puppeteer, checkUnchanged, acceptEnvironmentChange } or
+ * { ok: false, exitCode, lines }.
  */
 export async function resolvePuppeteer({
   argv,
@@ -153,6 +185,7 @@ export async function resolvePuppeteer({
   load,
   stat = statSync,
   profile = SCREENSHOTS_PROFILE,
+  installHint = DEFAULT_INSTALL_HINT,
 }) {
   const parsed = parseGuardArgs(argv, profile);
   if (!parsed.ok) return parsed;
@@ -163,10 +196,17 @@ export async function resolvePuppeteer({
       ok: true,
       puppeteer: loaded.puppeteer,
       checkUnchanged: parsed.checkUnchanged,
+      acceptEnvironmentChange: parsed.acceptEnvironmentChange,
     };
   }
-  if (!loaded.missing) return describeBrokenPuppeteer(profile, loaded.error);
-  return describeMissing({ profile, allowMissing: parsed.allowMissing, outputs, stat });
+  if (!loaded.missing) return describeBrokenPuppeteer(profile, loaded.error, installHint);
+  return describeMissing({
+    profile,
+    allowMissing: parsed.allowMissing,
+    outputs,
+    stat,
+    installHint,
+  });
 }
 
 export async function resolveUiSmokePuppeteer({ argv, load }) {

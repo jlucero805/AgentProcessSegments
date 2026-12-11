@@ -4556,3 +4556,41 @@ replace the full set.
 No new Chromium flags, font bundle, exact Chrome pin, or committed environment manifest is
 added here. Those stronger reproducibility changes each require a deliberate full
 recapture and remain separate work.
+
+## D175. Screenshot captures pin one Chrome for Testing build and font package set
+
+**Context.** D172 made a capture print its rendering environment and report
+staged-versus-committed byte churn, but the pixels still depended on whichever Chrome
+build and host font fallback a maintainer happened to have. The committed images came
+from an unrecorded host, so the only signal was a changed-file report and the default run
+would republish every differing image without proving the new baseline was deliberate.
+
+**Decision.** `scripts/e2e/capture-environment.json` records the approved capture
+environment: the exact Chrome for Testing build (`159.0.8154.59`, Stable revision
+`1739869`), platform and architecture (`linux`/`x64`), viewport and device scale, locale
+and timezone, the sorted platform font families (`DejaVu Sans`), and the frozen launch
+flags; the distro release, the pinned font packages (`fonts-dejavu-core`/
+`fonts-dejavu-mono` with their versions), and the Puppeteer version are recorded as
+informational because only the browser build and the families decide the pixels.
+`scripts/screenshots.mjs` resolves that build from the Puppeteer cache (or
+`APS_SCREENSHOT_CHROME_PATH`), prints the environment with the host details, and compares
+it with the record before the first shot. A mismatch prints every expected/actual field,
+the pinned install command, the pinned archive, and the required font packages, then
+captures and publishes nothing and exits 1. `--accept-environment-change` is the
+deliberate opt-in: it captures and atomically publishes every image and only then rewrites
+the record, so a failed run cannot leave a fingerprint that describes unpublished images.
+The committed images were recaptured on the pinned environment in the same change,
+because a fingerprint recorded next to images from another host would make every later
+run either refuse or churn. `scripts/e2e/capture-environment.mjs` stays pure for the
+matcher tests, and `scripts/e2e/capture-chrome.mjs` owns the filesystem, cache resolution,
+and record I/O.
+
+**Cost.** The DejaVu families are the host fallback because Inter is still not bundled
+(a separate follow-up), so the recaptured images look different from the pre-pin set and
+will be recaptured again when a webfont lands. Changing Chrome or fonts now requires the
+accept flag plus a README update, which a source guard enforces by requiring the record's
+version in the docs. The record pins families and the build, not byte identity: another
+distro with the same Chrome and fonts can still render differently, and the advisory hash
+report remains the signal for that residual drift. The baseline can only be regenerated
+on a host that matches the record, and no CI job installs Chrome, so the pin is verified
+by the manual two-run proof recorded in the change handoff.

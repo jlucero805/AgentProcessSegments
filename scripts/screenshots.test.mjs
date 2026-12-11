@@ -179,10 +179,78 @@ test('screenshots capture pins and reports its browser environment', () => {
   assert.match(source, /selector: '\[data-testid="brand-title"\]'/);
   assert.match(source, /formatCaptureEnvironment\(/);
 
-  const environmentIndex = source.indexOf('console.log(await readCaptureEnvironment(page))');
-  const firstShotIndex = source.indexOf('captureStableShot(page, staged.');
+  const environmentIndex = source.indexOf('console.log(formatCaptureEnvironment(environment))');
+  const firstShotIndex = source.indexOf('captureStableShot(page,');
   assert.ok(environmentIndex > 0, 'the capture must print its environment block');
   assert.ok(firstShotIndex > environmentIndex, 'the environment block must print before the first shot');
+});
+
+test('screenshots capture refuses an unapproved environment before the first shot', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /createCaptureFingerprint\(environment\)/);
+  assert.match(source, /compareCaptureFingerprints\(approvedRecord, fingerprint\)/);
+  assert.match(source, /describeEnvironmentMismatches\(/);
+  assert.match(source, /guard\.acceptEnvironmentChange/);
+  assert.match(source, /return \{ refused: true \}/);
+  assert.match(source, /--accept-environment-change/);
+
+  const compareIndex = source.indexOf('compareCaptureFingerprints(approvedRecord, fingerprint)');
+  const refusalIndex = source.indexOf('return { refused: true }');
+  const firstShotIndex = source.indexOf('captureStableShot(page,');
+  const commitIndex = source.indexOf('commitScreenshots({');
+  assert.ok(compareIndex > 0, 'the capture must compare the fingerprint');
+  assert.ok(refusalIndex > compareIndex, 'a mismatch must refuse after the comparison');
+  assert.ok(
+    refusalIndex < firstShotIndex,
+    'a refused environment must stop before the first shot is captured',
+  );
+  assert.ok(refusalIndex < commitIndex, 'a refused environment must never publish');
+});
+
+test('screenshots capture resolves the pinned browser and passes its executablePath', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /from '\.\/e2e\/capture-chrome\.mjs'/);
+  assert.match(source, /loadApprovedEnvironment\(/);
+  assert.match(source, /resolveCaptureChrome\(/);
+  assert.match(source, /process\.env\[CHROME_PATH_ENV\]/);
+  assert.match(source, /chromeInstallCommand\(approvedRecord\?\.chromeVersion\)/);
+  assert.match(source, /executablePath,/);
+
+  const launchIndex = source.indexOf('puppeteer.launch({');
+  const executableIndex = source.indexOf('executablePath,');
+  assert.ok(launchIndex > 0, 'the capture must launch Puppeteer');
+  assert.ok(executableIndex > launchIndex, 'the launch must use the resolved executable');
+});
+
+test('screenshots capture rewrites the record only after a successful publish', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /writeApprovedEnvironment\(outcome\.fingerprint\)/);
+  assert.match(source, /CAPTURE_ENVIRONMENT_FILE_LABEL/);
+
+  const commitIndex = source.indexOf('commitScreenshots({');
+  const wroteIndex = source.indexOf('for (const shot of COMMITTED_SHOTS)');
+  const writeIndex = source.indexOf('writeApprovedEnvironment(outcome.fingerprint)');
+  assert.ok(commitIndex > 0, 'the capture must publish through commitScreenshots');
+  assert.ok(wroteIndex > commitIndex, 'the wrote lines follow the publish');
+  assert.ok(writeIndex > wroteIndex, 'the record write follows the published image set');
+});
+
+test('the board wait counts lanes, not the column drag handles', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(
+    source,
+    /:not\(\[data-testid\^="column-handle-"\]\)/,
+    'the six-column wait must exclude the column drag handles',
+  );
+  assert.doesNotMatch(
+    source,
+    /querySelectorAll\('\[data-testid\^="column-"\]'\)\.length === 6/,
+    'the bare column- prefix also matches the drag handles',
+  );
 });
 
 test('screenshots capture compares staged bytes and supports --check-unchanged', () => {
@@ -207,6 +275,52 @@ test('the README documents the capture environment and check mode', () => {
   assert.match(readme, /--check-unchanged/);
   assert.match(readme, /platform fonts/);
   assert.match(readme, /Chrome build/);
+  assert.match(readme, /--accept-environment-change/);
+  assert.match(readme, /capture-environment\.json/);
+  assert.match(readme, /fonts-dejavu-core/);
+});
+
+test('the committed environment record is the documented pin', () => {
+  const recordPath = path.join(repoRoot, 'scripts', 'e2e', 'capture-environment.json');
+  const text = readFileSync(recordPath, 'utf8');
+  const record = JSON.parse(text);
+
+  assert.equal(record.schemaVersion, 1);
+  assert.match(record.chromeVersion, /^\d+\.\d+\.\d+\.\d+$/);
+  assert.equal(record.platform, 'linux');
+  assert.equal(record.arch, 'x64');
+  assert.deepEqual(record.viewport, { width: 1440, height: 950, deviceScaleFactor: 2 });
+  assert.deepEqual(record.flags, [
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-gpu',
+    '--lang=en-US',
+  ]);
+  assert.ok(record.fonts.length > 0, 'the record must pin at least one font family');
+  assert.ok(
+    record.informational.fontPackages.length > 0,
+    'the record must name the font packages that provide the pinned families',
+  );
+
+  const values = [];
+  const walk = (value) => {
+    if (typeof value === 'string') values.push(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(record);
+  for (const value of values) {
+    assert.equal(value.includes('/'), false, `record value contains a path: ${value}`);
+    assert.equal(value.includes('\\'), false, `record value contains a path: ${value}`);
+    assert.doesNotMatch(value, /@/, `record value looks like an identifier: ${value}`);
+  }
+
+  const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
+  assert.match(
+    readme,
+    new RegExp(record.chromeVersion.replace(/\./g, '\\.')),
+    'the README must name the pinned Chrome build recorded in the JSON',
+  );
 });
 
 function productionWebSource() {
@@ -255,6 +369,20 @@ test('screenshots capture locates elements through data-testid hooks that exist 
         'add the attribute or update the capture',
     );
   }
+});
+
+test('the request capture shows the harness terminal transcript', () => {
+  const source = readFileSync(script, 'utf8');
+  const start = source.indexOf("'request drawer'");
+  const end = source.indexOf('page=usage');
+  assert.ok(start > 0 && end > start, 'the request capture must open the request route');
+  const step = source.slice(start, end);
+
+  assert.match(step, /data-testid="request-harness-terminal"/);
+  assert.match(step, /Show structured transcript/);
+  assert.match(step, /aria-pressed/);
+  assert.match(step, /SEED_REQUEST_MESSAGE/);
+  assert.doesNotMatch(step, /data-testid="chat-panel"/);
 });
 
 test('screenshots capture opens Help pages through slugs that exist in the manifest', () => {

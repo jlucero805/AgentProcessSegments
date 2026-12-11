@@ -1,10 +1,13 @@
-// Capture-environment reporting for scripts/screenshots.mjs.
+// Capture-environment reporting and fingerprint matching for
+// scripts/screenshots.mjs.
 //
 // The committed images are rendered by a real Chromium, so the browser build,
 // host OS, and installed fonts can change pixels even when the fixture clock and
-// locale are pinned. The capture prints this summary before the first shot so a
-// byte change has an explanation. This module stays pure so its tests need no
-// browser, Chrome, or built SPA.
+// locale are pinned. Every capture prints an environment block before the first
+// shot, compares that environment with the approved record in
+// scripts/e2e/capture-environment.json, and refuses to publish on a mismatch
+// unless the operator deliberately accepts the change. This module stays pure
+// so its tests need no browser, Chrome, or built SPA.
 export const CAPTURE_BROWSER_ARGS = Object.freeze([
   '--no-sandbox',
   '--disable-dev-shm-usage',
@@ -12,16 +15,82 @@ export const CAPTURE_BROWSER_ARGS = Object.freeze([
   '--lang=en-US',
 ]);
 
+// Bump only with a deliberate schema change: an unreadable record must fail the
+// capture instead of being silently replaced by a newer shape.
+export const CAPTURE_ENVIRONMENT_RECORD_VERSION = 1;
+export const CAPTURE_ENVIRONMENT_FILE_LABEL = 'scripts/e2e/capture-environment.json';
+
+const RECORD_KEYS = Object.freeze([
+  'schemaVersion',
+  'recordedAt',
+  'chromeVersion',
+  'platform',
+  'arch',
+  'viewport',
+  'locale',
+  'timezone',
+  'fonts',
+  'flags',
+  'informational',
+]);
+const INFORMATIONAL_KEYS = Object.freeze(['osRelease', 'fontPackages', 'puppeteerVersion']);
+const DATE_TEXT = /^\d{4}-\d{2}-\d{2}$/;
+const CHROME_VERSION_TEXT = /^\d+\.\d+\.\d+\.\d+$/;
+const CHROME_PLATFORMS = Object.freeze({
+  'linux-x64': 'linux64',
+  'darwin-x64': 'mac-x64',
+  'darwin-arm64': 'mac-arm64',
+  'win32-x64': 'win64',
+});
+
+// The matched fields and their labels. Order is the printed order, from the
+// build down to the launch flags, so a refusal reads like a checklist.
+const FINGERPRINT_FIELDS = Object.freeze([
+  { label: 'chrome version', read: (record) => record.chromeVersion },
+  { label: 'platform', read: (record) => record.platform },
+  { label: 'architecture', read: (record) => record.arch },
+  { label: 'viewport width', read: (record) => record.viewport.width },
+  { label: 'viewport height', read: (record) => record.viewport.height },
+  { label: 'device scale factor', read: (record) => record.viewport.deviceScaleFactor },
+  { label: 'locale', read: (record) => record.locale },
+  { label: 'timezone', read: (record) => record.timezone },
+  { label: 'platform fonts', read: (record) => record.fonts },
+  { label: 'flags', read: (record) => record.flags },
+]);
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
 function nonEmpty(value, fallback = 'unknown') {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
+  return isNonEmptyString(value) ? value.trim() : fallback;
+}
+
+function nonEmptyOrNull(value) {
+  return isNonEmptyString(value) ? value.trim() : null;
+}
+
+function stringList(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isNonEmptyString).map((item) => item.trim());
+}
+
+function fontList(value) {
+  const fonts = [...new Set(stringList(value))].sort();
+  return fonts.length > 0 ? fonts : null;
+}
+
+function normalizeChromeVersion(value) {
+  if (!isNonEmptyString(value)) return 'unknown';
+  return value.trim().replace(/^HeadlessChrome\//, '').replace(/^Chrome\//, '');
+}
+
+function currentDate() {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function viewportText(viewport) {
-  if (
-    !viewport ||
-    !Number.isFinite(viewport.width) ||
-    !Number.isFinite(viewport.height)
-  ) {
+  if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height)) {
     return 'unknown';
   }
   const scale = Number.isFinite(viewport.deviceScaleFactor) ? viewport.deviceScaleFactor : 1;
@@ -29,9 +98,232 @@ function viewportText(viewport) {
 }
 
 function platformFontsText(platformFonts) {
-  if (!Array.isArray(platformFonts)) return 'unavailable';
-  const names = [...new Set(platformFonts.filter((name) => typeof name === 'string' && name))];
-  return names.length > 0 ? names.sort().join(', ') : 'unavailable';
+  const fonts = fontList(platformFonts);
+  return fonts === null ? 'unavailable' : fonts.join(', ');
+}
+
+function requireObject(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must be an object`);
+  }
+  return value;
+}
+
+function rejectUnknownKeys(value, allowed, label) {
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`${label} has unknown keys: ${unknown.join(', ')}`);
+  }
+}
+
+function requireText(value, label, pattern) {
+  if (!isNonEmptyString(value)) throw new Error(`${label} must be a non-empty string`);
+  if (value.includes('/') || value.includes('\\')) {
+    throw new Error(`${label} must not contain a path: ${value}`);
+  }
+  if (pattern && !pattern.test(value)) {
+    throw new Error(`${label} must match ${pattern}: ${value}`);
+  }
+  return value;
+}
+
+/**
+ * Validate one approved-environment record and return its canonical shape.
+ * The record is committed, so a typo, an absolute host path, or an unknown key
+ * must fail loudly instead of becoming part of the capture contract.
+ */
+function validateCaptureEnvironmentRecord(value) {
+  const record = requireObject(value, 'the approved environment record');
+  rejectUnknownKeys(record, RECORD_KEYS, 'the approved environment record');
+
+  if (record.schemaVersion !== CAPTURE_ENVIRONMENT_RECORD_VERSION) {
+    throw new Error(
+      `the approved environment record must have schemaVersion ${CAPTURE_ENVIRONMENT_RECORD_VERSION}`,
+    );
+  }
+  const recordedAt = requireText(record.recordedAt, 'recordedAt', DATE_TEXT);
+  const chromeVersion = requireText(record.chromeVersion, 'chromeVersion', CHROME_VERSION_TEXT);
+  const platform = requireText(record.platform, 'platform');
+  const arch = requireText(record.arch, 'arch');
+  const locale = requireText(record.locale, 'locale');
+  const timezone = requireText(record.timezone, 'timezone');
+
+  const viewport = requireObject(record.viewport, 'viewport');
+  rejectUnknownKeys(viewport, ['width', 'height', 'deviceScaleFactor'], 'viewport');
+  for (const key of ['width', 'height', 'deviceScaleFactor']) {
+    if (!Number.isFinite(viewport[key]) || viewport[key] <= 0) {
+      throw new Error(`viewport.${key} must be a positive number`);
+    }
+  }
+
+  if (!Array.isArray(record.fonts) || record.fonts.length === 0) {
+    throw new Error('fonts must list at least one platform font family');
+  }
+  const fonts = record.fonts.map((font, index) => requireText(font, `fonts[${index}]`)).sort();
+  if (new Set(fonts).size !== fonts.length) throw new Error('fonts must not repeat a family');
+
+  if (!Array.isArray(record.flags) || record.flags.length === 0) {
+    throw new Error('flags must list at least one Chromium launch argument');
+  }
+  const flags = record.flags.map((flag, index) => requireText(flag, `flags[${index}]`));
+
+  const informational = requireObject(record.informational, 'informational');
+  rejectUnknownKeys(informational, INFORMATIONAL_KEYS, 'informational');
+  const osRelease =
+    informational.osRelease === undefined || informational.osRelease === null
+      ? null
+      : requireText(informational.osRelease, 'informational.osRelease');
+  const fontPackages =
+    informational.fontPackages === undefined
+      ? []
+      : informational.fontPackages.map((entry, index) =>
+          requireText(entry, `informational.fontPackages[${index}]`),
+        );
+  const puppeteerVersion =
+    informational.puppeteerVersion === undefined || informational.puppeteerVersion === null
+      ? null
+      : requireText(informational.puppeteerVersion, 'informational.puppeteerVersion');
+
+  return {
+    schemaVersion: CAPTURE_ENVIRONMENT_RECORD_VERSION,
+    recordedAt,
+    chromeVersion,
+    platform,
+    arch,
+    viewport: {
+      width: viewport.width,
+      height: viewport.height,
+      deviceScaleFactor: viewport.deviceScaleFactor,
+    },
+    locale,
+    timezone,
+    fonts,
+    flags,
+    informational: { osRelease, fontPackages, puppeteerVersion },
+  };
+}
+
+/** Parse the committed JSON. Invalid JSON, unknown keys, or host paths throw. */
+export function parseCaptureEnvironmentRecord(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`the approved environment record is not valid JSON: ${error.message}`, {
+      cause: error,
+    });
+  }
+  return validateCaptureEnvironmentRecord(parsed);
+}
+
+/** Serialize a record with a fixed key order so an accept run is byte-stable. */
+export function serializeCaptureEnvironmentRecord(record) {
+  const canonical = validateCaptureEnvironmentRecord(record);
+  return `${JSON.stringify(canonical, null, 2)}\n`;
+}
+
+/**
+ * Build the fingerprint for the browser that is about to capture. Only the
+ * matched fields and the informational ones are copied, so a host name, home
+ * directory, or other stray input cannot ride along into the record.
+ */
+export function createCaptureFingerprint(values = {}) {
+  const viewport = values.viewport ?? {};
+  const informational = values.informational ?? {};
+  return {
+    schemaVersion: CAPTURE_ENVIRONMENT_RECORD_VERSION,
+    recordedAt: DATE_TEXT.test(values.recordedAt ?? '') ? values.recordedAt : currentDate(),
+    chromeVersion: normalizeChromeVersion(values.chromeVersion),
+    platform: nonEmpty(values.platform),
+    arch: nonEmpty(values.arch),
+    viewport: {
+      width: Number.isFinite(viewport.width) ? viewport.width : 0,
+      height: Number.isFinite(viewport.height) ? viewport.height : 0,
+      deviceScaleFactor: Number.isFinite(viewport.deviceScaleFactor)
+        ? viewport.deviceScaleFactor
+        : 0,
+    },
+    locale: nonEmpty(values.locale),
+    timezone: nonEmpty(values.timezone),
+    fonts: fontList(values.fonts ?? values.platformFonts),
+    flags: stringList(values.flags),
+    informational: {
+      osRelease: nonEmptyOrNull(informational.osRelease ?? values.osRelease),
+      fontPackages: stringList(informational.fontPackages ?? values.fontPackages).sort(),
+      puppeteerVersion: nonEmptyOrNull(informational.puppeteerVersion ?? values.puppeteerVersion),
+    },
+  };
+}
+
+function displayValue(field, value) {
+  if (field === 'platform fonts') return platformFontsText(value);
+  if (field === 'flags') return Array.isArray(value) && value.length > 0 ? value.join(' ') : 'none';
+  return String(value);
+}
+
+/**
+ * Compare one approved record with the browser that is about to capture.
+ * Informational fields (OS release, font package versions, Puppeteer version)
+ * are reported but never matched, because only the family names and the browser
+ * build decide the pixels.
+ */
+export function compareCaptureFingerprints(approved, actual) {
+  const mismatches = [];
+  for (const { label, read } of FINGERPRINT_FIELDS) {
+    const expected = displayValue(label, read(approved));
+    const found = displayValue(label, read(actual));
+    if (expected !== found) mismatches.push({ field: label, expected, actual: found });
+  }
+  return mismatches;
+}
+
+/** The exact install command for one Chrome for Testing build. */
+export function chromeInstallCommand(chromeVersion) {
+  return isNonEmptyString(chromeVersion)
+    ? `npx puppeteer browsers install chrome@${chromeVersion.trim()}`
+    : 'npx puppeteer browsers install chrome';
+}
+
+/** The official Chrome for Testing archive for one build and platform, if known. */
+export function chromeDownloadUrl(chromeVersion, platform, arch) {
+  const platformId = CHROME_PLATFORMS[`${platform}-${arch}`];
+  if (!platformId || !isNonEmptyString(chromeVersion)) return null;
+  return (
+    'https://storage.googleapis.com/chrome-for-testing-public/' +
+    `${chromeVersion.trim()}/${platformId}/chrome-${platformId}.zip`
+  );
+}
+
+/**
+ * Explain a fingerprint mismatch: every differing field with its expected and
+ * actual value, then the pinned build, the required fonts, and both deliberate
+ * paths (adopt the environment, or verify without writing).
+ */
+export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
+  const lines = [
+    `screenshots: capture environment does not match ${CAPTURE_ENVIRONMENT_FILE_LABEL}`,
+  ];
+  for (const mismatch of mismatches ?? []) {
+    lines.push(`  ${mismatch.field}: expected ${mismatch.expected}, actual ${mismatch.actual}`);
+  }
+  lines.push(`  install the pinned browser: ${chromeInstallCommand(approved?.chromeVersion)}`);
+  const downloadUrl = chromeDownloadUrl(
+    approved?.chromeVersion,
+    approved?.platform,
+    approved?.arch,
+  );
+  if (downloadUrl) lines.push(`  pinned download: ${downloadUrl}`);
+  const fontPackages = approved?.informational?.fontPackages ?? [];
+  lines.push(
+    `  required Linux fonts: ${
+      fontPackages.length > 0 ? fontPackages.join(', ') : 'not recorded'
+    }`,
+  );
+  lines.push('  or point at an existing pinned build: APS_SCREENSHOT_CHROME_PATH=/path/to/chrome');
+  lines.push('  nothing was captured or published.');
+  lines.push('  to adopt this environment deliberately (recaptures every image and rewrites the record):');
+  lines.push('    node scripts/screenshots.mjs --accept-environment-change');
+  return lines;
 }
 
 /**
@@ -48,9 +340,11 @@ export function formatCaptureEnvironment({
   timezone,
   platformFonts,
   flags,
+  osRelease,
+  fontPackages,
 } = {}) {
   const flagText = Array.isArray(flags) && flags.length > 0 ? flags.join(' ') : 'none';
-  return [
+  const lines = [
     'screenshots: capture environment',
     `  chrome: ${nonEmpty(chromeVersion)}`,
     `  platform: ${nonEmpty(platform)} ${nonEmpty(arch)}`,
@@ -58,5 +352,9 @@ export function formatCaptureEnvironment({
     `  locale: ${nonEmpty(locale)}, timezone: ${nonEmpty(timezone)}`,
     `  platform fonts: ${platformFontsText(platformFonts)}`,
     `  flags: ${flagText}`,
-  ].join('\n');
+  ];
+  if (isNonEmptyString(osRelease)) lines.push(`  os: ${osRelease.trim()}`);
+  const packages = stringList(fontPackages);
+  if (packages.length > 0) lines.push(`  font packages: ${packages.join(', ')}`);
+  return lines.join('\n');
 }

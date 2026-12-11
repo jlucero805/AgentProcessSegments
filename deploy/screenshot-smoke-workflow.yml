@@ -33,14 +33,18 @@ jobs:
           node-version: 24
           cache: npm
 
-      # better-sqlite3 has no Node 24 prebuild, so it compiles from source.
-      - name: Install build toolchain
-        run: sudo apt-get update && sudo apt-get install -y make g++ python3
+      # better-sqlite3 has no Node 24 prebuild, so it compiles from source. The
+      # DejaVu packages are the capture's pinned font families.
+      - name: Install build toolchain and capture fonts
+        run: >-
+          sudo apt-get update && sudo apt-get install -y make g++ python3
+          fonts-dejavu-core fonts-dejavu-mono
 
       - run: npm ci
 
-      # Keep the browser deterministic: an exact Puppeteer release pins the
-      # Chrome for Testing build downloaded in the next step. Bump both together.
+      # The capture refuses to run unless the browser is the build recorded in
+      # scripts/e2e/capture-environment.json, so install exactly that build. The
+      # Puppeteer release is pinned separately for the cache layout.
       - name: Install pinned Puppeteer
         env:
           PUPPETEER_VERSION: '26.0.0'
@@ -50,8 +54,8 @@ jobs:
       # The ubuntu-latest image already carries Chrome's shared libraries. If the
       # launch reports a missing library, install that package here; never ignore
       # the failure or pass the capture's skip flag.
-      - name: Install Chrome for Testing
-        run: npx --no-install puppeteer browsers install chrome
+      - name: Install pinned Chrome for Testing
+        run: npx --no-install puppeteer browsers install chrome@159.0.8154.59
 
       - run: npm run build
 

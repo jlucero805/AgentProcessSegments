@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-11",
+  "chromeVersion": "159.0.8154.59",
+  "platform": "linux",
+  "arch": "x64",
+  "viewport": {
+    "width": 1440,
+    "height": 950,
+    "deviceScaleFactor": 2
+  },
+  "locale": "en_US.UTF-8",
+  "timezone": "UTC",
+  "fonts": [
+    "DejaVu Sans"
+  ],
+  "flags": [
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+    "--lang=en-US"
+  ],
+  "informational": {
+    "osRelease": "ubuntu-26.04",
+    "fontPackages": [
+      "fonts-dejavu-core 2.37-8build1",
+      "fonts-dejavu-mono 2.37-8build1"
+    ],
+    "puppeteerVersion": "26.1.0"
+  }
+}

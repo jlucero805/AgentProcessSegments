@@ -38,6 +38,24 @@ describe('web vitest config', () => {
     for (const raw of ['-1', '1.5', 'abc', 'on', '1e3', '9'.repeat(40)]) {
       expect(() => resolveMaxWorkers(raw, 65)).toThrow(/APS_TEST_MAX_WORKERS/);
     }
+
+    const invalid = (raw: string): Error => {
+      try {
+        resolveMaxWorkers(raw, 65);
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error);
+        return error as Error;
+      }
+      throw new Error(`expected resolveMaxWorkers(${JSON.stringify(raw)}) to throw`);
+    };
+
+    // Both invalid paths echo the trimmed input, not the padded environment value.
+    expect(invalid(' nope ').message).toBe(
+      'invalid APS_TEST_MAX_WORKERS "nope": expected a positive integer, "0", or "off"',
+    );
+    expect(invalid(` ${'9'.repeat(40)} `).message).toBe(
+      `invalid APS_TEST_MAX_WORKERS "${'9'.repeat(40)}": expected a positive integer, "0", or "off"`,
+    );
   });
 
   it('wires the cap into the web Vitest config', () => {

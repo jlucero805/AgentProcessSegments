@@ -15,7 +15,7 @@ export function resolveMaxWorkers(raw, cpus) {
   if (value === '') return Math.max(1, Math.min(DEFAULT_MAX_WORKERS, cpus));
 
   if (value.toLowerCase() === 'off') return undefined;
-  if (!/^\d+$/.test(value)) throw invalidValue(raw ?? '');
+  if (!/^\d+$/.test(value)) throw invalidValue(value);
 
   const workers = Number(value);
   if (workers === 0) return undefined;

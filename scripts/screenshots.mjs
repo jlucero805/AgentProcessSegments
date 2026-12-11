@@ -23,6 +23,7 @@
 // Captures go to a throwaway .staging-* directory under docs/screenshots. The
 // committed PNGs are replaced only after every image is captured and its size
 // is validated; a failure before or during that publish leaves the old set intact.
+// A hard kill skips cleanup, so a real run first sweeps stages older than an hour.
 //
 // Before capturing, the script removes stale hidden working artifacts older than
 // an hour from docs/screenshots/: leftover .staging-* directories and
@@ -76,6 +77,7 @@ import {
   describeScreenshotHashReport,
   removeScreenshotStage,
   screenshotHashProblems,
+  sweepStaleScreenshotStages,
 } from './e2e/screenshot-output.mjs';
 import { sweepStaleScreenshotSiblings } from './e2e/screenshot-siblings.mjs';
 import { captureStableShot } from './e2e/screenshot-stability.mjs';
@@ -173,6 +175,14 @@ if (staleSiblings.removed.length > 0) {
   console.error(
     `screenshots: removed ${staleSiblings.removed.length} stale screenshot artifact(s)`,
   );
+}
+
+// The skip and stale-build paths above exit before this, so only a run that is
+// about to capture cleans up residue from a hard-killed predecessor.
+const staleStages = sweepStaleScreenshotStages({ shotsDir });
+if (staleStages.removed.length > 0) {
+  const count = staleStages.removed.length;
+  console.error(`screenshots: removed ${count} stale staging director${count === 1 ? 'y' : 'ies'}`);
 }
 
 // The built modules own the schema and process defaults, so the seed cannot

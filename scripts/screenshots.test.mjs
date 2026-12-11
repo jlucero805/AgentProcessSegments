@@ -575,3 +575,27 @@ test('screenshots capture validates daemon pins before staging and shares one en
   assert.ok(waitForTerminal < stageTerminal, 'terminal readiness must precede staging');
   assert.ok(stageTerminal < launch, 'terminal staging must precede the browser capture');
 });
+
+test('screenshots sweeps stale staging directories before it starts a capture', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /^\s+sweepStaleScreenshotStages,$/m, 'the script must import the sweep');
+  const calls = source.match(/sweepStaleScreenshotStages\(\{ shotsDir \}\)/g) ?? [];
+  assert.equal(calls.length, 1, 'the sweep must run exactly once per run');
+
+  const sweepIndex = source.indexOf('sweepStaleScreenshotStages({ shotsDir })');
+  const freshnessIndex = source.indexOf('checkBuildFreshness({ root })');
+  const stageIndex = source.indexOf(
+    'createScreenshotStage({ shotsDir, targets: COMMITTED_SHOTS })',
+  );
+  const captureIndex = source.indexOf('await Promise.race([capture(), deadline])');
+  assert.ok(freshnessIndex >= 0, 'the script must check build freshness');
+  assert.ok(freshnessIndex < sweepIndex, 'the build check must run before the sweep');
+  assert.ok(stageIndex > sweepIndex, 'the sweep must run before the staging directory exists');
+  assert.ok(captureIndex > sweepIndex, 'the sweep must run before the capture starts');
+  assert.match(
+    source,
+    /if \(staleStages\.removed\.length > 0\)/,
+    'the summary must only print when something was removed',
+  );
+});

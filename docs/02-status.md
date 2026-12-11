@@ -180,7 +180,9 @@ built and vended by the brain; real-CLI verification is still pending.
   all-time totals survive pruning. The **Usage** page follows the sidebar's focused cell,
   with optional process-segment and model scopes and a URL that restores them (`?cell=`,
   `?segment=`, `?model=`). A restored cell is selected in the filter before the shared
-  cell list loads. The **By cell** and **By cell and process segment** rows are click-through
+  cell list loads. A `?cell=` that no longer resolves keeps its `Unknown cell (<id>)` filter
+  option, shows a deleted-cell state with **Show all cells**, and is not requested from
+  `/api/usage`. The **By cell** and **By cell and process segment** rows are click-through
   scope controls: a cell row focuses that cell and clears the segment, and a cell/segment
   row focuses both (null segment becomes `unattributed`). Unassigned and deleted-cell
   rows stay inert. The **Top requests** rows open the request drawer through `?request=`
@@ -618,7 +620,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2080 vitest cases (one environmental root-skip): 1396 server across 70 files and 684 web across 45 files.
+- 2082 vitest cases (one environmental root-skip): 1396 server across 70 files and 686 web across 45 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

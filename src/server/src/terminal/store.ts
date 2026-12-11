@@ -195,10 +195,8 @@ export class SessionStore {
       const sameConfig =
         existing.info.alive && existing.info.harness?.fingerprint === spec.meta.fingerprint;
       if (sameConfig) {
-        // A fresh pane (or a re-ensure after a master turn) gets one idle window
-        // before the master may preempt; later presence/focus traffic must not
-        // extend it.
-        existing.info.lastInputAt = Date.now();
+        // Reopening a pane does not invent input. Only a real keystroke/paste
+        // protects the lease; otherwise the master may take over.
         return {
           session: this.info(existing),
           created: false,
@@ -260,7 +258,7 @@ export class SessionStore {
         kind: fields.kind,
         createdAt: now,
         lastActivityAt: now,
-        lastInputAt: now,
+        lastInputAt: 0,
         alive: true,
         exitCode: null,
         ...(fields.key ? { key: fields.key } : {}),

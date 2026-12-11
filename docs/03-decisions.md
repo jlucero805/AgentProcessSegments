@@ -4410,8 +4410,8 @@ dragging an open request returned a bare 409 lease error instead of moving it, a
 open pane could keep the master deferring every cycle.
 
 **Decision.** Separate real human input from presence. `TerminalSessionInfo.lastInputAt`
-advances only on a keystroke or paste, and `ensure` seeds it once for a newly opened or
-re-ensured pane; attach/focus/resize/replay never touch it. The quiet window stays 60
+advances only on a keystroke or paste; opening or re-ensuring a pane never invents
+input, and attach/focus/resize/replay never touch it. The quiet window stays 60
 seconds by default and is exposed as `APS_TERMINAL_IDLE_MS` (integer 1000–3600000). Turn
 entry carries an explicit initiator: human lane moves (`dispatch`, `finalize`,
 `clarify/start`, and first-message clarify) pass `preempt: true` and always stop the TUI;
@@ -4421,9 +4421,9 @@ cannot clear the PTY returns `handoff_failed` instead of starting a turn. The pa
 its existing master-working poll and re-ensures the same harness session id after the
 turn.
 
-**Cost.** A drag discards half-typed TUI input and is documented as explicit consent. An
-idle pane can be preempted after 60 seconds even if the browser is still attached; active
-typing keeps it. The terminal protocol carries one extra informational field, and the
+**Cost.** A drag discards half-typed TUI input and is documented as explicit consent. A
+pane that has never been typed in is immediately preemptible; after the first real input
+it is protected for 60 seconds. The terminal protocol carries one extra informational field, and the
 idle window adds one validated environment setting.
 
 ## D170. Board drag is an operator move and docked panes are drag-resizable
@@ -4438,10 +4438,14 @@ menu could not be tuned to the screen.
 sets the lane directly instead of walking the marker-driven transition graph. It refuses a
 request whose agent is working, enters or closes the segment row, and the route disposes the
 engine for terminal targets. The board uses it for every column: Requests sets
-`clarifyStarted=false`, Plan sets `true`, and other lanes keep it. A drag changes the lane
+`clarifyStarted=false`, Plan sets `true`, and other lanes keep it. Column headers are
+also draggable to reorder the lanes; the order persists in localStorage and is validated
+against the six known columns. A drag changes the lane
 only; it no longer starts a turn, so starting work stays an explicit action or the master's
 job. Add one persisted `usePanelSize` hook and `PanelResizeHandle` for the left menu width,
-right request-drawer width, cell-master drawer width, and bottom terminal height: pointer drag, clamped bounds,
+right request-drawer width, cell-master drawer width, and bottom terminal height. Drawer
+caps run to the viewport edge (window width − 80 px) instead of roughly half the screen,
+and the menu can reach 600 px. Pointer drag, clamped bounds,
 keyboard arrows, double-click reset, and localStorage per pane. Mobile keeps its existing
 full-width/full-screen behavior; maximized panes ignore the stored size.
 

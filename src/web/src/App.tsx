@@ -202,7 +202,7 @@ function OperatorShell() {
     storageKey: 'aps-layout:sidebar-width',
     defaultSize: 224,
     min: 180,
-    max: 360,
+    max: 600,
   });
   const helpButtonRef = useRef<HTMLButtonElement | null>(null);
   const helpWasOpen = useRef(false);

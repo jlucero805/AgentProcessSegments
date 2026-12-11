@@ -29,6 +29,35 @@ const QUERIES: Record<Column, Record<string, string>> = {
   finalize: { state: 'finalize' },
 };
 
+const COLUMN_ORDER_KEY = 'aps-board-column-order:v1';
+
+function readColumnOrder(): Column[] {
+  try {
+    const raw = window.localStorage.getItem(COLUMN_ORDER_KEY);
+    if (raw === null) return [...COLUMNS];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length !== COLUMNS.length) return [...COLUMNS];
+    const seen = new Set<string>();
+    for (const value of parsed) {
+      if (typeof value !== 'string' || !(COLUMNS as readonly string[]).includes(value)) {
+        return [...COLUMNS];
+      }
+      seen.add(value);
+    }
+    return seen.size === COLUMNS.length ? (parsed as Column[]) : [...COLUMNS];
+  } catch {
+    return [...COLUMNS];
+  }
+}
+
+function writeColumnOrder(order: Column[]): void {
+  try {
+    window.localStorage.setItem(COLUMN_ORDER_KEY, JSON.stringify(order));
+  } catch {
+    // Storage can be unavailable; the order still applies for this mount.
+  }
+}
+
 const INDEX_ALL_SKIP_LABELS: Record<IndexAllSkipReason, string> = {
   not_finalize: 'no longer in Finalize',
   working: 'still working',
@@ -59,6 +88,8 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
   const [requests, setRequests] = useState<Map<string, Request>>(new Map());
   const [loading, setLoading] = useState(true);
   const [dragging, setDragging] = useState<string | null>(null);
+  const [columnOrder, setColumnOrder] = useState<Column[]>(readColumnOrder);
+  const [draggingColumn, setDraggingColumn] = useState<Column | null>(null);
   const [over, setOver] = useState<Column | null>(null);
   const [indexAllPending, setIndexAllPending] = useState(false);
   const [indexAllBusy, setIndexAllBusy] = useState(false);
@@ -176,6 +207,28 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
     [requests, load, onError],
   );
 
+  function reorderColumn(from: Column, to: Column): void {
+    if (from === to) return;
+    setColumnOrder((current) => {
+      const next = current.filter((column) => column !== from);
+      next.splice(next.indexOf(to), 0, from);
+      writeColumnOrder(next);
+      return next;
+    });
+  }
+
+  function drop(event: DragEvent<HTMLDivElement>, column: Column): void {
+    const movedColumn = event.dataTransfer.getData('application/x-aps-column');
+    if (movedColumn !== '') {
+      event.preventDefault();
+      event.stopPropagation();
+      setDraggingColumn(null);
+      reorderColumn(movedColumn as Column, column);
+      return;
+    }
+    dropRequest(event, column);
+  }
+
   function startDrag(event: DragEvent<HTMLButtonElement>, request: Request) {
     event.dataTransfer.setData('text/plain', request.id);
     event.dataTransfer.effectAllowed = 'move';
@@ -189,7 +242,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
     dragRef.current = null;
   }
 
-  function drop(event: DragEvent<HTMLDivElement>, column: Column) {
+  function dropRequest(event: DragEvent<HTMLDivElement>, column: Column) {
     event.preventDefault();
     const id = dragRef.current?.id ?? event.dataTransfer.getData('text/plain');
     endDrag();
@@ -206,7 +259,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
 
   return (
     <div className="flex h-full snap-x snap-mandatory gap-3 overflow-x-auto p-3 md:grid md:grid-cols-6 md:gap-3 md:overflow-visible md:p-4">
-      {COLUMNS.map((column) => {
+      {columnOrder.map((column) => {
         const cards = byColumn(column);
         return (
           <div
@@ -222,11 +275,24 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
             className={cn(
               'flex min-h-0 min-w-[85vw] snap-start flex-col rounded-xl border border-transparent bg-zinc-900/20 p-2 transition-colors md:min-w-0',
               over === column && 'border-zinc-700 bg-zinc-900/50',
+              draggingColumn !== null && 'border-dashed border-zinc-600',
             )}
           >
             <header className="flex flex-wrap items-center justify-between gap-1 px-1 pb-2 pt-1">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-widest text-zinc-500">
+                <span
+                  draggable
+                  data-testid={`column-handle-${column}`}
+                  title="Drag to reorder columns"
+                  onDragStart={(event) => {
+                    event.stopPropagation();
+                    setDraggingColumn(column);
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('application/x-aps-column', column);
+                  }}
+                  onDragEnd={() => setDraggingColumn(null)}
+                  className="cursor-grab text-[11px] font-semibold uppercase tracking-widest text-zinc-500 hover:text-zinc-300"
+                >
                   {COLUMN_LABELS[column]}
                 </span>
                 {column === 'finalize' ? (

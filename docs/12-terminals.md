@@ -184,8 +184,9 @@ does not attach to a PTY.
   attached to its harness PTY) or master-owned (the structured turn is running). The
   server enforces the lease; the browser cannot type into a master-owned session.
 - **Real input owns the lease.** Only a keystroke or paste updates the lease clock.
-  Attach, detach, focus, resize, and replay traffic do not. `ensure` seeds the clock once
-  so a newly opened or re-ensured pane gets one idle window before a takeover. The window
+  Attach, detach, focus, resize, and replay traffic do not. Opening or re-ensuring a pane
+  never invents input, so a loaded but unused pane is immediately eligible for a master
+  takeover; the first real keystroke starts the window. The window
   is 60 seconds by default and configurable with `APS_TERMINAL_IDLE_MS` (1000–3600000 ms,
   integer).
 - **Human lane moves always win.** Dragging a request to Plan, Implement, or Finalize is

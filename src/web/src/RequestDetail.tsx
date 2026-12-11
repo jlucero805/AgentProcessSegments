@@ -68,7 +68,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     storageKey: 'aps-layout:request-width',
     defaultSize: 736,
     min: 360,
-    max: () => Math.max(420, Math.min(1100, window.innerWidth - 280)),
+    max: () => Math.max(420, window.innerWidth - 80),
     invert: true,
   });
   const [request, setRequest] = useState<Request | null>(null);

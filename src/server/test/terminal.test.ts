@@ -152,16 +152,16 @@ describe('SessionStore', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
     try {
       const first = store.ensureHarness(spec);
-      expect(first.session.lastInputAt).toBe(1_000);
+      expect(first.session.lastInputAt).toBe(0);
 
       clock.mockReturnValue(2_000);
       const attachment = store.attach(first.session.id, () => {});
       expect(attachment?.session.lastActivityAt).toBe(2_000);
-      expect(attachment?.session.lastInputAt).toBe(1_000);
+      expect(attachment?.session.lastInputAt).toBe(0);
 
       attachment?.resize(100, 30);
       attachment?.focus(100, 30);
-      expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(1_000);
+      expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(0);
 
       clock.mockReturnValue(3_000);
       store.write(first.session.id, '');
@@ -170,7 +170,8 @@ describe('SessionStore', () => {
       clock.mockReturnValue(4_000);
       const again = store.ensureHarness(spec);
       expect(again.created).toBe(false);
-      expect(again.session.lastInputAt).toBe(4_000);
+      // Re-ensure never invents input; the last real keystroke still owns the lease.
+      expect(again.session.lastInputAt).toBe(3_000);
       attachment?.detach();
       await store.stopHarness(spec.key);
     } finally {

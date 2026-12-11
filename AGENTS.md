@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2070 vitest cases: 1393 server across 70 files (one environmental root-skip) and 677 web across 44 files, all green.
+- 2071 vitest cases: 1393 server across 70 files (one environmental root-skip) and 678 web across 44 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1393 server + 677 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1393 server + 678 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
@@ -373,8 +373,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   the selected harness TUI; the browser never supplies its command, args, env, or cwd.
   `Engine.prepareInteractive` derives them from the request worktree and generated MCP
   config. `HarnessTerminalService` owns the single-driver lease. Only real input
-  (keystroke/paste) refreshes it; attach/focus/resize/replay do not, and `ensure` seeds
-  one idle window (`APS_TERMINAL_IDLE_MS`, default 60 s). A master turn defers while fresh
+  (keystroke/paste) refreshes it; attach/focus/resize/replay do not. Opening or
+  re-ensuring never invents input, so an unused pane is immediately eligible for a
+  takeover (`APS_TERMINAL_IDLE_MS`, default 60 s after the last real input). A master turn defers while fresh
   input is inside that window and preempts an idle TUI; a human lane move always preempts,
   losing half-typed input. Never run the TUI and a headless turn against one harness
   session at once; a failed stop is `409 handoff_failed` and starts no turn. Request

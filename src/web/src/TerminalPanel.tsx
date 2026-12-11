@@ -131,7 +131,7 @@ export function TerminalPanel({
     storageKey: 'aps-layout:terminal-height',
     defaultSize: () => Math.round(window.innerHeight * 0.45),
     min: 160,
-    max: () => Math.max(220, window.innerHeight - 160),
+    max: () => Math.max(220, window.innerHeight - 80),
     invert: true,
   });
   const containerRef = useRef<HTMLDivElement>(null);

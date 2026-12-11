@@ -82,7 +82,7 @@ export function MasterDetail({
     storageKey: 'aps-layout:master-width',
     defaultSize: 672,
     min: 360,
-    max: () => Math.max(420, Math.min(1100, window.innerWidth - 280)),
+    max: () => Math.max(420, window.innerWidth - 80),
     invert: true,
   });
   const [process, setProcess] = useState<ProcessConfig | null>(null);

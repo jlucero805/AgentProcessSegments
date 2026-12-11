@@ -124,6 +124,29 @@ describe('Board', () => {
     expect(init.body).toBe(JSON.stringify({ state: 'review' }));
   });
 
+  it('reorders columns by dragging a header and persists the order', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const transfer = fakeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId('column-handle-review'), { dataTransfer: transfer });
+    expect(transfer.getData('application/x-aps-column')).toBe('review');
+    fireEvent.drop(screen.getByTestId('column-intake'), { dataTransfer: transfer });
+
+    const readOrder = () =>
+      screen
+        .getAllByTestId(/^column-(intake|clarify|dispatch|review|merge|finalize)$/)
+        .map((element) => element.getAttribute('data-testid')?.replace('column-', ''));
+    await waitFor(() =>
+      expect(readOrder()).toEqual(['review', 'intake', 'clarify', 'dispatch', 'merge', 'finalize']),
+    );
+    expect(
+      JSON.parse(window.localStorage.getItem('aps-board-column-order:v1') ?? '[]'),
+    ).toEqual(readOrder());
+    window.localStorage.clear();
+  });
+
   it('moves a card to Implement without starting a turn', async () => {
     const fetchMock = installFetch([
       makeRequest({ id: 'c', title: 'Kick off', clarifyStarted: true }),

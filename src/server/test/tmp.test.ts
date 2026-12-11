@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -38,14 +38,13 @@ describe('test temp dirs', () => {
 
   it('keeps temp-dir creation out of individual test files', () => {
     const needles = ['mkdtemp', ['os', 'tmpdir('].join('.')];
-    const files = readdirSync(testDir).filter(
-      (name) => name.endsWith('.ts') && name !== 'tmp.ts' && name !== 'tmp.test.ts',
-    );
 
-    for (const name of files) {
-      const source = readFileSync(path.join(testDir, name), 'utf8');
+    for (const file of walkFiles(testDir)) {
+      if (!file.endsWith('.ts')) continue;
+      if (file === 'tmp.ts' || file === 'tmp.test.ts') continue;
+      const source = readFileSync(path.join(testDir, file), 'utf8');
       for (const needle of needles) {
-        expect(source, `${name} should use tmpDir() from test/tmp.ts`).not.toContain(needle);
+        expect(source, `${file} should use tmpDir() from test/tmp.ts`).not.toContain(needle);
       }
     }
   });

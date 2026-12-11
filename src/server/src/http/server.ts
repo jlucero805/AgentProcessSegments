@@ -73,7 +73,7 @@ import {
   type JsonSocketSender,
 } from './websocket.js';
 import type { UsageRepository } from '../usage/repository.js';
-import { USAGE_BUCKETS, USAGE_BUCKET_MS, USAGE_SEGMENTS } from '../usage/types.js';
+import { USAGE_BUCKETS, USAGE_BUCKET_MS, USAGE_SEGMENTS, USAGE_SOURCES } from '../usage/types.js';
 import { errorMessage } from '../util/errors.js';
 import { isAllowedHost } from './host.js';
 import { isAllowedOrigin } from './origin.js';
@@ -318,6 +318,7 @@ const usageQuerySchema = z
     cellId: z.string().optional(),
     requestId: z.string().optional(),
     segment: z.enum(USAGE_SEGMENTS).optional(),
+    source: z.enum(USAGE_SOURCES).optional(),
     /** Exact model id; an empty value selects the unknown-model bucket. */
     model: z.string().optional(),
     from: z.coerce.number().int().nonnegative().optional(),

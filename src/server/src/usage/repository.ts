@@ -219,12 +219,12 @@ export class UsageRepository {
            id, turn_id, session_id, scope, cell_id, request_id, model, effort,
            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
            cache_read_reported, cache_write_reported, reasoning_tokens, cost_usd,
-           segment, created_at
+           segment, source, created_at
          ) VALUES (
            @id, @turnId, @sessionId, @scope, @cellId, @requestId, @model, @effort,
            @inputTokens, @outputTokens, @cacheReadTokens, @cacheWriteTokens,
            @cacheReadReported, @cacheWriteReported, @reasoningTokens, @costUsd,
-           @segment, @createdAt
+           @segment, @source, @createdAt
          )`,
       )
       .run({
@@ -245,6 +245,7 @@ export class UsageRepository {
         reasoningTokens: input.reasoningTokens,
         costUsd: input.costUsd,
         segment: input.segment ?? null,
+        source: input.source ?? 'turn',
         createdAt: input.createdAt ?? Date.now(),
       });
   }
@@ -398,6 +399,10 @@ export class UsageRepository {
     if (filter.model !== undefined) {
       clauses.push('x.model = @model');
       params['model'] = filter.model;
+    }
+    if (filter.source !== undefined) {
+      clauses.push('x.source = @source');
+      params['source'] = filter.source;
     }
     if (filter.from !== undefined) {
       clauses.push('x.period_end > @from');

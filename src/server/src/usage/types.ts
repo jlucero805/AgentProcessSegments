@@ -11,6 +11,9 @@ export type UsageScope = (typeof USAGE_SCOPES)[number];
 export const USAGE_SEGMENTS = [...SEGMENT_IDS, 'unattributed'] as const;
 export type UsageSegment = (typeof USAGE_SEGMENTS)[number];
 
+export const USAGE_SOURCES = ['turn', 'human_tui'] as const;
+export type UsageSource = (typeof USAGE_SOURCES)[number];
+
 export const USAGE_BUCKETS = ['hour', 'day'] as const;
 export type UsageBucket = (typeof USAGE_BUCKETS)[number];
 
@@ -40,6 +43,8 @@ export interface UsageEventInput {
   costUsd: number | null;
   /** Process segment that ran the turn; null outside the request pipeline. */
   segment?: SegmentId | null;
+  /** Structured turn by default; human TUI usage is captured from harness logs. */
+  source?: UsageSource;
   createdAt?: number;
 }
 
@@ -50,6 +55,8 @@ export interface UsageFilter {
   to?: number | undefined;
   /** One process segment, or `unattributed` for non-pipeline spend. */
   segment?: UsageSegment | undefined;
+  /** Structured turns or human TUI usage; omitted means both. */
+  source?: UsageSource | undefined;
   /**
    * Exact model id. Omit for every model; `''` filters the unknown-model
    * bucket recorded when a turn reported no model.

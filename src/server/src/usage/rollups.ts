@@ -17,7 +17,7 @@ const DELETE_DAILY = `
  */
 const INSERT_DAILY = `
   INSERT INTO usage_daily (
-    day_start, scope, cell_id, request_id, model, segment, turns,
+    day_start, scope, cell_id, request_id, model, segment, source, turns,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
     cache_read_reported_turns, cache_write_reported_turns,
     reasoning_tokens, reported_cost_usd, reported_cost_turns,
@@ -30,6 +30,7 @@ const INSERT_DAILY = `
     COALESCE(u.request_id, ''),
     COALESCE(u.model, ''),
     COALESCE(u.segment, ''),
+    u.source,
     COUNT(*),
     COALESCE(SUM(u.input_tokens), 0),
     COALESCE(SUM(u.output_tokens), 0),
@@ -47,7 +48,7 @@ const INSERT_DAILY = `
   WHERE u.created_at >= @from AND u.created_at < @to
   GROUP BY day_start, u.scope, COALESCE(u.cell_id, ''),
            COALESCE(u.request_id, ''), COALESCE(u.model, ''),
-           COALESCE(u.segment, '')
+           COALESCE(u.segment, ''), u.source
 `;
 
 const UPSERT_STATE = `

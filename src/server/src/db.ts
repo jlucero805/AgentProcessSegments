@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
   reasoning_tokens   INTEGER NOT NULL DEFAULT 0,
   cost_usd           REAL,
   segment            TEXT,
+  source             TEXT NOT NULL DEFAULT 'turn',
   created_at         INTEGER NOT NULL
 );
 
@@ -165,6 +166,7 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   request_id           TEXT NOT NULL DEFAULT '',
   model                TEXT NOT NULL DEFAULT '',
   segment              TEXT NOT NULL DEFAULT '',
+  source               TEXT NOT NULL DEFAULT 'turn',
   turns                INTEGER NOT NULL,
   input_tokens         INTEGER NOT NULL,
   output_tokens        INTEGER NOT NULL,
@@ -177,7 +179,7 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   reported_cost_turns  INTEGER NOT NULL,
   estimated_cost_usd   REAL,
   estimated_cost_turns INTEGER NOT NULL,
-  PRIMARY KEY (day_start, scope, cell_id, request_id, model, segment)
+  PRIMARY KEY (day_start, scope, cell_id, request_id, model, segment, source)
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS request_segment_visits (
@@ -306,6 +308,7 @@ const COLUMNS: ReadonlyArray<readonly [table: string, column: string, ddl: strin
   ['usage_events', 'segment', 'TEXT'],
   ['usage_events', 'cache_read_reported', 'INTEGER NOT NULL DEFAULT 1'],
   ['usage_events', 'cache_write_reported', 'INTEGER NOT NULL DEFAULT 1'],
+  ['usage_events', 'source', "TEXT NOT NULL DEFAULT 'turn'"],
 ];
 
 function addColumn(db: Db, table: string, column: string, ddl: string): void {
@@ -487,6 +490,61 @@ function migrateUsageDailyCachePresence(db: Db): void {
 }
 
 /**
+ * SQLite cannot add a primary-key column in place. Rebuild the daily rollup
+ * once so source is part of the grouping key; every legacy row becomes the
+ * structured-turn source so historical totals stay unchanged.
+ */
+function migrateUsageDailySource(db: Db): void {
+  const columns = db
+    .prepare('PRAGMA table_info(usage_daily)')
+    .all() as Array<{ name: string }>;
+  if (columns.length === 0 || columns.some((column) => column.name === 'source')) {
+    return;
+  }
+
+  db.transaction(() => {
+    db.exec('ALTER TABLE usage_daily RENAME TO usage_daily_legacy');
+    db.exec(`CREATE TABLE usage_daily (
+      day_start            INTEGER NOT NULL,
+      scope                TEXT NOT NULL,
+      cell_id              TEXT NOT NULL DEFAULT '',
+      request_id           TEXT NOT NULL DEFAULT '',
+      model                TEXT NOT NULL DEFAULT '',
+      segment              TEXT NOT NULL DEFAULT '',
+      source               TEXT NOT NULL DEFAULT 'turn',
+      turns                INTEGER NOT NULL,
+      input_tokens         INTEGER NOT NULL,
+      output_tokens        INTEGER NOT NULL,
+      cache_read_tokens    INTEGER NOT NULL,
+      cache_write_tokens   INTEGER NOT NULL,
+      cache_read_reported_turns  INTEGER NOT NULL DEFAULT 0,
+      cache_write_reported_turns INTEGER NOT NULL DEFAULT 0,
+      reasoning_tokens     INTEGER NOT NULL,
+      reported_cost_usd    REAL,
+      reported_cost_turns  INTEGER NOT NULL,
+      estimated_cost_usd   REAL,
+      estimated_cost_turns INTEGER NOT NULL,
+      PRIMARY KEY (day_start, scope, cell_id, request_id, model, segment, source)
+    ) WITHOUT ROWID`);
+    db.exec(
+      `INSERT INTO usage_daily
+         (day_start, scope, cell_id, request_id, model, segment, source, turns,
+          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+          cache_read_reported_turns, cache_write_reported_turns,
+          reasoning_tokens, reported_cost_usd, reported_cost_turns,
+          estimated_cost_usd, estimated_cost_turns)
+       SELECT day_start, scope, cell_id, request_id, model, segment, 'turn', turns,
+              input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+              cache_read_reported_turns, cache_write_reported_turns,
+              reasoning_tokens, reported_cost_usd, reported_cost_turns,
+              estimated_cost_usd, estimated_cost_turns
+         FROM usage_daily_legacy`,
+    );
+    db.exec('DROP TABLE usage_daily_legacy');
+  })();
+}
+
+/**
  * Add the model that ran each segment turn. New writes carry it explicitly;
  * old rows are admitted as the unknown-model bucket. When the matching usage
  * event survived retention, backfill from it so recent history stays usable
@@ -577,6 +635,7 @@ export function migrate(db: Db): void {
   migrateBudgetDeliveries(db);
   migrateUsageDailySegment(db);
   migrateUsageDailyCachePresence(db);
+  migrateUsageDailySource(db);
   migrateSegmentTurnModel(db);
   migrateNotificationEventDeliveries(db);
   db.prepare(

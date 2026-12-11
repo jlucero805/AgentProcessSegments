@@ -245,6 +245,7 @@ export async function main(): Promise<void> {
     // Catch-up generations may call the bundled `aps` MCP server, so start after the
     // HTTP brain is accepting connections.
     summary.start();
+    harnessTerminals.start();
     // Fire-and-forget: a first-time prune must not delay readiness.
     usageRetention.start();
     dataRetention.start();
@@ -260,6 +261,7 @@ export async function main(): Promise<void> {
       usageRetention.stop();
       master.stop();
       summary.stop();
+      harnessTerminals?.stopUsagePolling();
       notifications.stop();
       budgets.stop();
       // Keep-alive sockets from a closed client can hold `close()` open forever.

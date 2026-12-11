@@ -4449,3 +4449,35 @@ full-width/full-screen behavior; maximized panes ignore the stored size.
 operator override rather than proof that the segment ran. Dragging to a terminal state
 closes live work through the normal dispose path. Three panes gain persisted layout state
 and a small shared hook; no dependency or server schema change.
+
+## D171. Human TUI usage is captured from harness-owned logs
+
+**Context.** D168 made the request chat a native harness TUI and deliberately left its
+turns out of the APS transcript and usage ledger. The gap was not harmless for cost:
+Claude reports cumulative usage on the next resumed headless turn, so earlier human work
+could be charged to a later segment, while OpenCode TUI usage was absent entirely. The
+automation path still must not parse TUI output for markers or status, and a human turn
+must not create a segment turn that could advance a marker.
+
+**Decision.** Add a best-effort adapter that reads only the harness's completed usage.
+Claude uses its JSONL transcript, keeps a saved cursor for new bytes, and after recording
+advances the engine's headless usage baseline to the cumulative log total so the next
+resumed `--resume` delta contains only post-capture work. OpenCode reads its local v2
+SQLite store read-only (no `session export` subprocess) from completed assistant messages
+after a saved sequence cursor. Captured rows keep request/cell/segment attribution, use
+`usage_events.source = 'human_tui'` (and the same source in `usage_daily`), and are never
+written through `RequestSegmentRepository.recordTurn`. Scans run while a request TUI is
+alive, before a handoff/close, and before a new PTY resets the cursor; a missing or
+unreadable log/store is logged and leaves the prior behavior intact. Pricing, estimates,
+budgets, and hard-cap evaluation remain shared with structured turns; `GET /api/usage`
+accepts a `source` filter. Human usage captured while a TUI is already running counts
+toward the next cap evaluation but does not interrupt that TUI.
+
+**Cost.** The adapter depends on harness-internal formats: Claude's project-directory
+slug and JSONL entries, and OpenCode's current `session_message` shape. A format change
+degrades to no captured TUI usage rather than breaking a turn, and tests cover both
+fixtures plus unreadable logs. The ledger gains one source dimension through raw and daily
+storage, and a live TUI can produce more rows than a structured turn because capture is
+incremental. Claude's baseline assumes its log total and resumed result total use the
+same basis; if they diverge, the next headless delta is clamped at zero rather than
+negative.

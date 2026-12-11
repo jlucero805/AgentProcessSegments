@@ -38,6 +38,8 @@ export interface HarnessTerminalServiceDeps {
   errors?: ErrorSink;
   /** How long an attached TUI must be quiet before the master may preempt it. */
   idleMs?: number;
+  /** How often live request TUIs are scanned for human usage. */
+  humanUsagePollMs?: number;
 }
 
 function requestKey(id: string): string {
@@ -56,13 +58,29 @@ function requestKey(id: string): string {
  */
 export class HarnessTerminalService {
   private readonly idleMs: number;
+  private readonly humanUsagePollMs: number;
   /** Conversations with a turn in flight or about to start. */
   private readonly leased = new Set<string>();
   /** Per-request async lock so ensure and beforeTurn cannot race. */
   private readonly locks = new Map<string, Promise<void>>();
+  private usageTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly deps: HarnessTerminalServiceDeps) {
     this.idleMs = deps.idleMs ?? 60_000;
+    this.humanUsagePollMs = deps.humanUsagePollMs ?? 30_000;
+  }
+
+  /** Begin the best-effort scan for usage written by live human TUIs. */
+  start(): void {
+    if (this.usageTimer) return;
+    this.usageTimer = setInterval(() => void this.captureLiveUsage(), this.humanUsagePollMs);
+    this.usageTimer.unref();
+  }
+
+  stopUsagePolling(): void {
+    if (!this.usageTimer) return;
+    clearInterval(this.usageTimer);
+    this.usageTimer = null;
   }
 
   async ensure(
@@ -84,9 +102,19 @@ export class HarnessTerminalService {
         );
       }
 
+      // A live pane may have finished a human turn since the last poll. Capture
+      // it before prepare/reset so a config change cannot strand its usage.
+      const key = requestKey(id);
+      try {
+        const existing = await this.deps.terminal.listHarness(key);
+        if (existing.length > 0) this.deps.engine.captureHumanTuiUsage(id);
+      } catch (error) {
+        this.deps.errors?.error('terminal.harness.usage', error, { request: id });
+      }
+
       const prepared = await this.deps.engine.prepareInteractive(id);
       const result = await this.deps.terminal.ensureHarness({
-        key: requestKey(id),
+        key,
         cwd: prepared.command.cwd,
         command: prepared.command.cmd,
         args: prepared.command.args,
@@ -105,6 +133,11 @@ export class HarnessTerminalService {
       // The harness has now been launched with this id. A later `--resume`
       // (Claude) is valid even if the first TUI exits before its first turn.
       this.deps.engine.markSessionStarted(id);
+      if (result.created) {
+        // New PTY: skip every message already in the harness log (previous
+        // headless turns and the just-launched process's startup output).
+        this.deps.engine.resetHumanTuiCursor(id, prepared.harnessId, prepared.sessionId);
+      }
       return result;
     });
   }
@@ -117,6 +150,7 @@ export class HarnessTerminalService {
       try {
         const sessions = await this.deps.terminal.listHarness(requestKey(id));
         session = sessions.find((entry) => entry.alive) ?? sessions[0] ?? null;
+        if (session?.alive) this.deps.engine.captureHumanTuiUsage(id);
       } catch (error) {
         this.deps.errors?.error('terminal.harness.status', error, { request: id });
       }
@@ -132,7 +166,11 @@ export class HarnessTerminalService {
   }
 
   async close(id: string): Promise<boolean> {
-    return this.withLock(id, () => this.stop(requestKey(id)));
+    return this.withLock(id, async () => {
+      const stopped = await this.stop(requestKey(id));
+      if (stopped) this.deps.engine.captureHumanTuiUsage(id);
+      return stopped;
+    });
   }
 
   /**
@@ -182,6 +220,9 @@ export class HarnessTerminalService {
         this.leased.delete(id);
         throw new HandoffError();
       }
+      // The PTY is gone; read its final completed messages before the headless
+      // turn resumes the same harness session.
+      this.deps.engine.captureHumanTuiUsage(id);
     });
   }
 
@@ -196,12 +237,38 @@ export class HarnessTerminalService {
       const key = requestKey(id);
       try {
         const sessions = await this.deps.terminal.listHarness(key);
+        if (sessions.length > 0) this.deps.engine.captureHumanTuiUsage(id);
         for (const session of sessions) await this.deps.terminal.close(session.id);
       } catch (error) {
         this.deps.errors?.error('terminal.harness.close', error, { request: id });
       }
       this.leased.delete(id);
     });
+  }
+
+  private async captureLiveUsage(): Promise<void> {
+    let sessions: TerminalSessionInfo[];
+    try {
+      sessions = await this.deps.terminal.listHarness();
+    } catch (error) {
+      if (!(error instanceof TerminalUnavailableError)) {
+        this.deps.errors?.error('terminal.harness.usage', error);
+      }
+      return;
+    }
+    const requests = new Set<string>();
+    for (const session of sessions) {
+      if (!session.alive) continue;
+      const id = session.harness?.requestId;
+      if (id) requests.add(id);
+    }
+    for (const id of requests) {
+      try {
+        this.deps.engine.captureHumanTuiUsage(id);
+      } catch (error) {
+        this.deps.errors?.error('terminal.harness.usage', error, { request: id });
+      }
+    }
   }
 
   private async stop(key: string): Promise<boolean> {

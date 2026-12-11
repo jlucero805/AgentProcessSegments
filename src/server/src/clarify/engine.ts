@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmodSync, readFileSync, renameSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Config } from '../config.js';
@@ -37,6 +37,19 @@ import type { ErrorSink } from '../logging/errors.js';
 import { retireLegacyBranchForRequest } from '../maintenance/legacy-branches.js';
 import type { RequestRepository } from '../requests/repository.js';
 import type { UsageRepository } from '../usage/repository.js';
+import {
+  claudeTranscriptFile,
+  defaultClaudeProjectsDir,
+  defaultOpencodeDbPath,
+  initializeClaudeState,
+  initializeOpencodeState,
+  readClaudeHumanUsage,
+  readHarnessUsageState,
+  readOpencodeHumanUsage,
+  writeHarnessUsageState,
+  type HarnessLogSources,
+  type HumanTuiUsageState,
+} from '../usage/harness-usage.js';
 import { SpendCapError, spendPauseInterruptMessage } from '../usage/spend-cap.js';
 import type { UsageScope } from '../usage/types.js';
 import { errorMessage } from '../util/errors.js';
@@ -53,7 +66,7 @@ import type {
 } from './harness.js';
 import { buildFirstPrompt, joinPrompt } from './prompts.js';
 import type { AgentProcess } from './transport.js';
-import { ensureWorktree, removeWorktree } from './worktree.js';
+import { ensureWorktree, removeWorktree, worktreePath } from './worktree.js';
 
 export {
   KB_SESSION_ID,
@@ -139,6 +152,14 @@ type StateRead<T> =
   | { status: 'missing' }
   | { status: 'unreadable'; reason: string };
 
+function isUniqueConstraint(error: unknown): boolean {
+  const code = isRecord(error) ? error['code'] : null;
+  return (
+    code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+    (typeof code === 'string' && code.startsWith('SQLITE_CONSTRAINT'))
+  );
+}
+
 const EMPTY_USAGE: StoredUsage = {
   inputTokens: 0,
   outputTokens: 0,
@@ -192,6 +213,8 @@ export interface EngineDeps {
   afterTurn?: (id: string) => void;
   /** Close the interactive harness terminal for a conversation, if one lives. */
   closeTerminal?: (id: string) => Promise<void> | void;
+  /** Harness-owned transcript/usage paths; production uses the inherited home. */
+  harnessLogs?: HarnessLogSources;
 }
 
 /** How a turn should treat an attached request terminal. */
@@ -425,6 +448,130 @@ export class Engine {
       pluginDirs,
     });
     return { command, harnessId, sessionId, fingerprint };
+  }
+
+  /** Start a new harness-log cursor after a TUI launch. */
+  resetHumanTuiCursor(id: string, harnessId: HarnessId, sessionId: string): void {
+    const request = this.repo.get(id);
+    if (!request) return;
+    try {
+      const state =
+        harnessId === 'claude'
+          ? initializeClaudeState(
+              claudeTranscriptFile(
+                this.claudeProjectsDir(),
+                this.humanTuiCwd(id, request),
+                sessionId,
+              ),
+              sessionId,
+            )
+          : initializeOpencodeState(this.opencodeDbPath(), sessionId);
+      writeHarnessUsageState(this.humanUsageStateFile(id), state);
+    } catch (error) {
+      this.deps.errors?.error('usage.harness.reset', error, { request: id, harness: harnessId });
+    }
+  }
+
+  /**
+   * Read completed human TUI usage from the harness's own transcript/store and
+   * write it as request-scoped `human_tui` rows. This never creates a segment
+   * turn, so marker/status automation stays on the structured-turn path.
+   * Unreadable logs are a no-op: the previous behaviour is preserved.
+   */
+  captureHumanTuiUsage(id: string): number {
+    const request = this.repo.get(id);
+    if (!request) return 0;
+    const harnessId = this.resolveHarness(id, request);
+    const sessionId = this.readSession(id, harnessId);
+    if (!sessionId) return 0;
+
+    const file = this.humanUsageStateFile(id);
+    const stored = readHarnessUsageState(file);
+    if (stored.status === 'unreadable') {
+      this.deps.errors?.error('usage.harness.state', new Error(stored.reason), { request: id });
+      return 0;
+    }
+    if (stored.status === 'missing') {
+      // A TUI from before this build has no cursor; start at the current end so
+      // old headless turns are never reclassified as human usage.
+      this.resetHumanTuiCursor(id, harnessId, sessionId);
+      return 0;
+    }
+    if (stored.value.harness !== harnessId || stored.value.sessionId !== sessionId) {
+      this.resetHumanTuiCursor(id, harnessId, sessionId);
+      return 0;
+    }
+
+    const now = this.deps.harnessLogs?.now?.() ?? Date.now();
+    const cwd = this.humanTuiCwd(id, request);
+    const result =
+      harnessId === 'claude'
+        ? readClaudeHumanUsage(
+            claudeTranscriptFile(this.claudeProjectsDir(), cwd, sessionId),
+            stored.value,
+            now,
+          )
+        : readOpencodeHumanUsage(this.opencodeDbPath(), stored.value, now);
+    if (result.unreadable) {
+      this.deps.errors?.error('usage.harness.read', new Error('unreadable harness log'), {
+        request: id,
+        harness: harnessId,
+      });
+      return 0;
+    }
+
+    const segment = segmentForState(request.state, request.clarifyStarted);
+    let recorded = 0;
+    if (result.events.length > 0) {
+      try {
+        for (const event of result.events) {
+          try {
+            this.deps.usage.record({
+              turnId: event.turnId,
+              sessionId,
+              scope: 'request',
+              cellId: request.cellId,
+              requestId: id,
+              model: event.model,
+              effort: harnessId === 'claude' ? (request.effort ?? null) : null,
+              inputTokens: event.usage.inputTokens,
+              outputTokens: event.usage.outputTokens,
+              cacheReadTokens: event.usage.cacheReadTokens,
+              cacheWriteTokens: event.usage.cacheWriteTokens,
+              cacheReadReported: event.usage.cacheReadReported,
+              cacheWriteReported: event.usage.cacheWriteReported,
+              reasoningTokens: event.usage.reasoningTokens,
+              costUsd: event.usage.costUsd,
+              segment,
+              source: 'human_tui',
+              createdAt: event.createdAt,
+            });
+            recorded += 1;
+          } catch (error) {
+            // A state-write failure after a successful row is retried by the
+            // deterministic turn id; the unique index makes that retry safe.
+            if (!isUniqueConstraint(error)) throw error;
+          }
+        }
+      } catch (error) {
+        this.deps.errors?.error('usage.harness.record', error, { request: id });
+        return 0;
+      }
+    }
+
+    const next: HumanTuiUsageState = { ...result.state };
+    try {
+      writeHarnessUsageState(file, next);
+    } catch (error) {
+      this.deps.errors?.error('usage.harness.state', error, { request: id });
+    }
+    // Claude's next resume reports a cumulative total. Move the saved baseline
+    // to the whole log so only post-capture work remains in that delta.
+    if (harnessId === 'claude' && next.claudeLoggedUsage) {
+      this.writeStoredUsage(id, next.claudeLoggedUsage);
+    }
+    if (recorded > 0) this.deps.onUsageRecorded?.();
+    return recorded;
   }
 
   /** Mark a generated session id as written by the harness, enabling `--resume`. */
@@ -1134,6 +1281,28 @@ export class Engine {
       ...(stderr ? { stderr } : {}),
     });
     turn.resolve();
+  }
+
+  private humanUsageStateFile(id: string): string {
+    return path.join(this.privateDir(id), 'human-tui-usage.json');
+  }
+
+  /** The same cwd the interactive launcher uses, without creating a worktree. */
+  private humanTuiCwd(id: string, request: Request): string {
+    const scratch = path.join(this.privateDir(id), 'cwd');
+    if (request.targetRepo) {
+      const checkout = worktreePath(this.config.dataDir, id);
+      if (existsSync(checkout)) return checkout;
+    }
+    return scratch;
+  }
+
+  private claudeProjectsDir(): string {
+    return this.deps.harnessLogs?.claudeProjectsDir ?? defaultClaudeProjectsDir();
+  }
+
+  private opencodeDbPath(): string {
+    return this.deps.harnessLogs?.opencodeDbPath ?? defaultOpencodeDbPath();
   }
 
   /** Session state dir, kept owner-only so transcripts are not world-readable. */

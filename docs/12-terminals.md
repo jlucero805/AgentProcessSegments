@@ -201,6 +201,17 @@ does not attach to a PTY.
 - **While the master runs.** The request terminal WebSocket closes, the pane shows
   “master working” and disables input, and it re-ensures the TUI when the turn is idle.
   The harness conversation is resumed, not restarted; PTY scrollback is not preserved.
+- **Human TUI usage.** The server reads the harness's own completed turn usage while the
+  TUI is alive (on a bounded poll), just before a handoff/close, and before resetting the
+  cursor for a new PTY. Rows keep the request cell and current process segment but use
+  `source = 'human_tui'` and never create a `request_segment_turns` row, so markers and
+  status automation stay on the structured path. Claude reads its JSONL transcript and,
+  after recording, advances the saved headless usage baseline to the log total so the
+  next resumed `--resume` delta does not charge the same tokens twice. OpenCode reads its
+  local SQLite session store read-only; it does not shell out to `session export`.
+  A missing or unreadable log/store is logged and treated as no human usage, preserving
+  the previous behavior. Captured rows count toward budgets, caps, and pricing like any
+  other usage, but they do not interrupt an already-running human TUI.
 - **Pools.** Request harness sessions are tagged `kind: 'harness'` with a request key,
   harness, conversation id, and config fingerprint. They are excluded from the desktop
   terminal list, sidebar badge, and four-shell cap. They have their own cap of four with

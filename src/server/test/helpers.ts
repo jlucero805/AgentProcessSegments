@@ -22,6 +22,7 @@ import type { ErrorSink } from '../src/logging/errors.js';
 import { PluginManager } from '../src/plugins/manager.js';
 import { PricingRepository } from '../src/pricing/repository.js';
 import { RequestRepository } from '../src/requests/repository.js';
+import type { HarnessLogSources } from '../src/usage/harness-usage.js';
 import { UsageRepository } from '../src/usage/repository.js';
 
 /** Test-only config overrides; `defaultModel` is shorthand for the effective harness. */
@@ -248,6 +249,7 @@ export function createHarness(
   configOverrides: ConfigOverrides = {},
   onUsageRecorded?: () => void,
   onTurnFailure?: (event: TurnFailureNotification) => void,
+  harnessLogs?: HarnessLogSources,
 ): Harness {
   const config = withConfigOverrides(testConfig(), configOverrides);
   const db = openDb(config.dbPath);
@@ -272,6 +274,7 @@ export function createHarness(
     ...(onUsageRecorded ? { onUsageRecorded } : {}),
     ...(errors ? { errors } : {}),
     ...(onTurnFailure ? { onTurnFailure } : {}),
+    ...(harnessLogs ? { harnessLogs } : {}),
     cellConfig:
       cellConfig ??
       ((cellId) => {

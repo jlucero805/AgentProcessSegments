@@ -691,10 +691,13 @@ dedupe records; a delivered notification is never resent.
 (`request|master|kb|setup`), `cell_id`, `request_id`, `model`, `effort`,
 `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
 `cache_read_reported`, `cache_write_reported`, `reasoning_tokens`, `cost_usd` (nullable
-harness-reported cost), `created_at`. The two reported flags are 1 only when the harness
-supplied that cache field, including an explicit zero; pre-migration rows default to 1.
-One row is written after a completed turn that reported usage; cancelled, timed-out,
-and usage-less turns write nothing. Unknown cost stays null, never zero. Indexes:
+harness-reported cost), `segment`, `source` (`turn|human_tui`), `created_at`. The two
+reported flags are 1 only when the harness supplied that cache field, including an
+explicit zero; pre-migration rows default to 1. One row is written after a completed
+structured turn that reported usage, or after the harness-log adapter reads completed
+human TUI work; cancelled, timed-out, and usage-less turns write nothing. Unknown cost
+stays null, never zero. Human TUI rows use the same request scope, cell, segment, and
+effective pricing as a turn row but never create a segment turn. Indexes:
 `idx_usage_events_created`, `idx_usage_events_cell_created`,
 `idx_usage_events_request_created`, and unique `idx_usage_events_turn`.
 
@@ -725,11 +728,11 @@ observed, so the timestamp answers "is the job running" rather than "did it succ
 ### `usage_daily`
 
 `day_start` (UTC midnight epoch ms), `scope`, `cell_id`, `request_id`, `model` (empty
-strings stand in for null ids/models), `turns`, the five token sums,
-`cache_read_reported_turns`/`cache_write_reported_turns`, and separate
-`reported_cost_usd`/`reported_cost_turns` plus `estimated_cost_usd`/
+strings stand in for null ids/models), `segment`, `source` (`turn|human_tui`), `turns`,
+the five token sums, `cache_read_reported_turns`/`cache_write_reported_turns`, and
+separate `reported_cost_usd`/`reported_cost_turns` plus `estimated_cost_usd`/
 `estimated_cost_turns`. Primary key `(day_start, scope, cell_id, request_id, model,
-segment)`;
+segment, source)`;
 the table is `WITHOUT ROWID`. One row covers a whole UTC day and grouping dimension, not
 a turn. Estimated cost is computed at rollup time and frozen once the raw rows are
 deleted, so later `model_pricing` corrections apply only to days still in the raw window.
@@ -914,11 +917,13 @@ object per line.
 
 ### Usage
 
-- `GET /api/usage?cellId=…&requestId=…&segment=…&from=…&to=…&bucket=hour|day&limit=…`
+- `GET /api/usage?cellId=…&requestId=…&segment=…&source=turn|human_tui&from=…&to=…&bucket=hour|day&limit=…`
   returns `{range, totals, series[], byModel[], byCell[], byRequest[], byCellSegment[],
   coverage}`. `segment` is one of the six process segment ids or `unattributed` for
   spend outside the request pipeline; it filters every aggregate and the segment
-  wall/active-time ledger together. Any other value is rejected with 400. The SPA
+  wall/active-time ledger together. `source` separates structured turns from usage
+  captured from a human-owned harness TUI; omitting it includes both. Any other value is
+  rejected with 400. The SPA
   scopes the Usage page to the focused cell and one optional segment, and renders the
   cost timeline plus a stacked token timeline from the same series.
   `coverage.rolledThrough` is the exclusive raw/daily boundary, or null before the first

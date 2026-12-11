@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2063 vitest cases: 1386 server across 69 files (one environmental root-skip) and 677 web across 44 files, all green.
+- 2070 vitest cases: 1393 server across 70 files (one environmental root-skip) and 677 web across 44 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1386 server + 677 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1393 server + 677 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
@@ -378,8 +378,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   session at once; a failed stop is `409 handoff_failed` and starts no turn. Request
   terminals are tagged `kind: harness` with a request key and config fingerprint, live in
   their own cap of four, and stay out of the desktop shell list, badge, and cap. Human TUI
-  turns are not mirrored into the APS transcript or usage ledger in v1; document that
-  trade-off instead of deriving automation from harness-internal logs.
+  turns are not mirrored into the APS transcript/agent log and do not set `agentStatus`;
+  their completed usage is captured separately as `source = 'human_tui'` from the
+  harness-owned log/store, never by parsing PTY output. Do not derive markers or status
+  from those logs.
 
 - **Board drag is a lane override; docked panes are resizable.** Dragging a card calls
   `POST /api/requests/:id/move`, which sets the state outside the marker transition graph
@@ -584,7 +586,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     `effective_from <= created_at`; prices are explicit USD-per-million rows with a
     source, and an unmatched model stays unpriced, never zero. Claude reports cumulative
     usage on resumed sessions, so persist the last cumulative totals in `session.json`
-    and record per-turn deltas. `usage.retentionDays` (default 90, `0` = keep raw forever)
+    and record per-turn deltas. Human TUI usage is a separate `human_tui` source captured
+    from completed harness log entries; it never writes a segment turn, and Claude's
+    capture advances the same cumulative baseline before the next resume.
+    `usage.retentionDays` (default 90, `0` = keep raw forever)
     drives the startup/hourly retention job. That job first rolls raw days into
     `usage_daily` in bounded UTC-day chunks, advances the `usage_rollup_state` watermark
     atomically with each chunk, and only then deletes raw rows strictly before the

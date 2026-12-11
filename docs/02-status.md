@@ -164,13 +164,17 @@ built and vended by the brain; real-CLI verification is still pending.
   adds no synthetic cache flag or config key.
 - Usage tracking: both parsers normalize token counts and harness-reported cost into a
   `TurnUsage`; the engine writes one `usage_events` row per completed turn for request,
-  master, KB, and setup sessions. Provider-reported cache read and cache write tokens
-  and whether the provider supplied each field are stored on the row and carried through
-  daily rollups. `GET /api/usage` returns
+  master, KB, and setup sessions. A harness-log adapter also captures completed work
+  from a human-owned request TUI as `source = 'human_tui'` rows: Claude reads its JSONL
+  transcript and advances the saved headless baseline so the next resume cannot double
+  count, while OpenCode reads its local session store read-only. TUI rows keep the
+  request/cell/segment attribution but never create a segment turn. Provider-reported
+  cache read and cache write tokens and whether the provider supplied each field are
+  stored on the row and carried through daily rollups. `GET /api/usage` returns
   reported, estimated, and total cost plus UTC bucket series, model/cell/request groups,
   a cell-by-segment breakdown, and `coverage` with the raw/rollup boundary and the live
-  retention window. Request turns carry the process segment that ran them, and
-  per-request segment visits record
+  retention window; `source` filters structured turns from human TUI usage. Request
+  turns carry the process segment that ran them, and per-request segment visits record
   wall-clock and active turn time; the breakdown sums every revisit. Older history is
   preserved as daily rollups (including the segment dimension) before raw pruning, so
   all-time totals survive pruning. The **Usage** page follows the sidebar's focused cell,
@@ -613,7 +617,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2063 vitest cases (one environmental root-skip): 1386 server across 69 files and 677 web across 44 files.
+- 2070 vitest cases (one environmental root-skip): 1393 server across 70 files and 677 web across 44 files.
   Both suites cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact
   count; `0` or `off` uncaps). The manual stress runners forward that override to the suite
   child while still scrubbing other inherited `APS_*` names. Also runs `scripts/smoke.sh` (built brain),

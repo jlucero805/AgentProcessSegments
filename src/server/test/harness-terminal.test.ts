@@ -78,6 +78,8 @@ function setup(options: { live?: boolean; sessions?: TerminalSessionInfo[] } = {
     prepareInteractive,
     hasLive: vi.fn(() => options.live ?? false),
     markSessionStarted: vi.fn(),
+    captureHumanTuiUsage: vi.fn(() => 0),
+    resetHumanTuiCursor: vi.fn(),
   } as unknown as Engine;
 
   const sessions = [...(options.sessions ?? [])];

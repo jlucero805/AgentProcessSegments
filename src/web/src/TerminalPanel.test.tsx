@@ -413,7 +413,13 @@ describe('TerminalPanel', () => {
 
     renderPanel();
 
-    const add = await screen.findByRole('button', { name: /^New terminal:/ });
+    // The button exists during the initial ensure but is disabled, and a click on a
+    // disabled button is dropped. Wait for the first render to finish before clicking.
+    await waitForTerminal(() =>
+      expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument(),
+    );
+    const add = screen.getByRole('button', { name: /^New terminal:/ });
+    expect(add).toBeEnabled();
     await act(async () => {
       add.click();
       add.click();

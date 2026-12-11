@@ -650,6 +650,10 @@ built and vended by the brain; real-CLI verification is still pending.
   Server tests are guarded against wall-clock sleeps by the `no-restricted-syntax`
   override in `eslint.config.mjs`; the three bounded fail-fast guards carry reviewed
   exemptions, checked by `test/lint-gate.test.ts`.
+  Permission assertions share one helper: `src/server/test/tmp.ts` owns `modeOf(target)`, and
+  `src/server/test/tmp.test.ts` rejects local copies plus inline `.mode & 0o777` / `0x1ff` /
+  `511` masks. `scripts/grant-github-scope.test.mjs` keeps its own local helper and guards it
+  the same way.
 - Dev-command preflight: direct workspace `test`/`typecheck`/`build`/`dev`/`preview`,
   root `dev`, and `lint:js`/`lint:md` check for project-local
   `tsc`/`vitest`/`eslint`/`markdownlint-cli2`/`vite`/`concurrently`/`tsx` and print an

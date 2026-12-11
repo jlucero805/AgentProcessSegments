@@ -48,7 +48,6 @@
 // body-copy matching returns.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -66,6 +65,7 @@ import {
   buildScreenshotPins,
   SCREENSHOT_BROWSER_PINS,
 } from './e2e/env.mjs';
+import { fixtureId } from './e2e/fixture-id.mjs';
 import { installPinnedDate, PINNED_NOW } from './e2e/pinned-clock.mjs';
 import { resolvePuppeteer } from './e2e/puppeteer.mjs';
 import {
@@ -402,14 +402,6 @@ async function waitFor(check, label, timeout = 20_000, failFast = null) {
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   throw new Error(`timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`);
-}
-
-// Fixture ids come from stable labels, not a fresh UUID, because a short
-// request id is rendered in the Knowledge base header. A new id on every run
-// would change that image even with the clock pinned.
-function fixtureId(label) {
-  const hex = createHash('sha256').update(`aps-screenshots:${label}`).digest('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 function seed() {

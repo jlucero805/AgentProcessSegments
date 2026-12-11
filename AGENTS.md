@@ -282,8 +282,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   cannot satisfy the capture. It also runs the seed, the spawned server (through the
   `scripts/e2e/pinned-clock-preload.mjs` `--import` hook), and the capture browser at
   one fixture instant from `scripts/e2e/pinned-clock.mjs`, and derives fixture ids from
-  stable labels, so a real date change or a fresh UUID cannot alter the images. The
-  Claude and MCP smokes keep deliberate
+  stable labels through `scripts/e2e/fixture-id.mjs`, so a real date change or a fresh
+  UUID cannot alter the images. Changing the pin or a fixture label changes the committed
+  images on purpose, so treat it as a deliberate recapture rather than a routine refresh.
+  The Claude and MCP smokes keep deliberate
   `SBOX_*` pins to prove the legacy aliases: scrubbing inherited `APS_*` first is what
   makes those pins authoritative. The Claude smoke pins its legacy
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical

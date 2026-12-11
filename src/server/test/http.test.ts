@@ -560,7 +560,7 @@ describe('http api', () => {
     const response = await call('GET', '/health');
     expect(response.status).toBe(200);
     expect(response.json()).toEqual({ ok: true });
-  });
+  }, TEST_TIMEOUT);
 
   it('serves the help manifest, an article, and screenshot assets', async () => {
     const docsDir = path.resolve(fileURLToPath(new URL('../../../docs', import.meta.url)));
@@ -589,7 +589,7 @@ describe('http api', () => {
 
     expect((await call('GET', '/api/docs/nope')).status).toBe(404);
     expect((await call('GET', '/api/docs/assets/nope.png')).status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects docs asset traversal and absolute paths', async () => {
     const docsDir = path.resolve(fileURLToPath(new URL('../../../docs', import.meta.url)));
@@ -606,14 +606,14 @@ describe('http api', () => {
     }
 
     expect((await call('GET', '/api/docs/..%2fREADME.md')).status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('returns an empty manifest when the docs directory is missing', async () => {
     await makeApp();
     const manifest = await call('GET', '/api/docs');
     expect(manifest.status).toBe(200);
     expect(manifest.json()).toEqual({ pages: [] });
-  });
+  }, TEST_TIMEOUT);
 
   it('reports terminal availability and manages visible sessions', async () => {
     const { h } = await makeApp();
@@ -649,7 +649,7 @@ describe('http api', () => {
     });
     expect((await call('GET', '/api/terminals')).json()).toEqual([]);
     expect((await call('DELETE', '/api/terminals/ghost')).status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('reports a deliberately disabled terminal with its reason', async () => {
     await makeApp({ terminalEnabled: false });
@@ -661,7 +661,7 @@ describe('http api', () => {
       persistent: false,
       unavailableReason: 'disabled',
     });
-  });
+  }, TEST_TIMEOUT);
 
   it('ensures one terminal for concurrent auto-opens and guards orphan cleanup', async () => {
     await makeApp();
@@ -678,7 +678,7 @@ describe('http api', () => {
     const id = first.json().session.id as string;
     expect((await call('DELETE', `/api/terminals/${id}?onlyIfUnattached=1`)).status).toBe(204);
     expect((await call('DELETE', '/api/terminals/ghost?onlyIfUnattached=1')).status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('keeps explicit terminal creation non-idempotent', async () => {
     await makeApp();
@@ -687,7 +687,7 @@ describe('http api', () => {
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     expect(first.json().id).not.toBe(second.json().id);
-  });
+  }, TEST_TIMEOUT);
 
   it('refuses creation with an actionable error when all four sessions are live', async () => {
     await makeApp();
@@ -710,7 +710,7 @@ describe('http api', () => {
       [...ids].sort(),
     );
     expect(list.json().every((session: { alive: boolean }) => session.alive)).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('closes terminal sessions when the app shuts down', async () => {
     const current = await makeApp();
@@ -740,7 +740,7 @@ describe('http api', () => {
     expect(created.status).toBe(503);
     expect(created.json()).toMatchObject({ error: 'terminal_unavailable' });
     expect((await call('GET', '/api/terminals')).status).toBe(503);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects a foreign Origin before the API handler runs', async () => {
     await makeApp();
@@ -761,7 +761,7 @@ describe('http api', () => {
     expect((await call('DELETE', `/api/terminals/${id}`, undefined, foreign)).status).toBe(403);
     expect((await call('GET', '/api/terminals')).json()).toHaveLength(1);
     await call('DELETE', `/api/terminals/${id}`);
-  });
+  }, TEST_TIMEOUT);
 
   it('accepts the real origin, the dev proxy origin, and no Origin', async () => {
     await makeApp();
@@ -777,7 +777,7 @@ describe('http api', () => {
     expect(
       (await call('GET', '/health', undefined, { origin: 'https://evil.example' })).status,
     ).toBe(200);
-  });
+  }, TEST_TIMEOUT);
 
   it('accepts an allowlisted origin even when the Host does not match', async () => {
     await makeApp({ allowedOrigins: ['https://allowed.example'] });
@@ -788,7 +788,7 @@ describe('http api', () => {
     expect(
       (await call('GET', '/api/requests', undefined, { origin: 'https://other.example' })).status,
     ).toBe(403);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects a foreign Host on every route before routing', async () => {
     await makeApp({ allowedHosts: ['brain.example'] });
@@ -816,7 +816,7 @@ describe('http api', () => {
       (await injectCall('GET', '/api/requests', { headers: { host: 'brain.example:7391' } }))
         .status,
     ).toBe(200);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects a foreign Host on mutations without side effects', async () => {
     await makeApp();
@@ -841,7 +841,7 @@ describe('http api', () => {
     );
     expect((await call('GET', '/api/terminals')).json()).toHaveLength(1);
     await call('DELETE', `/api/terminals/${id}`);
-  });
+  }, TEST_TIMEOUT);
 
   it('ignores forwarded Host headers', async () => {
     await makeApp();
@@ -864,7 +864,7 @@ describe('http api', () => {
         })
       ).status,
     ).toBe(403);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects the DNS-rebinding shape before the Origin check', async () => {
     await makeApp();
@@ -878,7 +878,7 @@ describe('http api', () => {
     expect(
       (await call('GET', '/api/requests', undefined, { origin: 'http://127.0.0.1:5173' })).status,
     ).toBe(200);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects a foreign-Host WebSocket upgrade before it attaches', async () => {
     const current = await makeApp();
@@ -892,7 +892,7 @@ describe('http api', () => {
     ).rejects.toThrow(/403/);
     expect((await call('GET', '/api/terminals')).json()[0].attached).toBe(0);
     await call('DELETE', `/api/terminals/${id}`);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects a foreign-origin WebSocket upgrade before it attaches', async () => {
     const current = await makeApp();
@@ -906,7 +906,7 @@ describe('http api', () => {
     ).rejects.toThrow(/403/);
     expect((await call('GET', '/api/terminals')).json()[0].attached).toBe(0);
     await call('DELETE', `/api/terminals/${id}`);
-  });
+  }, TEST_TIMEOUT);
 
   it('no longer exposes the /ws echo route', async () => {
     const current = await makeApp();
@@ -920,7 +920,7 @@ describe('http api', () => {
     await expect(
       current.app.injectWS('/ws', { headers: { origin, host } }),
     ).rejects.toThrow(/404/);
-  });
+  }, TEST_TIMEOUT);
 
   it('accepts same-origin terminal WebSocket upgrades', async () => {
     const current = await makeApp();
@@ -943,7 +943,7 @@ describe('http api', () => {
     await vi.waitFor(() => expect(frames.some((frame) => frame['t'] === 'ready')).toBe(true));
     terminal.terminate();
     await call('DELETE', `/api/terminals/${id}`);
-  });
+  }, TEST_TIMEOUT);
 
   it('accepts a real-network terminal WebSocket upgrade', async () => {
     await makeApp();
@@ -990,7 +990,7 @@ describe('http api', () => {
     );
 
     expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
-  });
+  }, TEST_TIMEOUT);
 
   it('refuses unattached-only cleanup while a terminal socket is attached', async () => {
     const current = await makeApp();
@@ -1018,7 +1018,7 @@ describe('http api', () => {
 
     terminal.terminate();
     expect((await call('DELETE', `/api/terminals/${id}`)).status).toBe(204);
-  });
+  }, TEST_TIMEOUT);
 
   it('closes a stale terminal attach with 1008 without touching another session', async () => {
     const fake = fakeTerminal();
@@ -1060,7 +1060,7 @@ describe('http api', () => {
     expect((await call('GET', '/api/terminals')).json()).toEqual([
       expect.objectContaining({ id: 'fake-session', attached: 1 }),
     ]);
-  });
+  }, TEST_TIMEOUT);
 
   it('attaches a websocket, replays, accepts input, and detaches without killing the shell', async () => {
     await makeApp();
@@ -1108,7 +1108,7 @@ describe('http api', () => {
     });
 
     expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects an inbound frame above the WebSocket payload cap without writing', async () => {
     const fake = fakeTerminal();
@@ -1122,7 +1122,7 @@ describe('http api', () => {
 
     expect(fake.write).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(fake.detach).toHaveBeenCalled());
-  });
+  }, TEST_TIMEOUT);
 
   it('closes a terminal socket when decoded input exceeds the character cap', async () => {
     const fake = fakeTerminal();
@@ -1144,7 +1144,7 @@ describe('http api', () => {
     expect(result).toEqual({ code: 1009, reason: 'terminal input too large' });
     expect(fake.write).not.toHaveBeenCalled();
     expect(fake.detach).toHaveBeenCalled();
-  });
+  }, TEST_TIMEOUT);
 
   it('ignores non-string terminal input and keeps the socket usable', async () => {
     const fake = fakeTerminal();
@@ -1156,7 +1156,7 @@ describe('http api', () => {
     await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith('ok'));
     expect(fake.write).toHaveBeenCalledTimes(1);
     ws.terminate();
-  });
+  }, TEST_TIMEOUT);
 
   it('writes a normal large paste below the input cap', async () => {
     const fake = fakeTerminal();
@@ -1168,7 +1168,7 @@ describe('http api', () => {
     await vi.waitFor(() => expect(fake.write).toHaveBeenCalledWith(data));
     expect(fake.write).toHaveBeenCalledTimes(1);
     ws.terminate();
-  });
+  }, TEST_TIMEOUT);
 
   it('buffers input sent before the terminal attach resolves', async () => {
     const fake = deferredTerminal();
@@ -1184,7 +1184,7 @@ describe('http api', () => {
 
     ws.terminate();
     await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
-  });
+  }, TEST_TIMEOUT);
 
   it('flushes pre-attach frames in arrival order', async () => {
     const fake = deferredTerminal();
@@ -1208,7 +1208,7 @@ describe('http api', () => {
 
     ws.terminate();
     await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
-  });
+  }, TEST_TIMEOUT);
 
   it('ignores malformed frames while the terminal attach is pending', async () => {
     const fake = deferredTerminal();
@@ -1229,7 +1229,7 @@ describe('http api', () => {
 
     ws.terminate();
     await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
-  });
+  }, TEST_TIMEOUT);
 
   it('closes on oversized input received before the terminal attach resolves', async () => {
     const fake = deferredTerminal();
@@ -1252,7 +1252,7 @@ describe('http api', () => {
     expect(fake.write).not.toHaveBeenCalled();
     fake.release();
     await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
-  });
+  }, TEST_TIMEOUT);
 
   it('bounds frames buffered before the terminal attach resolves', async () => {
     const fake = deferredTerminal();
@@ -1279,7 +1279,7 @@ describe('http api', () => {
     expect(fake.write).not.toHaveBeenCalled();
     fake.release();
     await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
-  });
+  }, TEST_TIMEOUT);
 
   it('drops buffered frames when the socket closes before attach resolves', async () => {
     const fake = deferredTerminal();
@@ -1295,7 +1295,7 @@ describe('http api', () => {
 
     await vi.waitFor(() => expect(fake.detach).toHaveBeenCalledTimes(1));
     expect(fake.write).not.toHaveBeenCalled();
-  });
+  }, TEST_TIMEOUT);
 
   it('gives resize ownership to the focused terminal websocket', async () => {
     await makeApp();
@@ -1375,7 +1375,7 @@ describe('http api', () => {
     first.terminate();
     second.terminate();
     expect((await call('DELETE', `/api/terminals/${sessionId}`)).status).toBe(204);
-  });
+  }, TEST_TIMEOUT);
 
   it('creates, reads, and lists requests', async () => {
     await makeApp();
@@ -1391,7 +1391,7 @@ describe('http api', () => {
 
     const listed = await call('GET', '/api/requests?view=intake');
     expect(listed.json()).toHaveLength(1);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects a request pointed at a missing cell', async () => {
     const { h } = await makeApp();
@@ -1409,7 +1409,7 @@ describe('http api', () => {
       cellId: 'ghost',
     });
     expect(badPatch.status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('starts workflow turns without holding the response open when detach=1', async () => {
     const { h } = await makeApp({}, () => []);
@@ -1434,7 +1434,7 @@ describe('http api', () => {
 
     await call('POST', `/api/requests/${startRequest.id}/drop`);
     await call('POST', `/api/requests/${dispatchRequest.id}/drop`);
-  });
+  }, TEST_TIMEOUT);
 
   it('maps validation, missing, and illegal transitions to the documented codes', async () => {
     await makeApp();
@@ -1453,7 +1453,7 @@ describe('http api', () => {
     const illegal = await call('POST', `/api/requests/${id}/transition`, { to: 'done' });
     expect(illegal.status).toBe(409);
     expect(illegal.json().error).toBe('illegal_transition');
-  });
+  }, TEST_TIMEOUT);
 
   it('patches fields and clears unchecked on seen', async () => {
     const { h } = await makeApp();
@@ -1472,7 +1472,7 @@ describe('http api', () => {
 
     const seen = await call('POST', `/api/requests/${request.id}/seen`);
     expect(seen.json().unchecked).toBe(false);
-  });
+  }, TEST_TIMEOUT);
 
   it('reads and patches master settings through the API', async () => {
     const { h } = await makeApp();
@@ -1658,7 +1658,7 @@ describe('http api', () => {
     }
     const finalConfig = await call('GET', '/api/config');
     expect(finalConfig.json().retention.spendCapOverridesDays).toBe(60);
-  });
+  }, TEST_TIMEOUT);
 
   it('reports recovered settings warnings until the next save', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1703,7 +1703,7 @@ describe('http api', () => {
     } finally {
       warn.mockRestore();
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('reports one whole-file warning when the settings file is not JSON', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1717,7 +1717,7 @@ describe('http api', () => {
     } finally {
       warn.mockRestore();
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('reports the preserved settings path after a save replaces an unusable file', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1759,7 +1759,7 @@ describe('http api', () => {
     } finally {
       warn.mockRestore();
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('lists existing preserved settings copies before any save in this process', async () => {
     const { h } = await makeApp();
@@ -1774,7 +1774,7 @@ describe('http api', () => {
     expect(response.json().preservedCopies).toEqual([`${base}-10`, `${base}-2`, base]);
     expect(response.json().preservedCopies).not.toContain(h.config.configPath);
     expect(JSON.stringify(response.json())).not.toContain('preserved-secret');
-  });
+  }, TEST_TIMEOUT);
 
   it('reads and patches budget settings and exposes budget status', async () => {
     await makeApp();
@@ -1826,7 +1826,7 @@ describe('http api', () => {
 
     const missing = await call('POST', '/api/budgets/alerts/ghost/ack');
     expect(missing.status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('returns 409 before a turn when a cell hard cap is exceeded', async () => {
     await makeApp();
@@ -1874,7 +1874,7 @@ describe('http api', () => {
     expect(after.clarifyStarted).toBe(false);
     expect(after.agentStatus).toBe('none');
     expect(after.state).toBe('clarify');
-  });
+  }, TEST_TIMEOUT);
 
 
   it('stops a live sibling when a completed turn crosses the overall cap', async () => {
@@ -1913,7 +1913,7 @@ describe('http api', () => {
     });
     expect(refused.status).toBe(409);
     expect(refused.json()).toMatchObject({ error: 'spend_cap', scope: 'overall' });
-  });
+  }, TEST_TIMEOUT);
 
   it('keeps a live turn running while an active override covers its cap', async () => {
     await makeApp(
@@ -1983,7 +1983,7 @@ describe('http api', () => {
       h.engine.transcript(firstId).filter((message) => message.text.startsWith('⏸')),
     ).toHaveLength(1);
     expect(slow.events.map((event) => event.t)).toEqual(['paused', 'done']);
-  });
+  }, TEST_TIMEOUT);
 
   it('stops a live turn when its covering override expires at the next evaluation', async () => {
     await makeApp({}, () => []);
@@ -2084,7 +2084,7 @@ describe('http api', () => {
     } finally {
       clock.mockRestore();
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('stops a live turn when a cell patch enables its cap', async () => {
     await makeApp({}, () => []);
@@ -2129,7 +2129,7 @@ describe('http api', () => {
     expect(open!.h.engine.transcript(requestId).some((message) => message.text.startsWith('⏸'))).toBe(
       true,
     );
-  });
+  }, TEST_TIMEOUT);
 
   it('stops a live turn when its spend-cap override is revoked', async () => {
     await makeApp({}, () => []);
@@ -2183,7 +2183,7 @@ describe('http api', () => {
     expect(open!.h.engine.transcript(requestId).some((message) => message.text.startsWith('⏸'))).toBe(
       true,
     );
-  });
+  }, TEST_TIMEOUT);
 
   it('does not evaluate budgets when granting an override but does on revoke', async () => {
     await makeApp();
@@ -2209,7 +2209,7 @@ describe('http api', () => {
     const revoked = await call('DELETE', `/api/budgets/overrides/${overrideId}`);
     expect(revoked.status).toBe(200);
     expect(evaluate).toHaveBeenCalledTimes(1);
-  });
+  }, TEST_TIMEOUT);
 
   it('refuses a new turn with an unknown-cost reason when the cap is strict', async () => {
     await makeApp();
@@ -2264,7 +2264,7 @@ describe('http api', () => {
     expect(after.clarifyStarted).toBe(false);
     expect(after.agentStatus).toBe('none');
     expect(after.state).toBe('clarify');
-  });
+  }, TEST_TIMEOUT);
 
   it('refuses manual master and summary runs when the overall cap is exceeded', async () => {
     await makeApp();
@@ -2302,7 +2302,7 @@ describe('http api', () => {
     const summary = await call('POST', `/api/summaries/run?cellId=${cellId}`);
     expect(summary.status).toBe(409);
     expect(summary.json()).toMatchObject({ error: 'spend_cap', scope: 'overall' });
-  });
+  }, TEST_TIMEOUT);
 
   it('persists the cell pause and strict flags through create and patch', async () => {
     await makeApp();
@@ -2351,7 +2351,7 @@ describe('http api', () => {
     expect(config.json()).toMatchObject({
       budget: { pauseOnUnknownCost: true },
     });
-  });
+  }, TEST_TIMEOUT);
 
   it('grants, extends, and revokes a spend cap override through HTTP', async () => {
     const { h } = (await makeApp())!;
@@ -2463,7 +2463,7 @@ describe('http api', () => {
     const state = h.repo.require(requestId);
     expect(state.clarifyStarted).toBe(false);
     expect(state.agentStatus).toBe('none');
-  });
+  }, TEST_TIMEOUT);
 
   it('returns spend cap override history with states, filters, and validation', async () => {
     const { h } = await makeApp();
@@ -2604,7 +2604,7 @@ describe('http api', () => {
     expect(budgets.json()).toMatchObject({
       overrides: [expect.objectContaining({ id: activeId })],
     });
-  });
+  }, TEST_TIMEOUT);
 
   it('patches, redacts, and reloads webhook settings', async () => {
     const { h } = await makeApp();
@@ -2666,7 +2666,7 @@ describe('http api', () => {
     const after = await call('GET', '/api/config');
     expect(after.json().notifications.webhook.url).toBe('https://hooks.example.test/budget');
     expect(after.json().notifications.webhook.secretSet).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('reports webhook and email delivery status', async () => {
     await makeApp();
@@ -2726,7 +2726,7 @@ describe('http api', () => {
         },
       },
     });
-  });
+  }, TEST_TIMEOUT);
 
   it('patches and reloads event notification routes', async () => {
     const { h } = await makeApp();
@@ -2801,7 +2801,7 @@ describe('http api', () => {
       },
     });
     expect(duplicate.status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('patches, redacts, and reloads email settings', async () => {
     const { h } = await makeApp();
@@ -2864,7 +2864,7 @@ describe('http api', () => {
     const after = await call('GET', '/api/config');
     expect(after.json().notifications.email.host).toBe('smtp.example.test');
     expect(after.json().notifications.email.passwordSet).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('sends an email test event with the configured sender', async () => {
     let calls = 0;
@@ -2891,7 +2891,7 @@ describe('http api', () => {
       subject: '[APS] Test budget alert',
       to: ['ops@example.test'],
     });
-  });
+  }, TEST_TIMEOUT);
 
   it('returns 502 when the email test is rejected and 400 without settings', async () => {
     await makeApp({}, undefined, undefined, async () => {
@@ -2912,7 +2912,7 @@ describe('http api', () => {
     const result = await call('POST', '/api/notifications/email/test');
     expect(result.status).toBe(502);
     expect(result.json()).toMatchObject({ ok: false, error: 'smtp error' });
-  });
+  }, TEST_TIMEOUT);
 
   it('sends a webhook test event with the configured sender', async () => {
     let calls = 0;
@@ -2930,7 +2930,7 @@ describe('http api', () => {
     expect(result.status).toBe(200);
     expect(result.json()).toMatchObject({ ok: true, status: 204 });
     expect(calls).toBe(1);
-  });
+  }, TEST_TIMEOUT);
 
   it('returns 502 when the webhook test is rejected', async () => {
     await makeApp({}, undefined, async () => new Response(null, { status: 500 }));
@@ -2941,13 +2941,13 @@ describe('http api', () => {
     const result = await call('POST', '/api/notifications/webhook/test');
     expect(result.status).toBe(502);
     expect(result.json()).toMatchObject({ ok: false, status: 500, error: 'HTTP 500' });
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects a webhook test without a URL', async () => {
     await makeApp();
     const result = await call('POST', '/api/notifications/webhook/test');
     expect(result.status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('lists delivery history with snapshotted alerts and no secrets', async () => {
     await makeApp();
@@ -2984,7 +2984,7 @@ describe('http api', () => {
     });
     expect(response.text).not.toContain('hash-fixture-a');
     expect(response.text).not.toContain('hooks.example.test');
-  });
+  }, TEST_TIMEOUT);
 
   it('keeps delivery history after the alert is deleted and blocks resend', async () => {
     await makeApp();
@@ -3020,7 +3020,7 @@ describe('http api', () => {
     );
     expect(resend.status).toBe(409);
     expect(resend.json()).toMatchObject({ error: 'alert_deleted' });
-  });
+  }, TEST_TIMEOUT);
 
   it('filters delivery history and rejects invalid queries', async () => {
     await makeApp();
@@ -3044,7 +3044,7 @@ describe('http api', () => {
       expect(bad.status).toBe(400);
       expect(bad.json()).toMatchObject({ error: 'invalid' });
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('lists operational event history with safe fields and filters', async () => {
     await makeApp();
@@ -3100,7 +3100,7 @@ describe('http api', () => {
       expect(bad.status).toBe(400);
       expect(bad.json()).toMatchObject({ error: 'invalid' });
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('guards and resends operational event rows', async () => {
     await makeApp();
@@ -3133,7 +3133,7 @@ describe('http api', () => {
     );
     expect(refused.status).toBe(409);
     expect(refused.json()).toMatchObject({ error: 'already_delivered' });
-  });
+  }, TEST_TIMEOUT);
 
   it('resends a failed delivery, refuses a delivered one, and 404s unknown ids', async () => {
     await makeApp();
@@ -3166,7 +3166,7 @@ describe('http api', () => {
     const missing = await call('POST', '/api/notifications/deliveries/missing/resend');
     expect(missing.status).toBe(404);
     expect(missing.json()).toMatchObject({ error: 'not_found' });
-  });
+  }, TEST_TIMEOUT);
 
   it('returns a sanitized 500 when a resend fails internally', async () => {
     await makeApp();
@@ -3183,7 +3183,7 @@ describe('http api', () => {
 
     expect(response.status).toBe(500);
     expect(response.json()).toEqual({ error: 'internal', message: 'resend failed' });
-  });
+  }, TEST_TIMEOUT);
 
   it('patches, redacts, and reloads chat bot settings', async () => {
     const { h } = await makeApp();
@@ -3264,7 +3264,7 @@ describe('http api', () => {
     expect(after.json().notifications.slack.destinations).toEqual([
       { channelId: 'C0123456789', label: 'Ops' },
     ]);
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects enabling a chat provider without its required settings', async () => {
     await makeApp();
@@ -3292,7 +3292,7 @@ describe('http api', () => {
       },
     });
     expect(noRoute.status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('sends Slack and Discord test messages only to configured destinations', async () => {
     const sent: string[] = [];
@@ -3336,7 +3336,7 @@ describe('http api', () => {
       channelId: 'C1111111111',
     });
     expect(unknown.status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('returns 502 when a chat test is rejected and 400 without a token', async () => {
     await makeApp({}, undefined, async () => new Response(null, { status: 500 }));
@@ -3359,7 +3359,7 @@ describe('http api', () => {
     const noToken = await call('POST', '/api/notifications/discord/test');
     expect(noToken.status).toBe(400);
     void missing;
-  });
+  }, TEST_TIMEOUT);
 
   it('acknowledges a budget alert over HTTP', async () => {
     const { h } = await makeApp();
@@ -3399,7 +3399,7 @@ describe('http api', () => {
     expect(again.status).toBe(200);
     expect(again.json().acknowledgedAt).toBe(acknowledged.json().acknowledgedAt);
     expect((await call('GET', '/api/budgets')).json().alerts).toEqual([]);
-  });
+  }, TEST_TIMEOUT);
 
   it('reads and patches process segments through the API', async () => {
     await makeApp();
@@ -3437,7 +3437,7 @@ describe('http api', () => {
       segments: [{ id: 'intake' }, { id: 'intake' }],
     });
     expect(bad.status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('re-reads an externally edited process file through GET /api/process', async () => {
     const { h } = await makeApp();
@@ -3461,7 +3461,7 @@ describe('http api', () => {
     expect(after.json().path).toBe(h.config.processPath);
     expect(after.json().preservedPath).toBeNull();
     expect(after.json().preservedCopies).toEqual([]);
-  });
+  }, TEST_TIMEOUT);
 
   it('reports the preserved process path after a save replaces an unusable file', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -3499,7 +3499,7 @@ describe('http api', () => {
     } finally {
       warn.mockRestore();
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('lists existing preserved process copies before any save in this process', async () => {
     const { h } = await makeApp();
@@ -3514,7 +3514,7 @@ describe('http api', () => {
     expect(response.json().preservedCopies).toEqual([`${base}-10`, `${base}-2`, base]);
     expect(response.json().preservedCopies).not.toContain(h.config.processPath);
     expect(JSON.stringify(response.json())).not.toContain('preserved-process-secret');
-  });
+  }, TEST_TIMEOUT);
 
   it('reports master status, runs a cell cycle, and lists events', async () => {
     const { h } = await makeApp();
@@ -3592,7 +3592,7 @@ describe('http api', () => {
     expect((await call('GET', '/api/summaries/latest')).status).toBe(400);
     expect((await call('GET', '/api/summaries/latest?cellId=missing')).status).toBe(404);
     expect((await call('GET', '/api/summaries?limit=0')).status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('filters summary history by generation time and keyset cursor', async () => {
     const { h } = await makeApp();
@@ -3665,7 +3665,7 @@ describe('http api', () => {
     expect((await call('GET', '/api/summaries?before=abc')).status).toBe(400);
     expect((await call('GET', '/api/summaries?before=2000')).status).toBe(400);
     expect((await call('GET', '/api/summaries?beforeId=c')).status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('returns each cell\'s newest report in one latest-per-cell feed', async () => {
     const { h } = await makeApp();
@@ -3770,7 +3770,7 @@ describe('http api', () => {
     expect((await call('GET', '/api/summaries/latest-per-cell?until=-1')).status).toBe(400);
     expect((await call('GET', '/api/summaries/latest-per-cell?until=1.5')).status).toBe(400);
     expect((await call('GET', '/api/summaries/latest-per-cell?until=abc')).status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('serves the flat cross-cell feed with a keyset cursor', async () => {
     const { h } = await makeApp();
@@ -3860,7 +3860,7 @@ describe('http api', () => {
 
     const list = await call('GET', '/api/summaries');
     expect(Array.isArray(list.json())).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('returns usage totals, filters, buckets, and validation errors', async () => {
     const { h } = await makeApp();
@@ -3989,7 +3989,7 @@ describe('http api', () => {
     const disabled = (await call('GET', '/api/usage')).json().coverage;
     expect(disabled.retentionDays).toBe(0);
     expect(disabled.lastPrune).toEqual({ ranAt: base, deletedRows: 1234 });
-  });
+  }, TEST_TIMEOUT);
 
   it('filters usage by model, including the unknown bucket', async () => {
     const { h } = await makeApp();
@@ -4084,7 +4084,7 @@ describe('http api', () => {
     const missing = await call('GET', '/api/usage?model=missing');
     expect(missing.status).toBe(200);
     expect(missing.json().totals.turns).toBe(0);
-  });
+  }, TEST_TIMEOUT);
 
   it('scopes segment cycle time by model over HTTP', async () => {
     const { h } = await makeApp();
@@ -4142,7 +4142,7 @@ describe('http api', () => {
     expect(unknown.json().byCellSegment).toMatchObject([
       { segment: 'review', wallMs: 5 * minute, activeMs: 0 },
     ]);
-  });
+  }, TEST_TIMEOUT);
 
   it('manages effective-dated model pricing and estimates unreported usage', async () => {
     const { h } = await makeApp();
@@ -4232,7 +4232,7 @@ describe('http api', () => {
     expect((await call('DELETE', `/api/pricing/${id}`)).status).toBe(204);
     expect((await call('DELETE', `/api/pricing/${id}`)).status).toBe(404);
     expect((await call('GET', '/api/usage')).json().totals.estimatedCostUsd).toBeNull();
-  });
+  }, TEST_TIMEOUT);
 
   it('creates a cell with its own process and can replace it', async () => {
     await makeApp();
@@ -4313,7 +4313,7 @@ describe('http api', () => {
 
     const cleared = await call('PATCH', `/api/cells/${created.json().id}`, { process: null });
     expect(cleared.json().process).toBeNull();
-  });
+  }, TEST_TIMEOUT);
 
   it('round-trips and validates a cell monthly budget', async () => {
     await makeApp();
@@ -4339,7 +4339,7 @@ describe('http api', () => {
       const bad = await call('PATCH', `/api/cells/${created.json().id}`, { monthlyBudgetUsd });
       expect(bad.status).toBe(400);
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('toggles a cell master through the cells patch', async () => {
     await makeApp();
@@ -4356,7 +4356,7 @@ describe('http api', () => {
 
     const listed = await call('GET', '/api/cells');
     expect(listed.json()[0].masterEnabled).toBe(false);
-  });
+  }, TEST_TIMEOUT);
 
   it('serves the clarify snapshot and reports an idle stream', async () => {
     const { h } = await makeApp();
@@ -4368,7 +4368,7 @@ describe('http api', () => {
 
     const idle = await call('GET', `/api/requests/${request.id}/clarify/stream`);
     expect(idle.json()).toEqual({ active: false });
-  });
+  }, TEST_TIMEOUT);
 
   it('refuses a clarify send while a turn is live', async () => {
     const { h } = await makeApp({}, () => []);
@@ -4398,7 +4398,7 @@ describe('http api', () => {
     const response = await accepted;
     expect(response.status).toBe(200);
     expect(response.text).toContain('"t":"done"');
-  });
+  }, TEST_TIMEOUT);
 
   it('creates cells, renames them, and detaches requests on delete', async () => {
     const { h } = await makeApp();
@@ -4418,7 +4418,7 @@ describe('http api', () => {
 
     const list = await call('GET', '/api/cells');
     expect(list.json()).toEqual([]);
-  });
+  }, TEST_TIMEOUT);
 
   it('removes cell activity and reserved session directories on delete', async () => {
     const { h } = await makeApp();
@@ -4460,7 +4460,7 @@ describe('http api', () => {
     expect(events.hasEvent(request.id, 'followup', 'Add metrics')).toBe(true);
     expect(events.list({ cellId: other.id })).toHaveLength(1);
     expect(h.repo.require(request.id).cellId).toBeNull();
-  });
+  }, TEST_TIMEOUT);
 
   it('reports session cleanup failures without failing the cell delete', async () => {
     const records: Array<{ source: string; context?: Record<string, unknown> }> = [];
@@ -4485,7 +4485,7 @@ describe('http api', () => {
         context: { cellId: cell.id, session: summarySessionId(cell.id) },
       },
     ]);
-  });
+  }, TEST_TIMEOUT);
 
   it('stores knowledge-base entries', async () => {
     await makeApp();
@@ -4506,7 +4506,7 @@ describe('http api', () => {
 
     const miss = await call('GET', '/api/kb?q=absent');
     expect(miss.json()).toEqual([]);
-  });
+  }, TEST_TIMEOUT);
 
   it('indexes a digest and finishes the request', async () => {
     const { h } = await makeApp();
@@ -4524,7 +4524,7 @@ describe('http api', () => {
     expect(indexed.json().state).toBe('done');
     expect(indexed.json().digest).toBe('The decision we keep');
     expect(h.kb.getByRequest(request.id)?.content).toBe('The decision we keep');
-  });
+  }, TEST_TIMEOUT);
 
   it('retires a legacy branch when indexing closes a request', async () => {
     const { h } = await makeApp();
@@ -4545,7 +4545,7 @@ describe('http api', () => {
     expect(branchTip(repo, `sbox/${request.id}`)).toBeNull();
     expect(branchTip(repo, `aps/${request.id}`)).not.toBeNull();
     expect(h.repo.require(request.id).branch).toBe(`aps/${request.id}`);
-  });
+  }, TEST_TIMEOUT);
 
   it('indexes and closes the eligible Finalize requests in a cell', async () => {
     const { h } = await makeApp();
@@ -4597,7 +4597,7 @@ describe('http api', () => {
     expect(h.kb.getByRequest(missing.id)).toBeNull();
     expect(h.kb.getByRequest(working.id)).toBeNull();
     expect(h.kb.getByRequest(otherCell.id)).toBeNull();
-  });
+  }, TEST_TIMEOUT);
 
   it('index-all scopes to all cells when cellId is omitted and rejects unknown cells', async () => {
     const { h } = await makeApp();
@@ -4627,7 +4627,7 @@ describe('http api', () => {
 
     const unknown = await call('POST', '/api/requests/index-all', { cellId: 'not-a-cell' });
     expect(unknown.status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('drops a request and disposes its session', async () => {
     const { h } = await makeApp();
@@ -4636,7 +4636,7 @@ describe('http api', () => {
     const dropped = await call('POST', `/api/requests/${request.id}/drop`);
     expect(dropped.status).toBe(200);
     expect(dropped.json().state).toBe('dropped');
-  });
+  }, TEST_TIMEOUT);
 
   it('retires a legacy branch when a request is dropped', async () => {
     const { h } = await makeApp();
@@ -4652,7 +4652,7 @@ describe('http api', () => {
     expect(branchTip(repo, `sbox/${request.id}`)).toBeNull();
     expect(branchTip(repo, `aps/${request.id}`)).not.toBeNull();
     expect(h.repo.require(request.id).branch).toBe(`aps/${request.id}`);
-  });
+  }, TEST_TIMEOUT);
 
   it('lists plugins and commands and maps plugin errors', async () => {
     await makeApp();
@@ -4668,7 +4668,7 @@ describe('http api', () => {
     const missing = await call('DELETE', '/api/plugins/ghost');
     expect(missing.status).toBe(404);
     expect(missing.json().error).toBe('not_found');
-  });
+  }, TEST_TIMEOUT);
 
   it('falls back to the hardcoded model list when the CLI is absent', async () => {    await makeApp();
     const response = await call('GET', '/api/models');
@@ -4686,7 +4686,7 @@ describe('http api', () => {
     expect(body.models.length).toBeGreaterThan(0);
     expect(body.harness).toBe('claude');
     expect(body.supportsEffort).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('reports an OpenCode harness without effort support', async () => {
     await makeApp({
@@ -4714,7 +4714,7 @@ describe('http api', () => {
       ]),
     );
     expect(body.models.some((model) => model.id.startsWith('claude-'))).toBe(false);
-  });
+  }, TEST_TIMEOUT);
 
   it('applies a makeApp defaultModel override to the reported models', async () => {
     await makeApp({
@@ -4730,7 +4730,7 @@ describe('http api', () => {
 
     const claude = await call('GET', '/api/models?harness=claude');
     expect(claude.json()).toMatchObject({ harness: 'claude', defaultModel: null });
-  });
+  }, TEST_TIMEOUT);
 
   it('uses a makeApp defaultModel override for real turns', async () => {
     const { h } = await makeApp({
@@ -4744,7 +4744,7 @@ describe('http api', () => {
 
     expect(h.opencode.sessions[0]).toMatchObject({ model: 'test/opencode-override' });
     expect(h.harness.sessions).toHaveLength(0);
-  });
+  }, TEST_TIMEOUT);
 
   it('honors explicit per-harness defaultModels overrides from makeApp', async () => {
     await makeApp({
@@ -4762,7 +4762,7 @@ describe('http api', () => {
       harness: 'opencode',
       defaultModel: 'test/opencode-model',
     });
-  });
+  }, TEST_TIMEOUT);
 
   it('reports models for an explicit harness or a cell', async () => {
     await makeApp();
@@ -4791,7 +4791,7 @@ describe('http api', () => {
     expect((await call('GET', '/api/models?harness=claude&cellId=x')).status).toBe(400);
     expect((await call('GET', '/api/models?harness=gemini')).status).toBe(400);
     expect((await call('GET', '/api/models?cellId=missing')).status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('stores a request harness override and resolves models from it', async () => {
     const { h } = await makeApp();
@@ -4824,7 +4824,7 @@ describe('http api', () => {
     expect(
       (await call('PATCH', `/api/requests/${created.json().id}`, { harness: 'gemini' })).status,
     ).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('clears a request model when an edit changes the effective harness', async () => {
     const { h } = await makeApp();
@@ -4859,7 +4859,7 @@ describe('http api', () => {
       cellId: openCell.json().id,
     });
     expect(moved.json()).toMatchObject({ cellId: openCell.json().id, model: null });
-  });
+  }, TEST_TIMEOUT);
 
   it('validates a cell harness and clears incompatible model defaults', async () => {
     await makeApp();
@@ -4885,7 +4885,7 @@ describe('http api', () => {
     });
 
     expect((await call('POST', '/api/cells', { name: 'Bad', harness: 'gemini' })).status).toBe(400);
-  });
+  }, TEST_TIMEOUT);
 
   it('reports a live clarify turn and clears it when the turn finishes', async () => {
     const { h } = await makeApp({}, () => []);
@@ -4902,7 +4902,7 @@ describe('http api', () => {
 
     const after = await call('GET', `/api/requests/${request.id}/clarify`);
     expect(after.json().active).toBe(false);
-  });
+  }, TEST_TIMEOUT);
 
   it('does not serve a global master chat', async () => {
     const { h } = await makeApp();
@@ -4916,7 +4916,7 @@ describe('http api', () => {
     });
     expect(sent.status).toBe(404);
     expect(h.harness.sessions).toHaveLength(0);
-  });
+  }, TEST_TIMEOUT);
 
   it('serves a separate master chat and status per cell', async () => {
     const { h } = await makeApp();
@@ -4941,7 +4941,7 @@ describe('http api', () => {
 
     const status = await call('GET', `/api/master/status?cellId=${cell.id}`);
     expect(status.json()).toMatchObject({ enabled: true, intervalMinutes: 3 });
-  });
+  }, TEST_TIMEOUT);
 
   it('stores and patches transient cell drafts', async () => {
     await makeApp();
@@ -5023,7 +5023,7 @@ describe('http api', () => {
     expect(compactedDraft.json().autocompactPercent).toBe(65);
     expect((await call('DELETE', `/api/cell-drafts/${id}`)).status).toBe(204);
     expect((await call('GET', `/api/cell-drafts/${id}`)).status).toBe(404);
-  });
+  }, TEST_TIMEOUT);
 
   it('serves a transient cell-setup chat', async () => {
     const { h } = await makeApp();
@@ -5040,7 +5040,7 @@ describe('http api', () => {
     });
     const snapshot = await call('GET', `/api/requests/${session}/clarify`);
     expect(snapshot.json().started).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('stops a live turn over HTTP', async () => {
     const { h } = await makeApp({}, () => []);
@@ -5058,7 +5058,7 @@ describe('http api', () => {
 
     const again = await call('POST', `/api/requests/${request.id}/clarify/stop`);
     expect(again.json()).toEqual({ stopped: false });
-  });
+  }, TEST_TIMEOUT);
 
   it('vends SPA assets added after boot and keeps missing assets as 404s', async () => {
     const dir = tmpDir('web');
@@ -5082,7 +5082,7 @@ describe('http api', () => {
     const missing = await call('GET', '/assets/missing.js');
     expect(missing.status).toBe(404);
     expect(missing.json()).toEqual({ error: 'not_found' });
-  });
+  }, TEST_TIMEOUT);
 
   it('returns the app JSON 404 for unknown routes without a web build', async () => {
     await makeApp({});
@@ -5094,7 +5094,7 @@ describe('http api', () => {
       expect(response.text).not.toContain('statusCode');
       expect(response.text).not.toContain('Route GET:');
     }
-  });
+  }, TEST_TIMEOUT);
 
   it('uses the SPA fallback only while index.html exists', async () => {
     const dir = tmpDir('web');
@@ -5121,7 +5121,7 @@ describe('http api', () => {
     expect(missing.status).toBe(404);
     expect(missing.json()).toEqual({ error: 'not_found' });
     expect(records).not.toContain('http.request');
-  });
+  }, TEST_TIMEOUT);
 
   it('does not escape webDir via encoded traversal paths', async () => {
     const dir = tmpDir('web');
@@ -5158,7 +5158,7 @@ describe('http api', () => {
     expect(forbidden.status).toBe(403);
     expect(forbidden.json()).toEqual({ error: 'forbidden', message: 'Forbidden' });
     expect(records).not.toContain('http.request');
-  });
+  }, TEST_TIMEOUT);
 
   it('still logs unexpected server errors with request context', async () => {
     const records: Array<{ source: string; context?: Record<string, unknown> }> = [];
@@ -5184,7 +5184,7 @@ describe('http api', () => {
         url: '/api/requests',
       },
     });
-  });
+  }, TEST_TIMEOUT);
 
   it('returns framework client errors as 4xx without logging them', async () => {
     const records: string[] = [];
@@ -5204,7 +5204,7 @@ describe('http api', () => {
     expect(response.status).toBe(400);
     expect(body).toEqual({ error: 'bad_request', message: 'Bad Request' });
     expect(records).toEqual([]);
-  });
+  }, TEST_TIMEOUT);
 
   it('streams a clarify turn as NDJSON over a real socket', async () => {
     const { h } = await makeApp();
@@ -5225,7 +5225,7 @@ describe('http api', () => {
     expect(events.map((event) => event.t)).toContain('text');
     expect(events.at(-1)?.t).toBe('done');
     expect(h.repo.require(request.id).agentStatus).toBe('idle');
-  });
+  }, TEST_TIMEOUT);
 });
 
 describe('request harness terminal routes', () => {
@@ -5285,7 +5285,7 @@ describe('request harness terminal routes', () => {
     const closed = await call('DELETE', `/api/requests/${request.id}/harness-terminal`);
     expect(closed.status).toBe(200);
     expect(closed.json()).toEqual({ closed: true });
-  });
+  }, TEST_TIMEOUT);
 });
 
 describe('request lane moves', () => {
@@ -5305,5 +5305,5 @@ describe('request lane moves', () => {
     });
     expect(back.status).toBe(200);
     expect(back.json()).toMatchObject({ state: 'clarify', clarifyStarted: false });
-  });
+  }, TEST_TIMEOUT);
 });

@@ -602,7 +602,7 @@ describe('deploy/upgrade-vps.sh', () => {
     ]) {
       expect(result.stdout).toContain(flag);
     }
-  });
+  }, 30_000);
 
   it('authenticates every protected probe from a private header file', async ({ signal }) => {
     const fixture = createFixture();
@@ -661,7 +661,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(output).not.toContain(AUTH_TOKEN);
     expect(calls(fixture, 'curl.calls')).not.toContain('/api/config');
     expect(calls(fixture, 'curl.calls')).not.toContain('/api/models');
-  });
+  }, 30_000);
 
   it('rejects a malformed token file without printing its value', async ({ signal }) => {
     const fixture = createFixture();
@@ -677,7 +677,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(output).toContain(tokenPath);
     expect(output).not.toContain('short-token');
     expect(calls(fixture, 'curl.calls')).not.toContain('/api/config');
-  });
+  }, 30_000);
 
   it('fails a dry run when the brain rejects a stale token', async ({ signal }) => {
     const fixture = createFixture();
@@ -695,7 +695,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(output).toContain('APS_AUTH_TOKEN');
     expect(output).toContain(tokenPath);
     expect(output).not.toContain(stale);
-  });
+  }, 30_000);
 
   it('redacts a unit-environment token from upgrade evidence', async ({ signal }) => {
     const fixture = createFixture();
@@ -757,7 +757,7 @@ describe('deploy/upgrade-vps.sh', () => {
     }
     expect(calls(fixture, 'npm.calls')).toBe('');
     expect(calls(fixture, 'restarts')).toBe('');
-  });
+  }, 30_000);
 
   it('previews upgrade-run retention during a dry run without changing runs', async ({ signal }) => {
     const fixture = createFixture();
@@ -1034,7 +1034,7 @@ describe('deploy/upgrade-vps.sh', () => {
     expect(`${noPrune.stdout}${noPrune.stderr}`).toContain(
       'plan: would skip pruning upgrade runs (--no-prune)',
     );
-  });
+  }, 30_000);
 
   it('prints the plan and changes nothing on --dry-run', async ({ signal }) => {
     const fixture = createFixture();

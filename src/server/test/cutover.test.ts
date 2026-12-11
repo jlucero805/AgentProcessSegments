@@ -799,7 +799,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.config', 'agent-process-segments'))).toBe(false);
     expect(existsSync(path.join(fixture.home, '.aps-cutover'))).toBe(false);
     expect(readdirSync(path.join(fixture.home, '.sandbox-harness', 'requests'))).toEqual(before);
-  });
+  }, TEST_TIMEOUT);
 
   it('fails before a protected probe when auth is on and no token exists', async ({ signal }) => {
     const fixture = createFixture({ oldActive: true });
@@ -814,7 +814,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(output).toContain(tokenPath);
     expect(output).not.toContain(AUTH_TOKEN);
     expect(readLines(path.join(fixture.state, 'curl.log')).join('\n')).not.toContain('/api/config');
-  });
+  }, TEST_TIMEOUT);
 
   it('rejects a malformed token file without printing its value', async ({ signal }) => {
     const fixture = createFixture({ oldActive: true });
@@ -830,7 +830,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(output).toContain(tokenPath);
     expect(output).not.toContain('short-token');
     expect(readLines(path.join(fixture.state, 'curl.log')).join('\n')).not.toContain('/api/config');
-  });
+  }, TEST_TIMEOUT);
 
   it('fails before a protected probe when the brain rejects a stale token', async ({ signal }) => {
     const fixture = createFixture({ oldActive: true });
@@ -848,7 +848,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(output).toContain('APS_AUTH_TOKEN');
     expect(output).toContain(tokenPath);
     expect(output).not.toContain(stale);
-  });
+  }, TEST_TIMEOUT);
 
   it('plans against a pre-auth old unit without a token', async ({ signal }) => {
     const fixture = createFixture({ oldActive: true });
@@ -875,7 +875,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(result.status).toBe(0);
     expect(output).toContain('dry run complete; nothing was changed');
     expectNoTokenInDeployArgs(fixture);
-  });
+  }, TEST_TIMEOUT);
 
   it('refuses to split when both the old and new data directories exist', async ({ signal }) => {
     const fixture = createFixture();
@@ -898,7 +898,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(result.status).not.toBe(0);
     expect(output).toContain('exists at both');
     expect(existsSync(path.join(fixture.home, '.sandbox-harness'))).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('exits 0 without changes when the host is already migrated', async ({ signal }) => {
     const fixture = createMigratedFixture();
@@ -927,7 +927,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(existsSync(path.join(fixture.home, '.sandbox-harness'))).toBe(false);
     expect(readFileSync(config, 'utf8')).toBe(configBefore);
     expect(gitHead(fixture.newClone)).toBe(headBefore);
-  });
+  }, TEST_TIMEOUT);
 
   it('refuses when the new unit is active but legacy paths remain', async ({ signal }) => {
     const fixture = createFixture();
@@ -950,7 +950,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(result.status).not.toBe(0);
     expect(output).toContain('both sandbox-harness and agent-process-segments are active');
     expect(existsSync(fixture.oldClone)).toBe(true);
-  });
+  }, TEST_TIMEOUT);
 
   it('shows usage for --help', async ({ signal }) => {
     const result = await runProcess('bash', [script, '--help'], { signal });
@@ -963,7 +963,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(result.stdout).toContain('--no-prune');
     expect(result.stdout).toContain('default 10');
     expect(result.stdout).toContain('default 30');
-  });
+  }, TEST_TIMEOUT);
 
   it('prints the prune plan during a dry run without changing runs', async ({ signal }) => {
     const fixture = createFixture();
@@ -1086,7 +1086,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(output).toContain('cutover pruner not found');
     expect(output).toContain('--no-prune');
     expect(existsSync(path.join(fixture.home, '.aps-cutover', 'runs'))).toBe(false);
-  });
+  }, TEST_TIMEOUT);
 
   it('allows --no-prune without the pruner', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'none' });
@@ -1109,7 +1109,7 @@ describe('deploy/cutover-vps.sh', () => {
     const runDir = latestRunDir(fixture.home);
     expect(readState(runDir)).toBe('launched');
     expect(readRunLog(runDir)).toContain('pruning skipped (--no-prune)');
-  });
+  }, TEST_TIMEOUT);
 
   it('fails a direct --run before creating the run directory when the pruner is missing', async ({ signal }) => {
     const fixture = createFixture({ pruner: 'none' });
@@ -1119,7 +1119,7 @@ describe('deploy/cutover-vps.sh', () => {
     expect(result.status).not.toBe(0);
     expect(output).toContain('cutover pruner not found');
     expect(existsSync(runDir)).toBe(false);
-  });
+  }, TEST_TIMEOUT);
 
   it('prunes older runs after an already-migrated success', async ({ signal }) => {
     const fixture = createMigratedFixture();

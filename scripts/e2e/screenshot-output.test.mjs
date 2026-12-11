@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  lstatSync,
+  lutimesSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -15,11 +20,16 @@ import {
   assertPngSize,
   commitScreenshots,
   createScreenshotStage,
+  DEFAULT_SCREENSHOT_STAGE_AGE_MS,
   pngSize,
   removeScreenshotStage,
+  SCREENSHOT_STAGE_PREFIX,
+  sweepStaleScreenshotStages,
 } from './screenshot-output.mjs';
 
 const DESKTOP = Object.freeze({ width: 2880, height: 1900 });
+const NOW = Date.UTC(2026, 11, 11, 12, 0, 0);
+const HOUR = 60 * 60_000;
 
 function fakePng(width, height, fill = 0x7f) {
   const bytes = Buffer.alloc(40, fill);
@@ -156,4 +166,175 @@ test('a publish failure restores every previous image and removes new files', (t
   assert.equal(existsSync(path.join(stage.dir, 'previous')), false);
   removeScreenshotStage(stage.dir);
   assert.equal(existsSync(stage.dir), false);
+});
+
+function makeStage(shotsDir, suffix, ageMs) {
+  const dir = path.join(shotsDir, `${SCREENSHOT_STAGE_PREFIX}${suffix}`);
+  mkdirSync(dir, { recursive: true });
+  const stamp = new Date(NOW - ageMs);
+  utimesSync(dir, stamp, stamp);
+  return dir;
+}
+
+test('the default age gate is one hour', () => {
+  assert.equal(DEFAULT_SCREENSHOT_STAGE_AGE_MS, HOUR);
+});
+
+test('an old staging directory is removed with its previous backup', (t) => {
+  const { shotsDir } = fixture(t);
+  const dir = path.join(shotsDir, `${SCREENSHOT_STAGE_PREFIX}abc123`);
+  mkdirSync(path.join(dir, 'previous'), { recursive: true });
+  writeFileSync(path.join(dir, 'board.png'), fakePng(DESKTOP.width, DESKTOP.height));
+  writeFileSync(path.join(dir, 'previous', 'board.png'), 'old');
+  const stamp = new Date(NOW - 2 * HOUR);
+  utimesSync(dir, stamp, stamp);
+
+  assert.deepEqual(sweepStaleScreenshotStages({ shotsDir, now: () => NOW }), {
+    removed: [dir],
+    failed: [],
+  });
+  assert.equal(existsSync(dir), false);
+});
+
+test('a young, boundary, or future stage is kept', (t) => {
+  const { shotsDir } = fixture(t);
+  const young = makeStage(shotsDir, 'young', HOUR - 1);
+  const boundary = makeStage(shotsDir, 'boundary', HOUR);
+  const future = makeStage(shotsDir, 'future', -HOUR);
+
+  assert.deepEqual(sweepStaleScreenshotStages({ shotsDir, now: () => NOW }), {
+    removed: [],
+    failed: [],
+  });
+  for (const dir of [young, boundary, future]) assert.equal(existsSync(dir), true);
+});
+
+test('committed images and unrelated hidden entries are never swept', (t) => {
+  const { shotsDir } = fixture(t);
+  const committed = path.join(shotsDir, 'board.png');
+  const notes = path.join(shotsDir, 'notes');
+  const prefixedFile = path.join(shotsDir, `${SCREENSHOT_STAGE_PREFIX}file.txt`);
+  const link = path.join(shotsDir, `${SCREENSHOT_STAGE_PREFIX}link`);
+  writeFileSync(committed, fakePng(DESKTOP.width, DESKTOP.height));
+  mkdirSync(notes);
+  writeFileSync(prefixedFile, 'not a stage');
+  symlinkSync(notes, link);
+  const stamp = new Date(NOW - 2 * HOUR);
+  for (const entry of [committed, notes, prefixedFile]) utimesSync(entry, stamp, stamp);
+  lutimesSync(link, stamp, stamp);
+
+  assert.deepEqual(sweepStaleScreenshotStages({ shotsDir, now: () => NOW }), {
+    removed: [],
+    failed: [],
+  });
+  for (const entry of [committed, notes, prefixedFile, link]) assert.equal(existsSync(entry), true);
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+});
+
+test('a directory produced by createScreenshotStage is recognized by the sweep', (t) => {
+  const { shotsDir } = fixture(t);
+  const stage = createScreenshotStage({
+    shotsDir,
+    targets: targetsFor(shotsDir, ['board']),
+  });
+  const stamp = new Date(NOW - 2 * HOUR);
+  utimesSync(stage.dir, stamp, stamp);
+
+  assert.deepEqual(sweepStaleScreenshotStages({ shotsDir, now: () => NOW }), {
+    removed: [stage.dir],
+    failed: [],
+  });
+  assert.equal(existsSync(stage.dir), false);
+});
+
+test('a missing screenshots directory is a no-op', (t) => {
+  const { root } = fixture(t);
+
+  assert.deepEqual(
+    sweepStaleScreenshotStages({ shotsDir: path.join(root, 'missing'), now: () => NOW }),
+    { removed: [], failed: [] },
+  );
+});
+
+test('a removal failure is reported and the sweep continues', (t) => {
+  const { shotsDir } = fixture(t);
+  const blocked = makeStage(shotsDir, 'blocked', 2 * HOUR);
+  const later = makeStage(shotsDir, 'later', 2 * HOUR);
+  const logs = [];
+  const sweepFs = {
+    readdirSync,
+    lstatSync,
+    rmSync(target, options) {
+      if (target === blocked) throw new Error('simulated removal failure');
+      return rmSync(target, options);
+    },
+  };
+
+  const result = sweepStaleScreenshotStages({
+    shotsDir,
+    now: () => NOW,
+    fs: sweepFs,
+    log: (message) => logs.push(message),
+  });
+
+  assert.deepEqual(result.removed, [later]);
+  assert.deepEqual(result.failed, [
+    { name: path.basename(blocked), message: 'simulated removal failure' },
+  ]);
+  assert.equal(existsSync(blocked), true);
+  assert.equal(existsSync(later), false);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /could not sweep stale stage/);
+});
+
+test('a vanished entry is already gone rather than a failure', (t) => {
+  const { shotsDir } = fixture(t);
+  const old = makeStage(shotsDir, 'old', 2 * HOUR);
+  const sweepFs = {
+    readdirSync: () => [`${SCREENSHOT_STAGE_PREFIX}gone`, `${SCREENSHOT_STAGE_PREFIX}old`],
+    lstatSync(target) {
+      if (target.endsWith(`${SCREENSHOT_STAGE_PREFIX}gone`)) {
+        const error = new Error('vanished');
+        error.code = 'ENOENT';
+        throw error;
+      }
+      return lstatSync(target);
+    },
+    rmSync,
+  };
+
+  assert.deepEqual(
+    sweepStaleScreenshotStages({ shotsDir, now: () => NOW, fs: sweepFs }),
+    { removed: [old], failed: [] },
+  );
+});
+
+test('an unreadable screenshots directory is reported, not thrown', (t) => {
+  const { shotsDir } = fixture(t);
+  const logs = [];
+  const sweepFs = {
+    readdirSync() {
+      const error = new Error('permission denied');
+      error.code = 'EACCES';
+      throw error;
+    },
+  };
+
+  const result = sweepStaleScreenshotStages({
+    shotsDir,
+    now: () => NOW,
+    fs: sweepFs,
+    log: (message) => logs.push(message),
+  });
+
+  assert.deepEqual(result.removed, []);
+  assert.deepEqual(result.failed, [{ name: shotsDir, message: 'permission denied' }]);
+  assert.equal(logs.length, 1);
+});
+
+test('invalid sweep arguments throw', () => {
+  assert.throws(() => sweepStaleScreenshotStages(), TypeError);
+  assert.throws(() => sweepStaleScreenshotStages({ shotsDir: '' }), TypeError);
+  assert.throws(() => sweepStaleScreenshotStages({ shotsDir: 'docs/screenshots', ageMs: -1 }), TypeError);
+  assert.throws(() => sweepStaleScreenshotStages({ shotsDir: 'docs/screenshots', now: 0 }), TypeError);
 });

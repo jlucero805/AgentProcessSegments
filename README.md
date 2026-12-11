@@ -142,7 +142,9 @@ mean to skip: it prints each image's timestamp so a stale capture stays visible.
 Every capture is written to a hidden staging directory under `docs/screenshots/`, then
 checked for the expected dimensions. Only after all eleven images pass does the script
 replace the committed files; a failure or interrupt before that point leaves the old
-images untouched, and a failure during the replace restores the previous set.
+images untouched, and a failure during the replace restores the previous set. A staging
+directory left behind by a hard-killed run is removed at the start of the next real
+capture once it is more than an hour old.
 
 ![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
 

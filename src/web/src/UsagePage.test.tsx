@@ -839,31 +839,60 @@ describe('UsagePage', () => {
   });
 
   it('shows the restored cell before the shared list loads', async () => {
-    installFetch();
-    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false }), {
+    const fetchMock = installFetch();
+    const view = renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false }), {
       cellId: 'cell-1',
     });
-    await screen.findByText('Effective cost');
+    await screen.findByText('Loading usage...');
 
     const filter = screen.getByLabelText('Filter usage by cell');
     expect(filter).toHaveValue('cell-1');
     expect(screen.getByRole('option', { name: 'Loading cell…' })).toBeInTheDocument();
+    const usageCalls = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input).startsWith('/api/usage')).length;
+    expect(usageCalls()).toBe(0);
+
+    // A range change and a refresh are held too until the shared list settles.
+    fireEvent.click(screen.getByRole('button', { name: '24h' }));
+    view.rerenderUsage(1);
+    expect(usageCalls()).toBe(0);
   });
 
   it('keeps the restored cell selected when the shared list arrives', async () => {
-    installFetch();
+    const fetchMock = installFetch();
     const view = renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false }), {
       cellId: 'cell-1',
     });
-    await screen.findByText('Effective cost');
+    await screen.findByText('Loading usage...');
     expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
 
     view.rerenderUsageWithFeed(makeCellsFeed({ cells: CELLS }));
 
+    await screen.findByText('Effective cost');
     expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
     expect(screen.getByRole('option', { name: 'Alpha' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Loading cell…' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Unknown cell (cell-1)' })).not.toBeInTheDocument();
+    const usageUrls = fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.startsWith('/api/usage'));
+    expect(usageUrls).toHaveLength(1);
+    expect(usageUrls[0]).toContain('cellId=cell-1');
+  });
+
+  it('loads a scoped cell best-effort when the shared list fails', async () => {
+    const fetchMock = installFetch();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false, error: 'boom' }), {
+      cellId: 'cell-1',
+    });
+
+    await screen.findByText('Effective cost');
+    const usageUrls = fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.startsWith('/api/usage'));
+    expect(usageUrls).toHaveLength(1);
+    expect(usageUrls[0]).toContain('cellId=cell-1');
+    expect(screen.getByRole('option', { name: 'Loading cell…' })).toBeInTheDocument();
   });
 
   it('keeps an unknown restored cell selected after the shared list loads', async () => {

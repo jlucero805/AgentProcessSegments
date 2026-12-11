@@ -932,6 +932,10 @@ export function UsagePage({
   // Only a loaded list can prove the scope was deleted; before that the id may
   // simply be waiting for the shared feed.
   const missingCell = cellId !== null && cellsFeed.loaded && selectedCell === null;
+  // Hold a scoped load until the shared list confirms the id, so a restored
+  // `?cell=` cannot query a deleted cell. If that first list load failed, fall
+  // back to the best-effort fetch instead of blocking the page on a spinner.
+  const cellsPending = cellId !== null && !cellsFeed.loaded && cellsFeed.error === null;
   const inheritsProcess = selectedCell !== null && selectedCell.process === null;
   // The all-cells table can show inherited cells too, so load the global
   // template as soon as any known cell needs it, not only when one is focused.
@@ -980,7 +984,9 @@ export function UsagePage({
 
   const load = useCallback(async () => {
     // A deleted scope has no usage to report; the body renders its own state.
-    if (missingCell) return;
+    // A still-pending shared list might prove that next, so wait for it rather
+    // than querying an id that may already be gone.
+    if (cellsPending || missingCell) return;
     try {
       const query = rangeQuery(range);
       const result = await api.getUsage({
@@ -995,7 +1001,7 @@ export function UsagePage({
     } finally {
       setLoading(false);
     }
-  }, [cellId, missingCell, model, onError, range, segment]);
+  }, [cellId, cellsPending, missingCell, model, onError, range, segment]);
 
   // `refreshToken` is a deliberate reload trigger from the shell: a drawer
   // close must refetch the current range and scope without remounting the page.

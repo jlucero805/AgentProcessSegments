@@ -5,6 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   ALLOW_MISSING_PUPPETEER,
+  CHECK_UNCHANGED,
   classifyPuppeteerLoad,
   describeMissingPuppeteer,
   parseScreenshotArgs,
@@ -67,10 +68,30 @@ function countingLoader(result) {
 const fakeModule = { default: { launch: async () => {} } };
 
 test('parseScreenshotArgs accepts the documented argument shapes', () => {
-  assert.deepEqual(parseScreenshotArgs([]), { ok: true, allowMissing: false });
+  assert.deepEqual(parseScreenshotArgs([]), {
+    ok: true,
+    allowMissing: false,
+    checkUnchanged: false,
+  });
   assert.deepEqual(parseScreenshotArgs([ALLOW_MISSING_PUPPETEER]), {
     ok: true,
     allowMissing: true,
+    checkUnchanged: false,
+  });
+  assert.deepEqual(parseScreenshotArgs([CHECK_UNCHANGED]), {
+    ok: true,
+    allowMissing: false,
+    checkUnchanged: true,
+  });
+  assert.deepEqual(parseScreenshotArgs([CHECK_UNCHANGED, ALLOW_MISSING_PUPPETEER]), {
+    ok: true,
+    allowMissing: true,
+    checkUnchanged: true,
+  });
+  assert.deepEqual(parseScreenshotArgs([ALLOW_MISSING_PUPPETEER, CHECK_UNCHANGED]), {
+    ok: true,
+    allowMissing: true,
+    checkUnchanged: true,
   });
 });
 
@@ -84,6 +105,10 @@ test('parseScreenshotArgs rejects unknown and repeated flags', () => {
   const repeated = parseScreenshotArgs([ALLOW_MISSING_PUPPETEER, ALLOW_MISSING_PUPPETEER]);
   assert.equal(repeated.ok, false);
   assert.match(repeated.lines.join('\n'), /more than once/);
+
+  const repeatedCheck = parseScreenshotArgs([CHECK_UNCHANGED, CHECK_UNCHANGED]);
+  assert.equal(repeatedCheck.ok, false);
+  assert.match(repeatedCheck.lines.join('\n'), /--check-unchanged given more than once/);
 });
 
 test('a missing puppeteer fails with install commands and the unrefreshed files', async () => {
@@ -174,6 +199,19 @@ test('a successful load captures even with the opt-out flag', async () => {
 
   assert.equal(result.ok, true);
   assert.equal(result.puppeteer, fakeModule.default);
+  assert.equal(result.checkUnchanged, false);
+});
+
+test('a successful load propagates --check-unchanged', async () => {
+  const result = await resolvePuppeteer({
+    argv: [CHECK_UNCHANGED, ALLOW_MISSING_PUPPETEER],
+    outputs,
+    load: async () => fakeModule,
+    stat: statWith(knownOutputs),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.checkUnchanged, true);
 });
 
 test('an unknown argument fails before the loader runs', async () => {
@@ -254,6 +292,15 @@ test('ui smoke: unknown and repeated arguments fail before the loader runs', asy
   assert.equal(loader.count, 0);
   assert.match(unknown.lines.join('\n'), /unknown argument "--allow-missing-pupeteer"/);
   assert.match(unknown.lines.join('\n'), /usage: node scripts\/ui-smoke\.mjs/);
+
+  const screenshotsOnly = await resolveUiSmokePuppeteer({
+    argv: [CHECK_UNCHANGED],
+    load: loader.load,
+  });
+  assert.equal(screenshotsOnly.ok, false);
+  assert.equal(screenshotsOnly.exitCode, 1);
+  assert.equal(loader.count, 0);
+  assert.match(screenshotsOnly.lines.join('\n'), /unknown argument "--check-unchanged"/);
 
   const repeated = await resolveUiSmokePuppeteer({
     argv: [ALLOW_MISSING_PUPPETEER, ALLOW_MISSING_PUPPETEER],

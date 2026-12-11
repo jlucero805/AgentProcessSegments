@@ -875,9 +875,10 @@ reviewed `eslint-disable-next-line no-restricted-syntax -- <reason>` exemptions,
 
 `npm test` also runs `npm run test:e2e-env`, a `node:test` guard auto-discovered from
 `scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their
-children, the missing-Puppeteer policy, the interrupt
-cleanup coordinator, the GitHub credential-scope preflight, and the offline external-link
-classifier; it is not counted in the vitest totals.
+children, the missing-Puppeteer policy, the screenshot environment report and
+hash/check-mode helpers, the interrupt cleanup coordinator, the GitHub credential-scope
+preflight, and the offline external-link classifier; it is not counted in the vitest
+totals.
 
 `npm run test:web-stress` and `npm run test:server-stress` are the manual parallel-load
 proofs for the web and server suites. They share one runner
@@ -1030,10 +1031,18 @@ refuses a missing, corrupt, or mismatched `src/web/dist/.build.json` or
 `--allow-missing-puppeteer` to skip the capture deliberately (it prints the current
 image timestamps). The spawned brain, its terminal daemon, and the capture browser all
 get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*`
-settings, credentials, `LANG`, and `TZ` cannot change the staged board;
-`npm run test:e2e-env` guards the pins. Interrupting the run with `SIGINT` or `SIGTERM`
-closes the capture browser, stops the spawned brain and daemon, and removes the temp
-board.
+settings, credentials, `LANG`, and `TZ` cannot change the staged board. The run also
+prints the Chrome build, OS/arch, viewport scale, locale/timezone, the platform fonts
+Chromium used, and its launch flags, then reports each staged capture as unchanged,
+changed, or new against the committed file. The committed PNGs are a rendering baseline:
+a different Chrome major, OS, or host font fallback can change bytes even with the clock
+pinned. Run `node scripts/screenshots.mjs --check-unchanged` before committing a refresh;
+it captures and validates without writing and exits non-zero on any difference. Treat a
+non-zero result as environment drift, not automatically a bug. For a deliberate refresh,
+recapture every image in one run and include the printed environment in the change
+description. `npm run test:e2e-env` guards the pins and the new report/check helpers.
+Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the
+spawned brain and daemon, and removes the temp board.
 
 CI (`.github/workflows/ci.yml`, published byte-for-byte from the
 `deploy/ci-workflow.yml` template) runs an `npm audit --omit=dev --audit-level=high`

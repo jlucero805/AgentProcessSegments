@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2072 vitest cases: 1394 server across 70 files (one environmental root-skip) and 678 web across 44 files, all green.
+- 2075 vitest cases: 1396 server across 70 files (one environmental root-skip) and 679 web across 44 files, all green.
 - Five proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -128,7 +128,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1394 server + 678 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1396 server + 679 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
@@ -384,7 +384,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   takeover (`APS_TERMINAL_IDLE_MS`, default 60 s after the last real input). A master turn defers while fresh
   input is inside that window and preempts an idle TUI; a human lane move always preempts,
   losing half-typed input. Never run the TUI and a headless turn against one harness
-  session at once; a failed stop is `409 handoff_failed` and starts no turn. Request
+  session at once; a failed stop is `409 handoff_failed` and starts no turn.
+  While the master holds the lease the pane is a live read-only structured view with
+  **Take over**: it cancels the turn, sets a 30-minute human hold, and re-ensures the TUI;
+  **Hand to master** clears it. Lane moves clear the hold. Keep the hold in-process and
+  expiring, not a persisted credential. Request
   terminals are tagged `kind: harness` with a request key and config fingerprint, live in
   their own cap of four, and stay out of the desktop shell list, badge, and cap. Human TUI
   turns are not mirrored into the APS transcript/agent log and do not set `agentStatus`;

@@ -200,9 +200,12 @@ does not attach to a PTY.
   defers the master candidate to a later cycle (counted as skipped) rather than
   interrupting a human. Preemption is the same bounded stop, and the headless turn starts
   only after the PTY is gone.
-- **While the master runs.** The request terminal WebSocket closes, the pane shows
-  “master working” and disables input, and it re-ensures the TUI when the turn is idle.
-  The harness conversation is resumed, not restarted; PTY scrollback is not preserved.
+- **While the master runs.** The request terminal WebSocket closes, but the pane keeps a
+  live read-only view of the structured turn and offers **Take over**. Taking over cancels
+  the current master turn, holds the conversation for the operator (30 minutes, or until
+  **Hand to master**), and re-ensures the TUI once the turn settles. A human lane move also
+  clears the hold. The harness conversation is resumed, not restarted; PTY scrollback is
+  not preserved.
 - **Human TUI usage.** The server reads the harness's own completed turn usage while the
   TUI is alive (on a bounded poll), just before a handoff/close, and before resetting the
   cursor for a new PTY. Rows keep the request cell and current process segment but use

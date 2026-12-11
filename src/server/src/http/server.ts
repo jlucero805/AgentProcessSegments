@@ -980,6 +980,25 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return { closed: await harnessTerminals.close(id) };
   });
 
+  app.post('/api/requests/:id/harness-terminal/takeover', async (request) => {
+    const { id } = request.params as { id: string };
+    if (!harnessTerminals) {
+      throw new TerminalUnavailableError('request terminals are not configured');
+    }
+    await harnessTerminals.takeOver(id);
+    return harnessTerminals.status(id);
+  });
+
+  app.post('/api/requests/:id/harness-terminal/handback', async (request) => {
+    const { id } = request.params as { id: string };
+    if (!harnessTerminals) {
+      throw new TerminalUnavailableError('request terminals are not configured');
+    }
+    repo.require(id);
+    harnessTerminals.handBack(id);
+    return harnessTerminals.status(id);
+  });
+
   app.post('/api/requests/:id/dispatch', async (request, reply) => {
     const { id } = request.params as { id: string };
     return respondTurn(

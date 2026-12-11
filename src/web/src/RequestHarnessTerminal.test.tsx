@@ -144,17 +144,27 @@ describe('RequestHarnessTerminal', () => {
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', FakeWebSocket);
     let ensures = 0;
-    stubFetch((url) => {
+    const calls = stubFetch((url) => {
       if (url.endsWith('/harness-terminal/ensure')) {
         ensures += 1;
         return ensures === 1
           ? jsonResponse({ error: 'session_busy', message: 'The master is working.' }, 409)
           : ensureResponse();
       }
+      if (url.endsWith('/harness-terminal/takeover')) {
+        return jsonResponse({
+          available: true,
+          owner: 'master',
+          humanHeld: true,
+          session: null,
+          agentStatus: 'working',
+        });
+      }
       if (url.endsWith('/harness-terminal')) {
         return jsonResponse({
           available: true,
           owner: 'none',
+          humanHeld: false,
           session: null,
           agentStatus: 'idle',
         });
@@ -162,12 +172,20 @@ describe('RequestHarnessTerminal', () => {
       return undefined;
     });
 
-    renderPane();
+    renderPane(<div data-testid="fallback-chat">live master transcript</div>);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(screen.getByText(/The master is running this request/i)).toBeInTheDocument();
+    expect(screen.getByText(/Master is working/i)).toBeInTheDocument();
+    expect(screen.getByTestId('fallback-chat')).toBeInTheDocument();
     expect(screen.queryByLabelText('Request terminal output')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      calls.some((call) => call.url.endsWith('/harness-terminal/takeover')),
+    ).toBe(true);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
@@ -177,6 +195,44 @@ describe('RequestHarnessTerminal', () => {
     });
     expect(ensures).toBe(2);
     expect(FakeWebSocket.instances.length).toBeGreaterThan(0);
+  });
+
+  it('shows Hand to master while the operator holds the lock', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const calls = stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+      if (url.endsWith('/harness-terminal/handback')) {
+        return jsonResponse({
+          available: true,
+          owner: 'human',
+          humanHeld: false,
+          session: session(),
+          agentStatus: 'idle',
+        });
+      }
+      if (url.endsWith('/harness-terminal')) {
+        return jsonResponse({
+          available: true,
+          owner: 'human',
+          humanHeld: true,
+          session: session(),
+          agentStatus: 'idle',
+        });
+      }
+      return undefined;
+    });
+
+    renderPane();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Hand to master' })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Hand to master' }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.url.endsWith('/harness-terminal/handback'))).toBe(true),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Hand to master' })).not.toBeInTheDocument(),
+    );
   });
 
   it('shows an actionable notice and the legacy fallback when the daemon is unavailable', async () => {

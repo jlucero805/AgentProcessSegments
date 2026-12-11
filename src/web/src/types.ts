@@ -367,6 +367,7 @@ export interface TerminalStatus {
 export interface RequestTerminalStatus {
   available: boolean;
   owner: 'human' | 'master' | 'none';
+  humanHeld: boolean;
   session: TerminalSessionInfo | null;
   agentStatus: 'idle' | 'working';
   unavailableReason?: 'disabled' | 'daemon-unavailable';

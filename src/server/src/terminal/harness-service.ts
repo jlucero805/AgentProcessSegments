@@ -26,6 +26,8 @@ export class HandoffError extends Error {
 export interface HarnessTerminalStatus {
   available: boolean;
   owner: 'human' | 'master' | 'none';
+  /** True while the operator explicitly holds the conversation against master turns. */
+  humanHeld: boolean;
   session: TerminalSessionInfo | null;
   agentStatus: AgentStatus;
   unavailableReason?: 'disabled' | 'daemon-unavailable';
@@ -57,12 +59,15 @@ function requestKey(id: string): string {
  * skip this cycle instead of interrupting a human.
  */
 export class HarnessTerminalService {
+  private static readonly HUMAN_HOLD_MS = 30 * 60_000;
   private readonly idleMs: number;
   private readonly humanUsagePollMs: number;
   /** Conversations with a turn in flight or about to start. */
   private readonly leased = new Set<string>();
   /** Per-request async lock so ensure and beforeTurn cannot race. */
   private readonly locks = new Map<string, Promise<void>>();
+  /** Requests the operator took over; master turns defer until released or expired. */
+  private readonly held = new Map<string, number>();
   private usageTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly deps: HarnessTerminalServiceDeps) {
@@ -159,13 +164,37 @@ export class HarnessTerminalService {
     return {
       available: status.available,
       owner: master ? 'master' : session ? 'human' : 'none',
+      humanHeld: this.isHeld(id),
       session,
       agentStatus: request.agentStatus,
       ...(status.unavailableReason ? { unavailableReason: status.unavailableReason } : {}),
     };
   }
 
+  /** Stop the master turn and keep the conversation for the operator. */
+  async takeOver(id: string): Promise<void> {
+    this.deps.repo.require(id);
+    this.deps.engine.cancel(id);
+    this.held.set(id, Date.now() + HarnessTerminalService.HUMAN_HOLD_MS);
+  }
+
+  /** Release a manual hold so the master may run on a later cycle. */
+  handBack(id: string): void {
+    this.held.delete(id);
+  }
+
+  private isHeld(id: string): boolean {
+    const until = this.held.get(id);
+    if (until === undefined) return false;
+    if (Date.now() >= until) {
+      this.held.delete(id);
+      return false;
+    }
+    return true;
+  }
+
   async close(id: string): Promise<boolean> {
+    this.held.delete(id);
     return this.withLock(id, async () => {
       const stopped = await this.stop(requestKey(id));
       if (stopped) this.deps.engine.captureHumanTuiUsage(id);
@@ -181,6 +210,10 @@ export class HarnessTerminalService {
   async beforeTurn(id: string, options: { preempt?: boolean } = {}): Promise<void> {
     if (this.deps.repo.get(id) === null) return;
     await this.withLock(id, async () => {
+      if (options.preempt !== true && this.isHeld(id)) {
+        throw new SessionBusyError('You have manual control of this request terminal.');
+      }
+      if (options.preempt === true) this.held.delete(id);
       this.leased.add(id);
       const key = requestKey(id);
       let sessions: TerminalSessionInfo[];
@@ -243,6 +276,7 @@ export class HarnessTerminalService {
         this.deps.errors?.error('terminal.harness.close', error, { request: id });
       }
       this.leased.delete(id);
+      this.held.delete(id);
     });
   }
 

@@ -261,6 +261,8 @@ export function RequestHarnessTerminal({
   const [maximized, setMaximized] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
   const [reopenKey, setReopenKey] = useState(0);
+  const [held, setHeld] = useState(false);
+  const [takingOver, setTakingOver] = useState(false);
   const mounted = useRef(true);
   const recovery = useRef(false);
   const closing = useRef(false);
@@ -284,6 +286,12 @@ export function RequestHarnessTerminal({
       if (!result?.session) throw new Error('request terminal ensure returned no session');
       setSession(result.session);
       setPhase(result.session.alive ? 'ready' : 'exited');
+      void api
+        .getRequestTerminal(requestId)
+        .then((status) => {
+          if (mounted.current) setHeld(status.humanHeld);
+        })
+        .catch(() => {});
     } catch (error) {
       if (!mounted.current) return;
       if (error instanceof ApiError && error.code === 'session_busy') {
@@ -377,6 +385,33 @@ export function RequestHarnessTerminal({
     }
   };
 
+  const takeOver = async (): Promise<void> => {
+    setTakingOver(true);
+    try {
+      const status = await api.takeOverRequestTerminal(requestId);
+      if (mounted.current) {
+        setHeld(status.humanHeld);
+        setMessage('Stopping the master and handing you control…');
+      }
+    } catch (error) {
+      onError(describeError(error));
+    } finally {
+      if (mounted.current) setTakingOver(false);
+    }
+  };
+
+  const handBack = async (): Promise<void> => {
+    try {
+      const status = await api.handBackRequestTerminal(requestId);
+      if (mounted.current) {
+        setHeld(status.humanHeld);
+        setMessage('Handed back to the master.');
+      }
+    } catch (error) {
+      onError(describeError(error));
+    }
+  };
+
   const unavailable = phase === 'unavailable' || phase === 'error';
 
   return (
@@ -429,6 +464,11 @@ export function RequestHarnessTerminal({
             Transcript
           </Button>
         ) : null}
+        {held && phase !== 'closed' ? (
+          <Button variant="secondary" size="sm" onClick={() => void handBack()}>
+            Hand to master
+          </Button>
+        ) : null}
         <Button
           variant="ghost"
           size="sm"
@@ -456,9 +496,19 @@ export function RequestHarnessTerminal({
       </header>
 
       {phase === 'busy' ? (
-        <div className="border-b border-zinc-800 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
-          The master is running this request. Input is disabled until it finishes; the terminal
-          reattaches automatically.
+        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+          <span className="min-w-0 flex-1">
+            Master is working. Watch it live below, or take over; your terminal reattaches
+            automatically.
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={takingOver}
+            onClick={() => void takeOver()}
+          >
+            {takingOver ? 'Taking over…' : 'Take over'}
+          </Button>
         </div>
       ) : null}
 
@@ -503,7 +553,9 @@ export function RequestHarnessTerminal({
         </div>
       ) : null}
 
-      {unavailable && fallback ? <div className="min-h-0 flex-1">{fallback}</div> : null}
+      {(unavailable || phase === 'busy') && fallback ? (
+        <div className="min-h-0 flex-1 overflow-auto">{fallback}</div>
+      ) : null}
     </section>
   );
 }

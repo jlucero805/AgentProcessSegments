@@ -412,6 +412,9 @@ describe('TerminalPanel', () => {
     });
 
     renderPanel();
+    await waitForTerminal(() =>
+      expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument(),
+    );
 
     const add = await screen.findByRole('button', { name: /^New terminal:/ });
     await act(async () => {

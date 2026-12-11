@@ -78,6 +78,7 @@ function setup(options: { live?: boolean; sessions?: TerminalSessionInfo[] } = {
     prepareInteractive,
     hasLive: vi.fn(() => options.live ?? false),
     markSessionStarted: vi.fn(),
+    cancel: vi.fn(() => true),
     captureHumanTuiUsage: vi.fn(() => 0),
     resetHumanTuiCursor: vi.fn(),
   } as unknown as Engine;
@@ -214,6 +215,35 @@ describe('HarnessTerminalService', () => {
 
     current.agentStatus = 'working';
     expect((await service.status('req-1')).agentStatus).toBe('working');
+  });
+
+  it('takes over, holds the lock against the master, and clears on hand-back', async () => {
+    const active = session({
+      attached: 1,
+      lastActivityAt: Date.now(),
+      lastInputAt: Date.now() - 120_000,
+    });
+    const { service, engine } = setup({ sessions: [active] });
+
+    await service.takeOver('req-1');
+    expect(engine.cancel).toHaveBeenCalledWith('req-1');
+    expect((await service.status('req-1')).humanHeld).toBe(true);
+    // Even an idle pane stays with the human while the hold is live.
+    await expect(service.beforeTurn('req-1')).rejects.toBeInstanceOf(SessionBusyError);
+
+    service.handBack('req-1');
+    expect((await service.status('req-1')).humanHeld).toBe(false);
+    await service.beforeTurn('req-1');
+  });
+
+  it('a human lane move preempts a manual hold', async () => {
+    const active = session({ attached: 1, lastInputAt: Date.now() });
+    const { service } = setup({ sessions: [active] });
+
+    await service.takeOver('req-1');
+    await service.beforeTurn('req-1', { preempt: true });
+
+    expect((await service.status('req-1')).humanHeld).toBe(false);
   });
 
   it('closes every harness session for a request on dispose without a grace wait', async () => {

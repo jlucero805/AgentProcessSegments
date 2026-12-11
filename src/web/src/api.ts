@@ -538,6 +538,16 @@ export const api = {
   getRequestTerminal(requestId: string): Promise<RequestTerminalStatus> {
     return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal`);
   },
+  takeOverRequestTerminal(requestId: string): Promise<RequestTerminalStatus> {
+    return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal/takeover`, {
+      method: 'POST',
+    });
+  },
+  handBackRequestTerminal(requestId: string): Promise<RequestTerminalStatus> {
+    return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal/handback`, {
+      method: 'POST',
+    });
+  },
   closeRequestTerminal(requestId: string): Promise<{ closed: boolean }> {
     return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal`, {
       method: 'DELETE',

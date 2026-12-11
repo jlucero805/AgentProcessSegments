@@ -4485,3 +4485,24 @@ storage, and a live TUI can produce more rows than a structured turn because cap
 incremental. Claude's baseline assumes its log total and resumed result total use the
 same basis; if they diverge, the next headless delta is clamped at zero rather than
 negative.
+
+## D172. A master-held request terminal is observable and take-over-able
+
+**Context.** D168/D169 make the structured master turn own the conversation and the
+request pane show only “master working”. An operator who moves a request into an
+automatic lane therefore cannot see the master's work or reclaim the terminal without
+waiting for the turn to end.
+
+**Decision.** While the master holds the lease, the pane renders the same live structured
+chat/stream read-only and exposes **Take over**. Take over calls
+`POST /api/requests/:id/harness-terminal/takeover`: it cancels the live master turn and
+sets a 30-minute human hold; the master's `beforeTurn` defers while the hold is live, and
+the pane re-ensures the same harness session once the turn settles. A **Hand to master**
+control calls `/handback` and clears the hold immediately. A human lane move
+(`preempt: true`) also clears the hold and runs the turn. Closing the pane or disposing the
+request releases the hold. Typing in the reattached TUI keeps the normal real-input lease.
+
+**Cost.** One hold map and two routes; a taken-over master turn is cancelled and retried
+on a later cycle. The live view is the existing structured stream, so human TUI turns
+still do not appear in it. The 30-minute hold expires automatically; it is not persisted
+across a brain restart.

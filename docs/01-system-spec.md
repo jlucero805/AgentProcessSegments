@@ -1329,6 +1329,8 @@ npm test                    # vitest: server at the inherited umask, the full se
                             # again under umask 077, web, and the e2e env guard;
                             # server workers capped at 4 (APS_TEST_MAX_WORKERS=<n>
                             # overrides, 0/off uncaps)
+npm run test:web-stress     # manual: web suite 3x under 4 CPU hogs
+npm run test:server-stress  # manual: same contract for the server suite
 npm run check:docs          # local Markdown links, images, Help anchors, manifest pages,
                             # served screenshots, SPA Help targets, and decision entries
 npm run check:docs:external # manual: fetch external Markdown links (never a gate)
@@ -1336,6 +1338,12 @@ npm run lint                # eslint; bash -n + shellcheck; actionlint; unit ver
 npm run probe:sandbox       # manual live sandbox probe; needs systemd, a user manager, and an agent CLI
 APS_DB=/abs/agent-process-segments.sqlite node src/server/dist/app.js
 ```
+
+The manual stress runners are not part of `npm test` or CI. They forward
+`APS_TEST_MAX_WORKERS` from the invoking shell through their pinned suite env after
+validation, so the override reaches both stress commands; every other inherited
+`APS_*` name is scrubbed. Unset or empty keeps the capped 4-worker default, and
+`0`/`off` leaves Vitest's own default.
 
 If the shell inherits `NODE_ENV=production` (the brain unit exports it), a bare
 `npm install` installs production dependencies only and `npm run typecheck` fails with

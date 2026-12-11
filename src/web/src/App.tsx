@@ -90,7 +90,10 @@ function readRoute(): {
     raw === 'config'
       ? raw
       : 'board';
-  const cellId = params.get('cell');
+  // A blank value is a malformed link, not a cell scope. Normalize it once at
+  // the route boundary so every consumer sees the same "all cells" state.
+  const rawCell = params.get('cell');
+  const cellId = rawCell?.trim() || null;
   // A segment only means something inside one cell's usage view.
   const rawSegment = params.get('segment');
   const usageSegment: UsageSegment | null =

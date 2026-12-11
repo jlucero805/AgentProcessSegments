@@ -807,6 +807,116 @@ describe('App', () => {
     expect(window.location.search).not.toContain('master=1');
   });
 
+  it('treats an empty cell param as all cells', async () => {
+    window.history.replaceState(null, '', '/?cell=');
+    installFetch(makeRequest({ id: 'a', title: 'Url card' }));
+
+    await renderApp();
+
+    expect(await screen.findByText('All cells')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cell master' })).not.toBeInTheDocument();
+    await waitFor(
+      () => expect(new URLSearchParams(window.location.search).has('cell')).toBe(false),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  });
+
+  it('treats a whitespace-only cell param as all cells', async () => {
+    window.history.replaceState(null, '', '/?cell=%20');
+    installFetch(makeRequest({ id: 'a', title: 'Url card' }));
+
+    await renderApp();
+
+    expect(await screen.findByText('All cells')).toBeInTheDocument();
+    await waitFor(
+      () => expect(new URLSearchParams(window.location.search).has('cell')).toBe(false),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  });
+
+  it('does not open a master from an empty cell and master param', async () => {
+    window.history.replaceState(null, '', '/?cell=&master=1');
+    installFetch(makeRequest({ id: 'a', title: 'Url card' }), [], [makeCell()]);
+
+    await renderApp();
+
+    expect(await screen.findByText('All cells')).toBeInTheDocument();
+    expect(screen.queryByTestId('master-detail')).not.toBeInTheDocument();
+    await waitFor(
+      () => {
+        const params = new URLSearchParams(window.location.search);
+        expect(params.has('cell')).toBe(false);
+        expect(params.has('master')).toBe(false);
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Alpha' }));
+    expect(screen.queryByTestId('master-detail')).not.toBeInTheDocument();
+  });
+
+  it('shows all-cell Scorecards for an empty cell param', async () => {
+    window.history.replaceState(null, '', '/?page=scorecards&cell=');
+    installFetch(makeRequest({ id: 'a', title: 'Url card' }), [], [makeCell()]);
+
+    await renderApp();
+
+    expect(
+      await screen.findByRole('heading', { name: 'Scorecards' }, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Grouped' }, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('This cell no longer exists')).not.toBeInTheDocument();
+    await waitFor(
+      () => expect(new URLSearchParams(window.location.search).has('cell')).toBe(false),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  });
+
+  it('drops an empty cell and its segment scope on Usage', async () => {
+    window.history.replaceState(null, '', '/?page=usage&cell=&segment=review');
+    installFetch(makeRequest({ id: 'a', title: 'Url card' }), [], [makeCell()]);
+
+    await renderApp();
+
+    expect(
+      await screen.findByText('Cost over time', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('');
+    expect(
+      screen.queryByLabelText('Filter usage by process segment'),
+    ).not.toBeInTheDocument();
+    await waitFor(
+      () => {
+        const params = new URLSearchParams(window.location.search);
+        expect(params.has('cell')).toBe(false);
+        expect(params.has('segment')).toBe(false);
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  });
+
+  it('keeps the empty model scope while dropping an empty cell param', async () => {
+    window.history.replaceState(null, '', '/?page=usage&cell=&model=');
+    installFetch(makeRequest({ id: 'a', title: 'Url card' }), [], [makeCell()]);
+
+    await renderApp();
+
+    expect(
+      await screen.findByText('Cost over time', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('');
+    await waitFor(
+      () => {
+        const params = new URLSearchParams(window.location.search);
+        expect(params.has('cell')).toBe(false);
+        expect(params.get('model')).toBe('');
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  });
+
   it('opens the cell policy from the cell master drawer', async () => {
     window.history.replaceState(null, '', '/?cell=c1&master=1');
     const process = makeProcessResponse();

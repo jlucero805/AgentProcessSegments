@@ -46,10 +46,13 @@ function defaultCacheDir() {
 
 // Fallback for a Puppeteer install that does not expose @puppeteer/browsers at
 // the top level: the cache layout has been stable for years, and the resolved
-// path is still verified by existsSync and by the browser's own version.
+// path is still verified by existsSync and by the browser's own version. The
+// directory prefix is @puppeteer/browsers' `${platform}-${buildId}` (linux_arm
+// keeps the underscore) and the inner folder is the Chrome for Testing folder
+// id (linux-arm64 uses a hyphen).
 const CACHE_LAYOUTS = Object.freeze({
   'linux-x64': (version) => `chrome/linux-${version}/chrome-linux64/chrome`,
-  'linux-arm64': (version) => `chrome/linux-${version}/chrome-linux64/chrome`,
+  'linux-arm64': (version) => `chrome/linux_arm-${version}/chrome-linux-arm64/chrome`,
   'darwin-x64': (version) =>
     `chrome/mac-x64-${version}/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
   'darwin-arm64': (version) =>
@@ -57,14 +60,30 @@ const CACHE_LAYOUTS = Object.freeze({
   'win32-x64': (version) => `chrome/win64-${version}/chrome-win64/chrome.exe`,
 });
 
+/**
+ * Resolve the executable path inside the Puppeteer cache without
+ * @puppeteer/browsers. Returns null when the platform has no known layout or
+ * the version is blank, so the caller can rethrow the original import error.
+ */
+export function fallbackExecutablePath({
+  cacheDir,
+  version,
+  platform = process.platform,
+  arch = process.arch,
+} = {}) {
+  const layout = CACHE_LAYOUTS[`${platform}-${arch}`];
+  if (!layout || !isNonEmptyString(version)) return null;
+  return path.join(cacheDir, layout(version.trim()));
+}
+
 async function defaultComputeExecutablePath({ version, cacheDir }) {
   try {
     const { computeExecutablePath } = await import('@puppeteer/browsers');
     return computeExecutablePath({ browser: 'chrome', buildId: version, cacheDir });
   } catch (error) {
-    const layout = CACHE_LAYOUTS[`${process.platform}-${process.arch}`];
-    if (!layout) throw error;
-    return path.join(cacheDir, layout(version));
+    const fallback = fallbackExecutablePath({ cacheDir, version });
+    if (fallback === null) throw error;
+    return fallback;
   }
 }
 

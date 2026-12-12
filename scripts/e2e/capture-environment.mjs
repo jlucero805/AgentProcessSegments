@@ -45,8 +45,12 @@ const CHROME_REVISION_TEXT = /^\d+$/;
 const CHROME_SHA256_TEXT = /^[0-9a-f]{64}$/;
 const KNOWN_GOOD_VERSIONS_URL =
   'https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json';
+// Chrome for Testing download folder ids, keyed by Node's platform-arch. The id
+// is also the archive name (chrome-<id>.zip). arm64 Linux has used its own
+// folder since build 153.0.8001.0.
 const CHROME_PLATFORMS = Object.freeze({
   'linux-x64': 'linux64',
+  'linux-arm64': 'linux-arm64',
   'darwin-x64': 'mac-x64',
   'darwin-arm64': 'mac-arm64',
   'win32-x64': 'win64',

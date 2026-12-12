@@ -8,6 +8,7 @@ import {
   DEFAULT_ENVIRONMENT_FILE,
   describeApprovedEnvironmentFailure,
   describeChromeResolutionFailure,
+  fallbackExecutablePath,
   loadApprovedEnvironment,
   readHostExtras,
   resolveCaptureChrome,
@@ -241,4 +242,37 @@ test('the record includes the font package set the capture prints', () => {
   assert.match(file, /fonts-dejavu-core 2\.37-8build1/);
   assert.match(file, /fonts-dejavu-mono 2\.37-8build1/);
   assert.doesNotMatch(file, /\/root|\/Users|@/);
+});
+
+test('the cache fallback mirrors the Puppeteer layout for each platform', () => {
+  const cacheDir = path.join('/tmp', 'puppeteer-cache');
+
+  assert.equal(
+    fallbackExecutablePath({ cacheDir, version: PINNED, platform: 'linux', arch: 'arm64' }),
+    path.join(cacheDir, `chrome/linux_arm-${PINNED}/chrome-linux-arm64/chrome`),
+  );
+  assert.equal(
+    fallbackExecutablePath({ cacheDir, version: PINNED, platform: 'linux', arch: 'x64' }),
+    path.join(cacheDir, `chrome/linux-${PINNED}/chrome-linux64/chrome`),
+  );
+  assert.equal(
+    fallbackExecutablePath({ cacheDir, version: PINNED, platform: 'darwin', arch: 'arm64' }),
+    path.join(
+      cacheDir,
+      `chrome/mac-arm64-${PINNED}/chrome-mac-arm64/` +
+        'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+    ),
+  );
+  assert.equal(
+    fallbackExecutablePath({ cacheDir, version: PINNED, platform: 'win32', arch: 'x64' }),
+    path.join(cacheDir, `chrome/win64-${PINNED}/chrome-win64/chrome.exe`),
+  );
+  assert.equal(
+    fallbackExecutablePath({ cacheDir, version: PINNED, platform: 'plan9', arch: 'vax' }),
+    null,
+  );
+  assert.equal(
+    fallbackExecutablePath({ cacheDir, version: '', platform: 'linux', arch: 'arm64' }),
+    null,
+  );
 });

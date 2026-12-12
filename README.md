@@ -153,7 +153,8 @@ The clean-host proof runs from the `deploy/screenshot-smoke-workflow.yml` source
 published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
 `workflow`-scoped credential. It runs daily, on manual `workflow_dispatch`, and on a pull
 request labeled `screenshot-smoke`; installs a pinned Puppeteer, the Chrome for Testing
-build and DejaVu font packages recorded in `scripts/e2e/capture-environment.json`, refuses
+build, and the `fonts-dejavu-core`/`fonts-dejavu-mono` host packages the terminal's
+monospace fallback needs, all recorded in `scripts/e2e/capture-environment.json`; refuses
 an active `agent-process-segments-terminal.service`, then runs
 `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs its
 persistent-daemon proof and rewrites the terminal capture during the run. Reproduce it
@@ -165,10 +166,11 @@ locally after the build and Puppeteer install above:
 
 The browser and fonts are pinned by `scripts/e2e/capture-environment.json`. It records
 the approved Chrome for Testing build (`159.0.8154.59`, linux64 archive SHA-256
-`90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423`), the resolved
-`DejaVu Sans`/`DejaVu Sans Mono` families, the Debian/Ubuntu packages and versions that
-provide them (`fonts-dejavu-core`, `fonts-dejavu-mono`), and the host details used to
-reproduce the baseline. The run resolves that exact build from the Puppeteer cache, or
+`90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423`), the SPA's bundled
+`Inter Variable` family in `fonts`, the `fonts-dejavu-core`/`fonts-dejavu-mono` host
+packages and versions behind the terminal's monospace fallback under
+`informational.fontPackages`, and the host details used to reproduce the baseline. The
+run resolves that exact build from the Puppeteer cache, or
 from `APS_SCREENSHOT_CHROME_PATH` when you point it at an existing copy. Before the first
 shot it compares the Chrome build, OS family and architecture, viewport scale,
 locale/timezone, font families, and launch flags with the record; a mismatch prints every

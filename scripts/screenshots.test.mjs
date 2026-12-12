@@ -271,6 +271,9 @@ test('screenshots capture compares staged bytes and supports --check-unchanged',
 
 test('the README documents the capture environment and check mode', () => {
   const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
+  const record = JSON.parse(
+    readFileSync(path.join(repoRoot, 'scripts', 'e2e', 'capture-environment.json'), 'utf8'),
+  );
 
   assert.match(readme, /--check-unchanged/);
   assert.match(readme, /platform fonts/);
@@ -278,6 +281,12 @@ test('the README documents the capture environment and check mode', () => {
   assert.match(readme, /--accept-environment-change/);
   assert.match(readme, /capture-environment\.json/);
   assert.match(readme, /fonts-dejavu-core/);
+  for (const family of record.fonts) {
+    assert.ok(
+      readme.includes(family),
+      `the README must name the recorded font family "${family}"`,
+    );
+  }
 });
 
 test('the committed environment record is the documented pin', () => {

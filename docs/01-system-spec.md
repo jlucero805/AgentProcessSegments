@@ -1254,10 +1254,14 @@ carried in the `done` event:
   from the query string. The shell merges those keys into the current query with
   `replaceState`, preserving page-owned and unknown parameters; Scorecards period/layout
   changes use `pushState` so Back/Forward can move between them.
-- **Board:** columns labelled Requests (intake), Plan (clarify), Implement (dispatch),
-  Review, and Finalize. `done` leaves the board. `columnOf` and `STATE_LABELS` map state
-  to label; `types.ts` mirrors the server state machine. The Finalize header has a small
-  white **Index all** button. It is scoped to the current cell filter, requires a second
+- **Board:** six columns labelled Requests (intake), Plan (clarify), Implement
+  (dispatch), Review, Merge, and Finalize, in that default order. `done` leaves the
+  board. Drag a lane header to reorder the columns; the order persists in this browser
+  and an invalid saved order falls back to the default. Dragging a card moves it
+  directly to that lane, starts no turn, and is refused while its agent is working.
+  `columnOf` and `STATE_LABELS` map state to label; `types.ts` mirrors the server state
+  machine. The Finalize header has a small white **Index all** button. It is scoped to
+  the current cell filter, requires a second
   click within four seconds, and shows a status line with indexed/closed/skipped counts
   after the batch.
 - **RequestDetail:** editable fields, model and effort pickers, transition buttons with

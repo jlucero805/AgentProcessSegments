@@ -68,6 +68,22 @@ for the next tick, so a busy board does not flood the cell-master chat with note
 
 The full field reference is in `docs/07-process-segments.md`.
 
+## 2a. Read the board
+
+The board has one column per workflow lane: **Requests** (intake), **Plan** (clarify),
+**Implement** (dispatch), **Review**, **Merge**, and **Finalize**. They start in that
+order, and closed requests leave the board.
+
+Drag a lane header (the uppercase lane label) onto another column to reorder the lanes.
+The order is saved in this browser and restored the next time you open the board; if a
+saved order is unreadable, the default order is used.
+
+Drag a card to move it directly to another lane. That is an operator override, not a
+workflow transition: it can skip or rewind steps, it starts no agent turn, and it is
+refused while the agent is working. **Requests** only accepts a card still in **Plan**.
+A header drag only reorders lanes and never moves a request; a card drag only moves that
+request and never reorders lanes.
+
 ## 3. Create and groom a request
 
 1. Press **+ New request**, choose a title/body/target repo. If a cell is selected it is

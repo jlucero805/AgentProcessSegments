@@ -26,6 +26,7 @@ function baseFiles() {
     'src/web/tsconfig.json': '{}\n',
     'src/web/tsconfig.node.json': '{}\n',
     'src/web/src/App.tsx': 'export const App = 1;\n',
+    'src/web/public/fonts/InterVariable.woff2': 'wOF2-fixture\n',
     'src/web/src/main.tsx': 'export const main = 1;\n',
     'src/web/src/App.test.tsx': 'test("app", () => {});\n',
     'src/server/dist/app.js': 'console.log("app");\n',
@@ -96,6 +97,16 @@ test('a changed web source with the same mtime is reported', () => {
     ok: false,
     problems: ['web: src/web/src/App.tsx changed since the last build'],
   });
+});
+
+test('a changed public/ asset (the bundled font) makes the web build stale', () => {
+  assert.deepEqual(
+    check(staleFiles({ 'src/web/public/fonts/InterVariable.woff2': 'wOF2-replaced\n' })),
+    {
+      ok: false,
+      problems: ['web: src/web/public/fonts/InterVariable.woff2 changed since the last build'],
+    },
+  );
 });
 
 test('a changed server source with the same mtime is reported', () => {

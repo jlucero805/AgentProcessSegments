@@ -218,7 +218,9 @@ test('the committed record parses and round-trips byte-for-byte', () => {
   const record = parseCaptureEnvironmentRecord(text);
 
   assert.equal(record.chromeVersion, '159.0.8154.59');
-  assert.deepEqual(record.fonts, ['DejaVu Sans']);
+  // The bundled SPA webfont is what renders UI text; the host DejaVu families
+  // only reach the terminal's monospace fallback.
+  assert.deepEqual(record.fonts, ['Inter Variable']);
   assert.deepEqual(record.flags, [...CAPTURE_BROWSER_ARGS]);
   assert.match(record.informational.osRelease, /-26\.04$|^ubuntu-/);
   assert.equal(record.informational.fontPackages.length > 0, true);

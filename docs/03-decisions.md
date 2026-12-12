@@ -4594,3 +4594,44 @@ distro with the same Chrome and fonts can still render differently, and the advi
 report remains the signal for that residual drift. The baseline can only be regenerated
 on a host that matches the record, and no CI job installs Chrome, so the pin is verified
 by the manual two-run proof recorded in the change handoff.
+
+## D176. The SPA bundles Inter, so screenshot text no longer uses a host font
+
+**Context.** D175 pinned Chrome and the host's platform fonts because the SPA only
+*asked* for `Inter` in `:root` and `tailwind.config.js` without shipping it. Every
+capture therefore rasterized whatever sans-serif the host provided (DejaVu Sans), which
+meant the committed images were only reproducible on a host with those font packages, and
+the fingerprint had to pin a family the product never actually owned. The Help capture had
+a second hole in the same class: Mermaid labels use Mermaid's own stack, so diagram text
+also came from the host.
+
+**Decision.** Inter 4.1 (roman and italic variable faces, SIL OFL 1.1) is committed under
+`src/web/public/fonts/` with the upstream license as `OFL.txt`, declared by two
+`@font-face` blocks at the top of `src/web/src/styles.css` with `font-weight: 100 900`,
+`font-display: block`, and a single root-absolute `url('/fonts/...')` source. There is no
+`local()` source and no remote URL: a host-installed Inter or a CDN would put the
+committed bytes back under someone else's control. `src/web/index.html` preloads the roman
+face (`as="font"`, `crossorigin`) because the path is public and stable, which is also why
+the font lives in `public/` rather than behind a hashed asset import. `font-display: block`
+is deliberate: `optional` can keep the fallback for a whole first navigation and `swap`
+guarantees a fallback paint plus a shift, while `block` shows no fallback text for a
+same-origin asset and still degrades to the existing stack after its three-second window,
+so the app renders without the asset. The public stack itself is unchanged, so the hook
+`Inter` already won is now satisfied by the bundle. Before every shot
+`captureStableShot` waits through `scripts/e2e/screenshot-fonts.mjs` until
+`document.fonts.status` is `loaded` **and** a CSS-connected `Inter` face reports `loaded`;
+the face list is the gate because `document.fonts.check()` answers true for a family with
+no matching face. Mermaid's `themeVariables.fontFamily` uses the same stack so Help
+diagram labels join the bundle. `src/web/public` is a web build input, so replacing the
+font makes the built SPA stale.
+
+**Cost.** The repository and every `dist` grow by about 740 KB for the two faces, which is
+the price of not depending on the host; the italic face is included even though one Help
+blockquote uses it, because a synthesized oblique is one more rendering input that varies
+by Chrome. The relaxed README wording about host font fallback is now exact rather than
+approximate: the record's `fonts` field carries the bundled family, and the DejaVu
+packages are recorded only as the host families behind the terminal's monospace fallback,
+which is still a host dependency until a monospace face is bundled. The fingerprints only
+prove the brand-title glyphs, so a glyph Inter lacks still falls back silently. Every
+committed image had to be recaptured once under `--accept-environment-change`, which
+rewrote `fonts` and `recordedAt` in D175's record.

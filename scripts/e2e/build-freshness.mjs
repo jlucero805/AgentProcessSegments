@@ -26,7 +26,9 @@ export const BUILD_TARGETS = Object.freeze([
     name: 'web',
     artifact: 'src/web/dist/index.html',
     manifest: 'src/web/dist/.build.json',
-    dirs: Object.freeze(['src/web/src']),
+    // public/ is where the bundled webfont lives (Vite copies it verbatim into
+    // dist), so a replaced font file must make the built SPA stale too.
+    dirs: Object.freeze(['src/web/public', 'src/web/src']),
     files: Object.freeze([
       'src/web/index.html',
       'src/web/package.json',

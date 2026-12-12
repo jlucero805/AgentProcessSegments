@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readCaptureFontState } from './screenshot-fonts.mjs';
 import {
   CAPTURE_STABILITY_CSS,
   captureStableShot,
@@ -32,16 +33,35 @@ function fakeDocument({ activeElement = null, selection = null } = {}) {
   return { doc, appended };
 }
 
-function fakePage() {
+function fakePage({ fontStates = [readyFontState()] } = {}) {
   const events = [];
+  let stateIndex = 0;
   return {
     events,
     evaluate: async (...args) => {
+      // The font probe and the paint freeze both arrive through page.evaluate;
+      // tell them apart by the serialized function so the tests can assert order.
+      if (args[0] === readCaptureFontState) {
+        events.push({ type: 'font', args });
+        const state = fontStates[Math.min(stateIndex, fontStates.length - 1)];
+        stateIndex += 1;
+        return state;
+      }
       events.push({ type: 'evaluate', args });
+      return undefined;
     },
     screenshot: async (options) => {
       events.push({ type: 'screenshot', options });
     },
+  };
+}
+
+function readyFontState() {
+  return {
+    family: 'Inter',
+    status: 'loaded',
+    faces: [{ family: 'Inter', style: 'normal', weight: '100 900', status: 'loaded' }],
+    check: true,
   };
 }
 
@@ -100,7 +120,7 @@ test('stabilizePage applies the freeze before waiting two animation frames', asy
   assert.equal(typeof page.events[1].args[0], 'function');
 });
 
-test('captureStableShot stabilizes before taking the viewport screenshot', async () => {
+test('captureStableShot waits for the bundled font, stabilizes, then captures', async () => {
   const page = fakePage();
   const target = '/tmp/cell-wizard.png';
 
@@ -108,10 +128,39 @@ test('captureStableShot stabilizes before taking the viewport screenshot', async
 
   assert.deepEqual(
     page.events.map((event) => event.type),
-    ['evaluate', 'evaluate', 'screenshot'],
+    ['font', 'evaluate', 'evaluate', 'screenshot'],
   );
-  assert.deepEqual(page.events[2].options, {
+  assert.equal(page.events[0].args[0], readCaptureFontState);
+  assert.deepEqual(page.events[3].options, {
     path: target,
     captureBeyondViewport: false,
   });
+});
+
+test('captureStableShot never screenshots while the bundled font is not ready', async () => {
+  const page = fakePage({
+    fontStates: [
+      {
+        family: 'Inter',
+        status: 'loading',
+        faces: [{ family: 'Inter', style: 'normal', weight: '100 900', status: 'loading' }],
+        check: false,
+      },
+    ],
+  });
+
+  await assert.rejects(
+    () => captureStableShot(page, '/tmp/board.png', { fontTimeoutMs: 30 }),
+    /bundled Inter webfont never became ready/,
+  );
+  assert.equal(
+    page.events.some((event) => event.type === 'screenshot'),
+    false,
+    'a capture must not run while the fallback stack is still painting',
+  );
+  assert.equal(
+    page.events.some((event) => event.type === 'evaluate'),
+    false,
+    'the paint freeze must not run before the font is ready',
+  );
 });

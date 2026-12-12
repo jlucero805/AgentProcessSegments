@@ -142,7 +142,8 @@ built and vended by the brain; real-CLI verification is still pending.
   “Copy as Markdown”, in-app doc links, external links in a new tab, and screenshots via
   `GET /api/docs/assets/*`. Mermaid fences render as lazy-loaded, dark-theme SVG diagrams;
   the original fenced source still powers Copy as Markdown and appears as the fallback
-  when Mermaid fails. `?help=<slug>` deep-links a page and back/forward move between
+  when Mermaid fails. Diagram labels use the app's own font stack, so a Help capture does
+  not depend on the host's Mermaid fallback. `?help=<slug>` deep-links a page and back/forward move between
   pages. The manifest is an explicit list in `src/server/src/docs/manifest.ts`; docs are
   read from `APS_DOCS_DIR` (default `<cwd>/docs`) and traversal is rejected. A GitHub icon
   beside the Help row opens the public source repository in a new tab.
@@ -621,7 +622,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2094 vitest cases (one environmental root-skip): 1400 server across 71 files and 694 web across 45 files.
+- 2099 vitest cases (one environmental root-skip): 1400 server across 71 files and 699 web across 46 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -711,7 +712,8 @@ built and vended by the brain; real-CLI verification is still pending.
   `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `OPENCODE_CONFIG_DIR` under its temp dir, so
   its skill catalog cannot read host config. `npm run test:e2e-env` auto-discovers
   `scripts/**/*.test.mjs` and guards the builders, their call sites, the screenshot
-  script's missing-Puppeteer policy, its paint freeze before each capture, its stale
+  script's missing-Puppeteer policy, its bundled-font wait, its paint freeze before each
+  capture, its stale
   screenshot artifact sweep, its environment report and staged-vs-committed
   hash/`--check-unchanged` mode, its pinned Chrome/font fingerprint and refusal/accept
   path, its hook/slug contract, its interrupt cleanup, the clean-host screenshot-smoke
@@ -753,7 +755,9 @@ built and vended by the brain; real-CLI verification is still pending.
   `agent-process-segments-terminal.service`, and runs `scripts/screenshot-smoke.sh`. The
   smoke fails unless the capture logs the persistent-daemon proof and rewrites
   `docs/screenshots/terminal.png` during the run; no capture is added to the normal
-  push/PR CI job.
+  push/PR CI job. The UI font is not installed by the job: the SPA serves Inter from its
+  own build (`src/web/public/fonts/`), so the only font packages the smoke installs are
+  the host families behind the terminal's monospace fallback.
 
 ## Deviations from the spec
 

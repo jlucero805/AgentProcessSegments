@@ -1,3 +1,25 @@
+/* Inter ships with the app (src/web/public/fonts, SIL OFL 1.1) so the computed
+   text font never falls back to a font package the host happens to have. The
+   public path stays stable so index.html can preload the same URL, and there is
+   no local() source: a host-installed Inter must not win over the committed
+   asset. font-display: block keeps the fallback stack out of the first paint
+   and still degrades to it if the asset is unavailable. */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: url('/fonts/InterVariable.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: block;
+  src: url('/fonts/InterVariable-Italic.woff2') format('woff2');
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

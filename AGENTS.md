@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2094 vitest cases: 1400 server across 71 files (one environmental root-skip) and 694 web across 45 files, all green.
+- 2099 vitest cases: 1400 server across 71 files (one environmental root-skip) and 699 web across 46 files, all green.
 - Six proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -132,7 +132,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1400 server + 694 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1400 server + 699 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -145,11 +145,11 @@ npm run check:docs             # local Markdown links, images, Help anchors, man
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
-                               # missing-Puppeteer policy, screenshot paint freeze,
-                               # stale screenshot artifacts, screenshot environment/
-                               # hash-report and --check-unchanged guards, interrupt cleanup,
-                               # clean-host screenshot-smoke wiring, native-module
-                               # preflight, repair umask runner, GitHub scope
+                               # missing-Puppeteer policy, screenshot paint freeze and
+                               # bundled-font wait, stale screenshot artifacts, screenshot
+                               # environment/hash-report and --check-unchanged guards,
+                               # interrupt cleanup, clean-host screenshot-smoke wiring,
+                               # native-module preflight, repair umask runner, GitHub scope
                                # preflight/grant, external-link classifier, web
                                # fake-timer wait scanner
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
@@ -282,7 +282,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   silently changes what a proof proves. The screenshot tool also pins its capture
   browser (`SCREENSHOT_BROWSER_PINS`, `CAPTURE_BROWSER_ARGS`, `--lang=en-US`): the master
   drawer formats clock text in the browser, so an inherited `LANG`/`TZ` would otherwise
-  change the committed image. It prints the exact Chrome build, OS/arch, viewport scale,
+  change the committed image. UI text no longer depends on the host: the SPA ships Inter
+  from `src/web/public/fonts/` (SIL OFL 1.1, `OFL.txt` beside the faces), `@font-face`
+  in `src/web/src/styles.css` declares it with `font-display: block`, `index.html`
+  preloads the roman face, and `captureStableShot` waits for that face through
+  `scripts/e2e/screenshot-fonts.mjs` before every shot. `@font-face` never takes a
+  `local()` source or a third-party URL: a host-installed Inter or a CDN would put the
+  committed bytes back under someone else's control. `src/web/public` is a web build
+  input (`scripts/e2e/build-freshness.mjs`), so replacing the font makes the built SPA
+  stale. It prints the exact Chrome build, OS/arch, viewport scale,
   locale/timezone, platform fonts, launch flags, and recorded host details before the
   first shot, then reports each staged capture as unchanged, changed, or new against the
   committed file. `--check-unchanged` writes nothing and exits non-zero on any
@@ -461,8 +469,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshot-smoke.test.mjs` guards that wiring, and checks the installed build
   and fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The interactive capture pins the same exact build and font set in that record
-  (`chrome@159.0.8154.59` with the `DejaVu Sans`/`DejaVu Sans Mono` families from
-  `fonts-dejavu-core`/`fonts-dejavu-mono`), resolves it from the Puppeteer cache or
+  (`chrome@159.0.8154.59` with the bundled `Inter` family the SPA now serves, plus the
+  `DejaVu Sans`/`DejaVu Sans Mono` host families from
+  `fonts-dejavu-core`/`fonts-dejavu-mono`, which only reach the terminal's monospace
+  fallback), resolves it from the Puppeteer cache or
   `APS_SCREENSHOT_CHROME_PATH`, and refuses to capture or publish when the Chrome build,
   OS family/arch, viewport, locale/timezone, font families, or flags differ from the
   record; `--accept-environment-change` is the deliberate opt-in that republishes every
@@ -480,10 +490,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
   the brand identity as text. It captures every page into `docs/screenshots/.staging-*`,
   validates the staged PNG dimensions, and only then replaces the committed images with
-  a synchronous rename/rollback transaction. Before every shot it blurs the active
+  a synchronous rename/rollback transaction. Before every shot it waits for the bundled
+  Inter face (`scripts/e2e/screenshot-fonts.mjs`), then blurs the active
   element, clears the selection, and disables carets, animations, and transitions through
   `scripts/e2e/screenshot-stability.mjs`; that helper's unit test runs without Puppeteer,
-  Chrome, or a build. Before publishing it also prints the browser environment and a
+  Chrome, or a build, and proves a shot never happens while the font is not ready. Before
+  publishing it also prints the browser environment and a
   staged-vs-committed hash report. `scripts/screenshots.test.mjs` fails when a hook or
   slug it uses disappears, when `clickText`/body-copy matching returns, when the README
   paragraph that documents the capture tool stops naming every committed capture, when

@@ -5,6 +5,13 @@ type MermaidApi = (typeof import('mermaid'))['default'];
 
 export const MERMAID_CLASS = 'language-mermaid';
 
+/**
+ * Mermaid draws diagram labels with its own theme stack. Mirror the app's
+ * computed stack so Help diagrams use the bundled Inter instead of a host font
+ * fallback; a source guard keeps this in step with `:root` in styles.css.
+ */
+export const MERMAID_FONT_FAMILY = "'Inter', system-ui, -apple-system, sans-serif";
+
 let pending: Promise<MermaidApi> | null = null;
 
 /**
@@ -25,6 +32,9 @@ export function loadMermaid(): Promise<MermaidApi> {
         // later diagrams reuse the loaded modules.
         layout: 'elk',
         look: 'neo',
+        // Diagram labels inherit the app's stack (see MERMAID_FONT_FAMILY) so a
+        // Help capture does not depend on the host's Mermaid fallback fonts.
+        themeVariables: { fontFamily: MERMAID_FONT_FAMILY },
       });
       return mermaid;
     })

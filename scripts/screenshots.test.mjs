@@ -298,8 +298,12 @@ test('the committed environment record is the documented pin', () => {
   ]);
   assert.ok(record.fonts.length > 0, 'the record must pin at least one font family');
   assert.ok(
+    record.fonts.some((family) => family !== 'DejaVu Sans'),
+    'the record must name the bundled UI font, not only the host fallback',
+  );
+  assert.ok(
     record.informational.fontPackages.length > 0,
-    'the record must name the font packages that provide the pinned families',
+    'the record must name the host font packages behind the monospace fallback',
   );
 
   const values = [];

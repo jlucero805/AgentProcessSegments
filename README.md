@@ -858,7 +858,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2094 vitest cases: 1400 server cases across 71 files (state machine,
+`npm test` runs 2099 vitest cases: 1400 server cases across 71 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -874,7 +874,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 694 web cases across 45 files (shared contract re-exports, NDJSON
+real socket) and 699 web cases across 46 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -1081,16 +1081,27 @@ refuses a missing, corrupt, or mismatched `src/web/dist/.build.json` or
 `--allow-missing-puppeteer` to skip the capture deliberately (it prints the current
 image timestamps). The spawned brain, its terminal daemon, and the capture browser all
 get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*`
-settings, credentials, `LANG`, and `TZ` cannot change the staged board. The run also
+settings, credentials, `LANG`, and `TZ` cannot change the staged board.
+UI text is deterministic because the SPA ships its own font: Inter is committed under
+`src/web/public/fonts/` (SIL OFL 1.1, license beside the files), declared with
+`@font-face` in `src/web/src/styles.css`, preloaded by `src/web/index.html`, and drawn
+from the app origin with no CDN and no `local()` source. Before every shot the capture
+waits for that face (`scripts/e2e/screenshot-fonts.mjs`) and fails with the observed
+`document.fonts` state instead of rasterizing the host fallback or the block window, and
+Mermaid diagram labels use the same stack. `src/web/src/fontAssets.test.ts` guards the
+assets, the declarations, the preload, and the untouched public stack; `src/web/public`
+is a web build input, so replacing the font also invalidates `src/web/dist`.
+The run also
 prints the Chrome build, OS/arch, viewport scale, locale/timezone, the platform fonts
 Chromium used, its launch flags, and the recorded host details, then reports each staged
 capture as unchanged, changed, or new against the committed file. The committed PNGs are
-a rendering baseline: a different Chrome major, OS, or host font fallback can change bytes
-even with the clock pinned. Chrome and the font families are pinned in
-`scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`,
-`fonts-dejavu-core`/`fonts-dejavu-mono`); the run refuses to capture or publish when the
-environment does not match that record, and names each differing value with the pinned
-install command and font packages. Run `node scripts/screenshots.mjs --check-unchanged`
+a rendering baseline: a different Chrome major or OS can change bytes even with the clock
+pinned. Chrome and the rendered font families are pinned in
+`scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`, with the bundled Inter
+family in `fonts` and `fonts-dejavu-core`/`fonts-dejavu-mono` recorded as the host
+packages behind the terminal's monospace fallback); the run refuses to capture or publish
+when the environment does not match that record, and names each differing value with the
+pinned install command and font packages. Run `node scripts/screenshots.mjs --check-unchanged`
 before committing a refresh; it captures and validates without writing and exits non-zero
 on any difference. Treat a non-zero result as environment drift, not automatically a bug.
 A deliberate environment change uses `--accept-environment-change`, which republishes

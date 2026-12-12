@@ -47,7 +47,7 @@ describe('mermaid helpers', () => {
   });
 
   it('loads Mermaid lazily, initializes it once, and reuses the module', async () => {
-    const { loadMermaid } = await import('./mermaid');
+    const { MERMAID_FONT_FAMILY, loadMermaid } = await import('./mermaid');
 
     const first = loadMermaid();
     const second = loadMermaid();
@@ -65,6 +65,8 @@ describe('mermaid helpers', () => {
         suppressErrorRendering: true,
         layout: 'elk',
         look: 'neo',
+        // Diagram labels must use the bundled app font, not Mermaid's own stack.
+        themeVariables: { fontFamily: MERMAID_FONT_FAMILY },
       }),
     );
   });

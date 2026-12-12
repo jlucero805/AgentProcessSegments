@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UsagePage } from './UsagePage';
 import {
@@ -41,6 +41,13 @@ const CELLS: CellDetail[] = [
     createdAt: 1,
   },
 ];
+
+const CELL_B: CellDetail = {
+  ...CELLS[0]!,
+  id: 'cell-2',
+  name: 'Beta',
+  createdAt: 2,
+};
 
 const BUDGETS: BudgetsResponse = {
   periodStart: Date.UTC(2026, 10, 1),
@@ -128,17 +135,18 @@ function renderUsage(
   const onSelectModel = scope.onSelectModel ?? vi.fn();
   const onSelectRequest = scope.onSelectRequest ?? vi.fn();
   const refreshToken = scope.refreshToken ?? 0;
+  const activeScope = { ...scope };
   let activeCellsFeed = cellsFeed;
   const element = (token: number) => (
     <UsagePage
       onError={onError}
       budgetFeed={budgetFeed}
       cellsFeed={activeCellsFeed}
-      cellId={scope.cellId ?? null}
+      cellId={activeScope.cellId ?? null}
       onSelectCell={onSelectCell}
-      segment={scope.segment ?? null}
+      segment={activeScope.segment ?? null}
       onSelectSegment={onSelectSegment}
-      model={scope.model ?? null}
+      model={activeScope.model ?? null}
       onSelectModel={onSelectModel}
       onSelectRequest={onSelectRequest}
       refreshToken={token}
@@ -156,6 +164,10 @@ function renderUsage(
     onSelectRequest,
     refreshToken,
     rerenderUsage: (token: number) => view.rerender(element(token)),
+    rerenderUsageWithScope: (next: Partial<typeof scope>) => {
+      Object.assign(activeScope, next);
+      view.rerender(element(refreshToken));
+    },
     rerenderUsageWithFeed: (feed: typeof cellsFeed) => {
       activeCellsFeed = feed;
       view.rerender(element(refreshToken));
@@ -178,6 +190,45 @@ function installFetch(
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
+}
+
+interface DeferredUsageRequest {
+  url: string;
+  respond: (response: UsageResponse) => void;
+  fail: (error?: Error) => void;
+}
+
+/**
+ * Hold every `/api/usage` request until the test releases it, so two in-flight
+ * loads can be settled in any order. Process metadata and other endpoints
+ * resolve immediately, like the page's other tests.
+ */
+function installDeferredUsage() {
+  const pending: DeferredUsageRequest[] = [];
+  const fetchMock = vi.fn(
+    (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.startsWith('/api/usage')) {
+        return new Promise<Response>((resolve, reject) => {
+          pending.push({
+            url,
+            respond: (response) => resolve(jsonResponse(response)),
+            fail: (error = new Error('usage request failed')) => reject(error),
+          });
+        });
+      }
+      if (url === '/api/process') return Promise.resolve(jsonResponse(makeProcessResponse()));
+      return Promise.resolve(jsonResponse([]));
+    },
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  return { fetchMock, pending };
+}
+
+/** A usage payload whose one request row is labeled so a race is visible. */
+function withRequestLabel(label: string): UsageResponse {
+  const base = makeUsageResponse();
+  return makeUsageResponse({ byRequest: [{ ...base.byRequest[0]!, label }] });
 }
 
 /**
@@ -981,6 +1032,126 @@ describe('UsagePage', () => {
     expect(screen.queryByText('Cost over time')).not.toBeInTheDocument();
     expect(usageCalls()).toBe(1);
   });
+
+  it('ignores a slower response from a range the operator already left', async () => {
+    const { pending } = installDeferredUsage();
+    renderUsage();
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending.shift()!.respond(makeUsageResponse());
+    });
+    expect(await screen.findByText('A request')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('24h'));
+    fireEvent.click(screen.getByText('30d'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const [stale, newest] = pending.splice(0);
+    expect(stale!.url).toContain('bucket=hour');
+    expect(newest!.url).toContain('bucket=day');
+
+    await act(async () => {
+      newest!.respond(withRequestLabel('Fresh request'));
+    });
+    expect(await screen.findByText('Fresh request')).toBeInTheDocument();
+
+    await act(async () => {
+      stale!.respond(withRequestLabel('Stale request'));
+    });
+    expect(screen.getByText('Fresh request')).toBeInTheDocument();
+    expect(screen.queryByText('Stale request')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '30d' })).toHaveClass('text-zinc-100');
+    expect(screen.queryByText('Refreshing...')).not.toBeInTheDocument();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a slower response after the operator switches cells away and back', async () => {
+    const { pending } = installDeferredUsage();
+    const cells = makeCellsFeed({ cells: [...CELLS, CELL_B] });
+    const view = renderUsage({}, vi.fn(), cells, { cellId: 'cell-1' });
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const initial = pending.shift()!;
+    expect(initial.url).toContain('cellId=cell-1');
+    await act(async () => {
+      initial.respond(makeUsageResponse());
+    });
+    expect(await screen.findByText('A request')).toBeInTheDocument();
+
+    view.rerenderUsageWithScope({ cellId: 'cell-2' });
+    view.rerenderUsageWithScope({ cellId: 'cell-1' });
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const beta = pending.shift()!;
+    const alphaFresh = pending.shift()!;
+    expect(beta.url).toContain('cellId=cell-2');
+    expect(alphaFresh.url).toContain('cellId=cell-1');
+
+    await act(async () => {
+      alphaFresh.respond(withRequestLabel('Alpha fresh'));
+    });
+    expect(await screen.findByText('Alpha fresh')).toBeInTheDocument();
+
+    await act(async () => {
+      beta.respond(withRequestLabel('Beta payload'));
+    });
+    expect(screen.getByText('Alpha fresh')).toBeInTheDocument();
+    expect(screen.queryByText('Beta payload')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Filter usage by cell')).toHaveValue('cell-1');
+    expect(screen.getByTestId('usage-scope')).toHaveTextContent('Showing Alpha.');
+    expect(screen.queryByText('Refreshing...')).not.toBeInTheDocument();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a failed request that a newer range replaced', async () => {
+    const onError = vi.fn();
+    const { pending } = installDeferredUsage();
+    renderUsage({}, onError);
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending.shift()!.respond(makeUsageResponse());
+    });
+    expect(await screen.findByText('A request')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('24h'));
+    fireEvent.click(screen.getByText('30d'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const [stale, newest] = pending.splice(0);
+    expect(stale!.url).toContain('bucket=hour');
+    expect(newest!.url).toContain('bucket=day');
+
+    await act(async () => {
+      stale!.fail();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByText('Refreshing...')).toBeInTheDocument();
+    expect(screen.getByText('A request')).toBeInTheDocument();
+
+    await act(async () => {
+      newest!.respond(withRequestLabel('Fresh request'));
+    });
+    expect(await screen.findByText('Fresh request')).toBeInTheDocument();
+    expect(screen.queryByText('Refreshing...')).not.toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a response for a cell deleted while its request was in flight', async () => {
+    const onError = vi.fn();
+    const { pending } = installDeferredUsage();
+    const view = renderUsage({}, onError, makeCellsFeed({ cells: CELLS }), {
+      cellId: 'cell-1',
+    });
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const inFlight = pending.shift()!;
+
+    view.rerenderUsageWithFeed(makeCellsFeed({ cells: [] }));
+    expect(await screen.findByTestId('usage-missing-cell')).toBeInTheDocument();
+
+    await act(async () => {
+      inFlight.fail();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByTestId('usage-missing-cell')).toBeInTheDocument();
+  }, USAGE_TEST_TIMEOUT_MS);
 
   it('labels an inherited cell from the global process template', async () => {
     const process = makeProcessResponse();

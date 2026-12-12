@@ -146,6 +146,8 @@ npm run check:docs:external    # manual/periodic: fetch external Markdown links;
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
                                # missing-Puppeteer policy, exact board-lane selector,
+                               # capture selector contract (exact matchers,
+                               # single-owner hooks),
                                # screenshot paint freeze and bundled-font wait, stale
                                # screenshot artifacts, screenshot
                                # environment/hash-report and --check-unchanged guards,
@@ -492,7 +494,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   the brand identity as text. The board wait enumerates the six lane ids exactly
   (`scripts/e2e/board-columns.mjs`) so drag handles or a future `column-*` hook cannot
   inflate the count; `scripts/screenshots.test.mjs` compares that list with the app's
-  `COLUMNS`. It captures every page into `docs/screenshots/.staging-*`,
+  `COLUMNS`. `scripts/e2e/screenshot-contract.mjs` checks the mounted-UI contract
+  behind every capture selector: each `data-testid` matcher is exact, each hook is owned
+  by one production module (`chat-panel` stays scoped to the cell dialog), and the
+  request thread is `RequestHarnessTerminal` with a transcript-gated toggle. It captures
+  every page into `docs/screenshots/.staging-*`,
   validates the staged PNG dimensions, and only then replaces the committed images with
   a synchronous rename/rollback transaction. Before every shot it waits for the bundled
   Inter face (`scripts/e2e/screenshot-fonts.mjs`), then blurs the active
@@ -501,7 +507,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   Chrome, or a build, and proves a shot never happens while the font is not ready. Before
   publishing it also prints the browser environment and a
   staged-vs-committed hash report. `scripts/screenshots.test.mjs` fails when a hook or
-  slug it uses disappears, when `clickText`/body-copy matching returns, when the README
+  slug it uses disappears, when a capture selector stops being exact or a hook gains a
+  second owning module, when `clickText`/body-copy matching returns, when the README
   paragraph that documents the capture tool stops naming every committed capture, when
   the environment report/check mode stops being wired, or when a capture stops writing
   through the staging path. The capture also refuses a missing, corrupt, or mismatched

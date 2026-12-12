@@ -12,6 +12,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { BOARD_COLUMN_LANES, BOARD_COLUMN_SELECTOR } from './e2e/board-columns.mjs';
+import {
+  captureHooks,
+  captureLocatorProblems,
+  hookOwnershipProblems,
+} from './e2e/screenshot-contract.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'ui-smoke.mjs');
@@ -181,12 +187,21 @@ test('ui smoke requires a populated drawer model catalog', () => {
   );
 });
 
-function productionWebSource() {
+function productionWebModules() {
   const webRoot = path.join(repoRoot, 'src', 'web', 'src');
   const files = readdirSync(webRoot, { recursive: true }).filter(
     (file) => file.endsWith('.tsx') && !file.endsWith('.test.tsx'),
   );
-  return files.map((file) => readFileSync(path.join(webRoot, file), 'utf8')).join('\n');
+  return files.map((file) => ({
+    file: file.split(path.sep).join('/'),
+    source: readFileSync(path.join(webRoot, file), 'utf8'),
+  }));
+}
+
+function productionWebSource() {
+  return productionWebModules()
+    .map(({ source }) => source)
+    .join('\n');
 }
 
 function uniqueMatches(source, pattern) {
@@ -237,6 +252,53 @@ test('ui smoke locates elements through data-testid hooks that exist in the SPA'
       `ui-smoke uses data-testid "${hook}" but no production web component defines it`,
     );
   }
+});
+
+test('ui smoke waits on the exact shared board lanes, not the column-* family', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /from '\.\/e2e\/board-columns\.mjs'/);
+  assert.match(source, /BOARD_COLUMN_SELECTOR/);
+  assert.match(source, /BOARD_COLUMN_LANES\.length/);
+  assert.doesNotMatch(source, /BOARD_COLUMNS/);
+  assert.doesNotMatch(source, /data-testid\s*[\^$*]=/);
+
+  for (const lane of BOARD_COLUMN_LANES) {
+    assert.ok(BOARD_COLUMN_SELECTOR.includes(`[data-testid="column-${lane}"]`));
+  }
+  assert.doesNotMatch(BOARD_COLUMN_SELECTOR, /column-handle|[\^$*]=/);
+});
+
+test('ui smoke selectors satisfy the shared exact-id contract', () => {
+  const source = readFileSync(script, 'utf8');
+  assert.deepEqual(captureLocatorProblems(source, 'ui-smoke.mjs'), []);
+});
+
+test('ui smoke hooks have exactly one production owner', () => {
+  const source = readFileSync(script, 'utf8');
+  assert.deepEqual(hookOwnershipProblems(captureHooks(source), productionWebModules()), []);
+});
+
+test('the shared locator guard rejects a reintroduced column family count', () => {
+  const source = readFileSync(script, 'utf8');
+  const regressed = `${source}\nconst laneCount = document.querySelectorAll('[data-testid^="column-"]').length;`;
+
+  assert.ok(
+    captureLocatorProblems(regressed, 'ui-smoke.mjs').some((problem) =>
+      problem.includes('matches a family'),
+    ),
+  );
+});
+
+test('hook ownership reports a hook defined by two production modules', () => {
+  const hook = 'ui-smoke-owner-fixture';
+  const modules = [
+    { file: 'src/web/src/One.tsx', source: `<div data-testid="${hook}" />` },
+    { file: 'src/web/src/Two.tsx', source: `<div data-testid="${hook}" />` },
+  ];
+  const problems = hookOwnershipProblems(new Set([hook]), modules);
+
+  assert.ok(problems.some((problem) => problem.includes('defined by 2 production modules')));
 });
 
 test('ui smoke locates elements through aria-labels that exist in the SPA', () => {

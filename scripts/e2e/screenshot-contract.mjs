@@ -140,15 +140,18 @@ export function captureHooks(captureSource) {
 /**
  * Prove every capture matcher is exact and every hook with more than one host
  * is scoped, and that extraction still sees the whole contract.
+ *
+ * @param {string} captureSource
+ * @param {string} [sourceLabel]
  */
-export function captureLocatorProblems(captureSource) {
+export function captureLocatorProblems(captureSource, sourceLabel = 'screenshots.mjs') {
   const problems = [];
 
   for (const match of captureSource.matchAll(TESTID_MATCHER)) {
     const [selector, operator] = match;
     if (operator === '=') continue;
     problems.push(
-      `screenshots.mjs:${lineOf(captureSource, match.index)}: ${selector} matches a family; ` +
+      `${sourceLabel}:${lineOf(captureSource, match.index)}: ${selector} matches a family; ` +
         'name the exact ids or scope the selector to a parent element',
     );
   }
@@ -159,7 +162,7 @@ export function captureLocatorProblems(captureSource) {
     while (index !== -1) {
       if (!captureSource.slice(0, index).endsWith(scope)) {
         problems.push(
-          `screenshots.mjs:${lineOf(captureSource, index)}: ${needle} exists in more than one ` +
+          `${sourceLabel}:${lineOf(captureSource, index)}: ${needle} exists in more than one ` +
             `mounted host; scope it with ${scope.trim()}`,
         );
       }
@@ -170,12 +173,12 @@ export function captureLocatorProblems(captureSource) {
   const hooks = captureHooks(captureSource);
   if (hooks.size < CAPTURE_HOOK_FLOOR) {
     problems.push(
-      `screenshots.mjs: found ${hooks.size} distinct data-testid hooks; expected at least ` +
+      `${sourceLabel}: found ${hooks.size} distinct data-testid hooks; expected at least ` +
         `${CAPTURE_HOOK_FLOOR}. The checks must see every capture selector, not an allowlist.`,
     );
   }
   if (![...captureSource.matchAll(DATA_SLUG_MATCHER)].some((match) => match[1].length > 0)) {
-    problems.push('screenshots.mjs: no data-slug selector was found; expected at least one');
+    problems.push(`${sourceLabel}: no data-slug selector was found; expected at least one`);
   }
 
   return problems;

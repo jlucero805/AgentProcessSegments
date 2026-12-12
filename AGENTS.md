@@ -510,16 +510,20 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **The UI proofs assert structure, not copy.** `scripts/ui-smoke.mjs` locates
   elements through `data-testid` hooks, accessible `aria-label`s, and Help `data-slug`s;
   `scripts/ui-smoke.test.mjs` fails when one it uses is missing from `src/web/src` or
-  the Help manifest, so locator drift is caught without Puppeteer. The request drawer
+  the Help manifest, and it runs the smoke's selectors through the same
+  `captureLocatorProblems`/`hookOwnershipProblems` contract as the capture, so a
+  `data-testid` family matcher or a second hook owner fails without Puppeteer. Its board
+  wait uses the same exact lane list (`scripts/e2e/board-columns.mjs`), so drag handles
+  or a future `column-*` hook cannot inflate the count. The request drawer
   step requires the harness to have resolved (`harness-effective[data-resolved="true"]`)
   and the Model select to have at least one option (`model-select[data-model-count]`
   other than `0`), not merely the Harness field to be mounted.
   The smoke also removes its request and cell on success, failure, and interrupt.
   `scripts/screenshots.mjs` follows the same rule: it locates the staged board through
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
-  the brand identity as text. The board wait enumerates the six lane ids exactly
-  (`scripts/e2e/board-columns.mjs`) so drag handles or a future `column-*` hook cannot
-  inflate the count; `scripts/screenshots.test.mjs` compares that list with the app's
+  the brand identity as text. The screenshot board wait also enumerates the six lane ids
+  exactly (`scripts/e2e/board-columns.mjs`) so drag handles or a future `column-*` hook
+  cannot inflate the count; `scripts/screenshots.test.mjs` compares that list with the app's
   `COLUMNS`. `scripts/e2e/screenshot-contract.mjs` checks the mounted-UI contract
   behind every capture selector: each `data-testid` matcher is exact, each hook is owned
   by one production module (`chat-panel` stays scoped to the cell dialog), and the

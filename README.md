@@ -1102,10 +1102,13 @@ env SBOX_HARNESS_BIN=/bin/false APS_HARNESS=opencode APS_CLAUDE_BIN=/bin/false \
 drawer/chat, confirms the drawer resolved the request's harness and loaded at least one
 model option, opens Help and Config, verifies that the Help Getting started page renders
 its Mermaid diagram as an SVG, removes both artifacts on success, failure, and
-interrupt, and fails on page errors. It locates elements through `data-testid` hooks,
-accessible `aria-label`s, and Help `data-slug`s rather than visible copy, and
-`scripts/ui-smoke.test.mjs` fails in the normal test suite when one it references
-disappears from the SPA or the Help manifest. `UI_MOBILE=1` runs the same flow at
+interrupt, and fails on page errors. It waits on the six exact board-lane ids
+(`scripts/e2e/board-columns.mjs`) and locates other elements through `data-testid` hooks,
+accessible `aria-label`s, and Help `data-slug`s rather than visible copy.
+`scripts/ui-smoke.test.mjs` fails in the normal test suite when a referenced hook
+disappears from the SPA or the Help manifest, and it applies the capture's
+exact-id/single-owner contract, so a `column-*` family matcher or a second hook owner
+fails without Puppeteer. `UI_MOBILE=1` runs the same flow at
 390×844 with the off-canvas menu checks. It fails when Puppeteer is absent; pass
 `--allow-missing-puppeteer` to skip it deliberately (the skip prints `SKIPPED` and is
 not a pass).

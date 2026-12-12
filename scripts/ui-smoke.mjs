@@ -17,6 +17,7 @@
 // Locate elements through the data-testid hooks, accessible aria-labels, and Help
 // data-slugs below, never through visible copy. scripts/ui-smoke.test.mjs fails when
 // one used here is missing from the SPA or the Help manifest.
+import { BOARD_COLUMN_LANES, BOARD_COLUMN_SELECTOR } from './e2e/board-columns.mjs';
 import { resolveUiSmokePuppeteer } from './e2e/puppeteer.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
 import { cleanupUiSmokeArtifacts } from './e2e/ui-smoke-cleanup.mjs';
@@ -32,7 +33,6 @@ const base = (process.env.UI_BASE ?? 'http://127.0.0.1:7391').replace(/\/+$/, ''
 const mobile = process.env.UI_MOBILE === '1';
 const REQUEST_TITLE = 'Browser smoke';
 const CELL_NAME = 'Smoke cell';
-const BOARD_COLUMNS = ['intake', 'clarify', 'dispatch', 'review', 'merge', 'finalize'];
 let browser;
 let page;
 let requestId;
@@ -199,20 +199,25 @@ async function openMenu(step) {
   });
 }
 
+async function waitForBoardLanes() {
+  await page.waitForFunction(
+    (selector, count) => document.querySelectorAll(selector).length === count,
+    { timeout: 15_000 },
+    BOARD_COLUMN_SELECTOR,
+    BOARD_COLUMN_LANES.length,
+  );
+  const laneIds = await page.$$eval(BOARD_COLUMN_SELECTOR, (lanes) =>
+    lanes.map((lane) => lane.getAttribute('data-testid')),
+  );
+  const expected = BOARD_COLUMN_LANES.map((lane) => `column-${lane}`);
+  if (laneIds.join(',') !== expected.join(',')) {
+    throw new Error(`board columns differ: ${JSON.stringify(laneIds)}`);
+  }
+}
+
 try {
   await page.goto(base, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.waitForFunction(
-    (count) => document.querySelectorAll('[data-testid^="column-"]').length === count,
-    { timeout: 15_000 },
-    BOARD_COLUMNS.length,
-  );
-  const columnIds = await page.$$eval('[data-testid^="column-"]', (columns) =>
-    columns.map((column) => column.getAttribute('data-testid')),
-  );
-  const expectedColumns = BOARD_COLUMNS.map((column) => `column-${column}`);
-  if (columnIds.join(',') !== expectedColumns.join(',')) {
-    throw new Error(`board columns differ: ${JSON.stringify(columnIds)}`);
-  }
+  await waitForBoardLanes();
 
   const background = await page.evaluate(() => {
     const root = document.getElementById('root')?.firstElementChild;
@@ -227,11 +232,11 @@ try {
     if (!closed || closed.x >= 0 || closed.open !== 'false') {
       throw new Error(`menu should start off-canvas: ${JSON.stringify(closed)}`);
     }
-    const scroll = await page.evaluate(() => {
-      const column = document.querySelector('[data-testid^="column-"]');
+    const scroll = await page.evaluate((selector) => {
+      const column = document.querySelector(selector);
       const board = column?.parentElement;
       return board ? { scrollWidth: board.scrollWidth, clientWidth: board.clientWidth } : null;
-    });
+    }, BOARD_COLUMN_SELECTOR);
     if (!scroll || scroll.scrollWidth <= scroll.clientWidth) {
       throw new Error(`board is not horizontally scrollable: ${JSON.stringify(scroll)}`);
     }
@@ -477,10 +482,7 @@ try {
 
   await openMenu('floor');
   await page.click('[data-testid="nav-floor"]');
-  await page.waitForFunction(
-    () => document.querySelectorAll('[data-testid^="column-"]').length === 6,
-    { timeout: 10_000 },
-  );
+  await waitForBoardLanes();
 
   await removeArtifacts();
 

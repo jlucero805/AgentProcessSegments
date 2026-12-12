@@ -621,7 +621,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2089 vitest cases (one environmental root-skip): 1396 server across 70 files and 693 web across 45 files.
+- 2090 vitest cases (one environmental root-skip): 1396 server across 70 files and 694 web across 45 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

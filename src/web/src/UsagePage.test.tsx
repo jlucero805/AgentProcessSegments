@@ -838,6 +838,31 @@ describe('UsagePage', () => {
     expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();
   });
 
+  it('treats an empty cell id as all cells', async () => {
+    const fetchMock = installFetch();
+    renderUsage({}, vi.fn(), makeCellsFeed({ cells: CELLS }), { cellId: '' });
+    await screen.findByText('Effective cost');
+
+    const filter = screen.getByLabelText('Filter usage by cell');
+    expect(filter).toHaveValue('');
+    expect(screen.getByRole('option', { name: 'All cells' })).toBeInTheDocument();
+    expect(
+      within(filter)
+        .getAllByRole('option')
+        .filter((option) => (option as HTMLOptionElement).value === ''),
+    ).toHaveLength(1);
+    expect(screen.queryByRole('option', { name: /Unknown cell/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('usage-missing-cell')).not.toBeInTheDocument();
+    expect(screen.getByTestId('usage-scope')).toHaveTextContent('Showing all cells.');
+    expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();
+
+    const usageUrls = fetchMock.mock.calls
+      .map(([input]) => String(input))
+      .filter((url) => url.startsWith('/api/usage'));
+    expect(usageUrls).toHaveLength(1);
+    expect(usageUrls[0]).not.toContain('cellId=');
+  });
+
   it('shows the restored cell before the shared list loads', async () => {
     const fetchMock = installFetch();
     const view = renderUsage({}, vi.fn(), makeCellsFeed({ cells: [], loaded: false }), {

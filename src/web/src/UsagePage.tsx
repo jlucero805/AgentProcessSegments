@@ -926,16 +926,19 @@ export function UsagePage({
   const [globalProcess, setGlobalProcess] = useState<ProcessConfig | null>(null);
 
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
+  // A blank id is malformed caller input, not a cell scope. App normalizes
+  // `?cell=` at the route boundary; this page should behave the same if passed one.
+  const hasCellScope = cellId !== null && cellId !== '';
   // A restored `?cell=` must stay selected before the shared list arrives, or the
   // select falls back to "All cells" while the scope line already says otherwise.
-  const scopedCellMissing = cellId !== null && selectedCell === null;
+  const scopedCellMissing = hasCellScope && selectedCell === null;
   // Only a loaded list can prove the scope was deleted; before that the id may
   // simply be waiting for the shared feed.
-  const missingCell = cellId !== null && cellsFeed.loaded && selectedCell === null;
+  const missingCell = hasCellScope && cellsFeed.loaded && selectedCell === null;
   // Hold a scoped load until the shared list confirms the id, so a restored
   // `?cell=` cannot query a deleted cell. If that first list load failed, fall
   // back to the best-effort fetch instead of blocking the page on a spinner.
-  const cellsPending = cellId !== null && !cellsFeed.loaded && cellsFeed.error === null;
+  const cellsPending = hasCellScope && !cellsFeed.loaded && cellsFeed.error === null;
   const inheritsProcess = selectedCell !== null && selectedCell.process === null;
   // The all-cells table can show inherited cells too, so load the global
   // template as soon as any known cell needs it, not only when one is focused.
@@ -1079,7 +1082,7 @@ export function UsagePage({
             }}
           >
             <option value="">All cells</option>
-            {cellId !== null && scopedCellMissing ? (
+            {scopedCellMissing ? (
               <option key={`scoped-${cellId}`} value={cellId}>
                 {cellsFeed.loaded ? `Unknown cell (${cellId})` : 'Loading cell…'}
               </option>

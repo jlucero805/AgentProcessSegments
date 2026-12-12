@@ -8,11 +8,10 @@ import { DaemonTerminal, TerminalUnavailableError } from '../src/terminal/client
 import { createFrameDecoder, encodeFrame } from '../src/terminal/protocol.js';
 import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
 import type { TerminalStreamEvent } from '../src/terminal/types.js';
+import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { modeOf, tmpDir } from './tmp.js';
 
 const WAIT_TIMEOUT_MS = 2000;
-/** node-pty reaps the child asynchronously after close(); a zombie keeps kill(pid, 0) succeeding. */
-const PROCESS_GONE_TIMEOUT_MS = 10_000;
 const DAEMON_START_TIMEOUT_MS = 15_000;
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const openDaemons: TerminalDaemon[] = [];
@@ -99,9 +98,7 @@ describe('terminal daemon', () => {
     expect(await terminal.close(created.id)).toBe(true);
     expect(await terminal.close(created.id)).toBe(false);
     expect(await terminal.list()).toEqual([]);
-    await vi.waitFor(() => expect(() => process.kill(created.pid, 0)).toThrow(), {
-      timeout: PROCESS_GONE_TIMEOUT_MS,
-    });
+    await expectProcessGone(created.pid);
   }, PROCESS_GONE_TIMEOUT_MS + DAEMON_START_TIMEOUT_MS + WAIT_TIMEOUT_MS);
 
   it('ensures one session and closes only when unattached', async () => {

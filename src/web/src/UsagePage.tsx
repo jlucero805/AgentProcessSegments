@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, describeError } from './api';
 import {
   costBreakdown,
@@ -924,6 +924,8 @@ export function UsagePage({
   const [data, setData] = useState<UsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [globalProcess, setGlobalProcess] = useState<ProcessConfig | null>(null);
+  // Every load supersedes the one before it, so the newest scope's response wins.
+  const loadGeneration = useRef(0);
 
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
   // A blank id is malformed caller input, not a cell scope. App normalizes
@@ -986,6 +988,9 @@ export function UsagePage({
   };
 
   const load = useCallback(async () => {
+    // Bump before the guard: a scope that becomes deferred or deleted must also
+    // invalidate a request that is still in flight.
+    const generation = ++loadGeneration.current;
     // A deleted scope has no usage to report; the body renders its own state.
     // A still-pending shared list might prove that next, so wait for it rather
     // than querying an id that may already be gone.
@@ -998,11 +1003,12 @@ export function UsagePage({
         ...(cellId && segment ? { segment } : {}),
         ...(model !== null ? { model } : {}),
       });
+      if (generation !== loadGeneration.current) return;
       setData(result);
     } catch (error) {
-      onError(describeError(error));
+      if (generation === loadGeneration.current) onError(describeError(error));
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
   }, [cellId, cellsPending, missingCell, model, onError, range, segment]);
 

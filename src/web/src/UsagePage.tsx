@@ -1126,7 +1126,6 @@ export function UsagePage({
       {missingCell ? (
         <DeletedCellState
           testId="usage-missing-cell"
-          hint="It was deleted. Show all cells to browse usage for the remaining cells."
           onShowAllCells={() => {
             // Match the other scope controls: show the loading body instead of
             // the stale scoped data until the all-cells response lands.

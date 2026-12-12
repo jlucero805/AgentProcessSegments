@@ -190,6 +190,13 @@ function renderPanel(
   );
 }
 
+// Flush queued microtasks (fetch/Response continuations and React work) without
+// yielding to a macrotask. This is a barrier for a faked clock, not a readiness
+// wait: it stays deterministic when a case fakes setInterval/setTimeout, where
+// `waitForUi` would advance the fake clock by its retry interval and could fire
+// an extra poll or reconnect timer. Use it only after an explicit `advance(...)`
+// or to prove that nothing more happened; gate real-timer DOM assertions on
+// `waitForUi`/`expectTab*` instead.
 async function flush(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
@@ -206,6 +213,23 @@ async function newTerminalButton(): Promise<HTMLElement> {
     return button;
   });
 }
+
+// Wait on the rendered tab strip rather than on a fetch/WebSocket/callback proxy:
+// a recorded request does not mean React committed the resulting state.
+async function expectTab(title: string): Promise<void> {
+  await waitForUi(() => expect(screen.getByTitle(title)).toBeInTheDocument());
+}
+
+async function expectNoTab(title: string): Promise<void> {
+  await waitForUi(() => expect(screen.queryByTitle(title)).not.toBeInTheDocument());
+}
+
+async function expectTabCount(count: number): Promise<void> {
+  await waitForUi(() =>
+    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(count),
+  );
+}
+
 async function advance(ms: number): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -679,6 +703,10 @@ describe('TerminalPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close all exited terminals' }));
 
     await waitForUi(() => expect(onError).toHaveBeenCalledWith('boom'));
+    // The failed bulk close refreshes the list; wait for that commit before
+    // asserting the request log and notification count.
+    await expectNoTab('/bin/bash · /tmp/dead-new · pid 3');
+    await expectTab('/bin/bash · /tmp/dead-old · pid 2');
     expect(deletes).toEqual(['/api/terminals/dead-old', '/api/terminals/dead-new']);
     expect(
       calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET'),
@@ -822,7 +850,7 @@ describe('TerminalPanel', () => {
         calls.some((call) => call.url === '/api/terminals' && call.method === 'POST'),
       ).toBe(true),
     );
-    expect(await screen.findByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument();
+    await expectTab('/bin/bash · /tmp/manual · pid 20');
   });
 
   it('drops exited tabs evicted by a successful create', async () => {
@@ -845,15 +873,17 @@ describe('TerminalPanel', () => {
       }),
     );
 
-    await waitForUi(() =>
-      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(true),
-    );
+    // The created tab is visible immediately; the exited one disappears only
+    // once the reconcile list lands, so wait on that DOM change before counting.
+    await expectTab('/bin/bash · /tmp/manual · pid 20');
+    await expectNoTab('/bin/bash · /tmp/dead-old · pid 3');
+    await expectTabCount(4);
     expect(calls.some((call) => call.url === '/api/terminals' && call.method === 'GET')).toBe(
       true,
     );
-    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(4);
-    expect(screen.queryByTitle('/bin/bash · /tmp/dead-old · pid 3')).not.toBeInTheDocument();
-    expect(screen.getByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument();
+    await waitForUi(() =>
+      expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(true),
+    );
   });
 
   it('keeps the created tab when the reconcile list fails', async () => {
@@ -874,9 +904,9 @@ describe('TerminalPanel', () => {
       }),
     );
 
-    expect(await screen.findByTitle('/bin/bash · /tmp/manual · pid 20')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2);
-    expect(onError).toHaveBeenCalledWith('list failed');
+    await expectTab('/bin/bash · /tmp/manual · pid 20');
+    await expectTabCount(2);
+    await waitForUi(() => expect(onError).toHaveBeenCalledWith('list failed'));
     await waitForUi(() =>
       expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(true),
     );
@@ -899,9 +929,7 @@ describe('TerminalPanel', () => {
       }),
     );
 
-    await waitForUi(() =>
-      expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2),
-    );
+    await expectTabCount(2);
     expect(screen.getAllByTitle('/bin/bash · /tmp/manual · pid 20')).toHaveLength(1);
   });
 
@@ -909,28 +937,31 @@ describe('TerminalPanel', () => {
     const liveOld = session('live-old', 1, { cwd: '/tmp/live-old' });
     const liveNew = session('live-new', 2, { cwd: '/tmp/live-new' });
     const manual = session('manual', 20, { cwd: '/tmp/manual' });
+    const onSessionsChanged = vi.fn();
     const { calls } = stubFetch({
       ensure: () => ensureResponse([liveOld, liveNew]),
       create: () => jsonResponse(manual),
       list: () => jsonResponse([liveOld, liveNew]),
     });
 
-    renderPanel();
+    renderPanel({ onSessionsChanged });
     await waitForUi(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
       }),
     );
 
-    await waitForUi(() =>
-      expect(
-        calls.some((call) => call.url === '/api/terminals' && call.method === 'GET'),
-      ).toBe(true),
-    );
+    // The second notification is the reconcile that applied the fresh list; only
+    // then is the created tab's absence meaningful.
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(2));
+    expect(
+      calls.some((call) => call.url === '/api/terminals' && call.method === 'GET'),
+    ).toBe(true);
     expect(FakeWebSocket.urls.some((url) => url.includes('sessionId=manual'))).toBe(false);
-    expect(screen.queryByTitle('/bin/bash · /tmp/manual · pid 20')).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Close terminal \d+$/ })).toHaveLength(2);
+    await expectNoTab('/bin/bash · /tmp/manual · pid 20');
+    await expectTabCount(2);
   });
 
   it('notifies session changes once after create and reconcile', async () => {

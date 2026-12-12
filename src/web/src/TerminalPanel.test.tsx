@@ -1351,11 +1351,7 @@ describe('TerminalPanel cross-tab sync', () => {
     renderPanel({ onError });
     await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'New terminal: up to 4 sessions; exited tabs are closed automatically when a slot is needed',
-      }),
-    );
+    fireEvent.click(await newTerminalButton());
 
     await waitForUi(() =>
       expect(screen.getByTitle('/bin/bash · /tmp · pid 20')).toBeInTheDocument(),

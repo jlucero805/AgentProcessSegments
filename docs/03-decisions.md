@@ -4833,3 +4833,34 @@ hard-killed capture can leave it behind and the next run removes it. A platform 
 the approved linux-x64 baseline still needs a deliberate `--accept-environment-change`
 recapture, and changing the literal root remains a two-image recapture rather than a
 routine refresh.
+
+## D182. The capture pins only the DejaVu package that supplies a rendered family
+
+**Context.** D179 bundled JetBrains Mono for the terminal, transcript, code blocks, and
+every other `font-mono` surface, and D180 widened the environment fingerprint to every
+captured route. The record still pinned both `fonts-dejavu-core` and
+`fonts-dejavu-mono` because the first host-fallback probe named DejaVu Sans Mono. After
+D179 no captured family used that face: the terminal and all mono UI text resolve to
+JetBrains Mono. The remaining DejaVu families are `DejaVu Sans` and `DejaVu Serif`, used
+for symbols outside the bundled faces, and both are supplied by `fonts-dejavu-core`.
+`fonts-dejavu-mono` is only a package dependency of `fonts-dejavu-core`.
+
+**Decision.** `scripts/e2e/capture-chrome.mjs` probes only `fonts-dejavu-core`, the
+committed record names only that package under `informational.fontPackages`, the
+clean-host workflow installs only that package, and the README/AGENTS/status prose explain
+that `fonts-dejavu-mono` is an implementation dependency rather than a captured family.
+The family fingerprint is unchanged: `DejaVu Sans` and `DejaVu Serif` remain deliberate
+host fallbacks, while DejaVu Sans Mono is no longer part of the capture contract. No PNG
+recapture is needed because the matched font families and pixels do not change;
+`--check-unchanged` proves the images did not move.
+
+**Alternatives.** Keeping both package pins was rejected because it claims a host family
+the capture never renders. Removing `fonts-dejavu-core` as well was rejected until a
+bundled symbol face covers the glyphs Inter and JetBrains Mono lack; otherwise the capture
+would either lose those glyphs or depend silently on whatever the host has. Adding a
+symbol face in this change was rejected as a separate, larger recapture.
+
+**Cost.** A Debian host that installs `fonts-dejavu-core` still gets
+`fonts-dejavu-mono` through apt's dependency graph; the record now documents the package
+that actually supplies a painted family rather than every package installed. A future
+fully host-independent capture still needs the symbol-fallback follow-up.

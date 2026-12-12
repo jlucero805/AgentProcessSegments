@@ -127,6 +127,11 @@ test('screenshot smoke installs the capture record browser build and fonts', () 
       `the smoke must install the recorded font package ${packageName}`,
     );
   }
+  assert.doesNotMatch(
+    job,
+    /fonts-dejavu-mono/,
+    'no captured family uses DejaVu Sans Mono, so the smoke must not pin that package',
+  );
 });
 
 test('the smoke fails on a dirty host and proves a fresh persistent terminal capture', () => {

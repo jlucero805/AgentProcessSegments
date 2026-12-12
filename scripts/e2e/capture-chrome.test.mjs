@@ -235,10 +235,10 @@ test('host extras record the distro, pinned font packages, and Puppeteer version
     },
     exec: (command, args) => {
       assert.equal(command, 'dpkg-query');
-      assert.deepEqual(args.slice(-2), ['fonts-dejavu-core', 'fonts-dejavu-mono']);
+      assert.deepEqual(args.slice(-1), ['fonts-dejavu-core']);
       return {
         status: 0,
-        stdout: 'fonts-dejavu-core 2.37-8build1\nfonts-dejavu-mono 2.37-8build1\n',
+        stdout: 'fonts-dejavu-core 2.37-8build1\n',
       };
     },
     resolvePuppeteerVersion: () => '26.0.0',
@@ -246,7 +246,7 @@ test('host extras record the distro, pinned font packages, and Puppeteer version
 
   assert.deepEqual(extras, {
     osRelease: 'ubuntu-26.04',
-    fontPackages: ['fonts-dejavu-core 2.37-8build1', 'fonts-dejavu-mono 2.37-8build1'],
+    fontPackages: ['fonts-dejavu-core 2.37-8build1'],
     puppeteerVersion: '26.0.0',
   });
   assert.equal(JSON.stringify(extras).includes(os.homedir()), false);
@@ -279,7 +279,7 @@ test('host extras degrade instead of failing the capture', () => {
 test('the record includes the font package set the capture prints', () => {
   const file = readFileSync(DEFAULT_ENVIRONMENT_FILE, 'utf8');
   assert.match(file, /fonts-dejavu-core 2\.37-8build1/);
-  assert.match(file, /fonts-dejavu-mono 2\.37-8build1/);
+  assert.doesNotMatch(file, /fonts-dejavu-mono 2\.37-8build1/);
   assert.doesNotMatch(file, /\/root|\/Users|@/);
 });
 

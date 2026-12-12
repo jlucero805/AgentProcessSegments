@@ -411,7 +411,7 @@ test('the committed environment record is the documented pin', () => {
   );
   assert.ok(
     record.informational.fontPackages.length > 0,
-    'the record must name the host font packages behind the monospace fallback',
+    'the record must name the host font package behind the non-inter glyph fallbacks',
   );
   assert.match(record.informational.chromeArchive.revision, /^\d+$/);
   assert.match(record.informational.chromeArchive.sha256, /^[0-9a-f]{64}$/);

@@ -425,7 +425,7 @@ test('the committed record parses and round-trips byte-for-byte', () => {
   ]);
   assert.deepEqual(record.flags, [...CAPTURE_BROWSER_ARGS]);
   assert.match(record.informational.osRelease, /-26\.04$|^ubuntu-/);
-  assert.equal(record.informational.fontPackages.length > 0, true);
+  assert.deepEqual(record.informational.fontPackages, ['fonts-dejavu-core 2.37-8build1']);
   assert.equal(
     chromeDownloadUrl(record.chromeVersion, record.platform, record.arch),
     'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip',

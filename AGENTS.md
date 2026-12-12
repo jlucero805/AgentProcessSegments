@@ -491,7 +491,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   A headless Chromium on this host needs the usual shared libraries (`libnss3`,
   `libnspr4`, `libatk*`, `libgbm1`, `libasound2`, …). The scheduled/opt-in
   `screenshot-smoke` workflow source installs the capture's pinned Chrome for Testing
-  build and DejaVu font packages, then runs `scripts/screenshot-byte-stability.mjs` (two
+  build and the `fonts-dejavu-core` symbol fallback, then runs
+  `scripts/screenshot-byte-stability.mjs` (two
   independent captures into throwaway directories, each under a different `TMPDIR`) before
   `scripts/screenshot-smoke.sh` after it is published; the smoke refuses an active
   `agent-process-segments-terminal.service` and requires the capture's persistent-daemon
@@ -504,8 +505,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   The interactive capture pins the same exact build and font set in that record
   (`chrome@159.0.8154.59` with the bundled `Inter` and `JetBrains Mono` families the SPA
   serves, plus any host fallback the captured routes report such as `DejaVu Sans`/
-  `DejaVu Serif`; `fonts-dejavu-core`/`fonts-dejavu-mono` are the host packages behind
-  those fallbacks), resolves it from the Puppeteer cache or `APS_SCREENSHOT_CHROME_PATH`,
+  `DejaVu Serif`; `fonts-dejavu-core` is the host package behind those fallbacks, while
+  `fonts-dejavu-mono` is only its dependency and not a captured family), resolves it from
+  the Puppeteer cache or `APS_SCREENSHOT_CHROME_PATH`,
   and refuses to capture or publish when the Chrome build, OS family/arch, viewport,
   locale/timezone, exact font family union, or flags differ from the record;
   `--accept-environment-change` is the deliberate opt-in that republishes every image and

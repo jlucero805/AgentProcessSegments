@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2089 vitest cases: 1396 server across 70 files (one environmental root-skip) and 693 web across 45 files, all green.
+- 2093 vitest cases: 1400 server across 71 files (one environmental root-skip) and 693 web across 45 files, all green.
 - Six proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -132,7 +132,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1396 server + 693 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1400 server + 693 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -254,6 +254,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   the repair suites) and assert `modeOf(path)` instead of inlining
   `statSync(path).mode & 0o777`. A second inline mask or local copy re-duplicates the
   helper, so do not add one; `src/server/test/tmp.test.ts` enforces this.
+  `src/server/test/process-gone.ts` owns `expectProcessGone(pid)`, the one place the
+  suite polls PID liveness after a kill; it waits up to `PROCESS_GONE_TIMEOUT_MS` (10s)
+  for the asynchronous reap, above Vitest's 1s `vi.waitFor` default. Import it instead
+  of inlining `vi.waitFor(() => process.kill(pid, 0))` or a local copy, and leave
+  per-test timeouts room for it; `src/server/test/process-gone.test.ts` enforces this.
   `npm test` runs the whole server suite at the inherited umask and again under `077`
   (root `test:server-umask`, guarded by `scripts/test-umask-gate.test.mjs`; the CI
   `npm test` step is guarded by `src/server/test/ci-workflow.test.ts`). The narrower

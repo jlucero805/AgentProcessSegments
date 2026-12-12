@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { expectProcessGone } from './process-gone.js';
+import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
 
@@ -30,7 +30,9 @@ describe('runProcess', () => {
       signal: controller.signal,
     });
 
-    await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true));
+    await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), {
+      timeout: PROCESS_GONE_TIMEOUT_MS,
+    });
     const pid = Number(readFileSync(pidFile, 'utf8'));
 
     controller.abort();

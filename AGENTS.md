@@ -145,8 +145,9 @@ npm run check:docs             # local Markdown links, images, Help anchors, man
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
-                               # missing-Puppeteer policy, screenshot paint freeze and
-                               # bundled-font wait, stale screenshot artifacts, screenshot
+                               # missing-Puppeteer policy, exact board-lane selector,
+                               # screenshot paint freeze and bundled-font wait, stale
+                               # screenshot artifacts, screenshot
                                # environment/hash-report and --check-unchanged guards,
                                # interrupt cleanup, clean-host screenshot-smoke wiring,
                                # native-module preflight, repair umask runner, GitHub scope
@@ -488,7 +489,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   The smoke also removes its request and cell on success, failure, and interrupt.
   `scripts/screenshots.mjs` follows the same rule: it locates the staged board through
   `data-testid` hooks and Help `data-slug`s, and only matches seeded fixture values and
-  the brand identity as text. It captures every page into `docs/screenshots/.staging-*`,
+  the brand identity as text. The board wait enumerates the six lane ids exactly
+  (`scripts/e2e/board-columns.mjs`) so drag handles or a future `column-*` hook cannot
+  inflate the count; `scripts/screenshots.test.mjs` compares that list with the app's
+  `COLUMNS`. It captures every page into `docs/screenshots/.staging-*`,
   validates the staged PNG dimensions, and only then replaces the committed images with
   a synchronous rename/rollback transaction. Before every shot it waits for the bundled
   Inter face (`scripts/e2e/screenshot-fonts.mjs`), then blurs the active

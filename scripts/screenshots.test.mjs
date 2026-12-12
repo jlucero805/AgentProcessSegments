@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { BOARD_COLUMN_LANES, BOARD_COLUMN_SELECTOR } from './e2e/board-columns.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'screenshots.mjs');
@@ -238,19 +239,34 @@ test('screenshots capture rewrites the record only after a successful publish', 
   assert.ok(writeIndex > wroteIndex, 'the record write follows the published image set');
 });
 
-test('the board wait counts lanes, not the column drag handles', () => {
-  const source = readFileSync(script, 'utf8');
+function appBoardColumns() {
+  const source = readFileSync(path.join(repoRoot, 'src', 'web', 'src', 'types.ts'), 'utf8');
+  const block = source.match(/export const COLUMNS: readonly Column\[\] = \[([\s\S]*?)\];/);
+  assert.ok(block, 'src/web/src/types.ts must define the COLUMNS array');
+  return [...block[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+}
 
-  assert.match(
-    source,
-    /:not\(\[data-testid\^="column-handle-"\]\)/,
-    'the six-column wait must exclude the column drag handles',
+test('the board wait counts exactly the six lane wrappers', () => {
+  const source = readFileSync(script, 'utf8');
+  const board = readFileSync(path.join(repoRoot, 'src', 'web', 'src', 'Board.tsx'), 'utf8');
+
+  assert.deepEqual(
+    [...BOARD_COLUMN_LANES],
+    appBoardColumns(),
+    'the capture lane list must match the app COLUMNS order',
   );
-  assert.doesNotMatch(
-    source,
-    /querySelectorAll\('\[data-testid\^="column-"\]'\)\.length === 6/,
-    'the bare column- prefix also matches the drag handles',
+  assert.deepEqual(
+    BOARD_COLUMN_SELECTOR.split(', '),
+    BOARD_COLUMN_LANES.map((lane) => `[data-testid="column-${lane}"]`),
+    'the wait must name each lane id exactly',
   );
+  assert.doesNotMatch(BOARD_COLUMN_SELECTOR, /[\^*]=|:not\(|column-handle/);
+  assert.match(board, /data-testid=\{`column-\$\{column\}`\}/);
+  assert.match(source, /from '\.\/e2e\/board-columns\.mjs'/);
+  assert.match(source, /BOARD_COLUMN_SELECTOR/);
+  assert.match(source, /BOARD_COLUMN_LANES\.length/);
+  assert.doesNotMatch(source, /\[data-testid\^="column-"\]/);
+  assert.doesNotMatch(source, /column-handle-/);
 });
 
 test('screenshots capture compares staged bytes and supports --check-unchanged', () => {

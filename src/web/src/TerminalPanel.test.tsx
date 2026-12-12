@@ -5,6 +5,7 @@ import {
   TerminalPanel,
   TerminalUnavailable,
 } from './TerminalPanel';
+import { MONO_FONT_SIZE, MONO_FONT_STACK, MONO_LINE_HEIGHT } from './fonts';
 import {
   TERMINAL_INPUT_TOO_LARGE_CODE,
   TERMINAL_INPUT_TOO_LARGE_MESSAGE,
@@ -19,9 +20,12 @@ const xtermMock = vi.hoisted(() => ({
   terminals: [] as Array<{
     writes: string[];
     resets: number;
+    options: Record<string, unknown>;
     type: (data: string) => void;
   }>,
 }));
+
+const fitMock = vi.hoisted(() => ({ calls: 0 }));
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
@@ -29,9 +33,11 @@ vi.mock('@xterm/xterm', () => ({
     rows = 24;
     writes: string[] = [];
     resets = 0;
+    options: Record<string, unknown>;
     dataHandler: ((data: string) => void) | null = null;
 
-    constructor() {
+    constructor(options: Record<string, unknown> = {}) {
+      this.options = options;
       xtermMock.terminals.push(this);
     }
 
@@ -57,7 +63,9 @@ vi.mock('@xterm/xterm', () => ({
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
-    fit(): void {}
+    fit(): void {
+      fitMock.calls += 1;
+    }
   },
 }));
 
@@ -278,6 +286,7 @@ afterEach(() => {
 
 beforeEach(() => {
   xtermMock.terminals = [];
+  fitMock.calls = 0;
   FakeWebSocket.instances = [];
   FakeWebSocket.urls = [];
   window.localStorage.clear();
@@ -300,6 +309,23 @@ describe('TerminalPanel', () => {
     expect(screen.getByTestId('terminal-persistence')).toHaveTextContent(
       'Persistent — shells survive a brain restart',
     );
+  });
+
+  it('creates xterm with the bundled mono stack and publishes the fitted size', async () => {
+    renderPanel();
+
+    await waitForUi(() => expect(xtermMock.terminals).toHaveLength(1));
+    const term = xtermMock.terminals[0];
+    expect(term.options).toMatchObject({
+      fontFamily: MONO_FONT_STACK,
+      fontSize: MONO_FONT_SIZE,
+      lineHeight: MONO_LINE_HEIGHT,
+      fontWeight: '400',
+      fontWeightBold: '700',
+    });
+    expect(screen.getByTestId('terminal-body')).toHaveAttribute('data-cols', '80');
+    expect(screen.getByTestId('terminal-body')).toHaveAttribute('data-rows', '24');
+    await waitForUi(() => expect(fitMock.calls).toBeGreaterThan(1));
   });
 
   it('warns that in-process shells stop when the brain restarts', () => {

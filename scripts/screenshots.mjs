@@ -186,6 +186,10 @@ const OLD_BRAND_TAGLINE = 'process segments for agents';
 const SEED_CHAT_MESSAGE = 'Give me a quick status for this cell.';
 const SEED_REQUEST_MESSAGE = 'Which files does the search ranking change touch?';
 const TERMINAL_MARKER = 'wrote docs/screenshots/terminal.png';
+// The staged PTY is attached at this size, so the fitted xterm must still offer
+// at least this many columns or the fixed transcript would wrap.
+const SCREENSHOT_TERMINAL_COLS = 120;
+const SCREENSHOT_TERMINAL_ROWS = 30;
 // The one app-owned line this capture asserts on purpose: it proves the panel
 // is showing the daemon backend rather than the in-process escape hatch.
 const TERMINAL_PERSISTENT_TEXT = 'Persistent — shells survive a brain restart';
@@ -1167,7 +1171,7 @@ async function stageTerminal(base, port) {
   assert(typeof session.id === 'string' && session.id !== '', 'terminal create returned no id');
 
   const socket = new WebSocket(
-    `ws://127.0.0.1:${port}/ws/terminal?sessionId=${encodeURIComponent(session.id)}&cols=120&rows=30`,
+    `ws://127.0.0.1:${port}/ws/terminal?sessionId=${encodeURIComponent(session.id)}&cols=${SCREENSHOT_TERMINAL_COLS}&rows=${SCREENSHOT_TERMINAL_ROWS}`,
     {},
   );
   // A daemon-backed attach finishes asynchronously: the brain only starts
@@ -1785,6 +1789,23 @@ async function capture() {
           '',
       )) === TERMINAL_PERSISTENT_TEXT,
     'the persistent terminal status line',
+  );
+  let fittedTerminal = { cols: 0, rows: 0 };
+  await waitFor(
+    async () => {
+      fittedTerminal = await page.evaluate(() => {
+        const body = document.querySelector('[data-testid="terminal-body"]');
+        return {
+          cols: Number(body?.getAttribute('data-cols') ?? 0),
+          rows: Number(body?.getAttribute('data-rows') ?? 0),
+        };
+      });
+      return fittedTerminal.cols >= SCREENSHOT_TERMINAL_COLS && fittedTerminal.rows > 0;
+    },
+    `the terminal to fit at least ${SCREENSHOT_TERMINAL_COLS} columns`,
+  );
+  console.log(
+    `terminal screenshot: fitted ${fittedTerminal.cols}×${fittedTerminal.rows} cells`,
   );
   console.log('terminal screenshot: persistent daemon backend');
   await settle(500);

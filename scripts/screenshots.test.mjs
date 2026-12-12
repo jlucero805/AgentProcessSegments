@@ -189,6 +189,8 @@ test('screenshots capture pins and reports its browser environment', () => {
   assert.match(source, /CSS\.getPlatformFontsForNode/);
   assert.match(source, /selector: '\[data-testid="brand-title"\]'/);
   assert.match(source, /formatCaptureEnvironment\(/);
+  assert.match(source, /SCREENSHOT_TERMINAL_COLS/);
+  assert.match(source, /getAttribute\('data-cols'\)/);
 
   const environmentIndex = source.indexOf('console.log(formatCaptureEnvironment(environment))');
   const firstShotIndex = source.indexOf('captureStableShot(page,');

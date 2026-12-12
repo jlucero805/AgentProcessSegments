@@ -3,7 +3,15 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, describeError } from './api';
+import {
+  MONO_FONT_SIZE,
+  MONO_FONT_STACK,
+  MONO_LINE_HEIGHT,
+  remeasureTerminal,
+  waitForMonoFont,
+} from './fonts';
 import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
+import { recordTerminalSize } from './terminalMetrics';
 import { TranscriptList } from './TranscriptList';
 import type { TerminalSessionInfo, TranscriptMsg } from './types';
 import { Button, cn } from './ui';
@@ -69,9 +77,11 @@ function TerminalSurface({
     try {
       term = new Terminal({
         cursorBlink: true,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: 12,
-        lineHeight: 1.2,
+        fontFamily: MONO_FONT_STACK,
+        fontSize: MONO_FONT_SIZE,
+        lineHeight: MONO_LINE_HEIGHT,
+        fontWeight: '400',
+        fontWeightBold: '700',
         scrollback: 5000,
         theme: {
           background: '#09090b',
@@ -85,6 +95,7 @@ function TerminalSurface({
       term.open(container);
       try {
         fit.fit();
+        recordTerminalSize(container, term);
       } catch {
         // The pane may mount while its height is still settling.
       }
@@ -109,6 +120,7 @@ function TerminalSurface({
       if (!isFocusedWindow() || disabledRef.current) return;
       try {
         fit.fit();
+        recordTerminalSize(container, term);
         send({ type: 'resize', cols: term.cols, rows: term.rows });
       } catch {
         // Ignore a resize before layout.
@@ -118,11 +130,26 @@ function TerminalSurface({
       if (!isFocusedWindow() || disabledRef.current) return;
       try {
         fit.fit();
+        recordTerminalSize(container, term);
       } catch {
         // Ignore a focus before layout.
       }
       send({ type: 'focus', cols: term.cols, rows: term.rows });
     };
+
+    // The pane may open before the bundled face finishes loading. Remeasure
+    // after both weights are ready so the PTY size follows the real cell width.
+    void waitForMonoFont().then(() => {
+      if (termRef.current !== term) return;
+      try {
+        remeasureTerminal(term, fit);
+        recordTerminalSize(container, term);
+        resize();
+      } catch {
+        // The pane may still be settling; the resize observer retries.
+      }
+    });
+
     const dataSubscription = term.onData((data) => {
       if (!disabledRef.current) send({ type: 'input', data });
     });
@@ -178,12 +205,17 @@ function TerminalSurface({
             callbacks.current.onError(text);
           } else if (message.t === 'exit') {
             intentional = true;
+            // Stop resize/focus frames synchronously; the disabled prop only
+            // catches up on the next render, and a late font remeasure must not
+            // poke a session that has already gone away.
+            disabledRef.current = true;
             term.write(
               `\r\n\x1b[90m[harness exited${message.code == null ? '' : `: ${message.code}`}]\x1b[0m\r\n`,
             );
             callbacks.current.onExit(message.code ?? null);
           } else if (message.t === 'closed') {
             intentional = true;
+            disabledRef.current = true;
             term.write('\r\n\x1b[90m[terminal closed]\x1b[0m\r\n');
             callbacks.current.onExit(message.code ?? null);
           }

@@ -36,7 +36,8 @@ jobs:
           cache: npm
 
       # better-sqlite3 has no Node 24 prebuild, so it compiles from source. The
-      # DejaVu packages are the capture's pinned font families.
+      # DejaVu packages are a last-resort host fallback; the SPA serves Inter and
+      # JetBrains Mono from its own build.
       - name: Install build toolchain and capture fonts
         run: >-
           sudo apt-get update && sudo apt-get install -y make g++ python3

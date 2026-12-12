@@ -10,7 +10,7 @@
 // transitions, so two runs of the same build and fixture produce identical
 // bytes. This is deliberately capture-only; it does not change product CSS.
 //
-// The same entry point waits for the bundled Inter face first (see
+// The same entry point waits for every bundled face first (see
 // screenshot-fonts.mjs): text rasterized from the host fallback stack mid-load
 // would change the committed bytes just as surely as a spinner would.
 export const CAPTURE_STABILITY_CSS = `*,
@@ -65,13 +65,16 @@ export async function stabilizePage(page) {
   );
 }
 
-import { waitForCaptureFont } from './screenshot-fonts.mjs';
+import { waitForCaptureFonts } from './screenshot-fonts.mjs';
 
-/** The sole screenshot entry point: font, then paint freeze, then capture. */
+/** The sole screenshot entry point: fonts, then paint freeze, then capture. */
 export async function captureStableShot(page, target, { fontTimeoutMs } = {}) {
   // Every shot follows a navigation, so the document is new each time and the
-  // bundled face has to be proven loaded again before these bytes are frozen.
-  await waitForCaptureFont(page, fontTimeoutMs === undefined ? {} : { timeoutMs: fontTimeoutMs });
+  // bundled faces have to be proven loaded again before these bytes are frozen.
+  await waitForCaptureFonts(
+    page,
+    fontTimeoutMs === undefined ? {} : { timeoutMs: fontTimeoutMs },
+  );
   await stabilizePage(page);
   await page.screenshot({ path: target, captureBeyondViewport: false });
 }

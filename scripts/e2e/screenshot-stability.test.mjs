@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readCaptureFontState } from './screenshot-fonts.mjs';
+import { loadCaptureFonts, readCaptureFontState } from './screenshot-fonts.mjs';
 import {
   CAPTURE_STABILITY_CSS,
   captureStableShot,
@@ -33,19 +33,22 @@ function fakeDocument({ activeElement = null, selection = null } = {}) {
   return { doc, appended };
 }
 
-function fakePage({ fontStates = [readyFontState()] } = {}) {
+function fakePage({ fontStates = readyFontStates() } = {}) {
   const events = [];
-  let stateIndex = 0;
   return {
     events,
     evaluate: async (...args) => {
-      // The font probe and the paint freeze both arrive through page.evaluate;
-      // tell them apart by the serialized function so the tests can assert order.
+      // The font loader, font probes, and paint freeze all arrive through
+      // page.evaluate; tell them apart by the serialized function.
+      if (args[0] === loadCaptureFonts) {
+        events.push({ type: 'load', args });
+        return undefined;
+      }
       if (args[0] === readCaptureFontState) {
         events.push({ type: 'font', args });
-        const state = fontStates[Math.min(stateIndex, fontStates.length - 1)];
-        stateIndex += 1;
-        return state;
+        const family = args[1];
+        if (!fontStates[family]) throw new Error(`no fake font state for ${family}`);
+        return fontStates[family];
       }
       events.push({ type: 'evaluate', args });
       return undefined;
@@ -56,12 +59,26 @@ function fakePage({ fontStates = [readyFontState()] } = {}) {
   };
 }
 
-function readyFontState() {
+function readyFontStates() {
   return {
-    family: 'Inter',
-    status: 'loaded',
-    faces: [{ family: 'Inter', style: 'normal', weight: '100 900', status: 'loaded' }],
-    check: true,
+    Inter: {
+      family: 'Inter',
+      status: 'loaded',
+      faces: [
+        { family: 'Inter', style: 'normal', weight: '100 900', status: 'loaded' },
+        { family: 'Inter', style: 'italic', weight: '100 900', status: 'loaded' },
+      ],
+      check: true,
+    },
+    'JetBrains Mono': {
+      family: 'JetBrains Mono',
+      status: 'loaded',
+      faces: [
+        { family: 'JetBrains Mono', style: 'normal', weight: '400', status: 'loaded' },
+        { family: 'JetBrains Mono', style: 'normal', weight: '700', status: 'loaded' },
+      ],
+      check: true,
+    },
   };
 }
 
@@ -128,30 +145,35 @@ test('captureStableShot waits for the bundled font, stabilizes, then captures', 
 
   assert.deepEqual(
     page.events.map((event) => event.type),
-    ['font', 'evaluate', 'evaluate', 'screenshot'],
+    ['load', 'font', 'font', 'evaluate', 'evaluate', 'screenshot'],
   );
-  assert.equal(page.events[0].args[0], readCaptureFontState);
-  assert.deepEqual(page.events[3].options, {
+  assert.equal(page.events[0].args[0], loadCaptureFonts);
+  assert.deepEqual(
+    page.events.slice(1, 3).map((event) => event.args[1]),
+    ['Inter', 'JetBrains Mono'],
+  );
+  assert.deepEqual(page.events[5].options, {
     path: target,
     captureBeyondViewport: false,
   });
 });
 
-test('captureStableShot never screenshots while the bundled font is not ready', async () => {
-  const page = fakePage({
-    fontStates: [
-      {
-        family: 'Inter',
-        status: 'loading',
-        faces: [{ family: 'Inter', style: 'normal', weight: '100 900', status: 'loading' }],
-        check: false,
-      },
+test('captureStableShot never screenshots while a bundled font is not ready', async () => {
+  const fontStates = readyFontStates();
+  fontStates['JetBrains Mono'] = {
+    family: 'JetBrains Mono',
+    status: 'loading',
+    faces: [
+      { family: 'JetBrains Mono', style: 'normal', weight: '400', status: 'loaded' },
+      { family: 'JetBrains Mono', style: 'normal', weight: '700', status: 'loading' },
     ],
-  });
+    check: false,
+  };
+  const page = fakePage({ fontStates });
 
   await assert.rejects(
     () => captureStableShot(page, '/tmp/board.png', { fontTimeoutMs: 30 }),
-    /bundled Inter webfont never became ready/,
+    /JetBrains Mono/,
   );
   assert.equal(
     page.events.some((event) => event.type === 'screenshot'),

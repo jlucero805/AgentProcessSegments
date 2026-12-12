@@ -624,7 +624,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2113 vitest cases (one environmental root-skip): 1404 server across 72 files and 709 web across 47 files.
+- 2122 vitest cases (one environmental root-skip): 1404 server across 72 files and 718 web across 48 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -767,10 +767,10 @@ built and vended by the brain; real-CLI verification is still pending.
   `scripts/screenshot-byte-stability.mjs` check, and then runs
   `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs the
   persistent-daemon proof and rewrites `docs/screenshots/terminal.png` during the run;
-  no capture is added to the normal push/PR CI job. The UI font is not installed by the
-  job: the SPA serves Inter from its own build (`src/web/public/fonts/`), so the only font
-  packages the smoke installs are the host families behind the terminal's monospace
-  fallback.
+  no capture is added to the normal push/PR CI job. The UI fonts are not installed by the
+  job: the SPA serves Inter and JetBrains Mono from its own build
+  (`src/web/public/fonts/`), so the only font packages the smoke installs are the DejaVu
+  host families recorded as a last-resort fallback.
 
 ## Deviations from the spec
 

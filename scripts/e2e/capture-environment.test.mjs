@@ -388,8 +388,8 @@ test('the committed record parses and round-trips byte-for-byte', () => {
   assert.equal(record.schemaVersion, 2);
   assert.equal(record.chromeVersion, '159.0.8154.59');
   assert.deepEqual(record.informational.chromeArchive, ARCHIVE);
-  // The bundled SPA webfont is what renders UI text; the host DejaVu families
-  // only reach the terminal's monospace fallback.
+  // The bundled SPA webfonts render UI and terminal text; the host DejaVu
+  // families are recorded only as a last-resort fallback.
   assert.deepEqual(record.fonts, ['Inter Variable']);
   assert.deepEqual(record.flags, [...CAPTURE_BROWSER_ARGS]);
   assert.match(record.informational.osRelease, /-26\.04$|^ubuntu-/);

@@ -383,10 +383,18 @@ test('the request capture shows the harness terminal transcript', () => {
   const step = source.slice(start, end);
 
   assert.match(step, /data-testid="request-harness-terminal"/);
-  assert.match(step, /Show structured transcript/);
+  assert.match(step, /data-phase="exited"/);
+  assert.match(step, /data-testid="request-transcript-toggle"/);
   assert.match(step, /aria-pressed/);
   assert.match(step, /SEED_REQUEST_MESSAGE/);
   assert.doesNotMatch(step, /data-testid="chat-panel"/);
+
+  const terminal = readFileSync(
+    path.join(repoRoot, 'src', 'web', 'src', 'RequestHarnessTerminal.tsx'),
+    'utf8',
+  );
+  assert.match(terminal, /data-testid="request-harness-terminal"/);
+  assert.match(terminal, /data-phase=\{phase\}/);
 });
 
 test('screenshots capture opens Help pages through slugs that exist in the manifest', () => {
@@ -612,6 +620,11 @@ test('screenshots capture does not click or scan visible body copy', () => {
   assert.doesNotMatch(source, /document\.body/);
   assert.doesNotMatch(source, /Rendering diagram/);
   assert.doesNotMatch(source, /HELP_FENCE_MARKERS/);
+  assert.doesNotMatch(
+    source,
+    /\[aria-label=/,
+    'screenshots must locate elements through data-testid or data-slug, not aria-label',
+  );
 });
 
 test('screenshots capture freezes paint before every shot through one wrapper', () => {

@@ -417,6 +417,7 @@ export function RequestHarnessTerminal({
   return (
     <section
       data-testid="request-harness-terminal"
+      data-phase={phase}
       className={cn(
         'flex flex-col overflow-hidden border border-zinc-800 bg-zinc-950',
         maximized ? 'fixed inset-3 z-50 rounded-lg shadow-2xl' : 'rounded-md',
@@ -457,6 +458,7 @@ export function RequestHarnessTerminal({
           <Button
             variant="ghost"
             size="sm"
+            data-testid="request-transcript-toggle"
             aria-pressed={showTranscript}
             aria-label="Show structured transcript"
             onClick={() => setShowTranscript((value) => !value)}

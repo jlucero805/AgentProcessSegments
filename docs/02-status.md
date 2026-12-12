@@ -715,7 +715,8 @@ built and vended by the brain; real-CLI verification is still pending.
   script's missing-Puppeteer policy, its bundled-font wait, its paint freeze before each
   capture, its stale
   screenshot artifact sweep, its environment report and staged-vs-committed
-  hash/`--check-unchanged` mode, its pinned Chrome/font fingerprint and refusal/accept
+  hash/`--check-unchanged` mode, its two-run byte-stability driver, its pinned
+  Chrome/font fingerprint and refusal/accept
   path, its exact six-lane board wait, its selector contract (exact test-id matchers,
   single-owner hooks, the harness-terminal thread with pinned phase/view literals and a
   fallback-only ClarifyChat), its hook/slug contract, its interrupt
@@ -756,12 +757,14 @@ built and vended by the brain; real-CLI verification is still pending.
   `workflow`-scoped credential. Once published it runs daily, on manual
   `workflow_dispatch`, and on a pull request labeled `screenshot-smoke`. It installs a
   pinned Puppeteer and its matching Chrome for Testing, refuses an active
-  `agent-process-segments-terminal.service`, and runs `scripts/screenshot-smoke.sh`. The
-  smoke fails unless the capture logs the persistent-daemon proof and rewrites
-  `docs/screenshots/terminal.png` during the run; no capture is added to the normal
-  push/PR CI job. The UI font is not installed by the job: the SPA serves Inter from its
-  own build (`src/web/public/fonts/`), so the only font packages the smoke installs are
-  the host families behind the terminal's monospace fallback.
+  `agent-process-segments-terminal.service`, runs the two-run
+  `scripts/screenshot-byte-stability.mjs` check, and then runs
+  `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs the
+  persistent-daemon proof and rewrites `docs/screenshots/terminal.png` during the run;
+  no capture is added to the normal push/PR CI job. The UI font is not installed by the
+  job: the SPA serves Inter from its own build (`src/web/public/fonts/`), so the only font
+  packages the smoke installs are the host families behind the terminal's monospace
+  fallback.
 
 ## Deviations from the spec
 

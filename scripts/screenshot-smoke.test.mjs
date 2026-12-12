@@ -66,6 +66,7 @@ test('screenshot smoke installs a pinned browser and builds before the capture',
     'npm install --no-save --no-package-lock',
     'npx --no-install puppeteer browsers install chrome',
     'npm run build',
+    'node scripts/screenshot-byte-stability.mjs',
     './scripts/screenshot-smoke.sh',
   ];
   const positions = expectedOrder.map((needle) => job.indexOf(needle));
@@ -75,6 +76,37 @@ test('screenshot smoke installs a pinned browser and builds before the capture',
       `${expectedOrder[index - 1]} must precede ${expectedOrder[index]}`,
     );
   }
+});
+
+test('screenshot smoke proves two-run byte stability before the publishing capture', () => {
+  const job = jobBlock('screenshot-smoke');
+
+  assert.match(job, /^ {6}- name: Two-run screenshot byte stability$/m);
+  assert.match(
+    job,
+    /^ {8}run: node scripts\/screenshot-byte-stability\.mjs$/m,
+  );
+  assert.doesNotMatch(
+    job,
+    /screenshot-byte-stability\.mjs[^\n]*--allow-missing-puppeteer/,
+    'the smoke must fail, not skip, when the pinned browser or capture is broken',
+  );
+
+  const timeout = job.match(/^ {4}timeout-minutes: (\d+)$/m);
+  assert.ok(timeout, 'the smoke must set a job timeout');
+  assert.ok(
+    Number(timeout[1]) >= 45,
+    'three captures need at least a 45-minute job timeout',
+  );
+
+  const build = job.indexOf('npm run build');
+  const stability = job.indexOf('node scripts/screenshot-byte-stability.mjs');
+  const capture = job.indexOf('./scripts/screenshot-smoke.sh');
+  assert.ok(stability > build, 'the stability check must run after the build');
+  assert.ok(
+    stability < capture,
+    'the stability check must run before the publishing capture rewrites the images',
+  );
 });
 
 test('screenshot smoke installs the capture record browser build and fonts', () => {

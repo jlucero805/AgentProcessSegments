@@ -300,7 +300,7 @@ test('screenshots capture compares staged bytes and supports --check-unchanged',
   assert.match(source, /screenshotHashProblems\(comparisons\)/);
   assert.match(source, /guard\.checkUnchanged/);
   assert.match(source, /process\.exitCode = 1/);
-  assert.match(source, /nothing was written/);
+  assert.match(source, /screenshots: nothing was written \(--check-unchanged\)\./);
 
   const compareIndex = source.indexOf('compareScreenshotHashes({ targets })');
   const commitIndex = source.indexOf('commitScreenshots({');

@@ -25,6 +25,7 @@ import {
   DEFAULT_SCREENSHOT_STAGE_AGE_MS,
   pngSize,
   removeScreenshotStage,
+  resolveCaptureOutputDir,
   screenshotHashProblems,
   SCREENSHOT_STAGE_PREFIX,
   sweepStaleScreenshotStages,
@@ -58,6 +59,41 @@ function targetsFor(shotsDir, names) {
     file: path.join(shotsDir, `${name}.png`),
   }));
 }
+
+test('verification output dirs are absolute and outside the repository', () => {
+  const root = '/repo';
+
+  assert.equal(
+    resolveCaptureOutputDir({ root, outputDir: '/tmp/aps-screenshot-verification' }),
+    '/tmp/aps-screenshot-verification',
+  );
+  assert.equal(
+    resolveCaptureOutputDir({ root, outputDir: '/tmp/aps/../aps-screenshot-verification' }),
+    '/tmp/aps-screenshot-verification',
+  );
+  assert.equal(
+    resolveCaptureOutputDir({ root, outputDir: '/repo-sibling/verification' }),
+    '/repo-sibling/verification',
+  );
+
+  for (const outputDir of [
+    'tmp/verification',
+    'docs/screenshots/run',
+    '/repo',
+    '/repo/docs/screenshots',
+    '/repo/docs/screenshots/run',
+    '/repo/../repo/docs/screenshots',
+  ]) {
+    assert.throws(
+      () => resolveCaptureOutputDir({ root, outputDir }),
+      /absolute path|outside the repository/,
+      outputDir,
+    );
+  }
+
+  assert.throws(() => resolveCaptureOutputDir({ root, outputDir: '' }), /outputDir/);
+  assert.throws(() => resolveCaptureOutputDir({ root, outputDir: 42 }), /outputDir/);
+});
 
 test('a valid staged set replaces every committed image', (t) => {
   const { shotsDir } = fixture(t);

@@ -8,6 +8,7 @@
 //   npm install --no-save puppeteer
 //   npx puppeteer browsers install chrome@<the version in capture-environment.json>
 //   node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged]
+//                                [--output-dir=<absolute path outside the repo>]
 //                                [--accept-environment-change
 //                                 --chrome-archive-revision=<digits>
 //                                 --chrome-archive-sha256=<64 lowercase hex>]
@@ -33,9 +34,14 @@
 // Every run then reports whether each staged PNG is unchanged, changed, or new
 // against the committed file. --check-unchanged writes nothing and exits
 // non-zero on any difference, which is how a maintainer proves a host reproduces
-// the committed rendering baseline.
+// the committed rendering baseline. --output-dir is the verification-only
+// sibling: the same capture and size validation publish into a throwaway
+// directory instead of docs/screenshots/, so a caller can compare two
+// independent runs byte-for-byte without touching the committed set. It cannot
+// be combined with --check-unchanged or --accept-environment-change.
 //
-// Captures go to a throwaway .staging-* directory under docs/screenshots. The
+// Captures go to a throwaway .staging-* directory under the destination
+// directory (docs/screenshots normally, --output-dir in verification mode). The
 // committed PNGs are replaced only after every image is captured and its size
 // is validated; a failure before or during that publish leaves the old set intact.
 // A hard kill skips cleanup, so a real run first sweeps stages older than an hour.
@@ -110,6 +116,7 @@ import {
   createScreenshotStage,
   describeScreenshotHashReport,
   removeScreenshotStage,
+  resolveCaptureOutputDir,
   screenshotHashProblems,
   sweepStaleScreenshotStages,
 } from './e2e/screenshot-output.mjs';
@@ -121,7 +128,25 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const pinnedClockPreload = new URL('./e2e/pinned-clock-preload.mjs', import.meta.url).href;
 const appPath = path.join(root, 'src', 'server', 'dist', 'app.js');
 const daemonPath = path.join(root, 'src', 'server', 'dist', 'terminal', 'daemon-main.js');
-const shotsDir = path.join(root, 'docs', 'screenshots');
+const approvedShotsDir = path.join(root, 'docs', 'screenshots');
+
+// --output-dir is a verification-only capture into a throwaway directory. It
+// must stay outside the checkout so a check can never rewrite the committed
+// images; the normal path keeps publishing to docs/screenshots.
+const parsedArgs = parseScreenshotArgs(process.argv.slice(2));
+let captureOutputDir = null;
+if (parsedArgs.ok && parsedArgs.outputDir) {
+  try {
+    captureOutputDir = resolveCaptureOutputDir({
+      root,
+      outputDir: parsedArgs.outputDir,
+    });
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}
+const shotsDir = captureOutputDir ?? approvedShotsDir;
 // Host paths are visible in the Skills and Terminal screenshots. Keep them
 // stable and outside the checkout so a capture does not depend on the worktree.
 const demoRoot = path.join(os.tmpdir(), 'aps-screenshots-demo');
@@ -140,6 +165,9 @@ const shots = Object.freeze({
   terminal: path.join(shotsDir, 'terminal.png'),
   help: path.join(shotsDir, 'help-getting-started.png'),
 });
+// The capture targets. `file` is the committed path normally and the
+// verification output path under --output-dir; labels stay stable so reports
+// and skip diagnostics still name the committed capture.
 const COMMITTED_SHOTS = Object.freeze(
   Object.entries(shots).map(([name, file]) => ({
     label: `docs/screenshots/${path.basename(file)}`,
@@ -179,7 +207,6 @@ const PLUGIN_SEEDS = Object.freeze([
 // The approved environment record names the exact browser this tool pins. It is
 // read before the Puppeteer guard so a first-run install hint names the pinned
 // build instead of "latest".
-const parsedArgs = parseScreenshotArgs(process.argv.slice(2));
 const approvedEnvironment = loadApprovedEnvironment();
 const approvedRecord = approvedEnvironment.ok ? approvedEnvironment.record : null;
 const acceptsEnvironmentChange = parsedArgs.ok && parsedArgs.acceptEnvironmentChange;
@@ -188,7 +215,12 @@ const acceptsEnvironmentChange = parsedArgs.ok && parsedArgs.acceptEnvironmentCh
 // on an unbuilt tree; a deliberate skip wins over "run npm run build first".
 const guard = await resolvePuppeteer({
   argv: process.argv.slice(2),
-  outputs: COMMITTED_SHOTS.map(({ label, file }) => ({ label, file })),
+  // Skip diagnostics name the real committed files even under --output-dir,
+  // where the capture targets live in a throwaway directory.
+  outputs: COMMITTED_SHOTS.map(({ label, name }) => ({
+    label,
+    file: path.join(approvedShotsDir, path.basename(shots[name])),
+  })),
   installHint: chromeInstallCommand(approvedRecord?.chromeVersion),
 });
 if (!guard.ok) {
@@ -1817,8 +1849,10 @@ try {
     };
     validateStaged();
 
-    const comparisons = compareScreenshotHashes({ targets });
-    for (const line of describeScreenshotHashReport(comparisons)) console.log(line);
+    const comparisons = captureOutputDir ? null : compareScreenshotHashes({ targets });
+    if (comparisons) {
+      for (const line of describeScreenshotHashReport(comparisons)) console.log(line);
+    }
 
     if (guard.checkUnchanged) {
       const problems = screenshotHashProblems(comparisons);
@@ -1835,7 +1869,14 @@ try {
         validate: validateStaged,
       });
       for (const shot of COMMITTED_SHOTS) {
-        console.log(`wrote ${path.relative(root, shot.file)}`);
+        if (captureOutputDir) {
+          console.log(`captured ${shot.file}`);
+        } else {
+          console.log(`wrote ${path.relative(root, shot.file)}`);
+        }
+      }
+      if (captureOutputDir) {
+        console.log('screenshots: verification capture wrote nothing to docs/screenshots');
       }
       // The record follows the image commit: a failed capture can never leave a
       // fingerprint that describes images nobody published.

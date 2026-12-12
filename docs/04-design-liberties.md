@@ -109,7 +109,8 @@ CI workflow published at `.github/workflows/ci.yml` from the `deploy/ci-workflow
 template, and a separate scheduled/PR-label screenshot-smoke workflow sourced from
 `deploy/screenshot-smoke-workflow.yml` and published to
 `.github/workflows/screenshot-smoke.yml` with a `workflow`-scoped credential, exercising
-the real browser capture against the persistent terminal daemon.
+the real browser capture against the persistent terminal daemon after a two-run
+byte-stability check that fails unless both independent captures are byte-identical.
 
 **Alternatives.** A system-wide unit; keeping the workflow only as an unpublished
 template.

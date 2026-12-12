@@ -135,7 +135,7 @@ daemon backend and keeps the socket inside the throwaway data dir, so a host ser
 an inherited setting cannot silently satisfy the capture. Before every shot it blurs the
 active element, clears any selection, and disables carets, animations, and transitions,
 so interactive paint state cannot leak into the committed PNGs. Reruns are byte-compared
-by SHA-256; Help is excluded because its text includes README test counts.
+by SHA-256 across every committed capture, including Help.
 
 The script refuses to run when either build is missing, corrupt, or no longer matches the
 content-hash manifest written by `npm run build`; rerun `npm run build` rather than
@@ -160,10 +160,10 @@ published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
 request labeled `screenshot-smoke`; installs a pinned Puppeteer, the Chrome for Testing
 build, and the `fonts-dejavu-core`/`fonts-dejavu-mono` host packages the terminal's
 monospace fallback needs, all recorded in `scripts/e2e/capture-environment.json`; refuses
-an active `agent-process-segments-terminal.service`, then runs
-`scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs its
-persistent-daemon proof and rewrites the terminal capture during the run. Reproduce it
-locally after the build and Puppeteer install above:
+an active `agent-process-segments-terminal.service`, proves the committed bytes reproduce
+twice in independent processes, then runs `scripts/screenshot-smoke.sh`. The smoke fails
+unless the capture logs its persistent-daemon proof and rewrites the terminal capture
+during the run. Reproduce it locally after the build and Puppeteer install above:
 
 ```bash
 ./scripts/screenshot-smoke.sh
@@ -942,7 +942,8 @@ children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the
 screenshot selector contract (exact test-id matchers, single-owner hooks, the
 harness-terminal thread with its pinned phase/view literals and fallback-only ClarifyChat),
 the screenshot environment report and hash/check-mode helpers,
-the interrupt cleanup coordinator, the clean-host screenshot-smoke wiring, the GitHub
+the two-run screenshot byte-stability driver, the interrupt cleanup coordinator,
+the clean-host screenshot-smoke wiring, the GitHub
 credential-scope preflight, the web fake-timer wait scanner, and the offline external-link
 classifier; it is not counted in the vitest totals.
 
@@ -1126,11 +1127,19 @@ every image and rewrites the record in that order; a changed Chrome version, pla
 architecture also needs `--chrome-archive-revision` and `--chrome-archive-sha256`, and the
 README's pinned URL/checksum must be updated. Otherwise recapture every image in one run
 and include the printed environment in the change description.
-`npm run test:e2e-env` guards the pins and the report/check helpers.
+
+The two-run proof captures twice into throwaway directories and compares the PNG bytes:
+`node scripts/screenshot-byte-stability.mjs` fails on the first image that differs between
+the runs and never writes the committed images. The clean-host smoke runs it after the
+build and before the publishing capture. Pass `--allow-missing-puppeteer` only to skip a
+host without the browser; the skip is loud and is not a pass.
+
+`npm run test:e2e-env` guards the pins, the report/check helpers, and the two-run driver.
 Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the
 spawned brain and daemon, and removes the temp board. The
 `deploy/screenshot-smoke-workflow.yml` source template runs the same capture through
-`scripts/screenshot-smoke.sh` on a clean host once published; see [Screens](#screens).
+`scripts/screenshot-smoke.sh` on a clean host once published, after the two-run
+byte-stability check; see [Screens](#screens).
 
 CI (`.github/workflows/ci.yml`, published byte-for-byte from the
 `deploy/ci-workflow.yml` template) runs an `npm audit --omit=dev --audit-level=high`
@@ -1145,7 +1154,8 @@ The clean-host screenshot smoke is a separate, opt-in workflow sourced from
 `.github/workflows/screenshot-smoke.yml` with a `workflow`-scoped credential. Once
 published, it runs the real capture daily, on manual dispatch, and on a PR labeled
 `screenshot-smoke`, using a pinned Puppeteer/Chrome install so the clean-host PTY path is
-exercised instead of only source-checked.
+exercised instead of only source-checked. Before the publishing capture it proves two
+independent captures are byte-identical, so drift cannot be masked by rewriting the images.
 
 A push that adds or edits a file under `.github/workflows/` also needs a `workflow`-scoped
 credential. Run `npm run check:github-scope` before such a push: exit 0 is the only green

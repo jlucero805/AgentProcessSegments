@@ -9,6 +9,7 @@ import {
   CHECK_UNCHANGED,
   CHROME_ARCHIVE_REVISION,
   CHROME_ARCHIVE_SHA256,
+  OUTPUT_DIR,
   classifyPuppeteerLoad,
   describeMissingPuppeteer,
   parseScreenshotArgs,
@@ -76,6 +77,7 @@ test('parseScreenshotArgs accepts the documented argument shapes', () => {
     allowMissing: false,
     checkUnchanged: false,
     acceptEnvironmentChange: false,
+    outputDir: null,
     chromeArchiveRevision: null,
     chromeArchiveSha256: null,
   };
@@ -100,8 +102,40 @@ test('parseScreenshotArgs accepts the documented argument shapes', () => {
   });
 });
 
-test('parseScreenshotArgs accepts the environment opt-in in any order', () => {
+test('parseScreenshotArgs accepts a verification output dir in its own mode', () => {
+  const outputDir = '/tmp/aps-screenshot-verification';
+  const parsed = parseScreenshotArgs([`${OUTPUT_DIR}=${outputDir}`]);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.outputDir, outputDir);
+  assert.equal(parsed.checkUnchanged, false);
+  assert.equal(parsed.acceptEnvironmentChange, false);
+
   for (const argv of [
+    [`${OUTPUT_DIR}=${outputDir}`, CHECK_UNCHANGED],
+    [`${OUTPUT_DIR}=${outputDir}`, ACCEPT_ENVIRONMENT_CHANGE],
+  ]) {
+    const conflict = parseScreenshotArgs(argv);
+    assert.equal(conflict.ok, false);
+    assert.match(conflict.lines.join('\n'), /cannot be combined/);
+  }
+
+  const bare = parseScreenshotArgs([OUTPUT_DIR]);
+  assert.equal(bare.ok, false);
+  assert.match(bare.lines.join('\n'), /requires a value/);
+
+  const empty = parseScreenshotArgs([`${OUTPUT_DIR}=`]);
+  assert.equal(empty.ok, false);
+  assert.match(empty.lines.join('\n'), /requires a value/);
+
+  const repeated = parseScreenshotArgs([
+    `${OUTPUT_DIR}=${outputDir}`,
+    `${OUTPUT_DIR}=/tmp/other`,
+  ]);
+  assert.equal(repeated.ok, false);
+  assert.match(repeated.lines.join('\n'), /given more than once/);
+});
+
+test('parseScreenshotArgs accepts the environment opt-in in any order', () => {  for (const argv of [
     [ACCEPT_ENVIRONMENT_CHANGE],
     [ALLOW_MISSING_PUPPETEER, ACCEPT_ENVIRONMENT_CHANGE],
     [ACCEPT_ENVIRONMENT_CHANGE, ALLOW_MISSING_PUPPETEER],
@@ -292,6 +326,20 @@ test('a successful load propagates --check-unchanged', async () => {
 
   assert.equal(result.ok, true);
   assert.equal(result.checkUnchanged, true);
+});
+
+test('a successful load propagates --output-dir', async () => {
+  const result = await resolvePuppeteer({
+    argv: [`${OUTPUT_DIR}=/tmp/aps-screenshot-verification`],
+    outputs,
+    load: async () => fakeModule,
+    stat: statWith(knownOutputs),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.outputDir, '/tmp/aps-screenshot-verification');
+  assert.equal(result.checkUnchanged, false);
+  assert.equal(result.acceptEnvironmentChange, false);
 });
 
 test('an unknown argument fails before the loader runs', async () => {

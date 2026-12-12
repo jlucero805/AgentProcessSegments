@@ -24,7 +24,9 @@ jobs:
     # manual runs do not have a label, so they run unconditionally.
     if: github.event_name != 'pull_request' || github.event.label.name == 'screenshot-smoke'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Three captures (two stability checks plus the publishing smoke) plus the
+    # toolchain/build steps need more than the previous one-capture budget.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -58,6 +60,13 @@ jobs:
         run: npx --no-install puppeteer browsers install chrome@159.0.8154.59
 
       - run: npm run build
+
+      # Prove two independent captures are byte-identical before the clean-host
+      # capture rewrites docs/screenshots/terminal.png. A missing browser fails
+      # here; the capture's skip flag is local-only and must never appear in this
+      # job.
+      - name: Two-run screenshot byte stability
+        run: node scripts/screenshot-byte-stability.mjs
 
       - name: Clean-host screenshot capture
         run: ./scripts/screenshot-smoke.sh

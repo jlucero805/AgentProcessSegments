@@ -10,6 +10,7 @@ import { statSync } from 'node:fs';
 export const ALLOW_MISSING_PUPPETEER = '--allow-missing-puppeteer';
 export const CHECK_UNCHANGED = '--check-unchanged';
 export const ACCEPT_ENVIRONMENT_CHANGE = '--accept-environment-change';
+export const OUTPUT_DIR = '--output-dir';
 export const CHROME_ARCHIVE_REVISION = '--chrome-archive-revision';
 export const CHROME_ARCHIVE_SHA256 = '--chrome-archive-sha256';
 
@@ -17,8 +18,8 @@ const SCREENSHOTS_PROFILE = {
   name: 'screenshots',
   usage:
     'usage: node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged] ' +
-    '[--accept-environment-change] [--chrome-archive-revision=<digits>] ' +
-    '[--chrome-archive-sha256=<64 lowercase hex>]',
+    '[--output-dir=<absolute path outside the repo>] [--accept-environment-change] ' +
+    '[--chrome-archive-revision=<digits>] [--chrome-archive-sha256=<64 lowercase hex>]',
   missingHeadline:
     'screenshots: puppeteer is not installed, so the screenshots were NOT refreshed:',
   skipHeadline: 'screenshots: SKIPPED - puppeteer is not installed, so nothing was captured.',
@@ -31,6 +32,7 @@ const SCREENSHOTS_PROFILE = {
     [ACCEPT_ENVIRONMENT_CHANGE]: 'acceptEnvironmentChange',
   }),
   valueFlags: Object.freeze({
+    [OUTPUT_DIR]: 'outputDir',
     [CHROME_ARCHIVE_REVISION]: 'chromeArchiveRevision',
     [CHROME_ARCHIVE_SHA256]: 'chromeArchiveSha256',
   }),
@@ -63,6 +65,7 @@ function parseGuardArgs(argv, profile) {
     allowMissing: false,
     checkUnchanged: false,
     acceptEnvironmentChange: false,
+    outputDir: null,
     chromeArchiveRevision: null,
     chromeArchiveSha256: null,
   };
@@ -111,6 +114,19 @@ function parseGuardArgs(argv, profile) {
       profile,
       `${CHROME_ARCHIVE_REVISION} and ${CHROME_ARCHIVE_SHA256} must be given together`,
     );
+  }
+
+  // The verification output is throwaway: it cannot rewrite the approved
+  // environment record, and comparing it with the committed baseline is a
+  // different mode. Keep each mode one clear thing.
+  if (parsed.outputDir !== null && parsed.acceptEnvironmentChange) {
+    return usageError(
+      profile,
+      `${OUTPUT_DIR} cannot be combined with ${ACCEPT_ENVIRONMENT_CHANGE}`,
+    );
+  }
+  if (parsed.outputDir !== null && parsed.checkUnchanged) {
+    return usageError(profile, `${OUTPUT_DIR} cannot be combined with ${CHECK_UNCHANGED}`);
   }
 
   // One mode verifies without writing, the other deliberately rewrites every
@@ -251,6 +267,7 @@ export async function resolvePuppeteer({
       puppeteer: loaded.puppeteer,
       checkUnchanged: parsed.checkUnchanged,
       acceptEnvironmentChange: parsed.acceptEnvironmentChange,
+      outputDir: parsed.outputDir,
     };
   }
   if (!loaded.missing) return describeBrokenPuppeteer(profile, loaded.error, installHint);

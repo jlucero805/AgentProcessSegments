@@ -47,12 +47,14 @@ digests.
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
 - 2103 vitest cases: 1400 server across 71 files (one environmental root-skip) and 703 web across 46 files, all green.
-- Six proof scripts: `scripts/smoke.sh` (built brain over a socket),
+- Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
   `scripts/e2e.mjs` (built brain + deterministic mock Claude, isolated DB, dedicated E2E
   cell, no KB indexing), `scripts/screenshot-smoke.sh` (real capture on a clean host;
-  scheduled/opt-in CI only, never in `npm test`), and `scripts/systemd-sandbox-probe.mjs`
+  scheduled/opt-in CI only, never in `npm test`), `scripts/screenshot-byte-stability.mjs`
+  (two independent captures into throwaway directories; fails unless their PNG bytes
+  match; CI smoke only, never in `npm test`), and `scripts/systemd-sandbox-probe.mjs`
   (manual transient-unit sandbox exercise; never in lint or CI).
 - Built: db and migrations, domain, request/cells/KB repositories, HTTP surface with
   NDJSON streams, engine with reattach and resume, stream parsers, worktrees, MCP server,
@@ -151,6 +153,7 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # screenshot paint freeze and bundled-font wait, stale
                                # screenshot artifacts, screenshot
                                # environment/hash-report and --check-unchanged guards,
+                               # two-run screenshot byte-stability guard,
                                # interrupt cleanup, clean-host screenshot-smoke wiring,
                                # native-module preflight, repair umask runner, GitHub scope
                                # preflight/grant, external-link classifier, web
@@ -182,6 +185,8 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # and temp dir
 node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without
                                # writing; exits non-zero on Chrome/font drift
+node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs;
+                               # fails unless the PNG bytes match
 ./scripts/screenshot-smoke.sh  # clean-host proof after build + Puppeteer/Chrome;
                                # fails on an active terminal unit and requires the
                                # persistent-daemon proof plus a fresh terminal.png
@@ -468,9 +473,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   A headless Chromium on this host needs the usual shared libraries (`libnss3`,
   `libnspr4`, `libatk*`, `libgbm1`, `libasound2`, …). The scheduled/opt-in
   `screenshot-smoke` workflow source installs the capture's pinned Chrome for Testing
-  build and DejaVu font packages, then runs `scripts/screenshot-smoke.sh` after it is
-  published; the smoke refuses an active `agent-process-segments-terminal.service` and
-  requires the capture's persistent-daemon proof plus a fresh `terminal.png`.
+  build and DejaVu font packages, then runs `scripts/screenshot-byte-stability.mjs` (two
+  independent captures into throwaway directories) before `scripts/screenshot-smoke.sh`
+  after it is published; the smoke refuses an active
+  `agent-process-segments-terminal.service` and requires the capture's persistent-daemon
+  proof plus a fresh `terminal.png`.
   `scripts/screenshot-smoke.test.mjs` guards that wiring, and checks the installed build
   and fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The interactive capture pins the same exact build and font set in that record

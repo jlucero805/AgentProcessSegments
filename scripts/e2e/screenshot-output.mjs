@@ -52,6 +52,36 @@ export function pngSize(file) {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
+/**
+ * Validate a verification-only capture directory. It must be absolute and
+ * outside the repository, so `--output-dir` can never overwrite a committed PNG
+ * or leave capture artifacts in the checkout. The path is normalized before the
+ * containment check so `docs/screenshots/../..` cannot slip through.
+ */
+export function resolveCaptureOutputDir({ root, outputDir }) {
+  if (typeof root !== 'string' || root === '') {
+    throw new TypeError('resolveCaptureOutputDir needs a repository root');
+  }
+  if (typeof outputDir !== 'string' || outputDir === '') {
+    throw new TypeError('resolveCaptureOutputDir needs an outputDir');
+  }
+  if (!path.isAbsolute(outputDir)) {
+    throw new Error('screenshots: --output-dir must be an absolute path');
+  }
+
+  const resolvedRoot = path.resolve(root);
+  const resolved = path.resolve(outputDir);
+  const relative = path.relative(resolvedRoot, resolved);
+  const insideRepository =
+    relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  if (insideRepository) {
+    throw new Error(
+      'screenshots: --output-dir must be outside the repository so it cannot rewrite the committed images',
+    );
+  }
+  return resolved;
+}
+
 /** Assert the staged copy of one screenshot has the expected pixel dimensions. */
 export function assertPngSize(target, expected) {
   assert.deepEqual(pngSize(target.staged), expected, `${target.label} has the wrong size`);

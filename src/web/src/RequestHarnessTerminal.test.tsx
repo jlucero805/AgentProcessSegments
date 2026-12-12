@@ -368,4 +368,87 @@ describe('RequestHarnessTerminal', () => {
     expect(screen.getByTestId('request-terminal-status')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
   });
+
+  it('hides the closed notice and Reopen while the transcript is open', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url, init) => {
+      if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+      if (url.endsWith('/harness-terminal') && init?.method === 'DELETE') {
+        return jsonResponse({ closed: true });
+      }
+      return undefined;
+    });
+
+    renderTranscriptPane([
+      { role: 'you', kind: 'text', text: 'Closed transcript line', ts: 1 },
+    ]);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Close request terminal' }));
+    expect(await screen.findByText(/Terminal closed/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(await screen.findByText('Closed transcript line')).toBeInTheDocument();
+    expect(screen.queryByText(/Terminal closed/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(screen.getByText(/Terminal closed/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+  });
+
+  it('hides the master-working banner and Take over while the transcript is open', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure')
+        ? jsonResponse({ error: 'session_busy', message: 'The master is working.' }, 409)
+        : undefined,
+    );
+
+    renderTranscriptPane([
+      { role: 'you', kind: 'text', text: 'Busy transcript line', ts: 1 },
+    ]);
+
+    expect(await screen.findByText(/Master is working/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Take over' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(await screen.findByText('Busy transcript line')).toBeInTheDocument();
+    expect(screen.queryByText(/Master is working/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Take over' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(screen.getByText(/Master is working/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Take over' })).toBeInTheDocument();
+  });
+
+  it('hides the unavailable banner and Retry terminal while the transcript is open', async () => {
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure')
+        ? jsonResponse({ error: 'terminal_unavailable', message: 'daemon down' }, 503)
+        : undefined,
+    );
+
+    renderTranscriptPane([
+      { role: 'you', kind: 'text', text: 'Unavailable transcript line', ts: 1 },
+    ]);
+
+    expect(await screen.findByText(/daemon down/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry terminal' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(await screen.findByText('Unavailable transcript line')).toBeInTheDocument();
+    expect(screen.queryByText(/daemon down/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry terminal' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(screen.getByText(/daemon down/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry terminal' })).toBeInTheDocument();
+  });
 });

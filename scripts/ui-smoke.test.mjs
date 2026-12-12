@@ -283,10 +283,14 @@ test('the shared locator guard rejects a reintroduced column family count', () =
   const source = readFileSync(script, 'utf8');
   const regressed = `${source}\nconst laneCount = document.querySelectorAll('[data-testid^="column-"]').length;`;
 
-  assert.ok(
-    captureLocatorProblems(regressed, 'ui-smoke.mjs').some((problem) =>
-      problem.includes('matches a family'),
-    ),
+  const problems = captureLocatorProblems(regressed, 'ui-smoke.mjs');
+  const family = problems.find((problem) => problem.includes('matches a family'));
+
+  assert.ok(family, 'a reintroduced column-* family matcher must be reported');
+  assert.match(
+    family,
+    /^ui-smoke\.mjs:\d+: /,
+    'the problem must name the smoke source and line, not the capture',
   );
 });
 

@@ -147,8 +147,9 @@ npm run check:docs             # local Markdown links, images, Help anchors, man
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
 npm run test:e2e-env           # node:test guards auto-discovered from scripts/**/*.test.mjs:
                                # proof-script spawn env, webhook receiver example,
-                               # missing-Puppeteer policy, exact board-lane selector,
-                               # capture selector contract (exact matchers,
+                               # missing-Puppeteer policy, exact board-lane selector
+                               # for the screenshot and ui-smoke waits, screenshot
+                               # and ui-smoke selector contract (exact matchers,
                                # single-owner hooks, pinned thread phase/view),
                                # screenshot paint freeze and bundled-font wait, stale
                                # screenshot artifacts, pinned visible fixture root,

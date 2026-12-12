@@ -968,8 +968,9 @@ local copies.
 `npm test` also runs `npm run test:e2e-env`, a `node:test` guard auto-discovered from
 `scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their
 children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the
-screenshot selector contract (exact test-id matchers, single-owner hooks, the
-harness-terminal thread with its pinned phase/view literals and fallback-only ClarifyChat),
+screenshot and ui-smoke selector contract (exact test-id matchers, single-owner hooks,
+the harness-terminal thread with its pinned phase/view literals and fallback-only
+ClarifyChat),
 the screenshot environment report and hash/check-mode helpers,
 the two-run screenshot byte-stability driver, the interrupt cleanup coordinator,
 the clean-host screenshot-smoke wiring, the GitHub

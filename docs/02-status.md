@@ -730,10 +730,10 @@ built and vended by the brain; real-CLI verification is still pending.
   (each run under a different `TMPDIR`), its per-route
   platform-font fingerprint (every captured route's visible text owners, not one
   brand title) and refusal/accept
-  path, its exact six-lane board wait, its selector contract (exact test-id matchers,
-  single-owner hooks, the harness-terminal thread with pinned phase/view literals and a
-  fallback-only ClarifyChat), its hook/slug contract, its interrupt
-  cleanup,
+  path, the exact six-lane board waits in both scripts, their shared selector contract
+  (exact test-id matchers, single-owner hooks, the harness-terminal thread with pinned
+  phase/view literals and a fallback-only ClarifyChat), both hook/slug contracts, their
+  interrupt cleanup,
   the clean-host screenshot-smoke
   wiring, the GitHub credential-scope preflight, the web fake-timer wait scanner, the
   repair umask runner, and the offline external-link classifier. CI

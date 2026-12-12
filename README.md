@@ -164,23 +164,30 @@ locally after the build and Puppeteer install above:
 ./scripts/screenshot-smoke.sh
 ```
 
-The browser and fonts are pinned by `scripts/e2e/capture-environment.json`. It records
-the approved Chrome for Testing build (`159.0.8154.59`, linux64 archive SHA-256
-`90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423`), the SPA's bundled
-`Inter Variable` family in `fonts`, the `fonts-dejavu-core`/`fonts-dejavu-mono` host
-packages and versions behind the terminal's monospace fallback under
-`informational.fontPackages`, and the host details used to reproduce the baseline. The
-run resolves that exact build from the Puppeteer cache, or
+The browser, its archive, and fonts are pinned by `scripts/e2e/capture-environment.json`.
+It records the approved Chrome for Testing build (`159.0.8154.59`, revision `1739869`),
+the linux64 archive URL
+`https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip`,
+and its SHA-256
+`90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423` under
+`informational.chromeArchive`, the SPA's bundled `Inter Variable` family in `fonts`, the
+`fonts-dejavu-core`/`fonts-dejavu-mono` host packages and versions behind the terminal's
+monospace fallback under `informational.fontPackages`, and the host details used to
+reproduce the baseline. The run resolves that exact build from the Puppeteer cache, or
 from `APS_SCREENSHOT_CHROME_PATH` when you point it at an existing copy. Before the first
 shot it compares the Chrome build, OS family and architecture, viewport scale,
 locale/timezone, font families, and launch flags with the record; a mismatch prints every
-differing value plus the pinned install command, the required font packages, and the
-deliberate opt-ins, then refuses to capture or publish anything.
+differing value plus the pinned install command, archive URL and SHA-256, required font
+packages, and the deliberate opt-ins, then refuses to capture or publish anything.
 `--accept-environment-change` is the deliberate opt-in: it recaptures and publishes every
 image in one run and only then rewrites the record, so a failed run cannot leave a
-fingerprint that describes unpublished images. Adopting a new environment makes the new
-images the baseline, so review them and include the printed environment in the change
-description.
+fingerprint that describes unpublished images. A changed Chrome version, platform, or
+architecture also needs `--chrome-archive-revision=<digits>` and
+`--chrome-archive-sha256=<64 lowercase hex>`; the revision comes from Chrome for Testing's
+known-good-versions JSON and the checksum from `sha256sum` on the downloaded archive.
+`scripts/screenshots.test.mjs` fails when the README stops naming the record's version,
+revision, checksum, or archive URL. Adopting a new environment makes the new images the
+baseline, so review them and include the printed environment in the change description.
 
 ![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
 
@@ -1098,17 +1105,20 @@ prints the Chrome build, OS/arch, viewport scale, locale/timezone, the platform 
 Chromium used, its launch flags, and the recorded host details, then reports each staged
 capture as unchanged, changed, or new against the committed file. The committed PNGs are
 a rendering baseline: a different Chrome major or OS can change bytes even with the clock
-pinned. Chrome and the rendered font families are pinned in
-`scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`, with the bundled Inter
-family in `fonts` and `fonts-dejavu-core`/`fonts-dejavu-mono` recorded as the host
-packages behind the terminal's monospace fallback); the run refuses to capture or publish
-when the environment does not match that record, and names each differing value with the
-pinned install command and font packages. Run `node scripts/screenshots.mjs --check-unchanged`
+pinned. Chrome, its archive, and the rendered font families are pinned in
+`scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`, with the record's archive
+URL/checksum, the bundled Inter family in `fonts`, and `fonts-dejavu-core`/`fonts-dejavu-mono`
+recorded as the host packages behind the terminal's monospace fallback); the run refuses
+to capture or publish when the environment does not match that record, and names each
+differing value with the pinned install command, archive URL/checksum, and font packages.
+Run `node scripts/screenshots.mjs --check-unchanged`
 before committing a refresh; it captures and validates without writing and exits non-zero
 on any difference. Treat a non-zero result as environment drift, not automatically a bug.
 A deliberate environment change uses `--accept-environment-change`, which republishes
-every image and rewrites the record in that order; otherwise recapture every image in one
-run and include the printed environment in the change description.
+every image and rewrites the record in that order; a changed Chrome version, platform, or
+architecture also needs `--chrome-archive-revision` and `--chrome-archive-sha256`, and the
+README's pinned URL/checksum must be updated. Otherwise recapture every image in one run
+and include the printed environment in the change description.
 `npm run test:e2e-env` guards the pins and the report/check helpers.
 Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the
 spawned brain and daemon, and removes the temp board. The

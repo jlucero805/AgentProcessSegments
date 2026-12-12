@@ -8,22 +8,27 @@
 //   npm install --no-save puppeteer
 //   npx puppeteer browsers install chrome@<the version in capture-environment.json>
 //   node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged]
-//                                [--accept-environment-change]
+//                                [--accept-environment-change
+//                                 --chrome-archive-revision=<digits>
+//                                 --chrome-archive-sha256=<64 lowercase hex>]
 //
 // A missing Puppeteer fails the run: a skipped capture is not a refresh of the
 // committed images. --allow-missing-puppeteer is the deliberate opt-out and
 // prints the current image timestamps instead. A missing, corrupt, or out-of-date
 // build also fails before anything is captured; rerun `npm run build` after changing code.
 //
-// The browser and font set are pinned by scripts/e2e/capture-environment.json.
+// The browser, archive, and font set are pinned by scripts/e2e/capture-environment.json.
 // The capture resolves that exact Chrome for Testing build from the Puppeteer
 // cache (or APS_SCREENSHOT_CHROME_PATH), prints the browser build, OS/arch,
 // viewport scale, locale/timezone, platform fonts, flags, and host details
 // before the first shot, and compares them with the record. A different Chrome
 // build, OS family/arch, viewport, locale/timezone, font family, or flag set
-// refuses the run before anything is captured and names every differing field.
-// --accept-environment-change is the deliberate opt-in: it captures and
-// republishes every image and then rewrites the record, in that order.
+// refuses the run before anything is captured and names every differing field,
+// including the pinned archive URL and checksum. --accept-environment-change is
+// the deliberate opt-in: it captures and republishes every image and then
+// rewrites the record, in that order. A changed Chrome build, platform, or
+// architecture must also pass --chrome-archive-revision and
+// --chrome-archive-sha256 so the record never inherits a stale checksum.
 //
 // Every run then reports whether each staged PNG is unchanged, changed, or new
 // against the committed file. --check-unchanged writes nothing and exits
@@ -74,6 +79,7 @@ import {
   createCaptureFingerprint,
   describeEnvironmentMismatches,
   formatCaptureEnvironment,
+  resolveChromeArchivePin,
 } from './e2e/capture-environment.mjs';
 import {
   CHROME_PATH_ENV,
@@ -1553,6 +1559,23 @@ async function capture() {
     console.log('  every committed image will be republished and the record rewritten');
   }
 
+  if (guard.acceptEnvironmentChange) {
+    const archive = resolveChromeArchivePin({
+      approved: approvedRecord,
+      chromeVersion: fingerprint.chromeVersion,
+      platform: fingerprint.platform,
+      arch: fingerprint.arch,
+      revision: parsedArgs.chromeArchiveRevision,
+      sha256: parsedArgs.chromeArchiveSha256,
+    });
+    if (!archive.ok) {
+      for (const line of archive.lines) console.error(line);
+      process.exitCode = 1;
+      return { refused: true };
+    }
+    fingerprint.informational.chromeArchive = archive.archive;
+  }
+
   await page.waitForSelector('[data-testid="sidebar"]', { timeout: 10_000 });
   await page.waitForSelector('[data-testid="new-request"]', { visible: true, timeout: 10_000 });
   for (const id of Object.values(seeded.cellIds)) {
@@ -1819,6 +1842,9 @@ try {
         } else {
           writeApprovedEnvironment(outcome.fingerprint);
           console.log(`updated ${path.relative(root, DEFAULT_ENVIRONMENT_FILE)}`);
+          console.log(
+            '  update README.md with the new pinned archive URL, revision, and sha256 before committing',
+          );
         }
       }
     }

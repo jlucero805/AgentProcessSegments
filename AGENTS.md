@@ -295,11 +295,13 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   first shot, then reports each staged capture as unchanged, changed, or new against the
   committed file. `--check-unchanged` writes nothing and exits non-zero on any
   difference, so a cross-host Chrome or font change is evidence to explain rather than
-  silent churn. The capture browser and fonts are pinned by
+  silent churn. The capture browser, archive, and fonts are pinned by
   `scripts/e2e/capture-environment.json`; a mismatch refuses the run before the first
-  shot and names each expected/actual value, the pinned install command, and the required
-  font packages, while `--accept-environment-change` republishes every image and then
-  rewrites the record. It
+  shot and names each expected/actual value, the pinned install command, the archive URL
+  and checksum, and the required font packages, while `--accept-environment-change`
+  republishes every image and then rewrites the record. A changed Chrome build, platform,
+  or architecture also needs `--chrome-archive-revision` and `--chrome-archive-sha256`.
+  It
   starts its own terminal daemon from the built `daemon-main.js` with the same pins, so
   the terminal capture stays on the daemon backend and never attaches to the host's
   socket. Before staging the demo board it asserts the pins still require that daemon and

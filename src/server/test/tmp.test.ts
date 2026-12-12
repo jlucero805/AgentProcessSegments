@@ -22,6 +22,197 @@ async function runSweeper(
   return result.stdout;
 }
 
+const OS_MODULE = /^(?:node:)?os$/;
+const IMPORT_FROM = /\bimport\s+([\s\S]*?)\s+from\s+(['"])([^'"]+)\2/g;
+const IMPORT_EQUALS =
+  /\bimport\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*(['"])(?:node:)?os\2\s*\)/g;
+const REQUIRE_OS_BINDING =
+  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*(['"])(?:node:)?os\2\s*\)/g;
+const REQUIRE_TMPDIR =
+  /require\(\s*(['"])(?:node:)?os\1\s*\)\s*(?:\??\.\s*tmpdir\b|\??\.?\s*\[\s*(['"])tmpdir\2\s*\])/;
+const DESTRUCTURE_REQUIRE =
+  /\b(?:const|let|var)\s*\{([\s\S]*?)\}\s*=\s*require\(\s*(['"])(?:node:)?os\2\s*\)/g;
+
+/** Escape one identifier so it can be embedded in a regular expression. */
+function escapeIdentifier(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** `binding.tmpdir`, `binding?.tmpdir`, or `binding['tmpdir']`. */
+function memberReads(binding: string): RegExp {
+  const name = escapeIdentifier(binding);
+  return new RegExp(
+    `\\b${name}\\s*(?:\\??\\.\\s*tmpdir\\b|\\??\\.?\\s*\\[\\s*(['"])tmpdir\\1\\s*\\])`,
+  );
+}
+
+/** `const { ... } = binding` for one os binding. */
+function destructuresFrom(binding: string): RegExp {
+  return new RegExp(
+    `\\b(?:const|let|var)\\s*\\{([\\s\\S]*?)\\}\\s*=\\s*${escapeIdentifier(binding)}\\s*;?`,
+    'g',
+  );
+}
+
+/**
+ * Every reason `source`, a test file relative to `testDir`, must not create its own
+ * temp directory. Raw literals stay as backstops, so a commented-out `os.tmpdir()`
+ * or `mkdtemp` keeps failing as it always has.
+ */
+function tempDirOffenders(file: string, source: string): string[] {
+  const reasons: string[] = [];
+  const add = (reason: string): void => {
+    const message = `${file}: ${reason}`;
+    if (!reasons.includes(message)) reasons.push(message);
+  };
+
+  if (source.includes('mkdtemp')) {
+    add('creates temp dirs with mkdtemp; use tmpDir() from ./tmp.js');
+  }
+  if (source.includes('os.tmpdir(')) {
+    add('calls os.tmpdir(); use tmpDir() from ./tmp.js');
+  }
+
+  const bindings = new Set<string>();
+
+  for (const match of source.matchAll(IMPORT_FROM)) {
+    if (!OS_MODULE.test(match[3] ?? '')) continue;
+    const clause = match[1] ?? '';
+
+    const named = /\{([\s\S]*?)\}/.exec(clause);
+    for (const entry of (named?.[1] ?? '').split(',')) {
+      const imported = entry.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]?.trim();
+      if (imported === 'tmpdir') {
+        add('imports tmpdir from node:os; use tmpDir() from ./tmp.js');
+      }
+    }
+
+    const namespace = /\*\s+as\s+([A-Za-z_$][\w$]*)/.exec(clause);
+    if (namespace?.[1] !== undefined) bindings.add(namespace[1]);
+
+    const defaultBinding = /^\s*([A-Za-z_$][\w$]*)\s*(?:,|$)/.exec(clause);
+    if (defaultBinding?.[1] !== undefined) bindings.add(defaultBinding[1]);
+  }
+
+  for (const match of source.matchAll(IMPORT_EQUALS)) {
+    if (match[1] !== undefined) bindings.add(match[1]);
+  }
+  for (const match of source.matchAll(REQUIRE_OS_BINDING)) {
+    if (match[1] !== undefined) bindings.add(match[1]);
+  }
+
+  if (REQUIRE_TMPDIR.test(source)) {
+    add('reads tmpdir from a require() of node:os; use tmpDir() from ./tmp.js');
+  }
+
+  for (const match of source.matchAll(DESTRUCTURE_REQUIRE)) {
+    if (/\btmpdir\b/.test(match[1] ?? '')) {
+      add('destructures tmpdir from node:os; use tmpDir() from ./tmp.js');
+    }
+  }
+
+  for (const binding of bindings) {
+    if (memberReads(binding).test(source)) {
+      add(`reads tmpdir from ${binding}; use tmpDir() from ./tmp.js`);
+    }
+    for (const match of source.matchAll(destructuresFrom(binding))) {
+      if (/\btmpdir\b/.test(match[1] ?? '')) {
+        add(`destructures tmpdir from ${binding}; use tmpDir() from ./tmp.js`);
+      }
+    }
+  }
+
+  return reasons;
+}
+
+const tempDirFixtures: Array<{ file: string; source: string; rejected: boolean }> = [
+  {
+    file: 'named.ts',
+    source: "import { tmpdir } from 'node:os';\ntmpdir();\n",
+    rejected: true,
+  },
+  {
+    file: 'named-bare.ts',
+    source: "import { tmpdir as hostTmp } from 'os';\nhostTmp();\n",
+    rejected: true,
+  },
+  {
+    file: 'default.ts',
+    source: "import nodeOs from 'node:os';\nnodeOs.tmpdir();\n",
+    rejected: true,
+  },
+  {
+    file: 'optional.ts',
+    source: "import nodeOs from 'node:os';\nnodeOs?.tmpdir();\n",
+    rejected: true,
+  },
+  {
+    file: 'namespace.ts',
+    source: "import * as nodeOs from 'node:os';\nnodeOs['tmpdir']();\n",
+    rejected: true,
+  },
+  {
+    file: 'destructured-require.ts',
+    source: "const { tmpdir } = require('node:os');\n",
+    rejected: true,
+  },
+  {
+    file: 'renamed-require.ts',
+    source: "const { tmpdir: hostTmp } = require('os');\n",
+    rejected: true,
+  },
+  {
+    file: 'require-binding.ts',
+    source: "const nodeOs = require('node:os');\nnodeOs.tmpdir();\n",
+    rejected: true,
+  },
+  {
+    file: 'require-member.ts',
+    source: "const hostTmp = require('node:os').tmpdir;\n",
+    rejected: true,
+  },
+  {
+    file: 'destructured-binding.ts',
+    source: "import nodeOs from 'node:os';\nconst { tmpdir: hostTmp } = nodeOs;\n",
+    rejected: true,
+  },
+  {
+    file: 'import-equals.ts',
+    source: "import nodeOs = require('node:os');\nnodeOs.tmpdir();\n",
+    rejected: true,
+  },
+  {
+    file: 'mkdtemp-alias.ts',
+    source: "import { mkdtempSync as makeTemp } from 'node:fs';\n",
+    rejected: true,
+  },
+  {
+    file: 'mkdtemp-namespace.ts',
+    source: "import * as fs from 'node:fs';\nfs.mkdtempSync('/tmp/host-');\n",
+    rejected: true,
+  },
+  {
+    file: 'homedir.ts',
+    source: "import os from 'node:os';\nconst home = os.homedir();\n",
+    rejected: false,
+  },
+  {
+    file: 'named-homedir.ts',
+    source: "import { homedir } from 'node:os';\nhomedir();\n",
+    rejected: false,
+  },
+  {
+    file: 'comment.ts',
+    source: '// tmpdir() lives behind tmpDir() in test/tmp.ts\nconst value = 1;\n',
+    rejected: false,
+  },
+  {
+    file: 'unrelated-object.ts',
+    source: 'const config = { tmpdir: 1 };\nconfig.tmpdir;\n',
+    rejected: false,
+  },
+];
+
 describe('test temp dirs', () => {
   it('creates fixtures under one per-file root', () => {
     const first = tmpDir('guard-first');
@@ -37,16 +228,30 @@ describe('test temp dirs', () => {
   });
 
   it('keeps temp-dir creation out of individual test files', () => {
-    const needles = ['mkdtemp', ['os', 'tmpdir('].join('.')];
+    for (const fixture of tempDirFixtures) {
+      const found = tempDirOffenders(fixture.file, fixture.source);
+      if (fixture.rejected) {
+        expect(found, `${fixture.file} must be rejected`).not.toEqual([]);
+        expect(found.join('\n'), `${fixture.file} names its own path`).toContain(
+          fixture.file,
+        );
+      } else {
+        expect(found, `${fixture.file} must be allowed`).toEqual([]);
+      }
+    }
+
+    const offenders: string[] = [];
 
     for (const file of walkFiles(testDir)) {
       if (!file.endsWith('.ts')) continue;
       if (file === 'tmp.ts' || file === 'tmp.test.ts') continue;
-      const source = readFileSync(path.join(testDir, file), 'utf8');
-      for (const needle of needles) {
-        expect(source, `${file} should use tmpDir() from test/tmp.ts`).not.toContain(needle);
-      }
+      offenders.push(...tempDirOffenders(file, readFileSync(path.join(testDir, file), 'utf8')));
     }
+
+    expect(
+      offenders,
+      'import tmpDir() from test/tmp.ts; do not create temp dirs directly',
+    ).toEqual([]);
   });
 
   it('sweeps stale mkdtemp dirs only, and only with --apply', async ({ signal }) => {

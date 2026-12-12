@@ -313,8 +313,10 @@ built and vended by the brain; real-CLI verification is still pending.
   hook and MCP stripping, replace-on-reinstall, slug-guarded removal, and slash-command
   discovery from `commands/**/*.md` and `skills/*/SKILL.md`. Local directory sources are
   accepted in addition to `http(s)`, `git`, and `ssh` (D9).
-- SPA (`src/web`): Vite + React 18 + Tailwind v3, dark by default. Five board columns
-  with drag-to-advance, a cell bar with inline create/rename/delete, a create modal, a
+- SPA (`src/web`): Vite + React 18 + Tailwind v3, dark by default. Six board columns
+  (Requests, Plan, Implement, Review, Merge, Finalize) with card drag to any lane and
+  header drag to reorder the lanes (order kept per browser), a cell bar with inline
+  create/rename/delete, a create modal, a
   Finalize-column **Index all** control with a four-second two-click confirm, a
   right-side request drawer with editable fields and two-step confirms, assistant-ui
   chat with markdown and tool cards, slash-command autocomplete from `/api/commands`,

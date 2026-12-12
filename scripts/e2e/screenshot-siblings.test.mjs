@@ -16,6 +16,7 @@ import {
   DEFAULT_SCREENSHOT_SIBLING_AGE_MS,
   sweepStaleScreenshotSiblings,
 } from './screenshot-siblings.mjs';
+import { createScreenshotStage, SCREENSHOT_STAGE_PREFIX } from './screenshot-output.mjs';
 
 const NOW = 1_700_000_000_000;
 const HOUR_MS = 60 * 60_000;
@@ -44,6 +45,14 @@ function write(file, body, mtime) {
     const date = new Date(mtime);
     utimesSync(file, date, date);
   }
+}
+
+function makeStage(shotsDir, suffix, mtime) {
+  const dir = path.join(shotsDir, `${SCREENSHOT_STAGE_PREFIX}${suffix}`);
+  mkdirSync(dir, { recursive: true });
+  const date = new Date(mtime);
+  utimesSync(dir, date, date);
+  return dir;
 }
 
 test('exports the one-hour default age', () => {
@@ -102,11 +111,12 @@ test('removes old .staging-* directories but keeps fresh or file-shaped decoys',
   write(board, 'board');
   const docs = path.dirname(board);
 
-  const oldStage = path.join(docs, '.staging-old123');
-  const freshStage = path.join(docs, '.staging-new123');
-  const fileDecoy = path.join(docs, '.staging-file');
-  const emptySuffix = path.join(docs, '.staging-');
+  const oldStage = path.join(docs, `${SCREENSHOT_STAGE_PREFIX}old123`);
+  const freshStage = path.join(docs, `${SCREENSHOT_STAGE_PREFIX}new123`);
+  const fileDecoy = path.join(docs, `${SCREENSHOT_STAGE_PREFIX}file`);
+  const emptySuffix = path.join(docs, SCREENSHOT_STAGE_PREFIX);
   write(path.join(oldStage, 'board.png'), 'staged', NOW - 2 * HOUR_MS);
+  write(path.join(oldStage, 'previous', 'board.png'), 'old', NOW - 2 * HOUR_MS);
   write(path.join(freshStage, 'board.png'), 'staged', NOW - 10 * 60_000);
   write(fileDecoy, 'not a directory', NOW - 2 * HOUR_MS);
   mkdirSync(emptySuffix, { recursive: true });
@@ -135,7 +145,7 @@ test('reports a staging-directory removal failure and continues', (t) => {
   const board = destination(root);
   write(board, 'board');
   const docs = path.dirname(board);
-  const stage = path.join(docs, '.staging-fail123');
+  const stage = path.join(docs, `${SCREENSHOT_STAGE_PREFIX}fail123`);
   write(path.join(stage, 'board.png'), 'staged', NOW - 2 * HOUR_MS);
   const oldMtime = new Date(NOW - 2 * HOUR_MS);
   utimesSync(stage, oldMtime, oldMtime);
@@ -167,6 +177,114 @@ test('reports a staging-directory removal failure and continues', (t) => {
   assert.match(result.failed[0].message, /injected staging removal failure/);
   assert.equal(messages.length, 1);
   assert.equal(fs.existsSync(stage), true);
+});
+
+test('keeps a symlink that carries the stage prefix', (t) => {
+  const root = tempDir(t);
+  const board = destination(root);
+  write(board, 'board');
+  const docs = path.dirname(board);
+  const notes = path.join(docs, 'notes');
+  mkdirSync(notes);
+  const link = path.join(docs, `${SCREENSHOT_STAGE_PREFIX}link`);
+  fs.symlinkSync(notes, link);
+  const stamp = new Date(NOW - 2 * HOUR_MS);
+  utimesSync(notes, stamp, stamp);
+  fs.lutimesSync(link, stamp, stamp);
+
+  const result = sweepStaleScreenshotSiblings({
+    destinations: [board],
+    now: NOW,
+    olderThanMs: HOUR_MS,
+  });
+
+  assert.deepEqual(result, { removed: [], failed: [] });
+  assert.equal(fs.existsSync(notes), true);
+  assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+});
+
+test('recognizes an old stage created by createScreenshotStage', (t) => {
+  const root = tempDir(t);
+  const board = destination(root);
+  write(board, 'board');
+  const stage = createScreenshotStage({
+    shotsDir: path.dirname(board),
+    targets: [{ name: 'board', label: 'docs/screenshots/board.png', file: board }],
+  });
+  const stamp = new Date(NOW - 2 * HOUR_MS);
+  utimesSync(stage.dir, stamp, stamp);
+
+  const result = sweepStaleScreenshotSiblings({
+    destinations: [board],
+    now: NOW,
+    olderThanMs: HOUR_MS,
+  });
+
+  assert.deepEqual(result.removed, [path.resolve(stage.dir)]);
+  assert.deepEqual(result.failed, []);
+  assert.equal(fs.existsSync(stage.dir), false);
+});
+
+test('applies the age gate to staging directories', (t) => {
+  const root = tempDir(t);
+  const board = destination(root);
+  write(board, 'board');
+  const docs = path.dirname(board);
+  const young = makeStage(docs, 'young', NOW - HOUR_MS + 1);
+  const boundary = makeStage(docs, 'boundary', NOW - HOUR_MS);
+  const future = makeStage(docs, 'future', NOW + 60_000);
+
+  const result = sweepStaleScreenshotSiblings({
+    destinations: [board],
+    now: NOW,
+    olderThanMs: HOUR_MS,
+  });
+
+  assert.deepEqual(result.removed, [path.resolve(boundary)]);
+  assert.deepEqual(result.failed, []);
+  assert.equal(fs.existsSync(young), true);
+  assert.equal(fs.existsSync(boundary), false);
+  assert.equal(fs.existsSync(future), true);
+});
+
+test('treats a staging directory that vanishes before stat or removal as already gone', (t) => {
+  const root = tempDir(t);
+  const board = destination(root);
+  write(board, 'board');
+  const docs = path.dirname(board);
+  const vanishedOnStat = makeStage(docs, 'stat', NOW - 2 * HOUR_MS);
+  const vanishedOnRemove = makeStage(docs, 'remove', NOW - 2 * HOUR_MS);
+
+  const gone = () => {
+    const error = new Error('gone');
+    error.code = 'ENOENT';
+    return error;
+  };
+  const fsSeam = {
+    ...fs,
+    lstatSync(file) {
+      if (path.resolve(file) === path.resolve(vanishedOnStat)) throw gone();
+      return fs.lstatSync(file);
+    },
+    rmSync(target, options) {
+      if (path.resolve(target) === path.resolve(vanishedOnRemove)) throw gone();
+      return fs.rmSync(target, options);
+    },
+  };
+  const messages = [];
+
+  const result = sweepStaleScreenshotSiblings({
+    destinations: [board],
+    now: NOW,
+    olderThanMs: HOUR_MS,
+    fs: fsSeam,
+    log: (message) => messages.push(message),
+  });
+
+  assert.deepEqual(result, { removed: [], failed: [] });
+  assert.deepEqual(messages, []);
+  assert.equal(fs.existsSync(vanishedOnStat), true);
+  assert.equal(fs.existsSync(vanishedOnRemove), true);
 });
 
 test('keeps the exact age boundary and future mtimes', (t) => {

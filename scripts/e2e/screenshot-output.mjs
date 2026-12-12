@@ -8,38 +8,29 @@
 // synchronously, restoring the previous set if any rename fails.
 //
 // A SIGKILL, OOM kill, or power loss skips cleanup and leaves the staging
-// directory behind, so a real run sweeps stages older than the age gate before
-// it creates its own. The prefix lives here so the creator and the sweep cannot
-// drift apart.
+// directory behind, so a real run sweeps stale stages through
+// scripts/e2e/screenshot-siblings.mjs before it creates its own. The prefix
+// lives here so the stage creator and that sweep cannot drift apart.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   rmSync,
 } from 'node:fs';
 import path from 'node:path';
 
 export const SCREENSHOT_STAGE_PREFIX = '.staging-';
-export const DEFAULT_SCREENSHOT_STAGE_AGE_MS = 60 * 60_000;
 
 const defaultFs = Object.freeze({
   existsSync,
-  lstatSync,
   mkdirSync,
-  readdirSync,
   renameSync,
   rmSync,
 });
-
-function describe(error) {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -164,72 +155,6 @@ export function createScreenshotStage({ shotsDir, targets, mkdtemp = mkdtempSync
 /** Remove a staging directory, including any previous/ backup left by a failed commit. */
 export function removeScreenshotStage(dir, { remove = rmSync } = {}) {
   remove(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-}
-
-/**
- * Remove capture staging directories left behind by a hard-killed run. Only
- * direct children of `shotsDir` that use the shared stage prefix, are real
- * directories, and are strictly older than the age gate are candidates, so a
- * live run's stage, the committed PNGs, and unrelated hidden files stay put.
- */
-export function sweepStaleScreenshotStages({
-  shotsDir,
-  ageMs = DEFAULT_SCREENSHOT_STAGE_AGE_MS,
-  now = Date.now,
-  fs = defaultFs,
-  log = (message) => console.error(message),
-} = {}) {
-  if (typeof shotsDir !== 'string' || shotsDir === '') {
-    throw new TypeError('sweepStaleScreenshotStages needs a shotsDir');
-  }
-  if (!Number.isFinite(ageMs) || ageMs < 0) {
-    throw new TypeError('sweepStaleScreenshotStages needs a non-negative ageMs');
-  }
-  if (typeof now !== 'function') {
-    throw new TypeError('sweepStaleScreenshotStages needs a now function');
-  }
-
-  const removed = [];
-  const failed = [];
-  const fail = (name, error) => {
-    const message = describe(error);
-    failed.push({ name, message });
-    log(`screenshots: could not sweep stale stage ${name}: ${message}`);
-  };
-
-  let entries;
-  try {
-    entries = fs.readdirSync(shotsDir);
-  } catch (error) {
-    if (error.code === 'ENOENT') return { removed, failed };
-    fail(shotsDir, error);
-    return { removed, failed };
-  }
-
-  const cutoff = now() - ageMs;
-  for (const name of entries) {
-    if (!name.startsWith(SCREENSHOT_STAGE_PREFIX)) continue;
-    const entry = path.join(shotsDir, name);
-    let stats;
-    try {
-      stats = fs.lstatSync(entry);
-    } catch (error) {
-      // A vanished entry is already gone; anything else is reported and skipped.
-      if (error.code !== 'ENOENT') fail(name, error);
-      continue;
-    }
-    // lstat keeps a matching symlink out of the sweep even when it points at a
-    // directory that is old enough to delete.
-    if (!stats.isDirectory() || stats.mtimeMs >= cutoff) continue;
-    try {
-      fs.rmSync(entry, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-      removed.push(entry);
-    } catch (error) {
-      if (error.code !== 'ENOENT') fail(name, error);
-    }
-  }
-
-  return { removed, failed };
 }
 
 /**

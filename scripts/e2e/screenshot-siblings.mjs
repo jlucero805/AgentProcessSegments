@@ -5,14 +5,15 @@
 // `.<basename>.<suffix>.tmp` / `.bak` commit siblings. Normal cleanup removes
 // both, but SIGKILL or power loss cannot. This helper removes only artifacts
 // that belong to a known screenshot run and are old enough that no live run can
-// own them.
+// own them. The staging prefix is imported from screenshot-output.mjs so the
+// stage creator and this sweep cannot drift apart.
 import * as nodeFs from 'node:fs';
 import path from 'node:path';
+import { SCREENSHOT_STAGE_PREFIX } from './screenshot-output.mjs';
 
 export const DEFAULT_SCREENSHOT_SIBLING_AGE_MS = 60 * 60_000;
 const SUFFIX_PATTERN = /^[A-Za-z0-9._-]+$/;
 const KINDS = new Set(['tmp', 'bak']);
-const STAGING_PREFIX = '.staging-';
 
 function describe(error) {
   return error instanceof Error ? error.message : String(error);
@@ -35,7 +36,9 @@ function isCommitSibling(name, basenames) {
 }
 
 function isStagingDirectory(name) {
-  return name.startsWith(STAGING_PREFIX) && name.length > STAGING_PREFIX.length;
+  return (
+    name.startsWith(SCREENSHOT_STAGE_PREFIX) && name.length > SCREENSHOT_STAGE_PREFIX.length
+  );
 }
 
 /**

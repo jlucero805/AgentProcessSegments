@@ -194,6 +194,18 @@ known-good-versions JSON and the checksum from `sha256sum` on the downloaded arc
 revision, checksum, or archive URL. Adopting a new environment makes the new images the
 baseline, so review them and include the printed environment in the change description.
 
+**A moved fixture pin is a recapture, not a refresh.** `scripts/e2e/pinned-clock.mjs`
+fixes the one instant every capture renders, and `scripts/e2e/fixture-id.mjs` derives each
+seeded id from a stable `fixtureId()` label, so a real date change or a fresh UUID cannot
+alter the PNGs. Moving `PINNED_NOW`, adding or renaming a `fixtureId()` label, or changing
+the pinned locale/font/browser record in `scripts/e2e/capture-environment.json` therefore
+changes the committed images on purpose: recapture the full set once, review it, and
+commit that single output instead of treating it as a routine refresh or letting CI fix the
+bytes. Prove the new baseline is deterministic by capturing twice and diffing the SHA-256
+sums of the non-Help images (the Help capture includes the README test counts);
+`scripts/screenshots.mjs --check-unchanged` compares a fresh capture against the committed
+set without writing.
+
 ![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
 
 *Floor: six process columns, cell filters, agent status, and unchecked-work markers.*

@@ -313,9 +313,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/e2e/pinned-clock-preload.mjs` `--import` hook), and the capture browser at
   one fixture instant from `scripts/e2e/pinned-clock.mjs`, and derives fixture ids from
   stable labels through `scripts/e2e/fixture-id.mjs`, so a real date change or a fresh
-  UUID cannot alter the images. Changing the pin or a fixture label changes the committed
-  images on purpose, so treat it as a deliberate recapture rather than a routine refresh.
-  The Claude and MCP smokes keep deliberate
+  UUID cannot alter the images. The Claude and MCP smokes keep deliberate
   `SBOX_*` pins to prove the legacy aliases: scrubbing inherited `APS_*` first is what
   makes those pins authoritative. The Claude smoke pins its legacy
   `SBOX_CONFIG`/`SBOX_PROCESS`/`SBOX_ERROR_LOG` paths; the MCP smoke pins the canonical
@@ -523,12 +521,25 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `src/web/dist/.build.json` or `src/server/dist/.build.json` before any image is
   written; `scripts/e2e/build-freshness.test.mjs` proves that policy and
   `scripts/e2e/build-manifest.test.mjs` proves the writer without a build, Puppeteer, or
-  Chrome. The manual byte-stability proof is two consecutive captures whose non-Help
-  SHA-256 sums match, because Help text includes README test counts. Before capture,
+  Chrome. Before capture,
   it also sweeps stale hidden `.staging-*` directories and `.tmp`/`.bak` commit
   siblings older than an hour from `docs/screenshots/`;
   `scripts/e2e/screenshot-siblings.test.mjs` proves the age gate, exact-name matching,
   and best-effort error handling without Puppeteer.
+- **A moved screenshot pin is a deliberate recapture, not a refresh.** The capture runs
+  its seed, spawned server, and browser at one fixture instant from
+  `scripts/e2e/pinned-clock.mjs` (`PINNED_NOW`) and derives every seeded id from a stable
+  label through `scripts/e2e/fixture-id.mjs` (`fixtureId()`), so wall-clock time and a
+  fresh UUID cannot alter the committed images. Moving the pin, adding or renaming a `fixtureId()` label, or changing the
+  locale/font/browser record in `scripts/e2e/capture-environment.json` (bundled Inter,
+  the `DejaVu` host fallback, `--lang=en-US`, the Chrome for Testing build) changes
+  `docs/screenshots/*.png` on purpose. Capture the full set once, review it, and commit
+  that single output; never land it as a routine refresh or let CI or a later run
+  silently absorb the bytes. Prove determinism by capturing twice and diffing the
+  SHA-256 sums of the non-Help images, because the Help text includes the README test
+  counts; `scripts/screenshots.mjs --check-unchanged` compares a fresh capture with the
+  committed set and writes nothing. A changed environment record still goes through
+  `--accept-environment-change`; the result is one deliberate recapture, not churn.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning
   `cookie`.

@@ -12,7 +12,7 @@
   "scripts": {
     "build": "npm run build --workspace src/web && npm run build --workspace src/server",
     "typecheck": "npm run typecheck --workspace src/server && npm run typecheck --workspace src/web",
-    "lint": "npm run --silent lint:js && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md",
+    "lint": "npm run --silent lint:js && npm run --silent check:web-timer-waits && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md",
     "prelint:js": "node scripts/check-dev-deps.mjs lint-js",
     "lint:js": "eslint . --max-warnings=0",
     "lint:sh": "for f in deploy/*.sh scripts/*.sh; do bash -n \"$f\" || exit 1; shellcheck --severity=warning \"$f\" || exit 1; done",
@@ -26,6 +26,7 @@
     "test:web-stress": "node scripts/web-stress.mjs",
     "test:server-stress": "node scripts/web-stress.mjs --suite server",
     "check:docs": "npm test --workspace src/web -- doc-links",
+    "check:web-timer-waits": "node scripts/check-web-timer-waits.mjs",
     "check:test-counts": "node scripts/check-test-counts.mjs",
     "check:docs:external": "node scripts/check-external-links.mjs",
     "check:github-scope": "node scripts/check-github-scope.mjs",

@@ -713,8 +713,9 @@ built and vended by the brain; real-CLI verification is still pending.
   script's missing-Puppeteer policy, its paint freeze before each capture, its stale
   screenshot artifact sweep, its environment report and staged-vs-committed
   hash/`--check-unchanged` mode, its hook/slug contract, its interrupt cleanup, the
-  clean-host screenshot-smoke wiring, the GitHub credential-scope preflight, the repair
-  umask runner, and the offline external-link classifier. CI
+  clean-host screenshot-smoke wiring, the GitHub credential-scope preflight, the web
+  fake-timer wait scanner, the repair umask runner, and the offline external-link
+  classifier. CI
   runs the E2E and MCP stdio smoke steps with the same hostile `SBOX_*`/`APS_*`
   overrides (including `APS_REQUEST_ID`/`SBOX_REQUEST_ID`) exported, so a regression
   that leaks the host env into either proof fails the build;

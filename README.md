@@ -904,8 +904,8 @@ rejects local copies of that helper and inline `mode & 0o777` masks.
 children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the
 screenshot environment report and hash/check-mode helpers, the interrupt cleanup
 coordinator, the clean-host screenshot-smoke wiring, the GitHub credential-scope
-preflight, and the offline external-link classifier; it is not counted in the vitest
-totals.
+preflight, the web fake-timer wait scanner, and the offline external-link classifier;
+it is not counted in the vitest totals.
 
 `npm run test:web-stress` and `npm run test:server-stress` are the manual parallel-load
 proofs for the web and server suites. They share one runner

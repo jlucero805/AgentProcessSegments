@@ -4595,6 +4595,11 @@ report remains the signal for that residual drift. The baseline can only be rege
 on a host that matches the record, and no CI job installs Chrome, so the pin is verified
 by the manual two-run proof recorded in the change handoff.
 
+**Superseded by D176.** Inter is bundled now, so the recorded families are the SPA's own
+webfont; the DejaVu packages stay recorded only because the terminal and the harness
+transcript still fall back to a host monospace face. The images were recaptured once, as
+predicted here.
+
 ## D176. The SPA bundles Inter, so screenshot text no longer uses a host font
 
 **Context.** D175 pinned Chrome and the host's platform fonts because the SPA only

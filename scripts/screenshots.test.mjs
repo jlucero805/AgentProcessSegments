@@ -878,3 +878,25 @@ test('screenshots capture validates daemon pins before staging and shares one en
   assert.ok(waitForTerminal < stageTerminal, 'terminal readiness must precede staging');
   assert.ok(stageTerminal < launch, 'terminal staging must precede the browser capture');
 });
+
+test('the visible screenshot fixture paths are pinned and independent of TMPDIR', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(
+    source,
+    /import \{ SCREENSHOT_FIXTURE_PATHS \} from '\.\/e2e\/screenshot-fixtures\.mjs';/,
+    'the capture must import the pinned fixture paths',
+  );
+  assert.match(
+    source,
+    /const \{ demoRoot, pluginsDir, terminalCwd \} = SCREENSHOT_FIXTURE_PATHS;/,
+    'the visible paths must come from the pinned fixture module',
+  );
+  assert.doesNotMatch(
+    source,
+    /const demoRoot = [^\n]*(?:os\.tmpdir|tmpdir\(|process\.env|TMPDIR)/,
+    'the visible fixture root must not inherit the host temp dir',
+  );
+  assert.match(source, /mkdirSync\(terminalCwd, \{ recursive: true \}\);/);
+  assert.match(source, /mkdirSync\(pluginsDir, \{ recursive: true \}\);/);
+});

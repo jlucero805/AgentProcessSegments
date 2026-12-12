@@ -2,10 +2,13 @@
 //
 // scripts/screenshot-byte-stability.mjs runs scripts/screenshots.mjs twice with
 // --output-dir pointing at separate throwaway directories, then compares the
-// PNG names and SHA-256 hashes. The normal capture path is untouched, so a
+// PNG names and SHA-256 hashes. Each capture gets its own TMPDIR so a host-temp
+// leak into a visible fixture path fails the comparison instead of depending on
+// the driver's environment. The normal capture path is untouched, so a
 // verification run can never publish or overwrite docs/screenshots/. Keeping
 // argument parsing, run classification, and the byte comparison here lets the
 // node:test guard cover every branch without Puppeteer, Chrome, or a built tree.
+import path from 'node:path';
 import { ALLOW_MISSING_PUPPETEER, OUTPUT_DIR } from './puppeteer.mjs';
 
 export const STABILITY_RUNS = 2;
@@ -46,6 +49,24 @@ export function buildByteStabilityCaptureArgs({ allowMissing = false, outputDir 
     `${OUTPUT_DIR}=${outputDir}`,
     ...(allowMissing ? [ALLOW_MISSING_PUPPETEER] : []),
   ];
+}
+
+/**
+ * Give one capture its own TMPDIR without mutating the driver's environment.
+ * The two proof runs use different values so an edit that lets a host temp path
+ * leak into the Skills or Terminal image fails the byte comparison.
+ */
+export function buildByteStabilityCaptureEnv({ hostEnv, runTemp } = {}) {
+  if (!hostEnv || typeof hostEnv !== 'object' || Array.isArray(hostEnv)) {
+    throw new TypeError('buildByteStabilityCaptureEnv: hostEnv must be an object');
+  }
+  if (typeof runTemp !== 'string' || runTemp.trim() === '') {
+    throw new TypeError('buildByteStabilityCaptureEnv: runTemp must be a non-empty path');
+  }
+  if (!path.isAbsolute(runTemp)) {
+    throw new TypeError('buildByteStabilityCaptureEnv: runTemp must be an absolute path');
+  }
+  return { ...hostEnv, TMPDIR: runTemp };
 }
 
 function combinedOutput(run) {

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ALLOW_MISSING_PUPPETEER, CHECK_UNCHANGED, OUTPUT_DIR } from './puppeteer.mjs';
 import {
   buildByteStabilityCaptureArgs,
+  buildByteStabilityCaptureEnv,
   classifyByteStabilityRun,
   compareCaptureHashes,
   evaluateByteStabilityRuns,
@@ -83,6 +84,49 @@ test('byte-stability builds a verification capture into the supplied directory',
   ]);
   assert.throws(() => buildByteStabilityCaptureArgs({}), /outputDir/);
   assert.throws(() => buildByteStabilityCaptureArgs({ outputDir: '' }), /outputDir/);
+});
+
+test('byte-stability gives each capture its own TMPDIR without mutating the host env', () => {
+  const hostEnv = {
+    PATH: '/usr/bin:/bin',
+    HOME: '/tmp/aps-byte-stability/home',
+    TMPDIR: '/host/tmp',
+  };
+
+  const first = buildByteStabilityCaptureEnv({
+    hostEnv,
+    runTemp: '/tmp/aps-byte-stability/tmp-1',
+  });
+  const second = buildByteStabilityCaptureEnv({
+    hostEnv,
+    runTemp: '/tmp/aps-byte-stability/tmp-2',
+  });
+
+  assert.notEqual(first, hostEnv);
+  assert.deepEqual(hostEnv, {
+    PATH: '/usr/bin:/bin',
+    HOME: '/tmp/aps-byte-stability/home',
+    TMPDIR: '/host/tmp',
+  });
+  assert.equal(first.PATH, hostEnv.PATH);
+  assert.equal(first.HOME, hostEnv.HOME);
+  assert.equal(first.TMPDIR, '/tmp/aps-byte-stability/tmp-1');
+  assert.equal(second.TMPDIR, '/tmp/aps-byte-stability/tmp-2');
+  assert.notEqual(first.TMPDIR, second.TMPDIR);
+
+  assert.throws(() => buildByteStabilityCaptureEnv(), /hostEnv/);
+  assert.throws(
+    () => buildByteStabilityCaptureEnv({ hostEnv: [], runTemp: '/tmp/run' }),
+    /hostEnv/,
+  );
+  assert.throws(
+    () => buildByteStabilityCaptureEnv({ hostEnv, runTemp: '' }),
+    /runTemp/,
+  );
+  assert.throws(
+    () => buildByteStabilityCaptureEnv({ hostEnv, runTemp: 'relative/tmp' }),
+    /absolute/,
+  );
 });
 
 test('byte-stability classifies captured, skipped, failed, and unproven runs', () => {
@@ -266,6 +310,13 @@ test('the driver captures twice into throwaway dirs and never publishes', () => 
   assert.match(source, /spawnSync\(/);
   assert.match(source, /mkdtempSync\(/);
   assert.match(source, /buildByteStabilityCaptureArgs\(/);
+  assert.match(source, /const runTemp = path\.join\(temp, `tmp-\$\{index\}`\);/);
+  assert.match(source, /mkdirSync\(runTemp, \{ recursive: true \}\);/);
+  assert.match(
+    source,
+    /env: buildByteStabilityCaptureEnv\(\{ hostEnv: process\.env, runTemp \}\)/,
+    'each capture must receive its own TMPDIR',
+  );
   assert.match(source, /hashCaptureDir\(/);
   assert.match(source, /cwd:\s*root/);
   assert.match(source, /STABILITY_RUNS/);

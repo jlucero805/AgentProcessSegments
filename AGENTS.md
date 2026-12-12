@@ -151,8 +151,8 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # capture selector contract (exact matchers,
                                # single-owner hooks, pinned thread phase/view),
                                # screenshot paint freeze and bundled-font wait, stale
-                               # screenshot artifacts, screenshot
-                               # environment/hash-report and --check-unchanged guards,
+                               # screenshot artifacts, pinned visible fixture root,
+                               # screenshot environment/hash-report and --check-unchanged guards,
                                # two-run screenshot byte-stability guard,
                                # interrupt cleanup, clean-host screenshot-smoke wiring,
                                # native-module preflight, repair umask runner, GitHub scope
@@ -185,8 +185,8 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # and temp dir
 node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without
                                # writing; exits non-zero on Chrome/font drift
-node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs;
-                               # fails unless the PNG bytes match
+node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs with
+                               # different TMPDIR values; fails unless the PNG bytes match
 ./scripts/screenshot-smoke.sh  # clean-host proof after build + Puppeteer/Chrome;
                                # fails on an active terminal unit and requires the
                                # persistent-daemon proof plus a fresh terminal.png
@@ -488,12 +488,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `libnspr4`, `libatk*`, `libgbm1`, `libasound2`, …). The scheduled/opt-in
   `screenshot-smoke` workflow source installs the capture's pinned Chrome for Testing
   build and DejaVu font packages, then runs `scripts/screenshot-byte-stability.mjs` (two
-  independent captures into throwaway directories) before `scripts/screenshot-smoke.sh`
-  after it is published; the smoke refuses an active
+  independent captures into throwaway directories, each under a different `TMPDIR`) before
+  `scripts/screenshot-smoke.sh` after it is published; the smoke refuses an active
   `agent-process-segments-terminal.service` and requires the capture's persistent-daemon
   proof plus a fresh `terminal.png`.
   `scripts/screenshot-smoke.test.mjs` guards that wiring, and checks the installed build
   and fonts against `scripts/e2e/capture-environment.json`, without a browser.
+  The visible Skills and Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
+  `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
+  database/data/config tree and cannot change committed image bytes.
   The interactive capture pins the same exact build and font set in that record
   (`chrome@159.0.8154.59` with the bundled `Inter` and `JetBrains Mono` families the SPA
   serves, plus any host fallback the captured routes report such as `DejaVu Sans`/
@@ -560,12 +563,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   fallback, `--lang=en-US`, the Chrome for Testing build) changes
   `docs/screenshots/*.png` on purpose. Capture the full set once, review it, and commit
   that single output; never land it as a routine refresh or let CI or a later run
-  silently absorb the bytes. A coverage-only probe change may widen `fonts` without
-  changing pixels; prove that with `git diff --exit-code -- docs/screenshots` instead of
-  treating the record rewrite as a recapture. Prove determinism with
+  silently absorb the bytes. The visible Skills and Terminal root is a literal in
+  `scripts/e2e/screenshot-fixtures.mjs`; a caller's `TMPDIR` is not part of the capture
+  contract and must not move those paths. A coverage-only probe change may widen `fonts`
+  without changing pixels; prove that with `git diff --exit-code -- docs/screenshots`
+  instead of treating the record rewrite as a recapture. Prove determinism with
   `scripts/screenshot-byte-stability.mjs`,
-  which captures twice into throwaway directories and fails unless every PNG from the
-  two runs matches, Help included; `scripts/screenshots.mjs --check-unchanged` compares a
+  which captures twice into throwaway directories under different `TMPDIR` values and
+  fails unless every PNG from the two runs matches, Help included;
+  `scripts/screenshots.mjs --check-unchanged` compares a
   fresh capture with the committed set and writes nothing. A changed environment record
   still goes through `--accept-environment-change`; the result is one deliberate
   recapture, not churn.

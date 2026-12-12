@@ -53,7 +53,10 @@
 // script starts its own brain and terminal daemon on that temp socket, so no
 // pre-running app or terminal service is needed; both children and the capture
 // browser get a pinned env from scripts/e2e/env.mjs, so host app settings,
-// credentials, and locale cannot change the staged images. Before every shot
+// credentials, and locale cannot change the staged images. The visible Skills
+// and Terminal fixture root comes from scripts/e2e/screenshot-fixtures.mjs and
+// is independent of TMPDIR: only the hidden throwaway database/data/config tree
+// may follow the host temp dir. Before every shot
 // the capture blurs the active element, clears the selection, and disables
 // carets, animations, and transitions, so interactive paint state cannot leak
 // into the committed PNGs. No agent turn starts: the master timer is longer
@@ -108,6 +111,7 @@ import {
 import { fixtureId } from './e2e/fixture-id.mjs';
 import { installPinnedDate, PINNED_NOW } from './e2e/pinned-clock.mjs';
 import { parseScreenshotArgs, resolvePuppeteer } from './e2e/puppeteer.mjs';
+import { SCREENSHOT_FIXTURE_PATHS } from './e2e/screenshot-fixtures.mjs';
 import {
   assertPngSize,
   commitScreenshots,
@@ -146,11 +150,10 @@ if (parsedArgs.ok && parsedArgs.outputDir) {
   }
 }
 const shotsDir = captureOutputDir ?? approvedShotsDir;
-// Host paths are visible in the Skills and Terminal screenshots. Keep them
-// stable and outside the checkout so a capture does not depend on the worktree.
-const demoRoot = path.join(os.tmpdir(), 'aps-screenshots-demo');
-const pluginsDir = path.join(demoRoot, 'plugins');
-const terminalCwd = path.join(demoRoot, 'repo');
+// Host paths are visible in the Skills and Terminal screenshots. The fixture
+// module pins that root outside the checkout and independent of TMPDIR, so only
+// the hidden temp tree below may follow the host temp dir.
+const { demoRoot, pluginsDir, terminalCwd } = SCREENSHOT_FIXTURE_PATHS;
 const shots = Object.freeze({
   board: path.join(shotsDir, 'board.png'),
   master: path.join(shotsDir, 'master.png'),

@@ -129,7 +129,10 @@ node scripts/screenshots.mjs
 
 The script starts its own brain and terminal daemon on a throwaway Unix socket, so no app
 server or terminal service needs to be running first; it never attaches to the host's.
-The daemon keeps the terminal capture on the default persistent backend. Before it
+The daemon keeps the terminal capture on the default persistent backend. The Skills and
+Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
+`scripts/e2e/screenshot-fixtures.mjs`, so `TMPDIR` chooses only the hidden
+database/data/config tree and cannot change committed bytes. Before it
 removes or stages the demo board, it checks that the pinned environment requires the
 daemon backend and keeps the socket inside the throwaway data dir, so a host service or
 an inherited setting cannot silently satisfy the capture. Before every shot it blurs the
@@ -202,13 +205,15 @@ baseline, so review them and include the printed environment in the change descr
 **A moved fixture pin is a recapture, not a refresh.** `scripts/e2e/pinned-clock.mjs`
 fixes the one instant every capture renders, and `scripts/e2e/fixture-id.mjs` derives each
 seeded id from a stable `fixtureId()` label, so a real date change or a fresh UUID cannot
-alter the PNGs. Moving `PINNED_NOW`, adding or renaming a `fixtureId()` label, or changing
+alter the PNGs. Moving `PINNED_NOW`, adding or renaming a `fixtureId()` label, changing
+the visible fixture root in `scripts/e2e/screenshot-fixtures.mjs`, or changing
 the pinned locale/font/browser record in `scripts/e2e/capture-environment.json` therefore
 changes the committed images on purpose: recapture the full set once, review it, and
 commit that single output instead of treating it as a routine refresh or letting CI fix the
 bytes. Prove the new baseline is deterministic with `scripts/screenshot-byte-stability.mjs`,
-which captures twice into throwaway directories and fails unless every PNG from the two
-runs matches, Help included; `scripts/screenshots.mjs --check-unchanged` compares a fresh
+which captures twice into throwaway directories under different `TMPDIR` values and
+fails unless every PNG from the two runs matches, Help included;
+`scripts/screenshots.mjs --check-unchanged` compares a fresh
 capture against the committed set without writing.
 
 ![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
@@ -1163,9 +1168,11 @@ and include the printed environment in the change description.
 
 The two-run proof captures twice into throwaway directories and compares the PNG bytes:
 `node scripts/screenshot-byte-stability.mjs` fails on the first image that differs between
-the runs and never writes the committed images. The clean-host smoke runs it after the
-build and before the publishing capture. Pass `--allow-missing-puppeteer` only to skip a
-host without the browser; the skip is loud and is not a pass.
+the runs and never writes the committed images. Each run gets its own `TMPDIR` under the
+driver's throwaway root, so a host-temp leak into a visible fixture path fails the proof;
+the committed fixture root stays at `/tmp/aps-screenshots-demo`. The clean-host smoke runs
+it after the build and before the publishing capture. Pass `--allow-missing-puppeteer`
+only to skip a host without the browser; the skip is loud and is not a pass.
 
 `npm run test:e2e-env` guards the pins, the report/check helpers, and the two-run driver.
 Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the

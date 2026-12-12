@@ -4800,3 +4800,36 @@ proof cover the terminal, while the DOM transcript and status line are sampled h
 probe itself changes no pixels, but the record was refreshed with a real
 `--accept-environment-change` run because the family set is wider; `git diff --exit-code --
 docs/screenshots` proves the images did not move.
+
+## D181. The screenshot capture pins its visible fixture root
+
+**Context.** The Skills image renders plugin paths and the Terminal image renders the
+terminal cwd. Both came from `demoRoot = path.join(os.tmpdir(), 'aps-screenshots-demo')`,
+so exporting a non-default `TMPDIR` rewrote those two committed images with host-specific
+paths even though the environment fingerprint did not include the temp root. A developer
+can easily carry a non-default `TMPDIR` from the test suite into a capture, which made an
+accidental recapture likely, and `--check-unchanged` failed on such a host.
+
+**Decision.** `scripts/e2e/screenshot-fixtures.mjs` owns the literal visible root
+`/tmp/aps-screenshots-demo` and its `plugins` and `repo` children. `scripts/screenshots.mjs`
+imports those paths instead of calling `os.tmpdir()` for anything visible. The hidden
+database, data, config, log, and XDG root still comes from
+`mkdtempSync(os.tmpdir(), 'aps-screenshots-')`, so `TMPDIR` may choose that throwaway
+location but cannot change a pixel. `scripts/e2e/screenshot-fixtures.test.mjs` and a source
+guard in `scripts/screenshots.test.mjs` fail if the visible paths become host-temp-derived.
+The two-run proof now gives each capture its own `TMPDIR` under the driver's throwaway
+root; a future leak fails the hash comparison instead of depending on the caller's temp
+dir.
+
+**Alternatives.** Adding the effective temp root to the capture fingerprint was rejected
+because it would document host-specific bytes instead of preventing them and would require
+a record schema bump. Recapturing every image under the current temp root was rejected
+because it would make the baseline depend on whichever host captured it. Moving all
+throwaway storage under `/tmp` was rejected because it would ignore a caller's temp space
+and change unrelated cleanup behavior.
+
+**Cost.** The visible root is shared, as it already was under the default `TMPDIR=/tmp`; a
+hard-killed capture can leave it behind and the next run removes it. A platform other than
+the approved linux-x64 baseline still needs a deliberate `--accept-environment-change`
+recapture, and changing the literal root remains a two-image recapture rather than a
+routine refresh.

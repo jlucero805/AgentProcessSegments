@@ -720,8 +720,9 @@ built and vended by the brain; real-CLI verification is still pending.
   `scripts/**/*.test.mjs` and guards the builders, their call sites, the screenshot
   script's missing-Puppeteer policy, its bundled-font wait, its paint freeze before each
   capture, its stale
-  screenshot artifact sweep, its environment report and staged-vs-committed
-  hash/`--check-unchanged` mode, its two-run byte-stability driver, its per-route
+  screenshot artifact sweep, its pinned visible fixture root, its environment report and
+  staged-vs-committed hash/`--check-unchanged` mode, its two-run byte-stability driver
+  (each run under a different `TMPDIR`), its per-route
   platform-font fingerprint (every captured route's visible text owners, not one
   brand title) and refusal/accept
   path, its exact six-lane board wait, its selector contract (exact test-id matchers,
@@ -765,8 +766,8 @@ built and vended by the brain; real-CLI verification is still pending.
   `workflow_dispatch`, and on a pull request labeled `screenshot-smoke`. It installs a
   pinned Puppeteer and its matching Chrome for Testing, refuses an active
   `agent-process-segments-terminal.service`, runs the two-run
-  `scripts/screenshot-byte-stability.mjs` check, and then runs
-  `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs the
+  `scripts/screenshot-byte-stability.mjs` check with a different `TMPDIR` per run, and
+  then runs `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs the
   persistent-daemon proof and rewrites `docs/screenshots/terminal.png` during the run;
   no capture is added to the normal push/PR CI job. The UI fonts are not installed by the
   job: the SPA serves Inter and JetBrains Mono from its own build

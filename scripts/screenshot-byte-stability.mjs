@@ -2,10 +2,12 @@
 // Prove the committed screenshot capture is byte-stable across two independent runs.
 //
 // Each run executes scripts/screenshots.mjs with --output-dir pointing at a
-// throwaway directory. The capture still validates every PNG and refuses an
-// unapproved environment, but it publishes into that directory instead of
-// docs/screenshots/. The driver then compares the two directories by filename
-// and SHA-256; any missing, extra, or different image fails.
+// throwaway directory and its own TMPDIR. The capture still validates every PNG
+// and refuses an unapproved environment, but it publishes into that directory
+// instead of docs/screenshots/. The two different TMPDIR values prove the
+// visible fixture paths do not inherit the host temp dir. The driver then
+// compares the two directories by filename and SHA-256; any missing, extra, or
+// different image fails.
 //
 //   npm run build
 //   node scripts/screenshot-byte-stability.mjs
@@ -16,12 +18,13 @@
 // capture, so it never writes the committed images.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildByteStabilityCaptureArgs,
+  buildByteStabilityCaptureEnv,
   classifyByteStabilityRun,
   evaluateByteStabilityRuns,
   formatByteStabilityReport,
@@ -60,6 +63,8 @@ const runs = [];
 try {
   for (let index = 1; index <= STABILITY_RUNS; index += 1) {
     const outputDir = path.join(temp, `run-${index}`);
+    const runTemp = path.join(temp, `tmp-${index}`);
+    mkdirSync(runTemp, { recursive: true });
     console.log(`screenshot byte stability: run ${index}/${STABILITY_RUNS}`);
     const result = spawnSync(
       process.execPath,
@@ -74,6 +79,7 @@ try {
         cwd: root,
         encoding: 'utf8',
         maxBuffer: 10 * 1024 * 1024,
+        env: buildByteStabilityCaptureEnv({ hostEnv: process.env, runTemp }),
       },
     );
     if (result.stdout) process.stdout.write(result.stdout);

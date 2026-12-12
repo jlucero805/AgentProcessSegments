@@ -3,10 +3,11 @@
 //
 // The committed images are rendered by a real Chromium, so the browser build,
 // host OS, and installed fonts can change pixels even when the fixture clock and
-// locale are pinned. Every capture prints an environment block before the first
-// shot, compares that environment with the approved record in
-// scripts/e2e/capture-environment.json, and refuses to publish on a mismatch
-// unless the operator deliberately accepts the change. This module stays pure
+// locale are pinned. Every capture probes the visible text of every captured
+// route, prints that environment block before the first shot, compares it with
+// the approved record in scripts/e2e/capture-environment.json, and refuses to
+// publish on a mismatch unless the operator deliberately accepts the change.
+// This module stays pure
 // so its tests need no browser, Chrome, or built SPA.
 export const CAPTURE_BROWSER_ARGS = Object.freeze([
   '--no-sandbox',
@@ -91,6 +92,21 @@ function stringList(value) {
 function fontList(value) {
   const fonts = [...new Set(stringList(value))].sort();
   return fonts.length > 0 ? fonts : null;
+}
+
+/**
+ * Union the font families sampled from every captured route. An unavailable
+ * sample poisons the whole result: a partial union would let an environment be
+ * accepted without proving one of the captured pages.
+ */
+export function mergePlatformFonts(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) return null;
+  const families = [];
+  for (const sample of samples) {
+    if (!Array.isArray(sample)) return null;
+    families.push(...sample);
+  }
+  return fontList(families);
 }
 
 function normalizeChromeVersion(value) {

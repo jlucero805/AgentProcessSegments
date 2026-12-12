@@ -4636,10 +4636,11 @@ blockquote uses it, because a synthesized oblique is one more rendering input th
 by Chrome. The relaxed README wording about host font fallback is now exact rather than
 approximate: the record's `fonts` field carries the bundled family, and the DejaVu
 packages are recorded only as the host families behind the terminal's monospace fallback,
-which is still a host dependency until a monospace face is bundled. The fingerprints only
-prove the brand-title glyphs, so a glyph Inter lacks still falls back silently. Every
-committed image had to be recaptured once under `--accept-environment-change`, which
-rewrote `fonts` and `recordedAt` in D175's record.
+which is still a host dependency until a monospace face is bundled. The fingerprint at
+this point proved only the brand-title glyphs, so a glyph Inter lacked still fell back
+silently; D179 extends it to every captured route. Every committed image had to be
+recaptured once under `--accept-environment-change`, which rewrote `fonts` and
+`recordedAt` in D175's record.
 
 ## D177. The screenshot environment record carries the pinned Chrome archive checksum
 
@@ -4703,3 +4704,47 @@ the dead-terminal chrome in the product screenshot.
 view, and the transcript view cannot close or reopen the terminal while it is shown
 (toggle back first). The terminal view still shows its real exited state, and a future
 deterministic harness replay can supersede this decision.
+
+## D179. The screenshot fingerprint samples every captured route's visible text
+
+**Context.** D175 and D176 pinned the browser and bundled Inter, but the environment
+fingerprint still sampled one CDP node: `[data-testid="brand-title"]`. Every other text
+surface in the committed images — the toolbar, tables, chat bubbles, Help copy, Mermaid
+labels, the request transcript — could be rendered by an unrecorded host family. The
+record then failed to describe the pixels, and `--check-unchanged` could report drift
+without naming the family responsible. Inter shrinks that exposure but does not close it:
+glyphs Inter lacks still resolve through the host stack.
+
+**Decision.** Before the first shot, `scripts/screenshots.mjs` now visits every captured
+route state through one `CAPTURE_ROUTES` table shared with the capture loop, waits for the
+bundled font, and probes every visible element that owns text. The probe walks text nodes
+and tags their direct parents, plus visible `input`/`textarea`/`select` controls whose
+value or placeholder is painted. CDP's `DOM.querySelectorAll` and
+`CSS.getPlatformFontsForNode` then report every family with a positive glyph count, and
+`mergePlatformFonts()` returns the sorted union. The probe is still diagnostic-only: any
+CDP failure makes the whole union `null`, so an existing record refuses and an accept run
+cannot write a partial pin. The exact-set comparison is unchanged. There is no wildcard or
+allowlist: a deliberate fallback family must be named in `fonts` and explained in the
+README. The probe page is disposable: after the sweep it clears browser storage and
+closes, and the capture starts on a fresh page so pointer, scroll, focus, and layout state
+cannot leak into the images. The request drawer's `/seen` and harness-terminal `ensure`
+writes are blocked during the probe, so the staged unchecked badge and the first-run
+terminal state survive. Only the capture page's errors count.
+
+**Alternatives.** Probing during the capture loop was rejected because the environment
+must still refuse before the first shot. A fixed selector list per shot was rejected as
+brittle: test ids usually mark containers, and the app's text surfaces are nested.
+Reusing one page for both the probe and the shots was rejected because storage, pointer,
+scroll, focus, and route side effects can leak into the captures; a disposable probe page
+plus the blocked request writes keeps the first shot clean. An expected-extras allowlist
+was rejected because it weakens the refusal that makes the fingerprint useful.
+
+**Cost.** The preflight roughly doubles route preparation and includes the Help viewport
+fit, so it spends more of the existing capture deadline. It over-includes visible text
+that is scrolled out of the shot; that is deliberately conservative because such a glyph
+is still a host-font dependency of the captured page. Canvas-rendered xterm glyphs are not
+reported by `CSS.getPlatformFontsForNode`; the DOM transcript and terminal status line are
+covered, and the bundled mono face/font gate remains the separate mono-font work. The
+probe itself changes no pixels, but the record must be refreshed with a real
+`--accept-environment-change` run because the family set is wider; `git diff --exit-code --
+docs/screenshots` proves the images did not move.

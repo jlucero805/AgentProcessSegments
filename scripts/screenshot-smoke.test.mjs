@@ -170,10 +170,12 @@ test('the published screenshot workflow matches the deploy template when present
 test('the capture logs the persistent proof before the terminal screenshot', () => {
   const source = read(capturePath);
   const status = source.indexOf('terminal-persistence');
-  const proof = source.indexOf("console.log('terminal screenshot: persistent daemon backend')");
-  const terminalShot = source.indexOf('captureStableShot(page, staged.terminal)');
+  const proof = source.indexOf("log: 'terminal screenshot: persistent daemon backend'");
+  const proofWrite = source.indexOf('if (route.log) console.log(route.log);');
+  const terminalShot = source.indexOf('captureStableShot(page, staged[route.name])');
 
   assert.ok(status >= 0, 'the capture must assert the persistent status line');
   assert.ok(proof > status, 'the proof must follow the persistent status');
-  assert.ok(terminalShot > proof, 'the proof must precede the terminal screenshot');
+  assert.ok(proofWrite > proof, 'the route log must be emitted by the capture loop');
+  assert.ok(terminalShot > proofWrite, 'the proof must precede the terminal screenshot');
 });

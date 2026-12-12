@@ -12,6 +12,9 @@
   "locale": "en_US.UTF-8",
   "timezone": "UTC",
   "fonts": [
+    "DejaVu Sans",
+    "DejaVu Sans Mono",
+    "DejaVu Serif",
     "Inter Variable"
   ],
   "flags": [

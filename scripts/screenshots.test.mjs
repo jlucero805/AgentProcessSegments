@@ -159,14 +159,14 @@ test('screenshots capture writes only staged paths, then validates and publishes
     ...source.matchAll(/captureStableShot\(page, ([^)]+)\)/g),
   ].map((match) => match[1].trim());
 
-  assert.equal(capturePaths.length, images.length, 'every committed image needs one capture');
-  for (const capturePath of capturePaths) {
-    assert.match(
-      capturePath,
-      /^staged\.[a-z]+$/,
-      `screenshot path ${capturePath} must be a staged capture, not a committed image`,
-    );
-  }
+  assert.deepEqual(capturePaths, ['staged[route.name]']);
+  const routeBlock = source.match(/const CAPTURE_ROUTES = Object\.freeze\(\[([\s\S]*?)\n\]\);/);
+  assert.ok(routeBlock, 'the capture must route every shot through the route table');
+  assert.equal(
+    [...routeBlock[1].matchAll(/name: '[^']+'/g)].length,
+    images.length,
+    'every committed image needs one route',
+  );
 
   const createIndex = source.indexOf('createScreenshotStage({ shotsDir, targets: COMMITTED_SHOTS })');
   const commitIndex = source.indexOf('commitScreenshots({');
@@ -187,13 +187,60 @@ test('screenshots capture pins and reports its browser environment', () => {
   assert.match(source, /await browser\.version\(\)/);
   assert.match(source, /createCDPSession\(/);
   assert.match(source, /CSS\.getPlatformFontsForNode/);
-  assert.match(source, /selector: '\[data-testid="brand-title"\]'/);
+  assert.match(source, /mergePlatformFonts/);
+  assert.match(source, /FONT_PROBE_ATTRIBUTE/);
+  assert.match(source, /DOM\.querySelectorAll/);
+  assert.doesNotMatch(
+    source,
+    /selector: '\[data-testid="brand-title"\]'/,
+    'the font probe must not sample only the brand title',
+  );
   assert.match(source, /formatCaptureEnvironment\(/);
 
+  const probeIndex = source.indexOf('probePlatformFonts(page, context)');
   const environmentIndex = source.indexOf('console.log(formatCaptureEnvironment(environment))');
   const firstShotIndex = source.indexOf('captureStableShot(page,');
+  assert.ok(probeIndex > 0, 'the capture must run the route font probe');
+  assert.ok(probeIndex < environmentIndex, 'the font probe must finish before the environment is read');
   assert.ok(environmentIndex > 0, 'the capture must print its environment block');
   assert.ok(firstShotIndex > environmentIndex, 'the environment block must print before the first shot');
+});
+
+test('the font preflight covers every committed capture route', () => {
+  const source = readFileSync(script, 'utf8');
+  const block = source.match(/const CAPTURE_ROUTES = Object\.freeze\(\[([\s\S]*?)\n\]\);/);
+  assert.ok(block, 'scripts/screenshots.mjs must define the capture route table');
+  const names = [...block[1].matchAll(/name: '([^']+)'/g)].map((match) => match[1]);
+
+  assert.deepEqual(names, [
+    'board',
+    'master',
+    'request',
+    'usage',
+    'scorecards',
+    'kb',
+    'skills',
+    'config',
+    'wizard',
+    'terminal',
+    'help',
+  ]);
+  assert.match(source, /await route\.prepare\(page, context\)/);
+  assert.match(source, /route\.prepare\(page, context, \{ probe: true \}\)/);
+  assert.match(source, /await waitForCaptureFont\(page\)/);
+  assert.match(source, /mergePlatformFonts\(samples\)/);
+  assert.match(source, /pathname\.endsWith\('\/seen'\)/);
+  assert.match(source, /pathname\.endsWith\('\/harness-terminal\/ensure'\)/);
+
+  const probeIndex = source.indexOf('probePlatformFonts(page, context)');
+  const environmentIndex = source.indexOf(
+    'const environment = await readCaptureEnvironment(page, platformFonts)',
+  );
+  assert.ok(probeIndex > 0, 'the preflight must run every route');
+  assert.ok(
+    probeIndex < environmentIndex,
+    'the preflight must finish before the environment record is read',
+  );
 });
 
 test('screenshots capture refuses an unapproved environment before the first shot', () => {
@@ -207,9 +254,10 @@ test('screenshots capture refuses an unapproved environment before the first sho
   assert.match(source, /--accept-environment-change/);
 
   const compareIndex = source.indexOf('compareCaptureFingerprints(approvedRecord, fingerprint)');
-  const refusalIndex = source.indexOf('return { refused: true }');
+  const refusalIndex = source.indexOf('return { refused: true }', compareIndex);
   const firstShotIndex = source.indexOf('captureStableShot(page,');
   const commitIndex = source.indexOf('commitScreenshots({');
+  assert.match(source, /fingerprint\.fonts === null/, 'an unavailable probe must refuse');
   assert.ok(compareIndex > 0, 'the capture must compare the fingerprint');
   assert.ok(refusalIndex > compareIndex, 'a mismatch must refuse after the comparison');
   assert.ok(
@@ -321,10 +369,19 @@ test('the README documents the capture environment and check mode', () => {
   assert.match(readme, /--accept-environment-change/);
   assert.match(readme, /capture-environment\.json/);
   assert.match(readme, /fonts-dejavu-core/);
+  assert.ok(
+    record.fonts.includes('Inter Variable'),
+    'the record must name the bundled app family',
+  );
   for (const family of record.fonts) {
-    assert.ok(
-      readme.includes(family),
-      `the README must name the recorded font family "${family}"`,
+    const familyIndex = readme.indexOf(family);
+    assert.ok(familyIndex >= 0, `the README must name the recorded font family "${family}"`);
+    if (family === 'Inter Variable') continue;
+    const nearby = readme.slice(Math.max(0, familyIndex - 400), familyIndex + 400);
+    assert.match(
+      nearby,
+      /fallback|monospace|mono|glyph/i,
+      `the README must explain why "${family}" renders captured text`,
     );
   }
 });
@@ -736,12 +793,15 @@ test('screenshots capture freezes paint before every shot through one wrapper', 
   assert.ok(end > start, 'the capture function must end before the deadline');
 
   const body = source.slice(start, end);
-  const stabilized = [...body.matchAll(/await captureStableShot\(page, staged\.\w+\);/g)];
-  assert.equal(stabilized.length, 11, 'every committed capture must go through the wrapper');
+  assert.match(
+    body,
+    /for \(const route of CAPTURE_ROUTES\) \{[\s\S]*?await captureStableShot\(page, staged\[route\.name\]\);/,
+    'every committed capture must go through the wrapper from the route table',
+  );
   assert.equal(
-    new Set(stabilized.map((match) => match[0])).size,
-    11,
-    'each capture must use its own staged path',
+    [...body.matchAll(/await captureStableShot\(/g)].length,
+    1,
+    'the route loop must be the only capture path',
   );
   assert.doesNotMatch(body, /page\.screenshot\(/, 'raw screenshots bypass the paint freeze');
 });
@@ -771,12 +831,14 @@ test('screenshots capture starts its own daemon and proves the persistent backen
     'the capture must assert the daemon-backed status line',
   );
   const persistentProof = source.indexOf(
-    "console.log('terminal screenshot: persistent daemon backend')",
+    "log: 'terminal screenshot: persistent daemon backend'",
   );
   const terminalStatus = source.indexOf('terminal-persistence');
-  const terminalShot = source.indexOf('captureStableShot(page, staged.terminal)');
+  const proofWrite = source.indexOf('if (route.log) console.log(route.log);');
+  const terminalShot = source.indexOf('captureStableShot(page, staged[route.name])');
   assert.ok(persistentProof > terminalStatus, 'the proof must follow the persistent status');
-  assert.ok(terminalShot > persistentProof, 'the proof must precede the terminal capture');
+  assert.ok(proofWrite > persistentProof, 'the route log must be emitted by the capture loop');
+  assert.ok(terminalShot > proofWrite, 'the proof must precede the terminal capture');
   assert.match(
     source,
     /\['terminal daemon', stopDaemon\]/,

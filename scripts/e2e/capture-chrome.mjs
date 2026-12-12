@@ -196,10 +196,19 @@ export async function resolveCaptureChrome({
   return { ok: true, source: 'cache', version: pinned, executablePath };
 }
 
-/** Explain why the pinned browser could not be resolved, with the exact fix. */
-export function describeChromeResolutionFailure(result) {
+/**
+ * Explain why the pinned browser could not be resolved, with the exact fix.
+ * A record names the approved build and its archive, so the install command,
+ * download URL, revision, and checksum come from that record even when this
+ * host's platform differs. The host triple is only a bootstrap fallback for a
+ * run that has no record yet.
+ */
+export function describeChromeResolutionFailure(
+  result,
+  { record = null, hostPlatform = process.platform, hostArch = process.arch } = {},
+) {
   const lines = ['screenshots: the pinned capture browser is unavailable'];
-  const version = result.version ?? null;
+  const version = record?.chromeVersion ?? result.version ?? null;
   if (result.reason === 'explicit-missing') {
     lines.push(`  ${CHROME_PATH_ENV} does not exist: ${result.explicitPath}`);
     lines.push('  unset it to use the cached pinned build, or point it at the pinned build');
@@ -212,8 +221,22 @@ export function describeChromeResolutionFailure(result) {
     lines.push(`  Chrome for Testing ${version} is not in the Puppeteer cache`);
   }
   lines.push(`  install the pinned browser: ${chromeInstallCommand(version)}`);
-  const downloadUrl = chromeDownloadUrl(version, process.platform, process.arch);
+  const downloadUrl = chromeDownloadUrl(
+    version,
+    record?.platform ?? hostPlatform,
+    record?.arch ?? hostArch,
+  );
   if (downloadUrl) lines.push(`  pinned download: ${downloadUrl}`);
+  const archive = record?.informational?.chromeArchive;
+  if (isNonEmptyString(archive?.revision) || isNonEmptyString(archive?.sha256)) {
+    if (isNonEmptyString(archive.revision)) {
+      lines.push(`  pinned archive revision: ${archive.revision.trim()}`);
+    }
+    if (isNonEmptyString(archive.sha256)) {
+      lines.push(`  pinned archive sha256: ${archive.sha256.trim()}`);
+    }
+    lines.push('  verify the download: sha256sum <archive>');
+  }
   lines.push('  or point at an existing pinned build: APS_SCREENSHOT_CHROME_PATH=/path/to/chrome');
   return lines;
 }

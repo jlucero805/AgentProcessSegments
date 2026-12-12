@@ -144,10 +144,49 @@ test('a pinned build that is not installed names the exact install command', asy
 
   assert.equal(resolved.ok, false);
   assert.equal(resolved.reason, 'not-installed');
-  const text = describeChromeResolutionFailure(resolved).join('\n');
+  const text = describeChromeResolutionFailure(resolved, {
+    hostPlatform: 'darwin',
+    hostArch: 'arm64',
+  }).join('\n');
   assert.match(text, new RegExp(`npx puppeteer browsers install chrome@${PINNED.replace(/\./g, '\\.')}`));
-  assert.match(text, /pinned download: https:\/\/storage\.googleapis\.com\/chrome-for-testing-public\//);
+  assert.match(
+    text,
+    new RegExp(
+      `pinned download: https://storage\\.googleapis\\.com/chrome-for-testing-public/` +
+        `${PINNED.replace(/\./g, '\\.')}/mac-arm64/chrome-mac-arm64\\.zip`,
+    ),
+  );
+  assert.doesNotMatch(text, /pinned archive revision|pinned archive sha256/);
   assert.match(text, new RegExp(CHROME_PATH_ENV));
+});
+
+test('a record archive wins over a non-linux host', () => {
+  const record = {
+    chromeVersion: PINNED,
+    platform: 'linux',
+    arch: 'x64',
+    informational: {
+      chromeArchive: {
+        revision: '1739869',
+        sha256: '90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423',
+      },
+    },
+  };
+
+  const text = describeChromeResolutionFailure(
+    { ok: false, reason: 'not-installed', version: PINNED },
+    { record, hostPlatform: 'darwin', hostArch: 'arm64' },
+  ).join('\n');
+
+  assert.match(text, /pinned download: https:\/\/storage\.googleapis\.com\/chrome-for-testing-public\//);
+  assert.match(text, /\/linux64\/chrome-linux64\.zip/);
+  assert.match(text, /pinned archive revision: 1739869/);
+  assert.match(
+    text,
+    /pinned archive sha256: 90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423/,
+  );
+  assert.match(text, /verify the download: sha256sum <archive>/);
+  assert.doesNotMatch(text, /mac-arm64/);
 });
 
 test('an unresolvable cache and a versionless request stay distinct', async () => {

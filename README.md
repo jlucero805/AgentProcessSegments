@@ -188,9 +188,9 @@ description.
 
 *Cell master drawer: status, cron loop, prompts, scorecard, activity, and chat.*
 
-![Request drawer showing a review request's usage card, chat thread, and finalize digest](docs/screenshots/request.png)
+![Request drawer showing a review request's usage card, harness terminal, structured transcript, and finalize digest](docs/screenshots/request.png)
 
-*Request drawer: a review request with its usage card, staged chat thread, and finalize digest.*
+*Request drawer: a review request with its usage card, harness terminal, structured transcript, and finalize digest.*
 
 ![Usage page with cost and token totals, the cost timeline, and per-cell and per-segment breakdowns](docs/screenshots/usage.png)
 

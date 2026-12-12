@@ -1608,12 +1608,19 @@ async function capture() {
     visible: true,
     timeout: 15_000,
   });
+  // The capture pins the harness binary to /bin/false, so the session exits
+  // immediately. Wait for that state so a live session's random data-dir cwd
+  // cannot leak into the terminal header.
+  await page.waitForSelector(
+    '[data-testid="request-harness-terminal"][data-phase="exited"]',
+    { visible: true, timeout: 15_000 },
+  );
   // Toggle through the DOM so a stray overlay or a mid-render handler cannot
   // swallow the click; only press when the transcript is still closed.
   await waitFor(
     () =>
       page.evaluate(() => {
-        const toggle = document.querySelector('[aria-label="Show structured transcript"]');
+        const toggle = document.querySelector('[data-testid="request-transcript-toggle"]');
         if (!toggle) return false;
         if (toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
         return toggle.getAttribute('aria-pressed') === 'true';

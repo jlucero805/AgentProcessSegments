@@ -4673,3 +4673,33 @@ match the hash. A Chrome refresh now requires downloading the archive and runnin
 for Testing's known-good-versions JSON. The docs guard keeps the record and README aligned,
 but a deliberately wrong checksum in both still passes. The archive metadata is not part of
 the fingerprint, so a checksum-only edit does not force a recapture.
+
+## D178. The request drawer screenshot documents the structured transcript
+
+**Context.** D168 made the request drawer's Thread a native harness terminal, and the
+committed `docs/screenshots/request.png` opened the pane's structured transcript because a
+live harness TUI is not byte-reproducible. The image still carried the terminal header in
+its `exited` state with the status dot, the worktree cwd or `exited` label, and the Close
+and Reopen buttons, so the documented Thread read like a broken terminal rather than a
+deliberate view.
+
+**Decision.** The committed request image documents the **structured transcript** view.
+The capture keeps the seeded transcript and the pinned `/bin/false` harness, and no mock
+or recorded TUI is added. While the transcript is shown, the pane exposes
+`data-view="transcript"` and omits the connection dot, the cwd/`exited`/`reconnecting`
+status text, and the Close/Reopen controls; it keeps the Terminal heading, the
+harness/model label, the pressed Transcript toggle, Maximize, and any held Hand to master
+action. The terminal view is unchanged. The capture waits for that view attribute and the
+seeded message before the shot, and the README, `AGENTS.md`, and terminal docs name the
+transcript as the documented Thread view.
+
+**Alternatives.** A recorded PTY replay or a mock TUI was rejected: harness output is
+host- and version-dependent, and the terminal header renders the worktree `cwd` from the
+capture's `mkdtemp` data dir, so the image would embed a random temp path or need a fake
+label. Documenting the existing image without a UI change was rejected because it leaves
+the dead-terminal chrome in the product screenshot.
+
+**Cost.** The docs no longer show the product's primary harness chat, only its transcript
+view, and the transcript view cannot close or reopen the terminal while it is shown
+(toggle back first). The terminal view still shows its real exited state, and a future
+deterministic harness replay can supersede this decision.

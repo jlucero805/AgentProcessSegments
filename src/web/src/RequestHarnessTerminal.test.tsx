@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RequestHarnessTerminal } from './RequestHarnessTerminal';
 import { jsonResponse } from './test/fixtures';
+import type { TranscriptMsg } from './types';
 
 const xtermMock = vi.hoisted(() => ({
   terminals: [] as Array<{ writes: string[]; type: (data: string) => void }>,
@@ -107,6 +108,24 @@ function renderPane(fallback?: ReactNode) {
       fallback={fallback}
     />,
   );
+}
+
+function renderTranscriptPane(transcript: TranscriptMsg[]) {
+  return render(
+    <RequestHarnessTerminal
+      requestId="req-1"
+      harnessLabel="OpenCode"
+      modelLabel="model-a"
+      effortLabel=""
+      onError={() => {}}
+      transcript={transcript}
+    />,
+  );
+}
+
+function exitedEnsureResponse(id = 'harness-1'): Response {
+  const exited = { ...session(id), alive: false, exitCode: 0 };
+  return jsonResponse({ session: exited, created: true, sessions: [exited] });
 }
 
 afterEach(() => {
@@ -309,6 +328,44 @@ describe('RequestHarnessTerminal', () => {
 
     expect(await screen.findByText(/Terminal closed/i)).toBeInTheDocument();
     expect(calls.some((call) => call.method === 'DELETE')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+  });
+
+  it('hides terminal lifecycle chrome while the transcript is open', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? exitedEnsureResponse() : undefined,
+    );
+
+    renderTranscriptPane([
+      { role: 'you', kind: 'text', text: 'Hello from the transcript', ts: 1 },
+    ]);
+
+    const pane = await screen.findByTestId('request-harness-terminal');
+    await waitFor(() => expect(pane).toHaveAttribute('data-phase', 'exited'));
+    expect(pane).toHaveAttribute('data-view', 'terminal');
+    expect(screen.getByTestId('request-terminal-status')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close request terminal' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(await screen.findByText('Hello from the transcript')).toBeInTheDocument();
+    expect(pane).toHaveAttribute('data-view', 'transcript');
+    expect(screen.queryByTestId('request-terminal-status')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Close request terminal' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Maximize request terminal' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('OpenCode · model-a')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(pane).toHaveAttribute('data-view', 'terminal');
+    expect(screen.getByTestId('request-terminal-status')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
   });
 });

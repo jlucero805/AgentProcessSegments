@@ -413,11 +413,15 @@ export function RequestHarnessTerminal({
   };
 
   const unavailable = phase === 'unavailable' || phase === 'error';
+  // The transcript is a read-only view of the conversation, not a terminal
+  // surface, so it carries none of the terminal's lifecycle chrome.
+  const transcriptView = showTranscript && Boolean(transcript);
 
   return (
     <section
       data-testid="request-harness-terminal"
       data-phase={phase}
+      data-view={transcriptView ? 'transcript' : 'terminal'}
       className={cn(
         'flex flex-col overflow-hidden border border-zinc-800 bg-zinc-950',
         maximized ? 'fixed inset-3 z-50 rounded-lg shadow-2xl' : 'rounded-md',
@@ -427,33 +431,37 @@ export function RequestHarnessTerminal({
         <span className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
           Terminal
         </span>
-        <span
-          data-testid="request-terminal-status"
-          className={cn(
-            'inline-block h-2 w-2 rounded-full',
-            connection === 'connected' && phase === 'ready'
-              ? 'bg-emerald-500'
-              : connection === 'reconnecting' || phase === 'loading'
-                ? 'bg-amber-500'
-                : 'bg-zinc-600',
-          )}
-        />
+        {transcriptView ? null : (
+          <span
+            data-testid="request-terminal-status"
+            className={cn(
+              'inline-block h-2 w-2 rounded-full',
+              connection === 'connected' && phase === 'ready'
+                ? 'bg-emerald-500'
+                : connection === 'reconnecting' || phase === 'loading'
+                  ? 'bg-amber-500'
+                  : 'bg-zinc-600',
+            )}
+          />
+        )}
         <span className="truncate text-[11px] text-zinc-500">
           {harnessLabel} · {modelLabel || 'default model'}
           {effortLabel ? ` · ${effortLabel}` : ''}
         </span>
         <span className="min-w-0 flex-1" />
-        <span className="text-[11px] text-zinc-500">
-          {phase === 'busy'
-            ? 'master working'
-            : phase === 'exited'
-              ? 'exited'
-              : connection === 'reconnecting'
-                ? 'reconnecting…'
-                : session
-                  ? session.cwd
-                  : ''}
-        </span>
+        {transcriptView ? null : (
+          <span className="text-[11px] text-zinc-500">
+            {phase === 'busy'
+              ? 'master working'
+              : phase === 'exited'
+                ? 'exited'
+                : connection === 'reconnecting'
+                  ? 'reconnecting…'
+                  : session
+                    ? session.cwd
+                    : ''}
+          </span>
+        )}
         {transcript ? (
           <Button
             variant="ghost"
@@ -479,12 +487,12 @@ export function RequestHarnessTerminal({
         >
           {maximized ? 'Restore' : 'Maximize'}
         </Button>
-        {session && phase !== 'closed' ? (
+        {!transcriptView && session && phase !== 'closed' ? (
           <Button variant="ghost" size="sm" onClick={() => void close()} aria-label="Close request terminal">
             Close
           </Button>
         ) : null}
-        {phase === 'closed' || phase === 'exited' ? (
+        {!transcriptView && (phase === 'closed' || phase === 'exited') ? (
           <Button
             variant="secondary"
             size="sm"

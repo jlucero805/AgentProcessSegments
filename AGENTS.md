@@ -506,7 +506,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   slug it uses disappears, when `clickText`/body-copy matching returns, when the README
   paragraph that documents the capture tool stops naming every committed capture, when
   the environment report/check mode stops being wired, or when a capture stops writing
-  through the staging path. The capture also refuses a missing, corrupt, or mismatched
+  through the staging path. The request capture opens the thread's `data-view="transcript"`
+  view, so the committed image shows the structured transcript with no terminal status,
+  cwd, Close, or Reopen chrome; a live harness TUI is never captured. The capture also
+  refuses a missing, corrupt, or mismatched
   `src/web/dist/.build.json` or `src/server/dist/.build.json` before any image is
   written; `scripts/e2e/build-freshness.test.mjs` proves that policy and
   `scripts/e2e/build-manifest.test.mjs` proves the writer without a build, Puppeteer, or

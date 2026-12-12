@@ -1633,8 +1633,8 @@ async function capture() {
     timeout: 15_000,
   });
   // The capture pins the harness binary to /bin/false, so the session exits
-  // immediately. Wait for that state so a live session's random data-dir cwd
-  // cannot leak into the terminal header.
+  // immediately. Wait for that state so the PTY is quiescent and no live
+  // session writes into the pane; the transcript view hides the header chrome.
   await page.waitForSelector(
     '[data-testid="request-harness-terminal"][data-phase="exited"]',
     { visible: true, timeout: 15_000 },
@@ -1650,6 +1650,10 @@ async function capture() {
         return toggle.getAttribute('aria-pressed') === 'true';
       }),
     'the staged request transcript to open',
+  );
+  await page.waitForSelector(
+    '[data-testid="request-harness-terminal"][data-view="transcript"]',
+    { visible: true, timeout: 15_000 },
   );
   await page.waitForFunction(
     ({ selector, message }) =>

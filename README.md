@@ -112,6 +112,11 @@ the terminal panel, and Help. The staged fixtures include requests, usage rows, 
 entries, scorecards, model prices, plugins, and a live terminal session, so every page
 has representative content without starting an agent turn.
 
+The request drawer image shows the thread's **Transcript** view. A pinned capture cannot
+reproduce a live harness TUI, so the structured transcript is the documented Thread state;
+opening it hides the terminal's status, cwd, and Close/Reopen controls, and the live
+harness terminal itself is never captured.
+
 Regenerate them against the built SPA with the optional Puppeteer tool:
 
 ```bash
@@ -197,9 +202,9 @@ baseline, so review them and include the printed environment in the change descr
 
 *Cell master drawer: status, cron loop, prompts, scorecard, activity, and chat.*
 
-![Request drawer showing a review request's usage card, harness terminal, structured transcript, and finalize digest](docs/screenshots/request.png)
+![Request drawer showing a review request's usage card, the thread's structured transcript, and the finalize digest](docs/screenshots/request.png)
 
-*Request drawer: a review request with its usage card, harness terminal, structured transcript, and finalize digest.*
+*Request drawer: a review request with its usage card, the thread shown as the structured transcript, and the finalize digest.*
 
 ![Usage page with cost and token totals, the cost timeline, and per-cell and per-segment breakdowns](docs/screenshots/usage.png)
 

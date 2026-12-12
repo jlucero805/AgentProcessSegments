@@ -179,8 +179,10 @@ Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript rende
 does not attach to a PTY.
 
 The pane's **Transcript** toggle shows the read-only structured transcript of the same
-conversation. That view omits the terminal status, worktree cwd, and Close/Reopen controls,
-because the terminal surface is not shown; the transcript never attaches to the PTY.
+conversation. That view also omits the master-working and unavailable banners and the
+closed notice, along with the terminal status, worktree cwd, and Close/Reopen controls,
+because the terminal surface and its controls are not shown; the transcript never attaches
+to the PTY.
 
 ### Request harness terminals and the single-driver lease
 

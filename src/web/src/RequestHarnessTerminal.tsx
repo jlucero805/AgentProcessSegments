@@ -505,7 +505,7 @@ export function RequestHarnessTerminal({
         ) : null}
       </header>
 
-      {phase === 'busy' ? (
+      {phase === 'busy' && !transcriptView ? (
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
           <span className="min-w-0 flex-1">
             Master is working. Watch it live below, or take over; your terminal reattaches
@@ -522,7 +522,7 @@ export function RequestHarnessTerminal({
         </div>
       ) : null}
 
-      {unavailable ? (
+      {unavailable && !transcriptView ? (
         <div className="space-y-2 border-b border-zinc-800 bg-amber-950/30 px-3 py-3">
           <p className="text-xs text-amber-200">
             {message || 'The request terminal is unavailable.'} You can keep working with the text
@@ -557,7 +557,7 @@ export function RequestHarnessTerminal({
         </div>
       ) : null}
 
-      {phase === 'closed' ? (
+      {phase === 'closed' && !transcriptView ? (
         <div className="px-3 py-4 text-xs text-zinc-400">
           Terminal closed. The harness conversation is kept; Reopen resumes it.
         </div>

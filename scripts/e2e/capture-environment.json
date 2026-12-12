@@ -26,8 +26,7 @@
   "informational": {
     "osRelease": "ubuntu-26.04",
     "fontPackages": [
-      "fonts-dejavu-core 2.37-8build1",
-      "fonts-dejavu-mono 2.37-8build1"
+      "fonts-dejavu-core 2.37-8build1"
     ],
     "puppeteerVersion": "26.1.0",
     "chromeArchive": {

@@ -122,7 +122,7 @@ Regenerate them against the built SPA with the optional Puppeteer tool:
 ```bash
 npm run build
 npm install --no-save puppeteer
-sudo apt-get install -y fonts-dejavu-core fonts-dejavu-mono   # Debian/Ubuntu fallback
+sudo apt-get install -y fonts-dejavu-core   # Debian/Ubuntu symbol fallback
 npx puppeteer browsers install chrome@159.0.8154.59
 node scripts/screenshots.mjs
 ```
@@ -161,8 +161,8 @@ The clean-host proof runs from the `deploy/screenshot-smoke-workflow.yml` source
 published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
 `workflow`-scoped credential. It runs daily, on manual `workflow_dispatch`, and on a pull
 request labeled `screenshot-smoke`; installs a pinned Puppeteer, the Chrome for Testing
-build, and the `fonts-dejavu-core`/`fonts-dejavu-mono` host packages recorded as a
-last-resort fallback, all recorded in `scripts/e2e/capture-environment.json`; refuses
+build, and the `fonts-dejavu-core` host package recorded as the last-resort symbol
+fallback, all recorded in `scripts/e2e/capture-environment.json`; refuses
 an active `agent-process-segments-terminal.service`, proves the committed bytes reproduce
 twice in independent processes, then runs `scripts/screenshot-smoke.sh`. The smoke fails
 unless the capture logs its persistent-daemon proof and rewrites the terminal capture
@@ -179,13 +179,14 @@ the linux64 archive URL
 and its SHA-256
 `90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423` under
 `informational.chromeArchive`, the SPA's bundled `Inter Variable` family in `fonts`, the
-`fonts-dejavu-core`/`fonts-dejavu-mono` host packages and versions recorded as a
-last-resort fallback under `informational.fontPackages`, and the host details used to
-reproduce the baseline. The SPA also serves JetBrains Mono from its own build for every
-monospace surface. The `fonts` list is the exact union of every family Chromium used for
-visible text on any captured route: the bundled `Inter Variable` and `JetBrains Mono`,
-plus deliberate host fallbacks such as `DejaVu Sans`/`DejaVu Serif` for glyphs the
-bundled faces lack. The run resolves that exact build from the Puppeteer cache, or from
+`fonts-dejavu-core` host package and version recorded as the last-resort symbol fallback
+under `informational.fontPackages`, and the host details used to reproduce the baseline.
+The SPA also serves JetBrains Mono from its own build for every monospace surface. The
+`fonts` list is the exact union of every family Chromium used for visible text on any
+captured route: the bundled `Inter Variable` and `JetBrains Mono`, plus deliberate host
+fallbacks such as `DejaVu Sans`/`DejaVu Serif` for glyphs the bundled faces lack.
+`fonts-dejavu-mono` is only a dependency of `fonts-dejavu-core` and is not a captured
+family, so it is not part of the package pin. The run resolves that exact build from the Puppeteer cache, or from
 `APS_SCREENSHOT_CHROME_PATH` when you point it at an existing copy. Before the first shot
 it visits every captured route, probes every visible text owner, and compares the Chrome
 build, OS family and architecture, viewport scale, locale/timezone, the exact font family
@@ -1156,10 +1157,10 @@ OS can change bytes even with the clock pinned. Chrome, its archive, and the ren
 families are pinned in `scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`,
 with the record's archive URL/checksum, the bundled Inter and JetBrains Mono families in
 `fonts`, and deliberate host fallbacks such as `DejaVu Sans`/`DejaVu Serif`;
-`fonts-dejavu-core`/`fonts-dejavu-mono` are the host packages behind those fallbacks); the
-run refuses to capture or publish when the environment does not match that record, and
-names each differing value with the pinned install command, archive URL/checksum, and font
-packages.
+`fonts-dejavu-core` is the host package behind those fallbacks, while
+`fonts-dejavu-mono` is not a captured family); the run refuses to capture or publish when
+the environment does not match that record, and names each differing value with the pinned
+install command, archive URL/checksum, and font packages.
 Run `node scripts/screenshots.mjs --check-unchanged`
 before committing a refresh; it captures and validates without writing and exits non-zero
 on any difference. Treat a non-zero result as environment drift, not automatically a bug.

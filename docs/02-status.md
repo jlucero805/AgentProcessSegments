@@ -776,8 +776,9 @@ built and vended by the brain; real-CLI verification is still pending.
   persistent-daemon proof and rewrites `docs/screenshots/terminal.png` during the run;
   no capture is added to the normal push/PR CI job. The UI fonts are not installed by the
   job: the SPA serves Inter and JetBrains Mono from its own build
-  (`src/web/public/fonts/`), so the only font packages the smoke installs are the DejaVu
-  host families recorded as a last-resort fallback.
+  (`src/web/public/fonts/`), so the only font package the smoke installs is
+  `fonts-dejavu-core` for the DejaVu Sans/Serif glyph fallbacks recorded as a last-resort
+  fallback; no captured family uses DejaVu Sans Mono.
 
 ## Deviations from the spec
 

@@ -270,6 +270,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
       event.preventDefault();
       event.stopPropagation();
       setDraggingColumn(null);
+      setOver(null);
       if (!isColumn(movedColumn)) return;
       reorderColumn(movedColumn, column);
       return;

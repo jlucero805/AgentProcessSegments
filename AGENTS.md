@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2124 vitest cases: 1404 server across 72 files (one environmental root-skip) and 720 web across 48 files, all green.
+- 2126 vitest cases: 1404 server across 72 files (one environmental root-skip) and 722 web across 48 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1404 server + 720 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1404 server + 722 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -477,8 +477,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **Board drag is a lane override; docked panes are resizable.** Dragging a card calls
   `POST /api/requests/:id/move`, which sets the state outside the marker transition graph
   (refusing a working request) and starts no turn. Requests vs Plan sets `clarifyStarted`.
-  Keep the master/segment marker flow as the automation authority. The left menu, request
-  drawer, cell-master drawer, and bottom terminal resize through `usePanelSize`/`PanelResizeHandle`: clamped,
+  Lane drags are checked with `isColumn` against `COLUMNS`; an unknown or spoofed
+  `application/x-aps-column` payload is ignored and never reaches `columnOrder` or
+  localStorage. Keep the master/segment marker flow as the automation authority. The
+  left menu, request drawer, cell-master drawer, and bottom terminal resize through
+  `usePanelSize`/`PanelResizeHandle`: clamped,
   keyboard-adjustable, double-click reset, persisted per pane, mobile and maximized
   behavior unchanged.
 - **Puppeteer is not a project dependency.** `scripts/ui-smoke.mjs` and

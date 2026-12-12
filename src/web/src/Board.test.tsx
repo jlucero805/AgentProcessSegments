@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it, vi } from 'vitest';
 import { Board } from './Board';
 import { fakeDataTransfer, jsonResponse, makeRequest } from './test/fixtures';
-import type { IndexAllResult, Request } from './types';
+import { COLUMNS, type IndexAllResult, type Request } from './types';
 
 // The board transitions cards and runs the Index all confirm flow. Give the slow
 // async cases room under full-suite load while keeping them bounded.
@@ -213,6 +213,36 @@ describe('Board', () => {
       JSON.stringify(seededOrder),
     );
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(false);
+    window.localStorage.clear();
+  });
+
+  it('does not move a request when an unknown lane payload also carries text/plain', async () => {
+    const fetchMock = installFetch([makeRequest({ id: 'a', title: 'Groom this' })]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByText('Groom this');
+
+    const transfer = fakeDataTransfer();
+    transfer.setData('application/x-aps-column', 'archive');
+    transfer.setData('text/plain', 'a');
+    fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: transfer });
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(false);
+    expect(screen.getByTestId('column-intake')).toHaveTextContent('Groom this');
+    window.localStorage.clear();
+  });
+
+  it('falls back to the default order when a saved order names an unknown lane', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      'aps-board-column-order:v1',
+      JSON.stringify(['review', 'intake', 'clarify', 'dispatch', 'merge', 'archive']),
+    );
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+
+    expect(readOrder()).toEqual([...COLUMNS]);
     window.localStorage.clear();
   });
 

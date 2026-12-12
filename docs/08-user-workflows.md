@@ -78,7 +78,8 @@ Drag a lane header (the uppercase lane label) onto another column to reorder the
 The header is also a button: focus it with Tab and press Left or Right to move that lane
 one position. The move is announced to screen readers. The order is saved in this
 browser and restored the next time you open the board; if a saved order is unreadable,
-the default order is used.
+the default order is used. A lane drop counts only when it carries one of the six lane
+ids; anything else is ignored, so it cannot add a lane or move a request.
 
 Drag a card to move it directly to another lane. That is an operator override, not a
 workflow transition: it can skip or rewind steps, it starts no agent turn, and it is

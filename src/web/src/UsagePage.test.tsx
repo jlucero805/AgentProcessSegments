@@ -994,7 +994,7 @@ describe('UsagePage', () => {
     expect(await screen.findByTestId('usage-missing-cell')).toBeInTheDocument();
     expect(screen.getByText('This cell no longer exists')).toBeInTheDocument();
     expect(
-      screen.getByText('It was deleted. Show all cells to browse usage for the remaining cells.'),
+      screen.getByText('It was deleted. Show all cells to browse the remaining cells.'),
     ).toBeInTheDocument();
     expect(screen.getByTestId('usage-scope')).toHaveTextContent('Unknown cell (gone).');
     expect(screen.queryByLabelText('Filter usage by process segment')).not.toBeInTheDocument();

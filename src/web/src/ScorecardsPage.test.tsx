@@ -1155,11 +1155,15 @@ describe('ScorecardsPage', () => {
       />,
     );
 
-    expect(await screen.findByText('This cell no longer exists')).toBeInTheDocument();
+    expect(await screen.findByTestId('scorecards-missing-cell')).toBeInTheDocument();
+    expect(
+      screen.getByText('It was deleted. Show all cells to browse the remaining cells.'),
+    ).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all cells' }));
+    expect(onSelectCell).toHaveBeenCalledTimes(1);
     expect(onSelectCell).toHaveBeenCalledWith(null);
   });
 

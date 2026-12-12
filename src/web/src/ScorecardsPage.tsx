@@ -467,7 +467,7 @@ export function ScorecardsPage({
 
       {missingCell ? (
         <DeletedCellState
-          hint="It was deleted. Show all cells to browse the remaining reports."
+          testId="scorecards-missing-cell"
           onShowAllCells={() => onSelectCell(null)}
         />
       ) : groups === null && feed === null ? (

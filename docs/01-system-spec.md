@@ -1256,9 +1256,11 @@ carried in the `done` event:
   changes use `pushState` so Back/Forward can move between them.
 - **Board:** six columns labelled Requests (intake), Plan (clarify), Implement
   (dispatch), Review, Merge, and Finalize, in that default order. `done` leaves the
-  board. Drag a lane header to reorder the columns; the order persists in this browser
-  and an invalid saved order falls back to the default. Dragging a card moves it
-  directly to that lane, starts no turn, and is refused while its agent is working.
+  board. Reorder the columns by dragging a lane header, or focus the header button and
+  press Left/Right to move that lane; the new position is announced and the order
+  persists in this browser, with an invalid saved order falling back to the default.
+  Dragging a card moves it directly to that lane, starts no turn, and is refused while
+  its agent is working.
   `columnOf` and `STATE_LABELS` map state to label; `types.ts` mirrors the server state
   machine. The Finalize header has a small white **Index all** button. It is scoped to
   the current cell filter, requires a second

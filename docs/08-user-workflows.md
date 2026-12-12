@@ -75,8 +75,10 @@ The board has one column per workflow lane: **Requests** (intake), **Plan** (cla
 order, and closed requests leave the board.
 
 Drag a lane header (the uppercase lane label) onto another column to reorder the lanes.
-The order is saved in this browser and restored the next time you open the board; if a
-saved order is unreadable, the default order is used.
+The header is also a button: focus it with Tab and press Left or Right to move that lane
+one position. The move is announced to screen readers. The order is saved in this
+browser and restored the next time you open the board; if a saved order is unreadable,
+the default order is used.
 
 Drag a card to move it directly to another lane. That is an operator override, not a
 workflow transition: it can skip or rewind steps, it starts no agent turn, and it is

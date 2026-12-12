@@ -59,6 +59,12 @@ function installFetch(store: Request[], indexAllHandler?: IndexAllHandler) {
   return fetchMock;
 }
 
+function readOrder(): Array<string | undefined> {
+  return screen
+    .getAllByTestId(/^column-(intake|clarify|dispatch|review|merge|finalize)$/)
+    .map((element) => element.getAttribute('data-testid')?.replace('column-', ''));
+}
+
 describe('Board', () => {
   it('renders intake and started clarify requests in their own columns', async () => {
     installFetch([
@@ -124,27 +130,69 @@ describe('Board', () => {
     expect(init.body).toBe(JSON.stringify({ state: 'review' }));
   });
 
-  it('reorders columns by dragging a header and persists the order', async () => {
+  it('reorders columns by dragging a header or pressing the arrow keys and persists the order', async () => {
     installFetch([]);
     window.localStorage.clear();
     render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
     await screen.findByTestId('column-intake');
+    const handle = screen.getByTestId('column-handle-review');
+    expect(handle).toHaveAttribute('title', 'Drag to reorder columns');
+    expect(handle).toHaveAttribute('draggable', 'true');
+    expect(handle).toHaveAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight');
+    expect(screen.getByRole('button', { name: /review column.*arrow keys/i })).toBe(handle);
+
     const transfer = fakeDataTransfer();
-    fireEvent.dragStart(screen.getByTestId('column-handle-review'), { dataTransfer: transfer });
+    fireEvent.dragStart(handle, { dataTransfer: transfer });
     expect(transfer.getData('application/x-aps-column')).toBe('review');
     fireEvent.drop(screen.getByTestId('column-intake'), { dataTransfer: transfer });
 
-    const readOrder = () =>
-      screen
-        .getAllByTestId(/^column-(intake|clarify|dispatch|review|merge|finalize)$/)
-        .map((element) => element.getAttribute('data-testid')?.replace('column-', ''));
     await waitFor(() =>
       expect(readOrder()).toEqual(['review', 'intake', 'clarify', 'dispatch', 'merge', 'finalize']),
     );
     expect(
       JSON.parse(window.localStorage.getItem('aps-board-column-order:v1') ?? '[]'),
     ).toEqual(readOrder());
+
+    handle.focus();
+    expect(handle).toHaveFocus();
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    expect(readOrder()).toEqual(['intake', 'review', 'clarify', 'dispatch', 'merge', 'finalize']);
+    expect(
+      JSON.parse(window.localStorage.getItem('aps-board-column-order:v1') ?? '[]'),
+    ).toEqual(readOrder());
+    expect(screen.getByRole('status')).toHaveTextContent('Moved Review to position 2 of 6.');
+    expect(handle).toHaveFocus();
+
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    expect(readOrder()).toEqual(['review', 'intake', 'clarify', 'dispatch', 'merge', 'finalize']);
+    expect(
+      JSON.parse(window.localStorage.getItem('aps-board-column-order:v1') ?? '[]'),
+    ).toEqual(readOrder());
+    expect(screen.getByRole('status')).toHaveTextContent('Moved Review to position 1 of 6.');
+    expect(handle).toHaveFocus();
     window.localStorage.clear();
+  });
+
+  it('keeps the lane order when an arrow key is pressed at either end', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const first = screen.getByRole('button', { name: /requests column.*arrow keys/i });
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowLeft' });
+    expect(readOrder()).toEqual(['intake', 'clarify', 'dispatch', 'review', 'merge', 'finalize']);
+    expect(window.localStorage.getItem('aps-board-column-order:v1')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Requests is already the first column.');
+    expect(first).toHaveFocus();
+
+    const last = screen.getByRole('button', { name: /finalize column.*arrow keys/i });
+    last.focus();
+    fireEvent.keyDown(last, { key: 'ArrowRight' });
+    expect(readOrder()).toEqual(['intake', 'clarify', 'dispatch', 'review', 'merge', 'finalize']);
+    expect(window.localStorage.getItem('aps-board-column-order:v1')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Finalize is already the last column.');
+    expect(last).toHaveFocus();
   });
 
   it('moves a card to Implement without starting a turn', async () => {
@@ -215,8 +263,8 @@ describe('Board', () => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/index-all'))).toBe(true);
     }, { timeout: ASYNC_TIMEOUT_MS });
 
-    expect(await screen.findByRole('status', undefined, { timeout: ASYNC_TIMEOUT_MS })).toHaveTextContent('Indexed 1');
-    expect(screen.getByRole('status')).toHaveTextContent('closed 1');
+    expect(await within(finalize).findByRole('status', undefined, { timeout: ASYNC_TIMEOUT_MS })).toHaveTextContent('Indexed 1');
+    expect(within(finalize).getByRole('status')).toHaveTextContent('closed 1');
     await waitFor(() => expect(screen.queryByText('Final card')).not.toBeInTheDocument(), { timeout: ASYNC_TIMEOUT_MS });
   }, BOARD_TEST_TIMEOUT_MS);
 
@@ -313,7 +361,7 @@ describe('Board', () => {
     fireEvent.click(button);
     fireEvent.click(button);
 
-    const notice = await screen.findByRole('status');
+    const notice = await within(screen.getByTestId('column-finalize')).findByRole('status');
     expect(notice).toHaveTextContent('1 skipped (no digest)');
     expect(notice).toHaveAttribute('title', expect.stringContaining('Needs digest: no digest'));
   });

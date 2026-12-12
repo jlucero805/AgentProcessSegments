@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
 import { api, describeError } from './api';
 import {
   AGENT_BADGE,
@@ -89,6 +97,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
   const [loading, setLoading] = useState(true);
   const [dragging, setDragging] = useState<string | null>(null);
   const [columnOrder, setColumnOrder] = useState<Column[]>(readColumnOrder);
+  const [orderNotice, setOrderNotice] = useState('');
   const [draggingColumn, setDraggingColumn] = useState<Column | null>(null);
   const [over, setOver] = useState<Column | null>(null);
   const [indexAllPending, setIndexAllPending] = useState(false);
@@ -217,6 +226,35 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
     });
   }
 
+  // Move a lane by one slot without going through reorderColumn: that helper inserts
+  // before its drop target, so a right move would land on the same index and the last
+  // position could never be reached.
+  function moveColumnBy(column: Column, offset: -1 | 1): number | null {
+    const index = columnOrder.indexOf(column);
+    const target = index + offset;
+    if (index === -1 || target < 0 || target >= columnOrder.length) return null;
+    const next = [...columnOrder];
+    next.splice(index, 1);
+    next.splice(target, 0, column);
+    setColumnOrder(next);
+    writeColumnOrder(next);
+    return target;
+  }
+
+  function onColumnKeyDown(event: KeyboardEvent<HTMLButtonElement>, column: Column): void {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    const position = moveColumnBy(column, offset);
+    const label = COLUMN_LABELS[column];
+    if (position === null) {
+      setOrderNotice(`${label} is already the ${offset < 0 ? 'first' : 'last'} column.`);
+      return;
+    }
+    setOrderNotice(`Moved ${label} to position ${position + 1} of ${columnOrder.length}.`);
+  }
+
   function drop(event: DragEvent<HTMLDivElement>, column: Column): void {
     const movedColumn = event.dataTransfer.getData('application/x-aps-column');
     if (movedColumn !== '') {
@@ -259,6 +297,9 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
 
   return (
     <div className="flex h-full snap-x snap-mandatory gap-3 overflow-x-auto p-3 md:grid md:grid-cols-6 md:gap-3 md:overflow-visible md:p-4">
+      <p role="status" aria-live="polite" className="sr-only">
+        {orderNotice}
+      </p>
       {columnOrder.map((column) => {
         const cards = byColumn(column);
         return (
@@ -280,10 +321,14 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
           >
             <header className="flex flex-wrap items-center justify-between gap-1 px-1 pb-2 pt-1">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span
+                <button
+                  type="button"
                   draggable
                   data-testid={`column-handle-${column}`}
                   title="Drag to reorder columns"
+                  aria-label={`${COLUMN_LABELS[column]} column. Use the Left and Right arrow keys to reorder.`}
+                  aria-keyshortcuts="ArrowLeft ArrowRight"
+                  onKeyDown={(event) => onColumnKeyDown(event, column)}
                   onDragStart={(event) => {
                     event.stopPropagation();
                     setDraggingColumn(column);
@@ -294,7 +339,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
                   className="cursor-grab text-[11px] font-semibold uppercase tracking-widest text-zinc-500 hover:text-zinc-300"
                 >
                   {COLUMN_LABELS[column]}
-                </span>
+                </button>
                 {column === 'finalize' ? (
                   <button
                     type="button"

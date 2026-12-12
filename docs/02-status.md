@@ -716,7 +716,8 @@ built and vended by the brain; real-CLI verification is still pending.
   capture, its stale
   screenshot artifact sweep, its environment report and staged-vs-committed
   hash/`--check-unchanged` mode, its pinned Chrome/font fingerprint and refusal/accept
-  path, its hook/slug contract, its interrupt cleanup, the clean-host screenshot-smoke
+  path, its exact six-lane board wait, its hook/slug contract, its interrupt cleanup,
+  the clean-host screenshot-smoke
   wiring, the GitHub credential-scope preflight, the web fake-timer wait scanner, the
   repair umask runner, and the offline external-link classifier. CI
   runs the E2E and MCP stdio smoke steps with the same hostile `SBOX_*`/`APS_*`

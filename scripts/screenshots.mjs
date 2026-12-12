@@ -52,7 +52,9 @@
 // scheduler from catching up.
 //
 // Locate the staged UI through data-testid hooks and Help data-slugs, never
-// through app-owned copy. The only text this script matches is seeded fixture
+// through app-owned copy. The board wait enumerates the six lane ids exactly
+// (scripts/e2e/board-columns.mjs), so drag handles or future column-* hooks
+// cannot inflate the count. The only text this script matches is seeded fixture
 // data (ids and the staged chat line), the brand identity, and the terminal
 // backend status line that proves the capture is daemon-backed.
 // scripts/screenshots.test.mjs fails when a hook or slug disappears or
@@ -65,6 +67,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
+import { BOARD_COLUMN_LANES, BOARD_COLUMN_SELECTOR } from './e2e/board-columns.mjs';
 import { checkBuildFreshness } from './e2e/build-freshness.mjs';
 import {
   CAPTURE_BROWSER_ARGS,
@@ -1495,14 +1498,12 @@ async function capture() {
   assert.notEqual(tagline, OLD_BRAND_TAGLINE, 'old tagline is still rendered');
 
   await waitFor(
-    // The drag handle on each column also starts with "column-", so count only
-    // the lane elements themselves.
+    // Enumerate the lane ids exactly: the drag handle on each lane also uses a
+    // column-* test id, and a future column-* hook must not inflate the count.
     () =>
       page.evaluate(
-        () =>
-          document.querySelectorAll(
-            '[data-testid^="column-"]:not([data-testid^="column-handle-"])',
-          ).length === 6,
+        ({ selector, count }) => document.querySelectorAll(selector).length === count,
+        { selector: BOARD_COLUMN_SELECTOR, count: BOARD_COLUMN_LANES.length },
       ),
     'the six board columns',
   );

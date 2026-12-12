@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, describeError } from './api';
+import { DeletedCellState } from './DeletedCellState';
 import {
   costBreakdown,
   formatCacheHitRate,
@@ -1123,27 +1124,16 @@ export function UsagePage({
       </div>
 
       {missingCell ? (
-        <div
-          data-testid="usage-missing-cell"
-          className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-800 p-8 text-center"
-        >
-          <p className="text-sm text-zinc-400">This cell no longer exists</p>
-          <p className="text-xs text-zinc-600">
-            It was deleted. Show all cells to browse usage for the remaining cells.
-          </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              // Match the other scope controls: show the loading body instead of
-              // the stale scoped data until the all-cells response lands.
-              setLoading(true);
-              onSelectCell(null);
-            }}
-          >
-            Show all cells
-          </Button>
-        </div>
+        <DeletedCellState
+          testId="usage-missing-cell"
+          hint="It was deleted. Show all cells to browse usage for the remaining cells."
+          onShowAllCells={() => {
+            // Match the other scope controls: show the loading body instead of
+            // the stale scoped data until the all-cells response lands.
+            setLoading(true);
+            onSelectCell(null);
+          }}
+        />
       ) : loading && !data ? (
         <div className="flex h-40 items-center justify-center gap-2 text-sm text-zinc-500">
           <Spinner /> Loading usage...

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, describeError } from './api';
+import { DeletedCellState } from './DeletedCellState';
 import { Scorecard } from './Scorecard';
 import {
   DEFAULT_RANGE,
@@ -465,15 +466,10 @@ export function ScorecardsPage({
       ) : null}
 
       {missingCell ? (
-        <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-800 p-8 text-center">
-          <p className="text-sm text-zinc-400">This cell no longer exists</p>
-          <p className="text-xs text-zinc-600">
-            It was deleted. Show all cells to browse the remaining reports.
-          </p>
-          <Button variant="secondary" size="sm" onClick={() => onSelectCell(null)}>
-            Show all cells
-          </Button>
-        </div>
+        <DeletedCellState
+          hint="It was deleted. Show all cells to browse the remaining reports."
+          onShowAllCells={() => onSelectCell(null)}
+        />
       ) : groups === null && feed === null ? (
         loading ? (
           <div className="flex h-40 items-center justify-center gap-2 text-sm text-zinc-500">

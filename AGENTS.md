@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2103 vitest cases: 1400 server across 71 files (one environmental root-skip) and 703 web across 46 files, all green.
+- 2107 vitest cases: 1404 server across 72 files (one environmental root-skip) and 703 web across 46 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1400 server + 703 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1404 server + 703 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -260,6 +260,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   so the override reaches both `npm run test:server-stress` and
   `npm run test:web-stress`; they still scrub every other inherited `APS_*` name. Unset
   or empty keeps the capped default inside the stress run.
+- **Script, HTTP, and process-spawning server tests carry an explicit timeout.** The
+  four integration files (`src/server/test/cutover.test.ts`, `upgrade.test.ts`,
+  `http.test.ts`, `dev-preflight.test.ts`) and any test elsewhere that directly calls
+  `makeApp`, `runProcess`, or a `node:child_process` spawn API must pass a third
+  `it`/`test` argument, for example `30_000` or a local `TEST_TIMEOUT`. The rest of the
+  suite keeps Vitest's 5 s default; do not add a global `testTimeout`.
+  `src/server/test/test-timeout-guard.test.ts` enforces this and names the file and
+  test. The scanner does not follow wrapper functions; wrapper-mediated spawns are a
+  separate sweep.
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair

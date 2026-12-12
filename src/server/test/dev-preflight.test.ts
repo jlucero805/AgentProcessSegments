@@ -291,7 +291,7 @@ describe('root dev dependency preflight', () => {
     expect(packageJson.scripts?.['lint:unit']).toBe(
       'node scripts/verify-systemd-unit.mjs && node scripts/verify-systemd-unit.mjs --unit deploy/agent-process-segments-terminal.service',
     );
-  });
+  }, 30_000);
 
   it('rejects an unknown mode with a usage error', async ({ signal }) => {
     const result = await run('bogus', [], { signal });

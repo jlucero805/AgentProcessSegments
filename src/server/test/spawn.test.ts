@@ -19,7 +19,7 @@ describe('runProcess', () => {
       stderr: 'err',
       aborted: false,
     });
-  });
+  }, 30_000);
 
   it('kills the child process group when the signal aborts', async () => {
     const dir = tmpDir('run-process');

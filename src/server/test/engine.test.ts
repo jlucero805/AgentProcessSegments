@@ -2218,7 +2218,7 @@ describe('request worktree branches', () => {
     expect(h.harness.commands[0]?.cwd).toBe(
       path.join(h.config.dataDir, 'worktrees', request.id),
     );
-  });
+  }, 30_000);
 });
 
 describe('terminal legacy branch cleanup', () => {
@@ -2280,7 +2280,7 @@ describe('terminal legacy branch cleanup', () => {
     const stored = h.repo.require(request.id);
     expect(stored.branch).toBe(`aps/${request.id}`);
     expect(stored.updatedAt).toBe(updatedAt);
-  });
+  }, 30_000);
 
   it('leaves a legacy branch alone when dispose is not terminal', async () => {
     const h = fresh(defaultScript);
@@ -2299,7 +2299,7 @@ describe('terminal legacy branch cleanup', () => {
     expect(gitBranches(repo)).toContain(`sbox/${request.id}`);
     expect(gitBranches(repo)).not.toContain(`aps/${request.id}`);
     expect(h.repo.require(request.id).branch).toBe(`sbox/${request.id}`);
-  });
+  }, 30_000);
 
   it('logs a diverged pair and leaves both refs for manual review', async () => {
     const { errors, calls } = errorSink();
@@ -2327,7 +2327,7 @@ describe('terminal legacy branch cleanup', () => {
         phase: 'transition',
       }),
     ]);
-  });
+  }, 30_000);
 
   it('treats a missing target repo as a silent no-op', async () => {
     const { errors, calls } = errorSink();

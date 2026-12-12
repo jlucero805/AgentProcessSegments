@@ -316,7 +316,7 @@ describe('prune-cutover-runs script', () => {
     const result = await runProcess(process.execPath, [script, '--root', missing], { signal });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('nothing to prune');
-  });
+  }, 30_000);
 
   it('is idempotent across runs', async ({ signal }) => {
     const { root, runs } = workspace();

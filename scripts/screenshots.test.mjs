@@ -474,6 +474,7 @@ test('the request capture shows the harness terminal transcript', () => {
 
   assert.match(step, /data-testid="request-harness-terminal"/);
   assert.match(step, /data-phase="exited"/);
+  assert.match(step, /data-view="transcript"/);
   assert.match(step, /data-testid="request-transcript-toggle"/);
   assert.match(step, /aria-pressed/);
   assert.match(step, /SEED_REQUEST_MESSAGE/);
@@ -485,6 +486,7 @@ test('the request capture shows the harness terminal transcript', () => {
   );
   assert.match(terminal, /data-testid="request-harness-terminal"/);
   assert.match(terminal, /data-phase=\{phase\}/);
+  assert.match(terminal, /data-view=/);
 });
 
 test('screenshots capture opens Help pages through slugs that exist in the manifest', () => {

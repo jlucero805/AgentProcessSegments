@@ -21,7 +21,7 @@ const tsconfigTest = JSON.parse(
 describe('zero-warning lint gate', () => {
   it('runs ESLint, ShellCheck, actionlint, systemd-analyze verify, and markdownlint', () => {
     expect(packageJson.scripts?.['lint']).toBe(
-      'npm run --silent lint:js && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
+      'npm run --silent lint:js && npm run --silent check:web-timer-waits && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
     );
     expect(packageJson.scripts?.['lint:js']).toBe('eslint . --max-warnings=0');
     expect(packageJson.scripts?.['lint:sh']).toBe(

@@ -138,6 +138,8 @@ npm test                       # 1396 server + 693 web, the umask 077 re-run, an
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
                                # pass -- --docs-only to check the docs without running
                                # suites, or -- --update to rewrite the five numbers and comment
+npm run check:web-timer-waits  # static guard: Testing Library waitFor/findBy* after
+                               # vi.useFakeTimers in a web test; allowlist with a comment
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets, decision-entry structure
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -148,7 +150,8 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # hash-report and --check-unchanged guards, interrupt cleanup,
                                # clean-host screenshot-smoke wiring, native-module
                                # preflight, repair umask runner, GitHub scope
-                               # preflight/grant, external-link classifier
+                               # preflight/grant, external-link classifier, web
+                               # fake-timer wait scanner
 npm run check:native           # native modules load; Linux toolchain + npm/python floor
 npm run check:github-scope     # token scopes for pushes under .github/workflows/ (0 = safe)
 npm run grant:github-scope     # interactive or --device-code-file: add the workflow scope
@@ -232,7 +235,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (`waitForUi`, backed by `vi.waitFor`) instead: its retry and timeout use the real
   timers captured before `vi.useFakeTimers()`, and it advances the fake clock by
   `interval` per retry, so assert exact timer or poll counts only after an explicit
-  `advance(...)`.
+  `advance(...)`. `npm run check:web-timer-waits` (run by `npm run lint`, so CI covers
+  it) fails a web test that waits through Testing Library while fake timers are
+  installed. For a deliberate
+  exception, put `// aps-allow-real-timer-wait: <reason>` on the wait's line or the
+  comment-only line immediately above it.
 - **The server suite caps Vitest at 4 workers by default.** Vitest's own default is
   `availableParallelism() - 1`, which oversubscribes a high-core, memory-constrained host
   and turns the suite into spawn/git/exec failures instead of assertion failures.

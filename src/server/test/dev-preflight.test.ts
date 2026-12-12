@@ -286,7 +286,7 @@ describe('root dev dependency preflight', () => {
       'npm test --workspace src/server && npm run test:server-umask && npm test --workspace src/web && npm run test:e2e-env',
     );
     expect(packageJson.scripts?.['lint']).toBe(
-      'npm run --silent lint:js && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
+      'npm run --silent lint:js && npm run --silent check:web-timer-waits && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
     );
     expect(packageJson.scripts?.['lint:unit']).toBe(
       'node scripts/verify-systemd-unit.mjs && node scripts/verify-systemd-unit.mjs --unit deploy/agent-process-segments-terminal.service',

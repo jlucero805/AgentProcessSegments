@@ -124,7 +124,7 @@ describe('per-request git worktrees', () => {
       encoding: 'utf8',
     }).trim();
     expect(ref).toBe(legacySha);
-  });
+  }, 30_000);
 
   it('prefers the canonical aps branch when both prefixes exist', async () => {
     const repo = makeRepo();
@@ -142,7 +142,7 @@ describe('per-request git worktrees', () => {
       encoding: 'utf8',
     }).trim();
     expect(ref).toBe(legacySha);
-  });
+  }, 30_000);
 
   it('falls back silently when a request has no target repo', async () => {
     const base = tempDir();
@@ -233,7 +233,7 @@ describe('per-request git worktrees', () => {
       context: { request: 'req-bare', targetRepo: bare, stage: 'not-a-repo' },
     });
     expect((calls[0]?.error as Error).message).toContain('not a git work tree');
-  });
+  }, 30_000);
 
   it('logs a worktree add failure and falls back to the scratch workdir', async () => {
     const base = tempDir();
@@ -258,7 +258,7 @@ describe('per-request git worktrees', () => {
       context: { request: 'req-unborn', targetRepo: unborn, stage: 'worktree-add' },
     });
     expect((calls[0]?.error as Error).message).toContain('invalid reference: HEAD');
-  });
+  }, 30_000);
 
   it('writes one NDJSON record for a failed checkout', async () => {
     const base = tempDir();
@@ -295,7 +295,7 @@ describe('per-request git worktrees', () => {
       targetRepo: unborn,
       stage: 'worktree-add',
     });
-  });
+  }, 30_000);
 
   it('does not log a successful checkout', async () => {
     const repo = makeRepo();

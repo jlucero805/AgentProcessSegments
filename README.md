@@ -884,7 +884,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2103 vitest cases: 1400 server cases across 71 files (state machine,
+`npm test` runs 2107 vitest cases: 1404 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -940,6 +940,13 @@ override in `eslint.config.mjs` rejects `setTimeout`, `setInterval`, and
 `node:timers/promises` in `src/server/test`. The three bounded fail-fast guards carry
 reviewed `eslint-disable-next-line no-restricted-syntax -- <reason>` exemptions, and
 `src/server/test/lint-gate.test.ts` checks that no other exception appears.
+
+Process-spawning server tests also carry an explicit per-test timeout: every test in
+`cutover.test.ts`, `upgrade.test.ts`, `http.test.ts`, and `dev-preflight.test.ts`, plus
+any test that directly calls `makeApp`, `runProcess`, or a child-process spawn API,
+must pass a third argument such as `30_000` or `TEST_TIMEOUT`.
+`src/server/test/test-timeout-guard.test.ts` rejects a missing bound and names the file
+and test. The rest of the suite keeps Vitest's 5 s default.
 
 Permission assertions use `modeOf()` from `src/server/test/tmp.ts`; `src/server/test/tmp.test.ts`
 rejects local copies of that helper and inline `mode & 0o777` masks.

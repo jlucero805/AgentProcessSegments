@@ -1,0 +1,330 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+import { walkFiles } from '../src/util/files.js';
+
+const repo = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
+const testDir = path.join(repo, 'src', 'server', 'test');
+
+/** Files whose every test must carry an explicit per-test timeout. */
+const INTEGRATION_FILES = new Set([
+  'cutover.test.ts',
+  'upgrade.test.ts',
+  'http.test.ts',
+  'dev-preflight.test.ts',
+]);
+
+const TEST_ROOTS = new Set(['it', 'test']);
+const FACTORY_METHODS = new Set(['skipIf', 'runIf', 'each', 'for']);
+const CHILD_PROCESS_MODULES = new Set(['child_process', 'node:child_process']);
+const CHILD_PROCESS_APIS = new Set([
+  'exec',
+  'execSync',
+  'execFile',
+  'execFileSync',
+  'spawn',
+  'spawnSync',
+  'fork',
+]);
+const RUN_PROCESS_MODULES = new Set(['./run-process', './run-process.js']);
+
+interface SpawnNames {
+  /** Identifiers called directly, e.g. `runProcess` or an aliased `git`. */
+  direct: Set<string>;
+  /** Namespace bindings such as `cp` from `import * as cp from 'node:child_process'`. */
+  namespaces: Set<string>;
+}
+
+interface Registration {
+  node: ts.CallExpression;
+  name: string;
+  title: string;
+  callback: ts.Expression | undefined;
+  timeout: ts.Expression | undefined;
+}
+
+export interface TimeoutOffender {
+  file: string;
+  line: number;
+  title: string;
+  reason: string;
+}
+
+/** Flatten an identifier/property/bracket callee into path parts, or null when dynamic. */
+function calleeParts(expression: ts.Expression): string[] | null {
+  if (ts.isIdentifier(expression)) return [expression.text];
+  if (ts.isPropertyAccessExpression(expression)) {
+    const left = calleeParts(expression.expression);
+    return left === null ? null : [...left, expression.name.text];
+  }
+  if (
+    ts.isElementAccessExpression(expression) &&
+    expression.argumentExpression !== undefined &&
+    ts.isStringLiteralLike(expression.argumentExpression)
+  ) {
+    const left = calleeParts(expression.expression);
+    return left === null ? null : [...left, expression.argumentExpression.text];
+  }
+  return null;
+}
+
+/** Local names bound to a process-spawning API, including simple aliases. */
+function spawnNames(sourceFile: ts.SourceFile): SpawnNames {
+  const direct = new Set(['makeApp']);
+  const namespaces = new Set<string>();
+
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    const moduleSpecifier = statement.moduleSpecifier;
+    if (!ts.isStringLiteral(moduleSpecifier)) continue;
+    const childProcess = CHILD_PROCESS_MODULES.has(moduleSpecifier.text);
+    const runProcess = RUN_PROCESS_MODULES.has(moduleSpecifier.text);
+    if (!childProcess && !runProcess) continue;
+
+    const importClause = statement.importClause;
+    if (importClause === undefined) continue;
+    if (childProcess && importClause.name !== undefined) {
+      namespaces.add(importClause.name.text);
+    }
+
+    const bindings = importClause.namedBindings;
+    if (bindings === undefined) continue;
+    if (childProcess && ts.isNamespaceImport(bindings)) {
+      namespaces.add(bindings.name.text);
+      continue;
+    }
+    if (!ts.isNamedImports(bindings)) continue;
+    for (const element of bindings.elements) {
+      const imported = (element.propertyName ?? element.name).text;
+      if (childProcess && CHILD_PROCESS_APIS.has(imported)) {
+        direct.add(element.name.text);
+      }
+      if (runProcess && imported === 'runProcess') {
+        direct.add(element.name.text);
+      }
+    }
+  }
+
+  return { direct, namespaces };
+}
+
+function isSpawnCall(node: ts.CallExpression, names: SpawnNames): boolean {
+  const parts = calleeParts(node.expression);
+  if (parts === null) return false;
+  if (parts.length === 1) return names.direct.has(parts[0] ?? '');
+  if (parts.length === 2) {
+    return names.namespaces.has(parts[0] ?? '') && CHILD_PROCESS_APIS.has(parts[1] ?? '');
+  }
+  return false;
+}
+
+function bodySpawns(expression: ts.Expression | undefined, names: SpawnNames): boolean {
+  if (expression === undefined) return false;
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (ts.isCallExpression(node) && isSpawnCall(node, names)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(expression);
+  return found;
+}
+
+function buildRegistration(
+  node: ts.CallExpression,
+  name: string,
+  args: ts.NodeArray<ts.Expression>,
+): Registration {
+  const titleArg = args[0];
+  const title =
+    titleArg !== undefined && ts.isStringLiteralLike(titleArg)
+      ? titleArg.text
+      : (titleArg?.getText() ?? '<unknown>');
+  return {
+    node,
+    name,
+    title,
+    callback: args[1],
+    timeout: args[2],
+  };
+}
+
+/** Recognize a direct or curried Vitest test registration, never its factory call. */
+function registration(node: ts.CallExpression): Registration | null {
+  const parts = calleeParts(node.expression);
+  if (parts !== null && TEST_ROOTS.has(parts[0] ?? '')) {
+    const method = parts[parts.length - 1] ?? '';
+    if (parts.length > 1 && FACTORY_METHODS.has(method)) return null;
+    return buildRegistration(node, parts.join('.'), node.arguments);
+  }
+
+  if (!ts.isCallExpression(node.expression)) return null;
+  const inner = calleeParts(node.expression.expression);
+  if (inner === null || !TEST_ROOTS.has(inner[0] ?? '')) return null;
+  const method = inner[inner.length - 1] ?? '';
+  if (inner.length === 1 || !FACTORY_METHODS.has(method)) return null;
+  return buildRegistration(node, `${inner.join('.')}(...)`, node.arguments);
+}
+
+function hasExplicitTimeout(expression: ts.Expression | undefined): boolean {
+  if (expression === undefined) return false;
+  if (ts.isNumericLiteral(expression)) {
+    return Number(expression.text.replaceAll('_', '')) > 0;
+  }
+  if (ts.isPrefixUnaryExpression(expression) && ts.isNumericLiteral(expression.operand)) {
+    const value = Number(expression.operand.text.replaceAll('_', ''));
+    return expression.operator !== ts.SyntaxKind.MinusToken && value > 0;
+  }
+  if (ts.isIdentifier(expression)) return expression.text !== 'undefined';
+  // Any other expression is an explicit bound (for example TEST_TIMEOUT or
+  // DAEMON_START_TIMEOUT_MS + WAIT_TIMEOUT_MS); the typechecker validates its type.
+  return true;
+}
+
+/**
+ * Scan one source string for test registrations that should carry a bound.
+ *
+ * The scan is deliberately direct-call only: a test that calls a local wrapper
+ * (`run()` around `runProcess`) or a production helper that spawns internally is
+ * not attributed to the test. The four integration files are covered wholesale,
+ * and short helper-driven tests stay under the suite's 5 s default.
+ */
+export function scanSource(file: string, source: string): TimeoutOffender[] {
+  const sourceFile = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const names = spawnNames(sourceFile);
+  const offenders: TimeoutOffender[] = [];
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const test = registration(node);
+      if (test !== null && !test.name.endsWith('.todo')) {
+        const integration = INTEGRATION_FILES.has(file);
+        const spawns = bodySpawns(test.callback, names);
+        if ((integration || spawns) && !hasExplicitTimeout(test.timeout)) {
+          const line =
+            sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+          offenders.push({
+            file,
+            line,
+            title: test.title,
+            reason: integration ? 'integration file' : 'spawns a process or builds the app',
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sourceFile);
+  return offenders;
+}
+
+function describeOffender(offender: TimeoutOffender): string {
+  return (
+    `${offender.file}:${offender.line} "${offender.title}" (${offender.reason}); ` +
+    'add an explicit third it() argument such as 30_000 or TEST_TIMEOUT'
+  );
+}
+
+const GUARD_MESSAGE =
+  'every test in the four integration files, and every test that directly spawns ' +
+  'a process or builds the app, must pass an explicit per-test timeout';
+
+describe('server test timeout source guard', () => {
+  it('requires a bound on every test in the four integration files', () => {
+    const offenders = scanSource(
+      'cutover.test.ts',
+      [
+        "import { it } from 'vitest';",
+        "it('no bound', async () => {});",
+        "it('numeric bound', async () => {}, 30_000);",
+        "it('constant bound', async () => {}, TEST_TIMEOUT);",
+        "it.skipIf(process.platform === 'win32')('curried no bound', async () => {});",
+        "it.skipIf(process.platform === 'win32')('curried bound', async () => {}, TEST_TIMEOUT);",
+        "it.todo('later');",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'no bound',
+      'curried no bound',
+    ]);
+    expect(offenders.map(describeOffender)).toEqual([
+      'cutover.test.ts:2 "no bound" (integration file); add an explicit third it() ' +
+        'argument such as 30_000 or TEST_TIMEOUT',
+      'cutover.test.ts:5 "curried no bound" (integration file); add an explicit third ' +
+        'it() argument such as 30_000 or TEST_TIMEOUT',
+    ]);
+  });
+
+  it('requires a bound for direct spawns and makeApp outside the integration files', () => {
+    const offenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { execFileSync as git } from 'node:child_process';",
+        "import * as cp from 'node:child_process';",
+        "import { runProcess } from './run-process.js';",
+        "import { it } from 'vitest';",
+        "it('spawns through runProcess', async () => { await runProcess('node', ['-v']); });",
+        "it('spawns through an alias', () => { git('git', ['status']); });",
+        "it('spawns through a namespace', () => { cp.spawn('node', ['-v']); });",
+        "it('builds the app', async () => { await makeApp(); });",
+        "it('bounded spawn', async () => { await runProcess('node', ['-v']); }, 30_000);",
+        "it('fast assertion', () => { expect(1).toBe(1); });",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'spawns through runProcess',
+      'spawns through an alias',
+      'spawns through a namespace',
+      'builds the app',
+    ]);
+    expect(offenders.every((offender) => offender.reason.includes('spawns a process'))).toBe(
+      true,
+    );
+  });
+
+  it('accepts positive literals and constants but rejects non-bounds', () => {
+    const offenders = scanSource(
+      'cutover.test.ts',
+      [
+        "import { it } from 'vitest';",
+        "it('positive literal', async () => {}, 15_000);",
+        "it('identifier', async () => {}, TEST_TIMEOUT);",
+        "it('member', async () => {}, TIMEOUTS.test);",
+        "it('computed', async () => {}, START_TIMEOUT + WAIT_TIMEOUT);",
+        "it('zero', async () => {}, 0);",
+        "it('negative', async () => {}, -1);",
+        "it('undefined', async () => {}, undefined);",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'zero',
+      'negative',
+      'undefined',
+    ]);
+  });
+
+  it('finds every unbounded integration or process-spawning test', () => {
+    const offenders: TimeoutOffender[] = [];
+    for (const file of walkFiles(testDir)) {
+      if (!file.endsWith('.ts')) continue;
+      offenders.push(...scanSource(file, readFileSync(path.join(testDir, file), 'utf8')));
+    }
+
+    expect(offenders.map(describeOffender), GUARD_MESSAGE).toEqual([]);
+  }, 30_000);
+});

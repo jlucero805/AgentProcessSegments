@@ -119,7 +119,7 @@ describe('plugin manager', () => {
     expect(existsSync(path.join(second.dir, 'stale.txt'))).toBe(false);
     expect(existsSync(path.join(second.dir, 'commands', 'new.md'))).toBe(true);
     expect(plugins.list()).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('refuses unsafe sources, escaping subdirs, and missing manifests', async () => {
     const repo = makeRepo(pluginFixture());

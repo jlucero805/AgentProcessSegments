@@ -186,7 +186,9 @@ monospace surface. The `fonts` list is the exact union of every family Chromium 
 visible text on any captured route: the bundled `Inter Variable` and `JetBrains Mono`,
 plus deliberate host fallbacks such as `DejaVu Sans`/`DejaVu Serif` for glyphs the
 bundled faces lack. The run resolves that exact build from the Puppeteer cache, or from
-`APS_SCREENSHOT_CHROME_PATH` when you point it at an existing copy. Before the first shot
+`APS_SCREENSHOT_CHROME_PATH` when you point it at an existing copy. If that build is missing
+or unresolvable, the refusal prints the record's archive URL, revision, and SHA-256; the
+host triple is used only for a bootstrap run that has no record yet. Before the first shot
 it visits every captured route, probes every visible text owner, and compares the Chrome
 build, OS family and architecture, viewport scale, locale/timezone, the exact font family
 union, and launch flags with the record; a mismatch prints every differing value plus the

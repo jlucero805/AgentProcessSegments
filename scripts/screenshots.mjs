@@ -257,7 +257,11 @@ if (!chromeResolution.ok) {
   const bootstrapable =
     acceptsEnvironmentChange && chromeResolution.reason === 'no-pinned-version';
   if (!bootstrapable) {
-    for (const line of describeChromeResolutionFailure(chromeResolution)) console.error(line);
+    for (const line of describeChromeResolutionFailure(chromeResolution, {
+      record: approvedRecord,
+    })) {
+      console.error(line);
+    }
     process.exit(1);
   }
   // Bootstrap only: there is no record to name a build, so adopt the browser
@@ -267,7 +271,11 @@ if (!chromeResolution.ok) {
   } catch (error) {
     console.error('screenshots: cannot bootstrap the environment record without a browser');
     console.error(`  ${error.message}`);
-    for (const line of describeChromeResolutionFailure(chromeResolution)) console.error(line);
+    for (const line of describeChromeResolutionFailure(chromeResolution, {
+      record: approvedRecord,
+    })) {
+      console.error(line);
+    }
     process.exit(1);
   }
 }

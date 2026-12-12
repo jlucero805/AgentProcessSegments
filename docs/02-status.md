@@ -717,7 +717,8 @@ built and vended by the brain; real-CLI verification is still pending.
   screenshot artifact sweep, its environment report and staged-vs-committed
   hash/`--check-unchanged` mode, its pinned Chrome/font fingerprint and refusal/accept
   path, its exact six-lane board wait, its selector contract (exact test-id matchers,
-  single-owner hooks, the harness-terminal thread), its hook/slug contract, its interrupt
+  single-owner hooks, the harness-terminal thread with pinned phase/view literals and a
+  fallback-only ClarifyChat), its hook/slug contract, its interrupt
   cleanup,
   the clean-host screenshot-smoke
   wiring, the GitHub credential-scope preflight, the web fake-timer wait scanner, the

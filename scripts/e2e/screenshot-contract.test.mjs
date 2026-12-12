@@ -11,9 +11,11 @@ import {
   boardColumnProblems,
   captureHooks,
   captureLocatorProblems,
+  captureThreadAttributeValues,
   collectScreenshotContractProblems,
   hookOwnershipProblems,
   requestThreadProblems,
+  requestThreadValueProblems,
 } from './screenshot-contract.mjs';
 
 const LANES = ['intake', 'review'];
@@ -50,26 +52,35 @@ function captureSource(hooks = HOOKS) {
     `  await page.waitForSelector(BOARD_COLUMN_SELECTOR);`,
     ...hooks.map((hook) => wait(`[data-testid="${hook}"]`)),
     wait('[role="dialog"] [data-testid="chat-panel"]'),
+    wait('[data-testid="request-harness-terminal"][data-phase="exited"]'),
+    wait('[data-testid="request-harness-terminal"][data-view="transcript"]'),
     wait('${HELP_ARTICLE}[data-slug="${HELP_SLUG}"]'),
   ].join('\n');
 }
 
 const DETAIL = [
+  "import { ClarifyChat } from './ClarifyChat';",
   "import { RequestHarnessTerminal } from './RequestHarnessTerminal';",
   'export function RequestDetail() {',
   '  return (',
   '    <RequestHarnessTerminal',
   '      requestId={id}',
   '      transcript={transcript}',
+  '      fallback={<ClarifyChat requestId={id} />}',
   '    />',
   '  );',
   '}',
 ].join('\n');
 
 const TERMINAL = [
+  "type Phase = 'loading' | 'ready' | 'busy' | 'unavailable' | 'error' | 'closed' | 'exited';",
   'export function RequestHarnessTerminal({ transcript }) {',
   '  return (',
-  '    <section data-testid="request-harness-terminal" data-phase={phase}>',
+  '    <section',
+  '      data-testid="request-harness-terminal"',
+  '      data-phase={phase}',
+  "      data-view={transcriptView ? 'transcript' : 'terminal'}",
+  '    >',
   '      {transcript ? (',
   '        <Button data-testid="request-transcript-toggle" aria-pressed={showTranscript} />',
   '      ) : null}',
@@ -219,8 +230,21 @@ test('accepts the harness-terminal thread and its transcript toggle', () => {
 });
 
 test('reports the thread when the drawer stops rendering the harness terminal', () => {
-  const problems = requestThreadProblems(modulesWith({ detail: DETAIL.replace(/<RequestHarnessTerminal[\s\S]*?\/>/, '') }));
+  const withoutTerminal = DETAIL.replace(/<RequestHarnessTerminal[\s\S]*?\n {4}\/>/, '');
+  const problems = requestThreadProblems(modulesWith({ detail: withoutTerminal }));
   assert.ok(problems.some((problem) => problem.includes('<RequestHarnessTerminal>')));
+});
+
+test('reports a ClarifyChat mounted outside the harness-terminal fallback', () => {
+  const problems = requestThreadProblems(
+    modulesWith({ detail: `${DETAIL}\n<ClarifyChat requestId={id} />` }),
+  );
+  assert.ok(
+    problems.some(
+      (problem) => problem.includes('<ClarifyChat>') && problem.includes('fallback'),
+    ),
+    `expected a direct ClarifyChat mount to be reported: ${problems.join('; ')}`,
+  );
 });
 
 test('reports the thread when the transcript prop disappears', () => {
@@ -255,6 +279,70 @@ test('reports each missing harness-terminal wire', () => {
       `expected ${needle} to be reported: ${problems.join('; ')}`,
     );
   }
+});
+
+test('extracts the capture thread phase and view values with their lines', () => {
+  const phases = captureThreadAttributeValues(captureSource(), 'phase');
+  const views = captureThreadAttributeValues(captureSource(), 'view');
+  assert.deepEqual(
+    phases.map(({ value }) => value),
+    ['exited'],
+  );
+  assert.deepEqual(
+    views.map(({ value }) => value),
+    ['transcript'],
+  );
+  assert.ok(phases[0].line > 0 && views[0].line > 0);
+});
+
+test('accepts the phase and view literals the terminal renders', () => {
+  assert.deepEqual(requestThreadValueProblems(captureSource(), modulesWith()), []);
+});
+
+test('reports a capture phase the terminal cannot render', () => {
+  const mismatched = captureSource().replace('[data-phase="exited"]', '[data-phase="stopped"]');
+  const problems = requestThreadValueProblems(mismatched, modulesWith());
+  assert.ok(
+    problems.some((problem) => /screenshots\.mjs:\d+: data-phase="stopped"/.test(problem)),
+    `expected the stopped phase to be reported: ${problems.join('; ')}`,
+  );
+
+  const withoutExited = requestThreadValueProblems(
+    captureSource(),
+    modulesWith({ terminal: TERMINAL.replace(" | 'exited'", '') }),
+  );
+  assert.ok(withoutExited.some((problem) => problem.includes('data-phase="exited"')));
+
+  const withoutPhaseType = requestThreadValueProblems(
+    captureSource(),
+    modulesWith({ terminal: TERMINAL.replace(/type Phase[^\n]*\n/, '') }),
+  );
+  assert.ok(withoutPhaseType.some((problem) => problem.includes('type Phase')));
+});
+
+test('reports a capture view the terminal cannot render', () => {
+  const mismatched = captureSource().replace('[data-view="transcript"]', '[data-view="raw"]');
+  const problems = requestThreadValueProblems(mismatched, modulesWith());
+  assert.ok(
+    problems.some((problem) => /screenshots\.mjs:\d+: data-view="raw"/.test(problem)),
+    `expected the raw view to be reported: ${problems.join('; ')}`,
+  );
+
+  const withoutView = requestThreadValueProblems(
+    captureSource(),
+    modulesWith({
+      terminal: TERMINAL.replace("      data-view={transcriptView ? 'transcript' : 'terminal'}\n", ''),
+    }),
+  );
+  assert.ok(withoutView.some((problem) => problem.includes('data-view={...}')));
+
+  const renamed = requestThreadValueProblems(
+    captureSource(),
+    modulesWith({
+      terminal: TERMINAL.replace("'transcript' : 'terminal'", "'raw' : 'terminal'"),
+    }),
+  );
+  assert.ok(renamed.some((problem) => problem.includes('data-view="transcript"')));
 });
 
 test('accepts the exact lane selector and both Board templates', () => {

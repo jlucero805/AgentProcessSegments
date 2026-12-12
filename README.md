@@ -940,7 +940,8 @@ local copies.
 `scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their
 children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the
 screenshot selector contract (exact test-id matchers, single-owner hooks, the
-harness-terminal thread), the screenshot environment report and hash/check-mode helpers,
+harness-terminal thread with its pinned phase/view literals and fallback-only ClarifyChat),
+the screenshot environment report and hash/check-mode helpers,
 the interrupt cleanup coordinator, the clean-host screenshot-smoke wiring, the GitHub
 credential-scope preflight, the web fake-timer wait scanner, and the offline external-link
 classifier; it is not counted in the vitest totals.

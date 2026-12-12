@@ -147,7 +147,7 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # proof-script spawn env, webhook receiver example,
                                # missing-Puppeteer policy, exact board-lane selector,
                                # capture selector contract (exact matchers,
-                               # single-owner hooks),
+                               # single-owner hooks, pinned thread phase/view),
                                # screenshot paint freeze and bundled-font wait, stale
                                # screenshot artifacts, screenshot
                                # environment/hash-report and --check-unchanged guards,
@@ -499,7 +499,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `COLUMNS`. `scripts/e2e/screenshot-contract.mjs` checks the mounted-UI contract
   behind every capture selector: each `data-testid` matcher is exact, each hook is owned
   by one production module (`chat-panel` stays scoped to the cell dialog), and the
-  request thread is `RequestHarnessTerminal` with a transcript-gated toggle. It captures
+  request thread is `RequestHarnessTerminal` with a transcript-gated toggle. The
+  capture's `data-phase="exited"` and `data-view="transcript"` waits are pinned to the
+  terminal's `Phase` union and view literals, and `ClarifyChat` may render only as its
+  fallback. It captures
   every page into `docs/screenshots/.staging-*`,
   validates the staged PNG dimensions, and only then replaces the committed images with
   a synchronous rename/rollback transaction. Before every shot it waits for the bundled

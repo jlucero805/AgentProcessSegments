@@ -6,8 +6,9 @@
 // npm run test:e2e-env stayed green. These checks keep the structural
 // expectations in source instead: exact test-id matchers only, one owning
 // component module per hook, dialog scoping where a hook has more than one
-// host, the request drawer's harness-terminal thread, and the exact board
-// lanes. They are a proxy for the mounted DOM, not a replacement for a capture.
+// host, the request drawer's harness-terminal thread with its phase and view
+// literals, and the exact board lanes. They are a proxy for the mounted DOM,
+// not a replacement for a capture.
 //
 // The checks take source text, not files, so tests can feed them fixtures and
 // the integration test can feed the real tree without a build or a browser.
@@ -73,6 +74,53 @@ function jsxElementEnd(source, start) {
     else if (char === '/' && source[index + 1] === '>' && depth === 0) return index + 2;
   }
   return -1;
+}
+
+// Find the closing brace of the expression that starts at `start`.
+function expressionEnd(source, start) {
+  let depth = 0;
+  for (let index = start; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The values the capture waits on for one attribute of the harness terminal,
+ * with the capture line that names each value.
+ */
+export function captureThreadAttributeValues(captureSource, attribute) {
+  const matcher = new RegExp(
+    `\\[data-testid="request-harness-terminal"\\]\\[data-${attribute}="([^"]+)"\\]`,
+    'g',
+  );
+  return [...captureSource.matchAll(matcher)].map((match) => ({
+    value: match[1],
+    line: lineOf(captureSource, match.index),
+  }));
+}
+
+/** The `type Phase` string-literal union, or null when it is absent. */
+export function phaseUnion(source) {
+  const declaration = source.match(/\btype\s+Phase\s*=\s*([^;]+);/);
+  if (!declaration) return null;
+  return new Set([...declaration[1].matchAll(/(['"])([^'"]+)\1/g)].map((match) => match[2]));
+}
+
+/** The string literals in the component's `data-view={...}` expression, or null. */
+export function viewLiterals(source) {
+  const start = source.indexOf('data-view={');
+  if (start === -1) return null;
+  const open = source.indexOf('{', start);
+  const end = expressionEnd(source, open);
+  if (end === -1) return null;
+  const expression = source.slice(open + 1, end);
+  return new Set([...expression.matchAll(/(['"])([^'"]+)\1/g)].map((match) => match[2]));
 }
 
 function productionModules(modules) {
@@ -178,7 +226,7 @@ export function hookOwnershipProblems(hooks, modules) {
 
 /**
  * Prove the request drawer still renders the harness terminal with a transcript
- * toggle, and never the plain chat panel.
+ * toggle, and keeps the plain chat panel only as its fallback.
  */
 export function requestThreadProblems(modules) {
   const problems = [];
@@ -189,18 +237,29 @@ export function requestThreadProblems(modules) {
     problems.push('RequestDetail.tsx is missing; the capture contract cannot resolve the thread');
   } else {
     const tagStart = detail.source.indexOf('<RequestHarnessTerminal');
+    const tagEnd = tagStart === -1 ? -1 : jsxElementEnd(detail.source, tagStart);
     if (tagStart === -1) {
       problems.push(
         'RequestDetail.tsx must render <RequestHarnessTerminal>; the capture waits on its test id',
       );
     } else {
-      const tagEnd = jsxElementEnd(detail.source, tagStart);
       const tag = detail.source.slice(tagStart, tagEnd === -1 ? detail.source.length : tagEnd);
       if (!/transcript=\{\s*transcript\s*\}/.test(tag)) {
         problems.push(
           'RequestDetail.tsx must pass transcript={transcript} to RequestHarnessTerminal; ' +
             'without it the capture toggle never renders',
         );
+      }
+      const limit = tagEnd === -1 ? detail.source.length : tagEnd;
+      let clarify = detail.source.indexOf('<ClarifyChat');
+      while (clarify !== -1) {
+        if (clarify < tagStart || clarify >= limit) {
+          problems.push(
+            `RequestDetail.tsx:${lineOf(detail.source, clarify)}: <ClarifyChat> must render only ` +
+              'as the RequestHarnessTerminal fallback, never as the drawer thread',
+          );
+        }
+        clarify = detail.source.indexOf('<ClarifyChat', clarify + 1);
       }
     }
     if (detail.source.includes('data-testid="chat-panel"')) {
@@ -247,6 +306,58 @@ export function requestThreadProblems(modules) {
       'RequestHarnessTerminal.tsx must expose aria-pressed on request-transcript-toggle; ' +
         'the capture reads it before and after the click',
     );
+  }
+
+  return problems;
+}
+
+/**
+ * Prove the capture's request-thread phase and view waits still name values the
+ * harness terminal can render. The checks above prove the hooks exist; these
+ * prove the literal states the browser run waits for are real.
+ */
+export function requestThreadValueProblems(captureSource, modules) {
+  const problems = [];
+  const terminal = modules.find(({ file }) => basename(file) === 'RequestHarnessTerminal.tsx');
+  if (!terminal) return problems;
+
+  const phases = captureThreadAttributeValues(captureSource, 'phase');
+  if (phases.length > 0) {
+    const union = phaseUnion(terminal.source);
+    if (union === null) {
+      problems.push(
+        'RequestHarnessTerminal.tsx must declare `type Phase = ...`; the capture waits on ' +
+          `data-phase="${phases[0].value}"`,
+      );
+    } else {
+      for (const { value, line } of phases) {
+        if (!union.has(value)) {
+          problems.push(
+            `screenshots.mjs:${line}: data-phase="${value}" is not a RequestHarnessTerminal Phase ` +
+              `(${[...union].join(', ')}); update the capture or the phase union`,
+          );
+        }
+      }
+    }
+  }
+
+  const views = captureThreadAttributeValues(captureSource, 'view');
+  if (views.length > 0) {
+    const literals = viewLiterals(terminal.source);
+    if (literals === null) {
+      problems.push(
+        'RequestHarnessTerminal.tsx must expose data-view={...}; the capture waits on data-view',
+      );
+    } else {
+      for (const { value, line } of views) {
+        if (!literals.has(value)) {
+          problems.push(
+            `screenshots.mjs:${line}: data-view="${value}" is not a RequestHarnessTerminal ` +
+              `data-view literal (${[...literals].join(', ')}); update the capture or the component`,
+          );
+        }
+      }
+    }
   }
 
   return problems;
@@ -330,6 +441,7 @@ export function collectScreenshotContractProblems({
     ...captureLocatorProblems(captureSource),
     ...hookOwnershipProblems(captureHooks(captureSource), modules),
     ...requestThreadProblems(modules),
+    ...requestThreadValueProblems(captureSource, modules),
     ...boardColumnProblems({ columns, laneIds, laneSelector, modules }),
   ];
 }

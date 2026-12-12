@@ -225,11 +225,25 @@ test('the install command and download URL follow the approved build', () => {
     'npx puppeteer browsers install chrome@159.0.8154.59',
   );
   assert.equal(chromeInstallCommand(), 'npx puppeteer browsers install chrome');
-  assert.equal(
-    chromeDownloadUrl(approvedRecord.chromeVersion, 'linux', 'x64'),
-    'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip',
-  );
   assert.equal(chromeDownloadUrl(approvedRecord.chromeVersion, 'plan9', 'vax'), null);
+});
+
+test('the download URL maps every supported platform to its Chrome for Testing folder', () => {
+  const base = 'https://storage.googleapis.com/chrome-for-testing-public';
+  const platforms = [
+    ['linux', 'x64', 'linux64'],
+    ['linux', 'arm64', 'linux-arm64'],
+    ['darwin', 'x64', 'mac-x64'],
+    ['darwin', 'arm64', 'mac-arm64'],
+    ['win32', 'x64', 'win64'],
+  ];
+  for (const [platform, arch, folder] of platforms) {
+    assert.equal(
+      chromeDownloadUrl(approvedRecord.chromeVersion, platform, arch),
+      `${base}/${approvedRecord.chromeVersion}/${folder}/chrome-${folder}.zip`,
+      `${platform}-${arch} must map to the ${folder} archive`,
+    );
+  }
 });
 
 test('resolveChromeArchivePin carries the approved pin only for the same build', () => {
@@ -299,6 +313,36 @@ test('a new build needs both archive flags and its own checksum', () => {
   });
   assert.equal(reused.ok, false);
   assert.match(reused.lines.join('\n'), /cannot reuse the approved archive sha256/);
+});
+
+test('a new arm64 Linux build records its own archive pin', () => {
+  const arm64Archive = {
+    revision: '1800000',
+    sha256: '2222222222222222222222222222222222222222222222222222222222222222',
+  };
+  const missing = resolveChromeArchivePin({
+    approved: approvedRecord,
+    chromeVersion: '160.0.9000.1',
+    platform: 'linux',
+    arch: 'arm64',
+  });
+  assert.equal(missing.ok, false);
+  assert.match(
+    missing.lines.join('\n'),
+    /chrome-for-testing-public\/160\.0\.9000\.1\/linux-arm64\/chrome-linux-arm64\.zip/,
+  );
+
+  assert.deepEqual(
+    resolveChromeArchivePin({
+      approved: approvedRecord,
+      chromeVersion: '160.0.9000.1',
+      platform: 'linux',
+      arch: 'arm64',
+      revision: arm64Archive.revision,
+      sha256: arm64Archive.sha256,
+    }),
+    { ok: true, archive: arm64Archive },
+  );
 });
 
 test('resolveChromeArchivePin rejects malformed flags and unsupported platforms', () => {

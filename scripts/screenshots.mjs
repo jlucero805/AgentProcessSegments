@@ -20,10 +20,11 @@
 //
 // The browser, archive, and font set are pinned by scripts/e2e/capture-environment.json.
 // The capture resolves that exact Chrome for Testing build from the Puppeteer
-// cache (or APS_SCREENSHOT_CHROME_PATH), prints the browser build, OS/arch,
-// viewport scale, locale/timezone, platform fonts, flags, and host details
-// before the first shot, and compares them with the record. A different Chrome
-// build, OS family/arch, viewport, locale/timezone, font family, or flag set
+// cache (or APS_SCREENSHOT_CHROME_PATH), visits every captured route and probes
+// all visible text owners, prints the browser build, OS/arch, viewport scale,
+// locale/timezone, the font family union, flags, and host details before the
+// first shot, and compares them with the record. A different Chrome build, OS
+// family/arch, viewport, locale/timezone, font family, or flag set
 // refuses the run before anything is captured and names every differing field,
 // including the pinned archive URL and checksum. --accept-environment-change is
 // the deliberate opt-in: it captures and republishes every image and then
@@ -85,6 +86,7 @@ import {
   createCaptureFingerprint,
   describeEnvironmentMismatches,
   formatCaptureEnvironment,
+  mergePlatformFonts,
   resolveChromeArchivePin,
 } from './e2e/capture-environment.mjs';
 import {
@@ -116,6 +118,7 @@ import {
   resolveCaptureOutputDir,
   screenshotHashProblems,
 } from './e2e/screenshot-output.mjs';
+import { waitForCaptureFonts } from './e2e/screenshot-fonts.mjs';
 import { sweepStaleScreenshotSiblings } from './e2e/screenshot-siblings.mjs';
 import { captureStableShot } from './e2e/screenshot-stability.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
@@ -1392,12 +1395,66 @@ async function fitHelpViewport(page) {
   throw new Error(`Help diagrams did not fit within ${HELP_MAX_HEIGHT}px after resizing`);
 }
 
+const FONT_PROBE_ATTRIBUTE = 'data-aps-font-probe';
+
 /**
- * Ask Chromium which platform fonts it actually used for visible UI text. The
- * brand title carries the shared UI font stack and direct glyphs; a container
- * like body can return no fonts because CDP reports the text it owns. This is
- * diagnostic only: an unavailable probe must not fail an otherwise valid
- * capture, and the selector is just a locator, never content matching.
+ * Tag every element that owns visible text so CDP can report the fonts behind
+ * it. Kept self-contained because Puppeteer serializes this function for
+ * `page.evaluate`; it must not read module-scope bindings. `CSS.getPlatformFontsForNode`
+ * reports only the text a node owns, so containers and test-id wrappers are not
+ * enough. Form values and placeholders are painted but are not text nodes, so
+ * visible controls are tagged explicitly.
+ */
+function markFontProbeTextOwners(marker) {
+  const doc = globalThis.document;
+  if (!doc?.body) return 0;
+  for (const element of doc.querySelectorAll(`[${marker}]`)) {
+    element.removeAttribute(marker);
+  }
+
+  const owners = new Set();
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!(node.nodeValue ?? '').trim()) continue;
+    const parent = node.parentElement;
+    if (!parent) continue;
+    if (parent.closest('script, style, noscript, template')) continue;
+    if (parent.getClientRects().length === 0) continue;
+    const style = doc.defaultView?.getComputedStyle(parent);
+    if (style?.display === 'none' || style?.visibility === 'hidden') continue;
+    owners.add(parent);
+  }
+
+  for (const control of doc.body.querySelectorAll('input, textarea, select')) {
+    const value = typeof control.value === 'string' ? control.value : '';
+    const placeholder = control.getAttribute('placeholder') ?? '';
+    if (value.trim() === '' && placeholder.trim() === '') continue;
+    if (control.getClientRects().length === 0) continue;
+    const style = doc.defaultView?.getComputedStyle(control);
+    if (style?.display === 'none' || style?.visibility === 'hidden') continue;
+    owners.add(control);
+  }
+
+  let index = 0;
+  for (const owner of owners) owner.setAttribute(marker, String(index++));
+  return owners.size;
+}
+
+/** Remove the temporary markers so a probe cannot affect later layout or paint. */
+function clearFontProbeMarkers(marker) {
+  const doc = globalThis.document;
+  if (!doc) return;
+  for (const element of doc.querySelectorAll(`[${marker}]`)) {
+    element.removeAttribute(marker);
+  }
+}
+
+/**
+ * Ask Chromium which platform fonts it actually used for visible UI text across
+ * the current route. Every visible text owner is sampled, so a fallback on the
+ * toolbar, a table, a chat bubble, Help copy, or a Mermaid label is reported
+ * instead of only the brand title's glyphs. This stays diagnostic-only: an
+ * unavailable probe returns null and must not fail an otherwise valid capture.
  */
 async function platformFontsForPage(page) {
   let session;
@@ -1405,23 +1462,31 @@ async function platformFontsForPage(page) {
     session = await page.createCDPSession();
     await session.send('DOM.enable');
     await session.send('CSS.enable');
+    const marked = await page.evaluate(markFontProbeTextOwners, FONT_PROBE_ATTRIBUTE);
+    if (marked === 0) return [];
     const { root } = await session.send('DOM.getDocument', { depth: 0 });
-    const { nodeId } = await session.send('DOM.querySelector', {
+    const { nodeIds } = await session.send('DOM.querySelectorAll', {
       nodeId: root.nodeId,
-      selector: '[data-testid="brand-title"]',
+      selector: `[${FONT_PROBE_ATTRIBUTE}]`,
     });
-    if (!nodeId) return null;
-    const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
-    return [
-      ...new Set(
-        (fonts ?? [])
-          .filter((font) => (font.glyphCount ?? 0) > 0 && font.familyName)
-          .map((font) => font.familyName),
-      ),
-    ].sort();
+    const families = new Set();
+    for (const nodeId of nodeIds) {
+      const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
+      for (const font of fonts ?? []) {
+        if ((font.glyphCount ?? 0) > 0 && font.familyName) {
+          families.add(font.familyName);
+        }
+      }
+    }
+    return [...families].sort();
   } catch {
     return null;
   } finally {
+    try {
+      await page.evaluate(clearFontProbeMarkers, FONT_PROBE_ATTRIBUTE);
+    } catch {
+      // The page or browser is already gone; no markers left to clean.
+    }
     if (session) {
       try {
         await session.detach();
@@ -1432,7 +1497,7 @@ async function platformFontsForPage(page) {
   }
 }
 
-async function readCaptureEnvironment(page) {
+async function readCaptureEnvironment(page, platformFonts) {
   return {
     chromeVersion: await browser.version(),
     platform: process.platform,
@@ -1440,10 +1505,347 @@ async function readCaptureEnvironment(page) {
     viewport: page.viewport(),
     locale: SCREENSHOT_BROWSER_PINS.LANG,
     timezone: SCREENSHOT_BROWSER_PINS.TZ,
-    platformFonts: await platformFontsForPage(page),
+    platformFonts,
     flags: CAPTURE_BROWSER_ARGS,
     ...readHostExtras(),
   };
+}
+
+async function createCapturePage() {
+  const page = await browser.newPage();
+  // Pin the page clock before the app loads so its Usage window, relative ages,
+  // and date defaults match the seeded rows on every run.
+  await page.evaluateOnNewDocument(installPinnedDate, PINNED_NOW);
+  await page.setViewport({ width: 1440, height: 950, deviceScaleFactor: 2 });
+  return page;
+}
+
+async function prepareBoard(page, { base, seeded }) {
+  await openRoute(page, base, 'Floor');
+
+  const tagline = await page.evaluate(
+    () => document.querySelector('[data-testid="brand-tagline"]')?.textContent?.trim() ?? '',
+  );
+  assert.notEqual(tagline, OLD_BRAND_TAGLINE, 'old tagline is still rendered');
+
+  await waitFor(
+    // Enumerate the lane ids exactly: the drag handle on each lane also uses a
+    // column-* test id, and a future column-* hook must not inflate the count.
+    () =>
+      page.evaluate(
+        ({ selector, count }) => document.querySelectorAll(selector).length === count,
+        { selector: BOARD_COLUMN_SELECTOR, count: BOARD_COLUMN_LANES.length },
+      ),
+    'the six board columns',
+  );
+
+  for (const id of seeded.requestIds.values()) {
+    await page.waitForSelector(`[data-testid="request-card"][data-request-id="${id}"]`, {
+      timeout: 10_000,
+    });
+  }
+  await waitFor(
+    () =>
+      page.evaluate(() => document.querySelectorAll('[data-testid="request-card"]').length === 12),
+    'the twelve staged cards',
+  );
+
+  await page.waitForSelector('[data-testid="sidebar"]', { timeout: 10_000 });
+  await page.waitForSelector('[data-testid="new-request"]', { visible: true, timeout: 10_000 });
+  for (const id of Object.values(seeded.cellIds)) {
+    await page.waitForSelector(`[data-testid="cell-option"][data-cell-id="${id}"]`, {
+      timeout: 10_000,
+    });
+  }
+}
+
+async function prepareMaster(page, { base, seeded }) {
+  await openRoute(
+    page,
+    `${base}/?cell=${encodeURIComponent(seeded.cellIds.work)}&master=1`,
+    'cell master',
+  );
+  await page.waitForSelector('[data-testid="master-detail"]', { timeout: 15_000 });
+  await page.waitForSelector('[data-testid="master-cron-loop"]', { visible: true, timeout: 15_000 });
+  await page.waitForSelector('[data-testid="master-title"]', { visible: true, timeout: 10_000 });
+  await page.waitForFunction(
+    (name) => document.querySelector('[data-testid="master-title"]')?.textContent?.includes(name),
+    { timeout: 10_000 },
+    'Work repo',
+  );
+  await page.waitForSelector('[data-testid="master-policy"]', { visible: true, timeout: 10_000 });
+  await page.waitForSelector('[data-testid="master-chat"]', { visible: true, timeout: 10_000 });
+  await page.waitForSelector('[data-testid="master-chat-body"]', { visible: true, timeout: 10_000 });
+  await page.waitForSelector(
+    '[data-testid="master-schedule"][data-enabled="true"][data-interval-minutes="15"]',
+    { visible: true, timeout: 10_000 },
+  );
+  await page.waitForFunction(
+    ({ selector, message }) =>
+      document.querySelector(selector)?.textContent?.includes(message) ?? false,
+    { timeout: 20_000 },
+    { selector: '[data-testid="master-chat-body"]', message: SEED_CHAT_MESSAGE },
+  );
+}
+
+async function prepareRequest(page, { base, seeded }, { probe = false } = {}) {
+  await openRoute(
+    page,
+    `${base}/?request=${encodeURIComponent(seeded.detailRequestId)}`,
+    'request drawer',
+  );
+  await page.waitForSelector('[data-testid="request-detail"]', { timeout: 15_000 });
+  await page.waitForSelector('[data-testid="request-title"]', { visible: true, timeout: 10_000 });
+  // The request thread is a harness terminal. Show its structured transcript so
+  // the seeded conversation is visible and byte-stable; a live TUI is not.
+  await page.waitForSelector('[data-testid="request-harness-terminal"]', {
+    visible: true,
+    timeout: 15_000,
+  });
+  if (!probe) {
+    // The capture pins the harness binary to /bin/false, so the session exits
+    // immediately. Wait for that state so the PTY is quiescent and no live
+    // session writes into the pane; the transcript view hides the header chrome.
+    await page.waitForSelector(
+      '[data-testid="request-harness-terminal"][data-phase="exited"]',
+      { visible: true, timeout: 15_000 },
+    );
+  }
+  // Toggle through the DOM so a stray overlay or a mid-render handler cannot
+  // swallow the click; only press when the transcript is still closed.
+  await waitFor(
+    () =>
+      page.evaluate(() => {
+        const toggle = document.querySelector('[data-testid="request-transcript-toggle"]');
+        if (!toggle) return false;
+        if (toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+        return toggle.getAttribute('aria-pressed') === 'true';
+      }),
+    'the staged request transcript to open',
+  );
+  await page.waitForSelector(
+    '[data-testid="request-harness-terminal"][data-view="transcript"]',
+    { visible: true, timeout: 15_000 },
+  );
+  await page.waitForFunction(
+    ({ selector, message }) =>
+      document.querySelector(selector)?.textContent?.includes(message) ?? false,
+    { timeout: 20_000 },
+    { selector: '[data-testid="request-harness-terminal"]', message: SEED_REQUEST_MESSAGE },
+  );
+  // The drawer header stays pinned; scroll to the thread so the staged
+  // transcript is visible instead of only the metadata form. Reset every
+  // scrollable ancestor first so a probe visit or browser scroll restoration
+  // cannot leave the shot a couple of pixels off the first-run position.
+  await page.evaluate(() => {
+    const target = document.querySelector('[data-testid="request-harness-terminal"]');
+    for (let element = target?.parentElement; element; element = element.parentElement) {
+      if (element.scrollHeight > element.clientHeight) element.scrollTop = 0;
+    }
+    target?.scrollIntoView({ block: 'center' });
+  });
+}
+
+async function prepareUsage(page, { base }) {
+  await openRoute(page, `${base}/?page=usage`, 'Usage');
+  await page.waitForSelector('[data-testid="usage-page"]', { visible: true, timeout: 15_000 });
+  await page.waitForSelector('[data-testid="usage-summary"]', { visible: true, timeout: 15_000 });
+  // The page opens on 30d; the canonical shot is the tighter 7d window, which
+  // holds every staged turn.
+  await page.click('[data-testid="usage-range"] [data-range="7d"]');
+}
+
+async function prepareScorecards(page, { base }) {
+  await openRoute(page, `${base}/?page=scorecards`, 'Scorecards');
+  await page.waitForSelector('[data-testid="scorecards-page"]', {
+    visible: true,
+    timeout: 15_000,
+  });
+  await waitFor(
+    () =>
+      page.evaluate(
+        () => document.querySelectorAll('[data-testid="scorecard-report"]').length >= 2,
+      ),
+    'the staged scorecards',
+  );
+}
+
+async function prepareKb(page, { base }) {
+  await openRoute(page, `${base}/?page=kb`, 'Knowledge base');
+  await page.waitForSelector('[data-testid="kb-page"]', { visible: true, timeout: 15_000 });
+  await waitFor(
+    () =>
+      page.evaluate(() => document.querySelectorAll('[data-testid="kb-entry"]').length >= 3),
+    'the staged knowledge-base entries',
+  );
+  await page.click('[data-testid="kb-entry"]');
+  await page.waitForSelector('[data-testid="kb-article"]', { visible: true, timeout: 10_000 });
+}
+
+async function prepareSkills(page, { base }) {
+  await openRoute(page, `${base}/?page=skills`, 'Skills');
+  await page.waitForSelector('[data-testid="skills-page"]', { visible: true, timeout: 15_000 });
+  await waitFor(
+    () =>
+      page.evaluate(() => document.querySelectorAll('[data-testid="skill-plugin"]').length === 2),
+    'the two staged plugins',
+  );
+}
+
+async function prepareConfig(page, { base }) {
+  await openRoute(page, `${base}/?page=config`, 'Config');
+  await page.waitForSelector('[data-testid="config-heading"]', { visible: true, timeout: 15_000 });
+  await page.waitForSelector('[data-testid="config-pricing"]', { visible: true, timeout: 15_000 });
+  await page.evaluate(() => {
+    document
+      .querySelector('[data-testid="config-pricing"]')
+      ?.scrollIntoView({ block: 'start' });
+  });
+}
+
+async function prepareWizard(page, { base }) {
+  await openRoute(page, base, 'cell wizard');
+  await page.waitForSelector('[data-testid="new-cell"]', { visible: true, timeout: 10_000 });
+  await page.click('[data-testid="new-cell"]');
+  await page.waitForSelector('[role="dialog"] [data-testid="cell-name"]', {
+    visible: true,
+    timeout: 15_000,
+  });
+  await page.waitForSelector('[role="dialog"] [data-testid="chat-panel"]', {
+    visible: true,
+    timeout: 30_000,
+  });
+}
+
+async function prepareTerminal(page, { base }) {
+  await openRoute(page, base, 'terminal');
+  await page.waitForSelector('[data-testid="nav-terminal"]', { visible: true, timeout: 10_000 });
+  await page.click('[data-testid="nav-terminal"]');
+  await page.waitForSelector('[data-testid="terminal-panel"]', {
+    visible: true,
+    timeout: 10_000,
+  });
+  await page.waitForSelector('[data-testid="terminal-body"]', { visible: true, timeout: 10_000 });
+  await page.waitForFunction(
+    (marker) =>
+      document.querySelector('[data-testid="terminal-body"]')?.textContent?.includes(marker) ??
+      false,
+    { timeout: 20_000 },
+    TERMINAL_MARKER,
+  );
+  await waitFor(
+    async () =>
+      (await page.evaluate(
+        () =>
+          document.querySelector('[data-testid="terminal-persistence"]')?.textContent?.trim() ??
+          '',
+      )) === TERMINAL_PERSISTENT_TEXT,
+    'the persistent terminal status line',
+  );
+  let fittedTerminal = { cols: 0, rows: 0 };
+  await waitFor(
+    async () => {
+      fittedTerminal = await page.evaluate(() => {
+        const body = document.querySelector('[data-testid="terminal-body"]');
+        return {
+          cols: Number(body?.getAttribute('data-cols') ?? 0),
+          rows: Number(body?.getAttribute('data-rows') ?? 0),
+        };
+      });
+      return fittedTerminal.cols >= SCREENSHOT_TERMINAL_COLS && fittedTerminal.rows > 0;
+    },
+    `the terminal to fit at least ${SCREENSHOT_TERMINAL_COLS} columns`,
+  );
+  console.log(
+    `terminal screenshot: fitted ${fittedTerminal.cols}×${fittedTerminal.rows} cells`,
+  );
+}
+
+async function prepareHelp(page, { base }) {
+  await openRoute(page, `${base}/?help=${encodeURIComponent(HELP_SLUG)}`, 'Help');
+  await page.waitForSelector(HELP_DIALOG, { visible: true, timeout: 10_000 });
+  await page.waitForSelector(`${HELP_ARTICLE}[data-slug="${HELP_SLUG}"]`, {
+    visible: true,
+    timeout: 10_000,
+  });
+  await waitForHelpDiagrams(page);
+  helpCaptureHeight = await fitHelpViewport(page);
+}
+
+// The one route table used by both the font preflight and the committed
+// capture. A screen added to the images must be added here, so its text can
+// never be left out of the environment fingerprint.
+const CAPTURE_ROUTES = Object.freeze([
+  { name: 'board', prepare: prepareBoard, settleMs: 300 },
+  { name: 'master', prepare: prepareMaster, settleMs: 750 },
+  { name: 'request', prepare: prepareRequest, settleMs: 500 },
+  { name: 'usage', prepare: prepareUsage, settleMs: 900 },
+  { name: 'scorecards', prepare: prepareScorecards, settleMs: 500 },
+  { name: 'kb', prepare: prepareKb, settleMs: 300 },
+  { name: 'skills', prepare: prepareSkills, settleMs: 300 },
+  { name: 'config', prepare: prepareConfig, settleMs: 300 },
+  { name: 'wizard', prepare: prepareWizard, settleMs: 500 },
+  {
+    name: 'terminal',
+    prepare: prepareTerminal,
+    settleMs: 500,
+    log: 'terminal screenshot: persistent daemon backend',
+  },
+  { name: 'help', prepare: prepareHelp, settleMs: 250 },
+]);
+
+async function nextPaint(page) {
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }),
+  );
+}
+
+/**
+ * Sample every captured route before the first shot. The returned union is the
+ * approved-record `fonts` field; any route whose CDP probe is unavailable makes
+ * the whole result null so a partial font set can never be accepted.
+ */
+async function probePlatformFonts(page, context) {
+  // Opening the request drawer normally clears the staged unchecked badge and
+  // starts its harness terminal. The probe is read-only, so keep those writes
+  // from crossing into the capture; its transcript still renders from the
+  // clarify payload.
+  let blockMutations = true;
+  const onRequest = (request) => {
+    const pathname = new URL(request.url()).pathname;
+    const isProbeWrite =
+      request.method() === 'POST' &&
+      (pathname.endsWith('/seen') || pathname.endsWith('/harness-terminal/ensure'));
+    if (blockMutations && isProbeWrite) {
+      void request.abort();
+      return;
+    }
+    void request.continue();
+  };
+  await page.setRequestInterception(true);
+  page.on('request', onRequest);
+
+  const samples = [];
+  try {
+    for (const route of CAPTURE_ROUTES) {
+      await route.prepare(page, context, { probe: true });
+      await waitForCaptureFonts(page);
+      await nextPaint(page);
+      samples.push(await platformFontsForPage(page));
+    }
+  } finally {
+    blockMutations = false;
+    try {
+      await page.setRequestInterception(false);
+    } catch {
+      // The page or browser is already gone; the session is closing anyway.
+    }
+    page.off('request', onRequest);
+  }
+  return mergePlatformFonts(samples);
 }
 
 async function capture() {
@@ -1506,12 +1908,28 @@ async function capture() {
         `(or set ${CHROME_PATH_ENV})`,
     );
   });
-  const page = await browser.newPage();
-  // Pin the page clock before the app loads so its Usage window, relative ages,
-  // and date defaults match the seeded rows on every run.
-  await page.evaluateOnNewDocument(installPinnedDate, PINNED_NOW);
-  await page.setViewport({ width: 1440, height: 950, deviceScaleFactor: 2 });
+  let page = await createCapturePage();
+  const context = { base, seeded };
+  // Visit every captured route and sample its visible text before the first
+  // shot, so the record covers all committed pages instead of one title glyphs.
+  const platformFonts = await probePlatformFonts(page, context);
+  // The probe's terminal visit persists "panel open" in localStorage, which
+  // would otherwise stay open on every later shot. Clear it before the capture
+  // page starts from the same clean browser state a first-run capture has.
+  await page.evaluate(() => {
+    try {
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+    } catch {
+      // Storage can be unavailable in a locked-down profile; the app's default
+      // state is still the clean one.
+    }
+  });
+  await page.close();
 
+  // The probe page is disposable: a fresh page keeps its scroll restoration,
+  // pointer, focus, and layout state out of the committed captures.
+  page = await createCapturePage();
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(`pageerror: ${error.message}`));
   page.on('console', (message) => {
@@ -1520,41 +1938,20 @@ async function capture() {
     }
   });
 
-  await openRoute(page, base, 'Floor');
-
-  const tagline = await page.evaluate(
-    () => document.querySelector('[data-testid="brand-tagline"]')?.textContent?.trim() ?? '',
-  );
-  assert.notEqual(tagline, OLD_BRAND_TAGLINE, 'old tagline is still rendered');
-
-  await waitFor(
-    // Enumerate the lane ids exactly: the drag handle on each lane also uses a
-    // column-* test id, and a future column-* hook must not inflate the count.
-    () =>
-      page.evaluate(
-        ({ selector, count }) => document.querySelectorAll(selector).length === count,
-        { selector: BOARD_COLUMN_SELECTOR, count: BOARD_COLUMN_LANES.length },
-      ),
-    'the six board columns',
-  );
-
-  for (const id of seeded.requestIds.values()) {
-    await page.waitForSelector(`[data-testid="request-card"][data-request-id="${id}"]`, {
-      timeout: 10_000,
-    });
-  }
-  await waitFor(
-    () =>
-      page.evaluate(() => document.querySelectorAll('[data-testid="request-card"]').length === 12),
-    'the twelve staged cards',
-  );
-
   // Record what rendered these bytes before the first shot, then hold the run to
   // the approved record: a different Chrome build, OS family, or font set must
   // not silently rewrite the committed images.
-  const environment = await readCaptureEnvironment(page);
+  const environment = await readCaptureEnvironment(page, platformFonts);
   const fingerprint = createCaptureFingerprint(environment);
   console.log(formatCaptureEnvironment(environment));
+  if (guard.acceptEnvironmentChange && fingerprint.fonts === null) {
+    console.error(
+      'screenshots: the platform-font probe failed, so this environment cannot be recorded;',
+    );
+    console.error('  fix the font probe (or install the pinned fonts) and rerun.');
+    process.exitCode = 1;
+    return { refused: true };
+  }
   const mismatches = approvedRecord ? compareCaptureFingerprints(approvedRecord, fingerprint) : [];
   if (!approvedRecord) {
     console.log(
@@ -1572,14 +1969,6 @@ async function capture() {
     console.log('screenshots: accepting a new capture environment');
     for (const mismatch of mismatches) {
       console.log(`  ${mismatch.field}: expected ${mismatch.expected}, actual ${mismatch.actual}`);
-    }
-    if (fingerprint.fonts === null) {
-      console.error(
-        'screenshots: the platform-font probe failed, so this environment cannot be recorded;',
-      );
-      console.error('  fix the font probe (or install the pinned fonts) and rerun.');
-      process.exitCode = 1;
-      return { refused: true };
     }
     console.log('  every committed image will be republished and the record rewritten');
   }
@@ -1601,228 +1990,12 @@ async function capture() {
     fingerprint.informational.chromeArchive = archive.archive;
   }
 
-  await page.waitForSelector('[data-testid="sidebar"]', { timeout: 10_000 });
-  await page.waitForSelector('[data-testid="new-request"]', { visible: true, timeout: 10_000 });
-  for (const id of Object.values(seeded.cellIds)) {
-    await page.waitForSelector(`[data-testid="cell-option"][data-cell-id="${id}"]`, {
-      timeout: 10_000,
-    });
+  for (const route of CAPTURE_ROUTES) {
+    await route.prepare(page, context);
+    if (route.log) console.log(route.log);
+    await settle(route.settleMs);
+    await captureStableShot(page, staged[route.name]);
   }
-
-  await settle(300);
-  await captureStableShot(page, staged.board);
-
-  await openRoute(
-    page,
-    `${base}/?cell=${encodeURIComponent(seeded.cellIds.work)}&master=1`,
-    'cell master',
-  );
-  await page.waitForSelector('[data-testid="master-detail"]', { timeout: 15_000 });
-  await page.waitForSelector('[data-testid="master-cron-loop"]', { visible: true, timeout: 15_000 });
-  await page.waitForSelector('[data-testid="master-title"]', { visible: true, timeout: 10_000 });
-  await page.waitForFunction(
-    (name) => document.querySelector('[data-testid="master-title"]')?.textContent?.includes(name),
-    { timeout: 10_000 },
-    'Work repo',
-  );
-  await page.waitForSelector('[data-testid="master-policy"]', { visible: true, timeout: 10_000 });
-  await page.waitForSelector('[data-testid="master-chat"]', { visible: true, timeout: 10_000 });
-  await page.waitForSelector('[data-testid="master-chat-body"]', { visible: true, timeout: 10_000 });
-  await page.waitForSelector(
-    '[data-testid="master-schedule"][data-enabled="true"][data-interval-minutes="15"]',
-    { visible: true, timeout: 10_000 },
-  );
-  await page.waitForFunction(
-    ({ selector, message }) =>
-      document.querySelector(selector)?.textContent?.includes(message) ?? false,
-    { timeout: 20_000 },
-    { selector: '[data-testid="master-chat-body"]', message: SEED_CHAT_MESSAGE },
-  );
-
-  // Let the drawer's first layout/paint settle before capturing the viewport.
-  await settle(750);
-  await captureStableShot(page, staged.master);
-
-  await openRoute(
-    page,
-    `${base}/?request=${encodeURIComponent(seeded.detailRequestId)}`,
-    'request drawer',
-  );
-  await page.waitForSelector('[data-testid="request-detail"]', { timeout: 15_000 });
-  await page.waitForSelector('[data-testid="request-title"]', { visible: true, timeout: 10_000 });
-  // The request thread is a harness terminal. Show its structured transcript so
-  // the seeded conversation is visible and byte-stable; a live TUI is not.
-  await page.waitForSelector('[data-testid="request-harness-terminal"]', {
-    visible: true,
-    timeout: 15_000,
-  });
-  // The capture pins the harness binary to /bin/false, so the session exits
-  // immediately. Wait for that state so the PTY is quiescent and no live
-  // session writes into the pane; the transcript view hides the header chrome.
-  await page.waitForSelector(
-    '[data-testid="request-harness-terminal"][data-phase="exited"]',
-    { visible: true, timeout: 15_000 },
-  );
-  // Toggle through the DOM so a stray overlay or a mid-render handler cannot
-  // swallow the click; only press when the transcript is still closed.
-  await waitFor(
-    () =>
-      page.evaluate(() => {
-        const toggle = document.querySelector('[data-testid="request-transcript-toggle"]');
-        if (!toggle) return false;
-        if (toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
-        return toggle.getAttribute('aria-pressed') === 'true';
-      }),
-    'the staged request transcript to open',
-  );
-  await page.waitForSelector(
-    '[data-testid="request-harness-terminal"][data-view="transcript"]',
-    { visible: true, timeout: 15_000 },
-  );
-  await page.waitForFunction(
-    ({ selector, message }) =>
-      document.querySelector(selector)?.textContent?.includes(message) ?? false,
-    { timeout: 20_000 },
-    { selector: '[data-testid="request-harness-terminal"]', message: SEED_REQUEST_MESSAGE },
-  );
-  // The drawer header stays pinned; scroll to the thread so the staged
-  // transcript is visible instead of only the metadata form.
-  await page.evaluate(() => {
-    document
-      .querySelector('[data-testid="request-harness-terminal"]')
-      ?.scrollIntoView({ block: 'center' });
-  });
-  await settle(500);
-  await captureStableShot(page, staged.request);
-
-  await openRoute(page, `${base}/?page=usage`, 'Usage');
-  await page.waitForSelector('[data-testid="usage-page"]', { visible: true, timeout: 15_000 });
-  await page.waitForSelector('[data-testid="usage-summary"]', { visible: true, timeout: 15_000 });
-  // The page opens on 30d; the canonical shot is the tighter 7d window, which
-  // holds every staged turn.
-  await page.click('[data-testid="usage-range"] [data-range="7d"]');
-  await settle(900);
-  await captureStableShot(page, staged.usage);
-
-  await openRoute(page, `${base}/?page=scorecards`, 'Scorecards');
-  await page.waitForSelector('[data-testid="scorecards-page"]', {
-    visible: true,
-    timeout: 15_000,
-  });
-  await waitFor(
-    () =>
-      page.evaluate(
-        () => document.querySelectorAll('[data-testid="scorecard-report"]').length >= 2,
-      ),
-    'the staged scorecards',
-  );
-  await settle(500);
-  await captureStableShot(page, staged.scorecards);
-
-  await openRoute(page, `${base}/?page=kb`, 'Knowledge base');
-  await page.waitForSelector('[data-testid="kb-page"]', { visible: true, timeout: 15_000 });
-  await waitFor(
-    () =>
-      page.evaluate(() => document.querySelectorAll('[data-testid="kb-entry"]').length >= 3),
-    'the staged knowledge-base entries',
-  );
-  await page.click('[data-testid="kb-entry"]');
-  await page.waitForSelector('[data-testid="kb-article"]', { visible: true, timeout: 10_000 });
-  await settle(300);
-  await captureStableShot(page, staged.kb);
-
-  await openRoute(page, `${base}/?page=skills`, 'Skills');
-  await page.waitForSelector('[data-testid="skills-page"]', { visible: true, timeout: 15_000 });
-  await waitFor(
-    () =>
-      page.evaluate(() => document.querySelectorAll('[data-testid="skill-plugin"]').length === 2),
-    'the two staged plugins',
-  );
-  await settle(300);
-  await captureStableShot(page, staged.skills);
-
-  await openRoute(page, `${base}/?page=config`, 'Config');
-  await page.waitForSelector('[data-testid="config-heading"]', { visible: true, timeout: 15_000 });
-  await page.waitForSelector('[data-testid="config-pricing"]', { visible: true, timeout: 15_000 });
-  await page.evaluate(() => {
-    document
-      .querySelector('[data-testid="config-pricing"]')
-      ?.scrollIntoView({ block: 'start' });
-  });
-  await settle(300);
-  await captureStableShot(page, staged.config);
-
-  await openRoute(page, base, 'cell wizard');
-  await page.waitForSelector('[data-testid="new-cell"]', { visible: true, timeout: 10_000 });
-  await page.click('[data-testid="new-cell"]');
-  await page.waitForSelector('[role="dialog"] [data-testid="cell-name"]', {
-    visible: true,
-    timeout: 15_000,
-  });
-  await page.waitForSelector('[role="dialog"] [data-testid="chat-panel"]', {
-    visible: true,
-    timeout: 30_000,
-  });
-  await settle(500);
-  await captureStableShot(page, staged.wizard);
-
-  await openRoute(page, base, 'terminal');
-  await page.waitForSelector('[data-testid="nav-terminal"]', { visible: true, timeout: 10_000 });
-  await page.click('[data-testid="nav-terminal"]');
-  await page.waitForSelector('[data-testid="terminal-panel"]', {
-    visible: true,
-    timeout: 10_000,
-  });
-  await page.waitForSelector('[data-testid="terminal-body"]', { visible: true, timeout: 10_000 });
-  await page.waitForFunction(
-    (marker) =>
-      document.querySelector('[data-testid="terminal-body"]')?.textContent?.includes(marker) ??
-      false,
-    { timeout: 20_000 },
-    TERMINAL_MARKER,
-  );
-  await waitFor(
-    async () =>
-      (await page.evaluate(
-        () =>
-          document.querySelector('[data-testid="terminal-persistence"]')?.textContent?.trim() ??
-          '',
-      )) === TERMINAL_PERSISTENT_TEXT,
-    'the persistent terminal status line',
-  );
-  let fittedTerminal = { cols: 0, rows: 0 };
-  await waitFor(
-    async () => {
-      fittedTerminal = await page.evaluate(() => {
-        const body = document.querySelector('[data-testid="terminal-body"]');
-        return {
-          cols: Number(body?.getAttribute('data-cols') ?? 0),
-          rows: Number(body?.getAttribute('data-rows') ?? 0),
-        };
-      });
-      return fittedTerminal.cols >= SCREENSHOT_TERMINAL_COLS && fittedTerminal.rows > 0;
-    },
-    `the terminal to fit at least ${SCREENSHOT_TERMINAL_COLS} columns`,
-  );
-  console.log(
-    `terminal screenshot: fitted ${fittedTerminal.cols}×${fittedTerminal.rows} cells`,
-  );
-  console.log('terminal screenshot: persistent daemon backend');
-  await settle(500);
-  await captureStableShot(page, staged.terminal);
-
-  await openRoute(page, `${base}/?help=${encodeURIComponent(HELP_SLUG)}`, 'Help');
-  await page.waitForSelector(HELP_DIALOG, { visible: true, timeout: 10_000 });
-  await page.waitForSelector(`${HELP_ARTICLE}[data-slug="${HELP_SLUG}"]`, {
-    visible: true,
-    timeout: 10_000,
-  });
-  await waitForHelpDiagrams(page);
-  helpCaptureHeight = await fitHelpViewport(page);
-
-  // Let the resized Help layout paint before capturing.
-  await settle(250);
-  await captureStableShot(page, staged.help);
 
   if (pageErrors.length > 0) throw new Error(`browser errors:\n${pageErrors.join('\n')}`);
 

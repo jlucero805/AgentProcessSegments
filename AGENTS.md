@@ -313,12 +313,13 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   publishes its fitted `cols`/`rows`; the capture refuses a fit narrower than the staged
   120-column PTY. `src/web/public` is a web build input
   (`scripts/e2e/build-freshness.mjs`), so replacing a font makes the built SPA stale.
-  It prints the exact Chrome build, OS/arch, viewport scale,
-  locale/timezone, platform fonts, launch flags, and recorded host details before the
-  first shot, then reports each staged capture as unchanged, changed, or new against the
-  committed file. `--check-unchanged` writes nothing and exits non-zero on any
-  difference, so a cross-host Chrome or font change is evidence to explain rather than
-  silent churn. The capture browser, archive, and fonts are pinned by
+  Before the first shot it visits every captured route and probes every visible text
+  owner for the platform fonts Chromium used, then prints the exact Chrome build,
+  OS/arch, viewport scale, locale/timezone, the exact font family union, launch flags, and
+  recorded host details, and reports each staged capture as unchanged, changed, or new
+  against the committed file. `--check-unchanged` writes nothing and exits non-zero on
+  any difference, so a cross-host Chrome or font change is evidence to explain rather
+  than silent churn. The capture browser, archive, and fonts are pinned by
   `scripts/e2e/capture-environment.json`; a mismatch refuses the run before the first
   shot and names each expected/actual value, the pinned install command, the archive URL
   and checksum, and the required font packages, while `--accept-environment-change`
@@ -494,14 +495,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshot-smoke.test.mjs` guards that wiring, and checks the installed build
   and fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The interactive capture pins the same exact build and font set in that record
-  (`chrome@159.0.8154.59` with the bundled `Inter` family the brand-title probe observes,
-  plus the `DejaVu Sans`/`DejaVu Sans Mono` host families from
-  `fonts-dejavu-core`/`fonts-dejavu-mono`, recorded only as a last-resort fallback while
-  the terminal itself uses bundled `JetBrains Mono`), resolves it from the Puppeteer cache or
-  `APS_SCREENSHOT_CHROME_PATH`, and refuses to capture or publish when the Chrome build,
-  OS family/arch, viewport, locale/timezone, font families, or flags differ from the
-  record; `--accept-environment-change` is the deliberate opt-in that republishes every
-  image and then rewrites the record. Keep the record free of host names, paths, and
+  (`chrome@159.0.8154.59` with the bundled `Inter` and `JetBrains Mono` families the SPA
+  serves, plus any host fallback the captured routes report such as `DejaVu Sans`/
+  `DejaVu Serif`; `fonts-dejavu-core`/`fonts-dejavu-mono` are the host packages behind
+  those fallbacks), resolves it from the Puppeteer cache or `APS_SCREENSHOT_CHROME_PATH`,
+  and refuses to capture or publish when the Chrome build, OS family/arch, viewport,
+  locale/timezone, exact font family union, or flags differ from the record;
+  `--accept-environment-change` is the deliberate opt-in that republishes every image and
+  then rewrites the record. Keep the record free of host names, paths, and
   identifiers, and never add the browser or fonts to `package.json`.
 - **The UI proofs assert structure, not copy.** `scripts/ui-smoke.mjs` locates
   elements through `data-testid` hooks, accessible `aria-label`s, and Help `data-slug`s;
@@ -553,13 +554,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   its seed, spawned server, and browser at one fixture instant from
   `scripts/e2e/pinned-clock.mjs` (`PINNED_NOW`) and derives every seeded id from a stable
   label through `scripts/e2e/fixture-id.mjs` (`fixtureId()`), so wall-clock time and a
-  fresh UUID cannot alter the committed images. Moving the pin, adding or renaming a `fixtureId()` label, or changing the
-  locale/font/browser record in `scripts/e2e/capture-environment.json` (bundled Inter
-  and JetBrains Mono, the `DejaVu` host fallback, `--lang=en-US`, the Chrome for Testing
-  build) changes
+  fresh UUID cannot alter the committed images. Moving the pin, adding or renaming a
+  `fixtureId()` label, or changing the locale/font/browser record in
+  `scripts/e2e/capture-environment.json` (bundled Inter and JetBrains Mono, a host
+  fallback, `--lang=en-US`, the Chrome for Testing build) changes
   `docs/screenshots/*.png` on purpose. Capture the full set once, review it, and commit
   that single output; never land it as a routine refresh or let CI or a later run
-  silently absorb the bytes. Prove determinism with `scripts/screenshot-byte-stability.mjs`,
+  silently absorb the bytes. A coverage-only probe change may widen `fonts` without
+  changing pixels; prove that with `git diff --exit-code -- docs/screenshots` instead of
+  treating the record rewrite as a recapture. Prove determinism with
+  `scripts/screenshot-byte-stability.mjs`,
   which captures twice into throwaway directories and fails unless every PNG from the
   two runs matches, Help included; `scripts/screenshots.mjs --check-unchanged` compares a
   fresh capture with the committed set and writes nothing. A changed environment record

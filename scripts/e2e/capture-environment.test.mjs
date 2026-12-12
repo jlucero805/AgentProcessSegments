@@ -10,6 +10,7 @@ import {
   createCaptureFingerprint,
   describeEnvironmentMismatches,
   formatCaptureEnvironment,
+  mergePlatformFonts,
   parseCaptureEnvironmentRecord,
   resolveChromeArchivePin,
   serializeCaptureEnvironmentRecord,
@@ -143,6 +144,32 @@ test('createCaptureFingerprint normalizes the browser, fonts, and viewport', () 
 test('createCaptureFingerprint keeps an unavailable font probe visible', () => {
   const fingerprint = createCaptureFingerprint(captureValues({ platformFonts: null }));
   assert.equal(fingerprint.fonts, null);
+});
+
+test('mergePlatformFonts unions every route and deduplicates the families', () => {
+  assert.deepEqual(
+    mergePlatformFonts([
+      ['DejaVu Sans Mono', 'Inter Variable'],
+      ['Inter Variable'],
+      ['DejaVu Sans', 'DejaVu Sans Mono', ''],
+      [],
+    ]),
+    ['DejaVu Sans', 'DejaVu Sans Mono', 'Inter Variable'],
+  );
+});
+
+test('mergePlatformFonts tolerates missing samples from text-free routes', () => {
+  assert.deepEqual(mergePlatformFonts([[], ['Inter Variable'], []]), ['Inter Variable']);
+});
+
+test('mergePlatformFonts treats any unavailable route as an unavailable probe', () => {
+  assert.equal(mergePlatformFonts([['Inter Variable'], null]), null);
+  assert.equal(mergePlatformFonts([['Inter Variable'], undefined]), null);
+});
+
+test('mergePlatformFonts returns null when no route reported a family', () => {
+  assert.equal(mergePlatformFonts([]), null);
+  assert.equal(mergePlatformFonts([[], []]), null);
 });
 
 test('a matching fingerprint has no mismatches', () => {
@@ -388,9 +415,14 @@ test('the committed record parses and round-trips byte-for-byte', () => {
   assert.equal(record.schemaVersion, 2);
   assert.equal(record.chromeVersion, '159.0.8154.59');
   assert.deepEqual(record.informational.chromeArchive, ARCHIVE);
-  // The bundled SPA webfonts render UI and terminal text; the host DejaVu
-  // families are recorded only as a last-resort fallback.
-  assert.deepEqual(record.fonts, ['Inter Variable']);
+  // The probe reports every family used by any captured route: the bundled
+  // Inter and JetBrains Mono faces plus the host DejaVu fallbacks.
+  assert.deepEqual(record.fonts, [
+    'DejaVu Sans',
+    'DejaVu Serif',
+    'Inter Variable',
+    'JetBrains Mono',
+  ]);
   assert.deepEqual(record.flags, [...CAPTURE_BROWSER_ARGS]);
   assert.match(record.informational.osRelease, /-26\.04$|^ubuntu-/);
   assert.equal(record.informational.fontPackages.length > 0, true);

@@ -4636,8 +4636,9 @@ blockquote uses it, because a synthesized oblique is one more rendering input th
 by Chrome. The relaxed README wording about host font fallback is now exact rather than
 approximate: the record's `fonts` field carries the bundled family, and the DejaVu
 packages are recorded only as a last-resort host fallback; D179 closes the remaining
-monospace dependency. The fingerprints only prove the brand-title glyphs, so a glyph
-Inter or JetBrains Mono lacks still falls back silently. Every committed image had to be
+monospace dependency. The fingerprint at this point proved only the brand-title glyphs,
+so a glyph Inter or JetBrains Mono lacked still fell back silently; D180 extends it to
+every captured route. Every committed image had to be
 recaptured once under `--accept-environment-change`, which rewrote `fonts` and
 `recordedAt` in D175's record.
 
@@ -4745,8 +4746,53 @@ because the glyphs would load but the cell grid would not.
 **Cost.** The repository and every `dist` grow by about 187 KB for the two faces. The
 public stack keeps host and generic fallbacks for a missing asset or a glyph the bundled
 face does not cover, so absolute host independence is still not claimed. The environment
-record's `fonts` field still names only `Inter Variable` because its CDP probe reads the
-brand-title node; adding a mono surface to that fingerprint is a separate follow-up.
-Every image was recaptured once in this change; because the fingerprint did not change,
-the record was not rewritten. `src/web/public` remains a build input, so replacing either
+record's `fonts` field still named only `Inter Variable` because its CDP probe read the
+brand-title node; D180 extends that probe to every captured route and records the exact
+family union. Every image was recaptured once in this change; because the fingerprint did
+not change, the record was not rewritten here. `src/web/public` remains a build input, so replacing either
 font invalidates `src/web/dist`.
+
+## D180. The screenshot fingerprint samples every captured route's visible text
+
+**Context.** D175 and D176 pinned the browser and bundled Inter; D179 bundled JetBrains
+Mono and made the terminal wait for both families. The environment fingerprint still
+sampled one CDP node: `[data-testid="brand-title"]`. Every other text surface in the
+committed images — the toolbar, tables, chat bubbles, Help copy, Mermaid labels, the
+request transcript — could be rendered by an unrecorded host family. The record then
+failed to describe the pixels, and `--check-unchanged` could report drift without naming
+the family responsible. Bundled Inter and JetBrains Mono shrink that exposure but do not
+close it: glyphs neither face covers still resolve through the host stack.
+
+**Decision.** Before the first shot, `scripts/screenshots.mjs` now visits every captured
+route state through one `CAPTURE_ROUTES` table shared with the capture loop, waits for
+every bundled face via `waitForCaptureFonts()`, and probes every visible element that owns
+text. The probe walks text nodes and tags their direct parents, plus visible
+`input`/`textarea`/`select` controls whose value or placeholder is painted. CDP's
+`DOM.querySelectorAll` and `CSS.getPlatformFontsForNode` then report every family with a
+positive glyph count, and `mergePlatformFonts()` returns the sorted union. The probe is
+still diagnostic-only: any CDP failure makes the whole union `null`, so an existing record
+refuses and an accept run cannot write a partial pin. The exact-set comparison is
+unchanged. There is no wildcard or allowlist: a deliberate fallback family must be named
+in `fonts` and explained in the README. The probe page is disposable: after the sweep it
+clears browser storage and closes, and the capture starts on a fresh page so pointer,
+scroll, focus, and layout state cannot leak into the images. The request drawer's `/seen`
+and harness-terminal `ensure` writes are blocked during the probe, so the staged unchecked
+badge and the first-run terminal state survive. Only the capture page's errors count.
+
+**Alternatives.** Probing during the capture loop was rejected because the environment
+must still refuse before the first shot. A fixed selector list per shot was rejected as
+brittle: test ids usually mark containers, and the app's text surfaces are nested.
+Reusing one page for both the probe and the shots was rejected because storage, pointer,
+scroll, focus, and route side effects can leak into the captures; a disposable probe page
+plus the blocked request writes keeps the first shot clean. An expected-extras allowlist
+was rejected because it weakens the refusal that makes the fingerprint useful.
+
+**Cost.** The preflight roughly doubles route preparation and includes the Help viewport
+fit, so it spends more of the existing capture deadline. It over-includes visible text
+that is scrolled out of the shot; that is deliberately conservative because such a glyph
+is still a host-font dependency of the captured page. Canvas-rendered xterm glyphs are not
+reported by `CSS.getPlatformFontsForNode`; D179's explicit face loading and fitted-column
+proof cover the terminal, while the DOM transcript and status line are sampled here. The
+probe itself changes no pixels, but the record was refreshed with a real
+`--accept-environment-change` run because the family set is wider; `git diff --exit-code --
+docs/screenshots` proves the images did not move.

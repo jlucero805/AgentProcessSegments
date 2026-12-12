@@ -12,7 +12,10 @@
   "locale": "en_US.UTF-8",
   "timezone": "UTC",
   "fonts": [
-    "Inter Variable"
+    "DejaVu Sans",
+    "DejaVu Serif",
+    "Inter Variable",
+    "JetBrains Mono"
   ],
   "flags": [
     "--no-sandbox",

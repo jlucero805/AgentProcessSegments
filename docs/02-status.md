@@ -721,8 +721,9 @@ built and vended by the brain; real-CLI verification is still pending.
   script's missing-Puppeteer policy, its bundled-font wait, its paint freeze before each
   capture, its stale
   screenshot artifact sweep, its environment report and staged-vs-committed
-  hash/`--check-unchanged` mode, its two-run byte-stability driver, its pinned
-  Chrome/font fingerprint and refusal/accept
+  hash/`--check-unchanged` mode, its two-run byte-stability driver, its per-route
+  platform-font fingerprint (every captured route's visible text owners, not one
+  brand title) and refusal/accept
   path, its exact six-lane board wait, its selector contract (exact test-id matchers,
   single-owner hooks, the harness-terminal thread with pinned phase/view literals and a
   fallback-only ClarifyChat), its hook/slug contract, its interrupt

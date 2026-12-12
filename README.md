@@ -178,15 +178,17 @@ and its SHA-256
 `informational.chromeArchive`, the SPA's bundled `Inter Variable` family in `fonts`, the
 `fonts-dejavu-core`/`fonts-dejavu-mono` host packages and versions recorded as a
 last-resort fallback under `informational.fontPackages`, and the host details used to
-reproduce the baseline. The SPA also serves `JetBrains Mono` from its own build for every
-monospace surface; the brand-title platform-font probe still records only `Inter
-Variable`, and extending that probe is a separate follow-up. The run resolves that exact
-build from the Puppeteer cache, or from `APS_SCREENSHOT_CHROME_PATH` when you point it at
-an existing copy. Before the first
-shot it compares the Chrome build, OS family and architecture, viewport scale,
-locale/timezone, font families, and launch flags with the record; a mismatch prints every
-differing value plus the pinned install command, archive URL and SHA-256, required font
-packages, and the deliberate opt-ins, then refuses to capture or publish anything.
+reproduce the baseline. The SPA also serves JetBrains Mono from its own build for every
+monospace surface. The `fonts` list is the exact union of every family Chromium used for
+visible text on any captured route: the bundled `Inter Variable` and `JetBrains Mono`,
+plus deliberate host fallbacks such as `DejaVu Sans`/`DejaVu Serif` for glyphs the
+bundled faces lack. The run resolves that exact build from the Puppeteer cache, or from
+`APS_SCREENSHOT_CHROME_PATH` when you point it at an existing copy. Before the first shot
+it visits every captured route, probes every visible text owner, and compares the Chrome
+build, OS family and architecture, viewport scale, locale/timezone, the exact font family
+union, and launch flags with the record; a mismatch prints every differing value plus the
+pinned install command, archive URL and SHA-256, required font packages, and the deliberate
+opt-ins, then refuses to capture or publish anything.
 `--accept-environment-change` is the deliberate opt-in: it recaptures and publishes every
 image in one run and only then rewrites the record, so a failed run cannot leave a
 fingerprint that describes unpublished images. A changed Chrome version, platform, or
@@ -1137,16 +1139,19 @@ remeasure and re-fit after the two mono weights load. The terminal exposes its f
 declarations, preloads, and stacks; `src/web/public` is a web build input, so replacing a
 font also invalidates `src/web/dist`.
 The run also
-prints the Chrome build, OS/arch, viewport scale, locale/timezone, the platform fonts
-Chromium used, its launch flags, and the recorded host details, then reports each staged
-capture as unchanged, changed, or new against the committed file. The committed PNGs are
-a rendering baseline: a different Chrome major or OS can change bytes even with the clock
-pinned. Chrome, its archive, and the rendered font families are pinned in
-`scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`, with the record's archive
-URL/checksum, the bundled Inter family in `fonts`, and `fonts-dejavu-core`/`fonts-dejavu-mono`
-recorded as a last-resort host fallback); the run refuses
-to capture or publish when the environment does not match that record, and names each
-differing value with the pinned install command, archive URL/checksum, and font packages.
+visits every captured route before the first shot and probes all visible text owners for
+the platform fonts they use, then prints the Chrome build, OS/arch, viewport scale,
+locale/timezone, the exact font family union, its launch flags, and the recorded host
+details, and reports each staged capture as unchanged, changed, or new against the
+committed file. The committed PNGs are a rendering baseline: a different Chrome major or
+OS can change bytes even with the clock pinned. Chrome, its archive, and the rendered font
+families are pinned in `scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`,
+with the record's archive URL/checksum, the bundled Inter and JetBrains Mono families in
+`fonts`, and deliberate host fallbacks such as `DejaVu Sans`/`DejaVu Serif`;
+`fonts-dejavu-core`/`fonts-dejavu-mono` are the host packages behind those fallbacks); the
+run refuses to capture or publish when the environment does not match that record, and
+names each differing value with the pinned install command, archive URL/checksum, and font
+packages.
 Run `node scripts/screenshots.mjs --check-unchanged`
 before committing a refresh; it captures and validates without writing and exits non-zero
 on any difference. Treat a non-zero result as environment drift, not automatically a bug.

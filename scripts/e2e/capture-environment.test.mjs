@@ -11,6 +11,7 @@ import {
   describeEnvironmentMismatches,
   formatCaptureEnvironment,
   parseCaptureEnvironmentRecord,
+  resolveChromeArchivePin,
   serializeCaptureEnvironmentRecord,
 } from './capture-environment.mjs';
 
@@ -72,8 +73,13 @@ test('formatCaptureEnvironment tolerates missing fields', () => {
   assert.match(text, /^ {2}flags: none$/m);
 });
 
+const ARCHIVE = {
+  revision: '1739869',
+  sha256: '90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423',
+};
+
 const approvedRecord = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   recordedAt: '2026-12-11',
   chromeVersion: '159.0.8154.59',
   platform: 'linux',
@@ -87,6 +93,7 @@ const approvedRecord = {
     osRelease: 'ubuntu-26.04',
     fontPackages: ['fonts-dejavu-core 2.37-8build1', 'fonts-dejavu-mono 2.37-8build1'],
     puppeteerVersion: '26.0.0',
+    chromeArchive: ARCHIVE,
   },
 };
 
@@ -103,6 +110,7 @@ function captureValues(overrides = {}) {
     osRelease: 'ubuntu-26.04',
     fontPackages: ['fonts-dejavu-mono 2.37-8build1', 'fonts-dejavu-core 2.37-8build1'],
     puppeteerVersion: '26.0.0',
+    chromeArchive: { ...ARCHIVE },
     ...overrides,
   };
 }
@@ -117,9 +125,10 @@ test('createCaptureFingerprint normalizes the browser, fonts, and viewport', () 
     homeDir: '/root/should-not-ride-along',
   });
 
-  assert.equal(fingerprint.schemaVersion, 1);
+  assert.equal(fingerprint.schemaVersion, 2);
   assert.equal(fingerprint.recordedAt, '2026-12-11');
   assert.equal(fingerprint.chromeVersion, '159.0.8154.59');
+  assert.deepEqual(fingerprint.informational.chromeArchive, ARCHIVE);
   assert.deepEqual(fingerprint.fonts, ['DejaVu Sans', 'DejaVu Sans Mono']);
   assert.deepEqual(fingerprint.viewport, { width: 1440, height: 950, deviceScaleFactor: 2 });
   assert.deepEqual(fingerprint.informational.fontPackages, [
@@ -143,7 +152,15 @@ test('a matching fingerprint has no mismatches', () => {
 
 test('informational fields never fail the match', () => {
   const fingerprint = createCaptureFingerprint(
-    captureValues({ osRelease: 'debian-13', fontPackages: [], puppeteerVersion: '27.0.0' }),
+    captureValues({
+      osRelease: 'debian-13',
+      fontPackages: [],
+      puppeteerVersion: '27.0.0',
+      chromeArchive: {
+        revision: '9999999',
+        sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+      },
+    }),
   );
   assert.deepEqual(compareCaptureFingerprints(approvedRecord, fingerprint), []);
 });
@@ -193,6 +210,9 @@ test('describeEnvironmentMismatches names the fields, the pin, and both delibera
   assert.match(text, /chrome version: expected 159\.0\.8154\.59, actual 158\.0\.8127\.91/);
   assert.match(text, /install the pinned browser: npx puppeteer browsers install chrome@159\.0\.8154\.59/);
   assert.match(text, /pinned download: https:\/\/storage\.googleapis\.com\/chrome-for-testing-public\/159\.0\.8154\.59\/linux64\/chrome-linux64\.zip/);
+  assert.match(text, /pinned archive revision: 1739869/);
+  assert.match(text, new RegExp(`pinned archive sha256: ${ARCHIVE.sha256}`));
+  assert.match(text, /verify the download: sha256sum <archive>/);
   assert.match(text, /required Linux fonts: fonts-dejavu-core 2\.37-8build1, fonts-dejavu-mono 2\.37-8build1/);
   assert.match(text, /APS_SCREENSHOT_CHROME_PATH/);
   assert.match(text, /nothing was captured or published/);
@@ -212,18 +232,128 @@ test('the install command and download URL follow the approved build', () => {
   assert.equal(chromeDownloadUrl(approvedRecord.chromeVersion, 'plan9', 'vax'), null);
 });
 
+test('resolveChromeArchivePin carries the approved pin only for the same build', () => {
+  assert.deepEqual(
+    resolveChromeArchivePin({
+      approved: approvedRecord,
+      chromeVersion: 'HeadlessChrome/159.0.8154.59',
+      platform: 'linux',
+      arch: 'x64',
+    }),
+    { ok: true, archive: ARCHIVE },
+  );
+
+  const replacement = {
+    revision: '1800000',
+    sha256: '1111111111111111111111111111111111111111111111111111111111111111',
+  };
+  assert.deepEqual(
+    resolveChromeArchivePin({
+      approved: approvedRecord,
+      chromeVersion: '159.0.8154.59',
+      platform: 'linux',
+      arch: 'x64',
+      revision: replacement.revision,
+      sha256: replacement.sha256,
+    }),
+    { ok: true, archive: replacement },
+  );
+});
+
+test('a new build needs both archive flags and its own checksum', () => {
+  const missing = resolveChromeArchivePin({
+    approved: approvedRecord,
+    chromeVersion: '160.0.9000.1',
+    platform: 'linux',
+    arch: 'x64',
+  });
+  assert.equal(missing.ok, false);
+  const missingText = missing.lines.join('\n');
+  assert.match(missingText, /new pinned build/);
+  assert.match(missingText, /--chrome-archive-revision/);
+  assert.match(missingText, /--chrome-archive-sha256/);
+  assert.match(missingText, /known-good-versions-with-downloads\.json/);
+  assert.match(missingText, /sha256sum/);
+  assert.match(
+    missingText,
+    /chrome-for-testing-public\/160\.0\.9000\.1\/linux64\/chrome-linux64\.zip/,
+  );
+
+  const oneFlag = resolveChromeArchivePin({
+    approved: approvedRecord,
+    chromeVersion: '160.0.9000.1',
+    platform: 'linux',
+    arch: 'x64',
+    revision: '1800000',
+  });
+  assert.equal(oneFlag.ok, false);
+  assert.match(oneFlag.lines.join('\n'), /must be given together/);
+
+  const reused = resolveChromeArchivePin({
+    approved: approvedRecord,
+    chromeVersion: '160.0.9000.1',
+    platform: 'linux',
+    arch: 'x64',
+    revision: '1800000',
+    sha256: ARCHIVE.sha256,
+  });
+  assert.equal(reused.ok, false);
+  assert.match(reused.lines.join('\n'), /cannot reuse the approved archive sha256/);
+});
+
+test('resolveChromeArchivePin rejects malformed flags and unsupported platforms', () => {
+  const badRevision = resolveChromeArchivePin({
+    approved: approvedRecord,
+    chromeVersion: '159.0.8154.59',
+    platform: 'linux',
+    arch: 'x64',
+    revision: 'r1739869',
+    sha256: ARCHIVE.sha256,
+  });
+  assert.equal(badRevision.ok, false);
+  assert.match(badRevision.lines.join('\n'), /--chrome-archive-revision must match/);
+
+  const badSha = resolveChromeArchivePin({
+    approved: approvedRecord,
+    chromeVersion: '159.0.8154.59',
+    platform: 'linux',
+    arch: 'x64',
+    revision: ARCHIVE.revision,
+    sha256: 'not-a-checksum',
+  });
+  assert.equal(badSha.ok, false);
+  assert.match(badSha.lines.join('\n'), /--chrome-archive-sha256 must match/);
+
+  const unsupported = resolveChromeArchivePin({
+    approved: approvedRecord,
+    chromeVersion: '159.0.8154.59',
+    platform: 'plan9',
+    arch: 'vax',
+    revision: ARCHIVE.revision,
+    sha256: ARCHIVE.sha256,
+  });
+  assert.equal(unsupported.ok, false);
+  assert.match(unsupported.lines.join('\n'), /no Chrome for Testing archive is known/);
+});
+
 test('the committed record parses and round-trips byte-for-byte', () => {
   const file = fileURLToPath(new URL('./capture-environment.json', import.meta.url));
   const text = readFileSync(file, 'utf8');
   const record = parseCaptureEnvironmentRecord(text);
 
+  assert.equal(record.schemaVersion, 2);
   assert.equal(record.chromeVersion, '159.0.8154.59');
+  assert.deepEqual(record.informational.chromeArchive, ARCHIVE);
   // The bundled SPA webfont is what renders UI text; the host DejaVu families
   // only reach the terminal's monospace fallback.
   assert.deepEqual(record.fonts, ['Inter Variable']);
   assert.deepEqual(record.flags, [...CAPTURE_BROWSER_ARGS]);
   assert.match(record.informational.osRelease, /-26\.04$|^ubuntu-/);
   assert.equal(record.informational.fontPackages.length > 0, true);
+  assert.equal(
+    chromeDownloadUrl(record.chromeVersion, record.platform, record.arch),
+    'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip',
+  );
   assert.equal(serializeCaptureEnvironmentRecord(record), text);
 });
 
@@ -268,7 +398,7 @@ test('the record parser rejects paths, unknown keys, and broken shapes', () => {
     ['unknown top-level key', { ...base, hostName: 'build-host' }],
     ['unknown informational key', { ...base, informational: { ...base.informational, cwd: '/repo' } }],
     ['path in an informational value', { ...base, informational: { ...base.informational, osRelease: '/etc/os-release' } }],
-    ['wrong schema version', { ...base, schemaVersion: 2 }],
+    ['wrong schema version', { ...base, schemaVersion: 1 }],
     ['bad chrome version', { ...base, chromeVersion: 'Chrome/159' }],
     ['empty font list', { ...base, fonts: [] }],
     ['repeated font', { ...base, fonts: ['DejaVu Sans', 'DejaVu Sans'] }],
@@ -276,6 +406,54 @@ test('the record parser rejects paths, unknown keys, and broken shapes', () => {
     ['missing flags', { ...base, flags: [] }],
     ['missing platform', { ...base, platform: '' }],
     ['missing informational', { ...base, informational: undefined }],
+    [
+      'missing chrome archive',
+      { ...base, informational: { ...base.informational, chromeArchive: undefined } },
+    ],
+    [
+      'unknown chrome archive key',
+      {
+        ...base,
+        informational: {
+          ...base.informational,
+          chromeArchive: { ...ARCHIVE, url: 'https://example.test/chrome.zip' },
+        },
+      },
+    ],
+    [
+      'non-digit revision',
+      {
+        ...base,
+        informational: {
+          ...base.informational,
+          chromeArchive: { ...ARCHIVE, revision: 'r1739869' },
+        },
+      },
+    ],
+    [
+      'short sha256',
+      {
+        ...base,
+        informational: {
+          ...base.informational,
+          chromeArchive: { ...ARCHIVE, sha256: '90a50ae5' },
+        },
+      },
+    ],
+    [
+      'uppercase sha256',
+      {
+        ...base,
+        informational: {
+          ...base.informational,
+          chromeArchive: { ...ARCHIVE, sha256: ARCHIVE.sha256.toUpperCase() },
+        },
+      },
+    ],
+    [
+      'non-object chrome archive',
+      { ...base, informational: { ...base.informational, chromeArchive: ARCHIVE.sha256 } },
+    ],
   ];
 
   for (const [label, record] of cases) {

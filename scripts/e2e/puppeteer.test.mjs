@@ -7,6 +7,8 @@ import {
   ACCEPT_ENVIRONMENT_CHANGE,
   ALLOW_MISSING_PUPPETEER,
   CHECK_UNCHANGED,
+  CHROME_ARCHIVE_REVISION,
+  CHROME_ARCHIVE_SHA256,
   classifyPuppeteerLoad,
   describeMissingPuppeteer,
   parseScreenshotArgs,
@@ -69,7 +71,14 @@ function countingLoader(result) {
 const fakeModule = { default: { launch: async () => {} } };
 
 test('parseScreenshotArgs accepts the documented argument shapes', () => {
-  const none = { ok: true, allowMissing: false, checkUnchanged: false, acceptEnvironmentChange: false };
+  const none = {
+    ok: true,
+    allowMissing: false,
+    checkUnchanged: false,
+    acceptEnvironmentChange: false,
+    chromeArchiveRevision: null,
+    chromeArchiveSha256: null,
+  };
   assert.deepEqual(parseScreenshotArgs([]), none);
   assert.deepEqual(parseScreenshotArgs([ALLOW_MISSING_PUPPETEER]), {
     ...none,
@@ -103,6 +112,49 @@ test('parseScreenshotArgs accepts the environment opt-in in any order', () => {
   }
   const usage = parseScreenshotArgs(['--unknown-flag']);
   assert.match(usage.lines.join('\n'), /\[--accept-environment-change\]/);
+});
+
+test('parseScreenshotArgs accepts archive pins only with the environment opt-in', () => {
+  const sha256 = 'a'.repeat(64);
+  const parsed = parseScreenshotArgs([
+    ACCEPT_ENVIRONMENT_CHANGE,
+    `${CHROME_ARCHIVE_REVISION}=1739869`,
+    `${CHROME_ARCHIVE_SHA256}=${sha256}`,
+  ]);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.chromeArchiveRevision, '1739869');
+  assert.equal(parsed.chromeArchiveSha256, sha256);
+
+  const withoutAccept = parseScreenshotArgs([`${CHROME_ARCHIVE_REVISION}=1739869`]);
+  assert.equal(withoutAccept.ok, false);
+  assert.match(withoutAccept.lines.join('\n'), /require --accept-environment-change/);
+
+  const oneFlag = parseScreenshotArgs([
+    ACCEPT_ENVIRONMENT_CHANGE,
+    `${CHROME_ARCHIVE_REVISION}=1739869`,
+  ]);
+  assert.equal(oneFlag.ok, false);
+  assert.match(oneFlag.lines.join('\n'), /must be given together/);
+
+  const bare = parseScreenshotArgs([ACCEPT_ENVIRONMENT_CHANGE, CHROME_ARCHIVE_REVISION]);
+  assert.equal(bare.ok, false);
+  assert.match(bare.lines.join('\n'), /requires a value/);
+
+  const empty = parseScreenshotArgs([
+    ACCEPT_ENVIRONMENT_CHANGE,
+    `${CHROME_ARCHIVE_REVISION}=`,
+  ]);
+  assert.equal(empty.ok, false);
+  assert.match(empty.lines.join('\n'), /requires a value/);
+
+  const repeated = parseScreenshotArgs([
+    ACCEPT_ENVIRONMENT_CHANGE,
+    `${CHROME_ARCHIVE_REVISION}=1739869`,
+    `${CHROME_ARCHIVE_REVISION}=1739870`,
+    `${CHROME_ARCHIVE_SHA256}=${sha256}`,
+  ]);
+  assert.equal(repeated.ok, false);
+  assert.match(repeated.lines.join('\n'), /given more than once/);
 });
 
 test('parseScreenshotArgs rejects accepting an environment while checking it', () => {

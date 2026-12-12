@@ -4640,3 +4640,36 @@ which is still a host dependency until a monospace face is bundled. The fingerpr
 prove the brand-title glyphs, so a glyph Inter lacks still falls back silently. Every
 committed image had to be recaptured once under `--accept-environment-change`, which
 rewrote `fonts` and `recordedAt` in D175's record.
+
+## D177. The screenshot environment record carries the pinned Chrome archive checksum
+
+**Context.** D175 pinned one Chrome for Testing build, but the record held only the
+version. The Chromium revision and linux64 archive SHA-256 lived in README and decision
+prose, so a deliberate `--accept-environment-change` could adopt a new build while the
+record and docs kept an old checksum. The pin's purpose is to obtain exactly the browser
+that produced the images; a stale checksum weakens that guarantee.
+
+**Decision.** `scripts/e2e/capture-environment.json` records
+`informational.chromeArchive = { revision, sha256 }` next to the version. The schema is 2
+because the section is mandatory, and the parser validates a digit-only revision and a
+64-character lowercase SHA-256; an unknown key or path fails the capture. The archive stays
+informational: only the version and the existing fingerprint fields gate a capture, while
+the archive documents how to obtain that build. The archive URL is derived from the
+record's version/platform/arch with `chromeDownloadUrl()` instead of stored, so a platform
+change cannot leave a stale URL. The environment refusal prints that URL, the revision, the
+checksum, and a `sha256sum` verification hint. `scripts/screenshots.test.mjs` fails unless
+the README names the record's version, revision, checksum, and derived URL.
+
+A deliberate accept of a different Chrome version, platform, or architecture now requires
+`--chrome-archive-revision=<digits>` and `--chrome-archive-sha256=<64 lowercase hex>`. The
+same build carries the approved archive forward; a new build cannot reuse the old checksum.
+The flags are accepted only with `--accept-environment-change`, and the record is still
+written only after every image publishes.
+
+**Cost.** The checksum is a documentation pin, not a runtime proof: Puppeteer extracts the
+archive and the capture never re-downloads it, so the code cannot prove the installed bytes
+match the hash. A Chrome refresh now requires downloading the archive and running
+`sha256sum` in addition to the accept run and README edit; the revision comes from Chrome
+for Testing's known-good-versions JSON. The docs guard keeps the record and README aligned,
+but a deliberately wrong checksum in both still passes. The archive metadata is not part of
+the fingerprint, so a checksum-only edit does not force a recapture.

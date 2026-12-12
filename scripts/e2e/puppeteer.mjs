@@ -10,12 +10,15 @@ import { statSync } from 'node:fs';
 export const ALLOW_MISSING_PUPPETEER = '--allow-missing-puppeteer';
 export const CHECK_UNCHANGED = '--check-unchanged';
 export const ACCEPT_ENVIRONMENT_CHANGE = '--accept-environment-change';
+export const CHROME_ARCHIVE_REVISION = '--chrome-archive-revision';
+export const CHROME_ARCHIVE_SHA256 = '--chrome-archive-sha256';
 
 const SCREENSHOTS_PROFILE = {
   name: 'screenshots',
   usage:
     'usage: node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged] ' +
-    '[--accept-environment-change]',
+    '[--accept-environment-change] [--chrome-archive-revision=<digits>] ' +
+    '[--chrome-archive-sha256=<64 lowercase hex>]',
   missingHeadline:
     'screenshots: puppeteer is not installed, so the screenshots were NOT refreshed:',
   skipHeadline: 'screenshots: SKIPPED - puppeteer is not installed, so nothing was captured.',
@@ -26,6 +29,10 @@ const SCREENSHOTS_PROFILE = {
     [ALLOW_MISSING_PUPPETEER]: 'allowMissing',
     [CHECK_UNCHANGED]: 'checkUnchanged',
     [ACCEPT_ENVIRONMENT_CHANGE]: 'acceptEnvironmentChange',
+  }),
+  valueFlags: Object.freeze({
+    [CHROME_ARCHIVE_REVISION]: 'chromeArchiveRevision',
+    [CHROME_ARCHIVE_SHA256]: 'chromeArchiveSha256',
   }),
 };
 
@@ -52,13 +59,60 @@ function usageError(profile, line) {
  * skipped or wrong-mode run.
  */
 function parseGuardArgs(argv, profile) {
-  const parsed = { allowMissing: false, checkUnchanged: false, acceptEnvironmentChange: false };
-  for (const arg of argv) {
+  const parsed = {
+    allowMissing: false,
+    checkUnchanged: false,
+    acceptEnvironmentChange: false,
+    chromeArchiveRevision: null,
+    chromeArchiveSha256: null,
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
     const field = profile.flags?.[arg];
-    if (field === undefined) return usageError(profile, `unknown argument "${arg}"`);
-    if (parsed[field]) return usageError(profile, `${arg} given more than once`);
-    parsed[field] = true;
+    if (field !== undefined) {
+      if (parsed[field]) return usageError(profile, `${arg} given more than once`);
+      parsed[field] = true;
+      continue;
+    }
+
+    const equals = arg.indexOf('=');
+    if (equals > 0) {
+      const name = arg.slice(0, equals);
+      const value = arg.slice(equals + 1);
+      const valueField = profile.valueFlags?.[name];
+      if (valueField === undefined) return usageError(profile, `unknown argument "${name}"`);
+      if (parsed[valueField] !== null) {
+        return usageError(profile, `${name} given more than once`);
+      }
+      if (value === '') return usageError(profile, `${name} requires a value`);
+      parsed[valueField] = value;
+      continue;
+    }
+
+    if (profile.valueFlags?.[arg] !== undefined) {
+      return usageError(profile, `${arg} requires a value in the form ${arg}=<value>`);
+    }
+    return usageError(profile, `unknown argument "${arg}"`);
   }
+
+  const hasArchiveValue =
+    parsed.chromeArchiveRevision !== null || parsed.chromeArchiveSha256 !== null;
+  if (hasArchiveValue && !parsed.acceptEnvironmentChange) {
+    return usageError(
+      profile,
+      `${CHROME_ARCHIVE_REVISION} and ${CHROME_ARCHIVE_SHA256} require ${ACCEPT_ENVIRONMENT_CHANGE}`,
+    );
+  }
+  if (
+    (parsed.chromeArchiveRevision === null) !==
+    (parsed.chromeArchiveSha256 === null)
+  ) {
+    return usageError(
+      profile,
+      `${CHROME_ARCHIVE_REVISION} and ${CHROME_ARCHIVE_SHA256} must be given together`,
+    );
+  }
+
   // One mode verifies without writing, the other deliberately rewrites every
   // image; asking for both is a mistake, not a preference.
   if (

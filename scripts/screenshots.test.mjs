@@ -16,6 +16,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BOARD_COLUMN_LANES, BOARD_COLUMN_SELECTOR } from './e2e/board-columns.mjs';
+import {
+  chromeDownloadUrl,
+  parseCaptureEnvironmentRecord,
+} from './e2e/capture-environment.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'screenshots.mjs');
@@ -209,6 +213,23 @@ test('screenshots capture refuses an unapproved environment before the first sho
   assert.ok(refusalIndex < commitIndex, 'a refused environment must never publish');
 });
 
+test('screenshots capture resolves the archive pin before the first shot', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(source, /resolveChromeArchivePin\(/);
+  assert.match(source, /fingerprint\.informational\.chromeArchive = archive\.archive/);
+  assert.match(source, /--chrome-archive-revision/);
+  assert.match(source, /--chrome-archive-sha256/);
+
+  const archiveIndex = source.indexOf('const archive = resolveChromeArchivePin({');
+  const firstShotIndex = source.indexOf('captureStableShot(page,');
+  assert.ok(archiveIndex > 0, 'an accept run must resolve the archive pin');
+  assert.ok(
+    archiveIndex < firstShotIndex,
+    'the archive pin must resolve before the first shot is captured',
+  );
+});
+
 test('screenshots capture resolves the pinned browser and passes its executablePath', () => {
   const source = readFileSync(script, 'utf8');
 
@@ -308,9 +329,9 @@ test('the README documents the capture environment and check mode', () => {
 test('the committed environment record is the documented pin', () => {
   const recordPath = path.join(repoRoot, 'scripts', 'e2e', 'capture-environment.json');
   const text = readFileSync(recordPath, 'utf8');
-  const record = JSON.parse(text);
+  const record = parseCaptureEnvironmentRecord(text);
 
-  assert.equal(record.schemaVersion, 1);
+  assert.equal(record.schemaVersion, 2);
   assert.match(record.chromeVersion, /^\d+\.\d+\.\d+\.\d+$/);
   assert.equal(record.platform, 'linux');
   assert.equal(record.arch, 'x64');
@@ -330,6 +351,8 @@ test('the committed environment record is the documented pin', () => {
     record.informational.fontPackages.length > 0,
     'the record must name the host font packages behind the monospace fallback',
   );
+  assert.match(record.informational.chromeArchive.revision, /^\d+$/);
+  assert.match(record.informational.chromeArchive.sha256, /^[0-9a-f]{64}$/);
 
   const values = [];
   const walk = (value) => {
@@ -344,11 +367,24 @@ test('the committed environment record is the documented pin', () => {
     assert.doesNotMatch(value, /@/, `record value looks like an identifier: ${value}`);
   }
 
+  const archiveUrl = chromeDownloadUrl(record.chromeVersion, record.platform, record.arch);
+  assert.ok(archiveUrl, 'the record must map to a Chrome for Testing archive');
   const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
-  assert.match(
-    readme,
-    new RegExp(record.chromeVersion.replace(/\./g, '\\.')),
+  assert.ok(
+    readme.includes(record.chromeVersion),
     'the README must name the pinned Chrome build recorded in the JSON',
+  );
+  assert.ok(
+    readme.includes(record.informational.chromeArchive.revision),
+    'the README must name the recorded Chrome revision',
+  );
+  assert.ok(
+    readme.includes(record.informational.chromeArchive.sha256),
+    'the README must name the recorded Chrome archive checksum',
+  );
+  assert.ok(
+    readme.includes(archiveUrl),
+    'the README must name the recorded Chrome archive URL',
   );
 });
 

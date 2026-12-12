@@ -17,7 +17,7 @@ export const CAPTURE_BROWSER_ARGS = Object.freeze([
 
 // Bump only with a deliberate schema change: an unreadable record must fail the
 // capture instead of being silently replaced by a newer shape.
-export const CAPTURE_ENVIRONMENT_RECORD_VERSION = 1;
+export const CAPTURE_ENVIRONMENT_RECORD_VERSION = 2;
 export const CAPTURE_ENVIRONMENT_FILE_LABEL = 'scripts/e2e/capture-environment.json';
 
 const RECORD_KEYS = Object.freeze([
@@ -33,9 +33,18 @@ const RECORD_KEYS = Object.freeze([
   'flags',
   'informational',
 ]);
-const INFORMATIONAL_KEYS = Object.freeze(['osRelease', 'fontPackages', 'puppeteerVersion']);
+const INFORMATIONAL_KEYS = Object.freeze([
+  'osRelease',
+  'fontPackages',
+  'puppeteerVersion',
+  'chromeArchive',
+]);
 const DATE_TEXT = /^\d{4}-\d{2}-\d{2}$/;
 const CHROME_VERSION_TEXT = /^\d+\.\d+\.\d+\.\d+$/;
+const CHROME_REVISION_TEXT = /^\d+$/;
+const CHROME_SHA256_TEXT = /^[0-9a-f]{64}$/;
+const KNOWN_GOOD_VERSIONS_URL =
+  'https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json';
 const CHROME_PLATFORMS = Object.freeze({
   'linux-x64': 'linux64',
   'darwin-x64': 'mac-x64',
@@ -83,6 +92,14 @@ function fontList(value) {
 function normalizeChromeVersion(value) {
   if (!isNonEmptyString(value)) return 'unknown';
   return value.trim().replace(/^HeadlessChrome\//, '').replace(/^Chrome\//, '');
+}
+
+function normalizeChromeArchive(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return {
+    revision: nonEmptyOrNull(value.revision),
+    sha256: nonEmptyOrNull(value.sha256),
+  };
 }
 
 function currentDate() {
@@ -184,6 +201,26 @@ function validateCaptureEnvironmentRecord(value) {
       ? null
       : requireText(informational.puppeteerVersion, 'informational.puppeteerVersion');
 
+  const chromeArchive = requireObject(
+    informational.chromeArchive,
+    'informational.chromeArchive',
+  );
+  rejectUnknownKeys(
+    chromeArchive,
+    ['revision', 'sha256'],
+    'informational.chromeArchive',
+  );
+  const chromeArchiveRevision = requireText(
+    chromeArchive.revision,
+    'informational.chromeArchive.revision',
+    CHROME_REVISION_TEXT,
+  );
+  const chromeArchiveSha256 = requireText(
+    chromeArchive.sha256,
+    'informational.chromeArchive.sha256',
+    CHROME_SHA256_TEXT,
+  );
+
   return {
     schemaVersion: CAPTURE_ENVIRONMENT_RECORD_VERSION,
     recordedAt,
@@ -199,7 +236,12 @@ function validateCaptureEnvironmentRecord(value) {
     timezone,
     fonts,
     flags,
-    informational: { osRelease, fontPackages, puppeteerVersion },
+    informational: {
+      osRelease,
+      fontPackages,
+      puppeteerVersion,
+      chromeArchive: { revision: chromeArchiveRevision, sha256: chromeArchiveSha256 },
+    },
   };
 }
 
@@ -251,6 +293,9 @@ export function createCaptureFingerprint(values = {}) {
       osRelease: nonEmptyOrNull(informational.osRelease ?? values.osRelease),
       fontPackages: stringList(informational.fontPackages ?? values.fontPackages).sort(),
       puppeteerVersion: nonEmptyOrNull(informational.puppeteerVersion ?? values.puppeteerVersion),
+      chromeArchive: normalizeChromeArchive(
+        informational.chromeArchive ?? values.chromeArchive,
+      ),
     },
   };
 }
@@ -263,9 +308,9 @@ function displayValue(field, value) {
 
 /**
  * Compare one approved record with the browser that is about to capture.
- * Informational fields (OS release, font package versions, Puppeteer version)
- * are reported but never matched, because only the family names and the browser
- * build decide the pixels.
+ * Informational fields (OS release, font package versions, Puppeteer version,
+ * and the pinned archive revision/checksum) are reported but never matched,
+ * because only the family names and the browser build decide the pixels.
  */
 export function compareCaptureFingerprints(approved, actual) {
   const mismatches = [];
@@ -294,10 +339,134 @@ export function chromeDownloadUrl(chromeVersion, platform, arch) {
   );
 }
 
+function describeChromeArchiveRequirement({ chromeVersion, platform, arch }) {
+  const lines = [
+    'screenshots: no archive checksum is recorded for Chrome for Testing ' +
+      `${nonEmpty(chromeVersion)} on ${nonEmpty(platform)} ${nonEmpty(arch)}`,
+  ];
+  const downloadUrl = chromeDownloadUrl(chromeVersion, platform, arch);
+  if (downloadUrl) lines.push(`  download the pinned build: ${downloadUrl}`);
+  lines.push('  record both values when accepting the change:');
+  lines.push('    --chrome-archive-revision=<digits>');
+  lines.push('    --chrome-archive-sha256=<64 lowercase hex>');
+  lines.push(`  find the revision in ${KNOWN_GOOD_VERSIONS_URL}`);
+  lines.push('  compute the checksum with: sha256sum <downloaded archive>');
+  return lines;
+}
+
+/**
+ * Resolve the archive metadata for an accept run. The approved pin applies only
+ * while the browser build, platform, and architecture are unchanged; a new
+ * build must bring its own revision and checksum instead of inheriting stale
+ * values. The archive is informational, so this policy never participates in a
+ * fingerprint match.
+ */
+export function resolveChromeArchivePin({
+  approved,
+  chromeVersion,
+  platform,
+  arch,
+  revision,
+  sha256,
+} = {}) {
+  const hasRevision = isNonEmptyString(revision);
+  const hasSha256 = isNonEmptyString(sha256);
+  if (hasRevision !== hasSha256) {
+    return {
+      ok: false,
+      lines: [
+        'screenshots: --chrome-archive-revision and --chrome-archive-sha256 must be given together',
+        ...describeChromeArchiveRequirement({ chromeVersion, platform, arch }),
+      ],
+    };
+  }
+
+  let supplied = null;
+  if (hasRevision) {
+    try {
+      supplied = {
+        revision: requireText(revision, '--chrome-archive-revision', CHROME_REVISION_TEXT),
+        sha256: requireText(sha256, '--chrome-archive-sha256', CHROME_SHA256_TEXT),
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        lines: [
+          `screenshots: ${error.message}`,
+          ...describeChromeArchiveRequirement({ chromeVersion, platform, arch }),
+        ],
+      };
+    }
+  }
+
+  if (!chromeDownloadUrl(chromeVersion, platform, arch)) {
+    return {
+      ok: false,
+      lines: [
+        'screenshots: no Chrome for Testing archive is known for ' +
+          `${nonEmpty(platform)} ${nonEmpty(arch)}`,
+        '  fix the platform and architecture pin before accepting the environment.',
+      ],
+    };
+  }
+
+  const approvedArchive = approved?.informational?.chromeArchive ?? null;
+  const sameBuild =
+    approved !== null &&
+    approved !== undefined &&
+    approved.chromeVersion === normalizeChromeVersion(chromeVersion) &&
+    approved.platform === nonEmpty(platform) &&
+    approved.arch === nonEmpty(arch);
+
+  if (sameBuild && !supplied) {
+    if (
+      isNonEmptyString(approvedArchive?.revision) &&
+      isNonEmptyString(approvedArchive?.sha256)
+    ) {
+      return { ok: true, archive: approvedArchive };
+    }
+    return {
+      ok: false,
+      lines: [
+        `screenshots: ${CAPTURE_ENVIRONMENT_FILE_LABEL} has no archive checksum for this build`,
+        ...describeChromeArchiveRequirement({ chromeVersion, platform, arch }),
+      ],
+    };
+  }
+
+  if (!sameBuild && !supplied) {
+    return {
+      ok: false,
+      lines: [
+        `screenshots: Chrome for Testing ${nonEmpty(chromeVersion)} on ` +
+          `${nonEmpty(platform)} ${nonEmpty(arch)} is a new pinned build`,
+        ...describeChromeArchiveRequirement({ chromeVersion, platform, arch }),
+      ],
+    };
+  }
+
+  if (
+    !sameBuild &&
+    isNonEmptyString(approvedArchive?.sha256) &&
+    supplied.sha256 === approvedArchive.sha256
+  ) {
+    return {
+      ok: false,
+      lines: [
+        'screenshots: a different Chrome for Testing build cannot reuse the approved archive sha256',
+        ...describeChromeArchiveRequirement({ chromeVersion, platform, arch }),
+      ],
+    };
+  }
+
+  return { ok: true, archive: supplied };
+}
+
 /**
  * Explain a fingerprint mismatch: every differing field with its expected and
- * actual value, then the pinned build, the required fonts, and both deliberate
- * paths (adopt the environment, or verify without writing).
+ * actual value, then the pinned build, its archive URL and checksum, the
+ * required fonts, and both deliberate paths (adopt the environment, or verify
+ * without writing).
  */
 export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
   const lines = [
@@ -313,6 +482,14 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
     approved?.arch,
   );
   if (downloadUrl) lines.push(`  pinned download: ${downloadUrl}`);
+  const archive = approved?.informational?.chromeArchive;
+  if (archive && isNonEmptyString(archive.sha256)) {
+    if (isNonEmptyString(archive.revision)) {
+      lines.push(`  pinned archive revision: ${archive.revision.trim()}`);
+    }
+    lines.push(`  pinned archive sha256: ${archive.sha256.trim()}`);
+    lines.push('  verify the download: sha256sum <archive>');
+  }
   const fontPackages = approved?.informational?.fontPackages ?? [];
   lines.push(
     `  required Linux fonts: ${

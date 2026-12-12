@@ -1,22 +1,31 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MONO_FONT_SIZE, MONO_FONT_STACK, MONO_LINE_HEIGHT } from './fonts';
 import { RequestHarnessTerminal } from './RequestHarnessTerminal';
 import { jsonResponse } from './test/fixtures';
 import type { TranscriptMsg } from './types';
 
 const xtermMock = vi.hoisted(() => ({
-  terminals: [] as Array<{ writes: string[]; type: (data: string) => void }>,
+  terminals: [] as Array<{
+    writes: string[];
+    options: Record<string, unknown>;
+    type: (data: string) => void;
+  }>,
 }));
+
+const fitMock = vi.hoisted(() => ({ calls: 0 }));
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80;
     rows = 24;
     writes: string[] = [];
+    options: Record<string, unknown>;
     dataHandler: ((data: string) => void) | null = null;
 
-    constructor() {
+    constructor(options: Record<string, unknown> = {}) {
+      this.options = options;
       xtermMock.terminals.push(this);
     }
     loadAddon(): void {}
@@ -38,7 +47,9 @@ vi.mock('@xterm/xterm', () => ({
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
-    fit(): void {}
+    fit(): void {
+      fitMock.calls += 1;
+    }
   },
 }));
 
@@ -129,10 +140,12 @@ function exitedEnsureResponse(id = 'harness-1'): Response {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   FakeWebSocket.instances = [];
   xtermMock.terminals = [];
+  fitMock.calls = 0;
 });
 
 describe('RequestHarnessTerminal', () => {
@@ -157,6 +170,55 @@ describe('RequestHarnessTerminal', () => {
     expect(FakeWebSocket.instances[0]?.sent).toContain(
       JSON.stringify({ type: 'input', data: 'ls' }),
     );
+  });
+
+  it('creates xterm with the bundled mono stack and publishes the fitted size', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    renderPane();
+
+    await waitFor(() => expect(xtermMock.terminals).toHaveLength(1));
+    const term = xtermMock.terminals[0];
+    expect(term.options).toMatchObject({
+      fontFamily: MONO_FONT_STACK,
+      fontSize: MONO_FONT_SIZE,
+      lineHeight: MONO_LINE_HEIGHT,
+      fontWeight: '400',
+      fontWeightBold: '700',
+    });
+    await waitFor(() => {
+      const body = screen
+        .getByTestId('request-harness-terminal')
+        .querySelector('[data-cols]');
+      expect(body).toHaveAttribute('data-cols', '80');
+      expect(body).toHaveAttribute('data-rows', '24');
+    });
+    await waitFor(() => expect(fitMock.calls).toBeGreaterThan(1));
+  });
+
+  it('does not send resize frames after the harness exits', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    renderPane();
+
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    act(() => socket?.message({ t: 'ready', session: session() }));
+    act(() => {
+      socket!.message({ t: 'exit', code: 0 });
+      socket!.sent.length = 0;
+      fireEvent(window, new Event('resize'));
+    });
+
+    expect(socket?.sent).not.toContain(JSON.stringify({ type: 'resize', cols: 80, rows: 24 }));
   });
 
   it('shows the master-working notice, disables the terminal, and re-ensures when idle', async () => {

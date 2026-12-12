@@ -24,9 +24,9 @@ export const DEFAULT_ENVIRONMENT_FILE = fileURLToPath(
   new URL('./capture-environment.json', import.meta.url),
 );
 export const CHROME_PATH_ENV = 'APS_SCREENSHOT_CHROME_PATH';
-// Both families are recorded so the terminal's monospace fallback is
-// reproducible too; the families, not the dpkg versions, are what the
-// fingerprint matches.
+// Both host families are recorded as a last-resort fallback; the SPA serves its
+// own Inter and JetBrains Mono, and the families (not the dpkg versions) are
+// what the fingerprint matches.
 export const CAPTURE_FONT_PACKAGES = Object.freeze(['fonts-dejavu-core', 'fonts-dejavu-mono']);
 
 const OS_RELEASE_FILE = '/etc/os-release';

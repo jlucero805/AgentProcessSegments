@@ -3,6 +3,13 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, describeError } from './api';
+import {
+  MONO_FONT_SIZE,
+  MONO_FONT_STACK,
+  MONO_LINE_HEIGHT,
+  remeasureTerminal,
+  waitForMonoFont,
+} from './fonts';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { usePanelSize } from './panelSize';
 import {
@@ -16,6 +23,7 @@ import {
   readTerminalLayout,
   updateTerminalLayout,
 } from './terminalLayout';
+import { recordTerminalSize } from './terminalMetrics';
 import { sameTerminalSessions, TERMINAL_SYNC_INTERVAL_MS } from './terminalSync';
 import type { TerminalSessionInfo, TerminalStatus } from './types';
 import { Button, IconButton, cn } from './ui';
@@ -414,9 +422,11 @@ export function TerminalPanel({
 
     const term = new Terminal({
       cursorBlink: true,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      fontSize: 12,
-      lineHeight: 1.2,
+      fontFamily: MONO_FONT_STACK,
+      fontSize: MONO_FONT_SIZE,
+      lineHeight: MONO_LINE_HEIGHT,
+      fontWeight: '400',
+      fontWeightBold: '700',
       scrollback: 5000,
       theme: {
         background: '#09090b',
@@ -430,6 +440,7 @@ export function TerminalPanel({
     term.open(container);
     try {
       fit.fit();
+      recordTerminalSize(container, term);
     } catch {
       // The panel may mount while its height is still settling.
     }
@@ -444,6 +455,7 @@ export function TerminalPanel({
       if (!isFocusedWindow()) return;
       try {
         fit.fit();
+        recordTerminalSize(container, term);
         send({ type: 'resize', cols: term.cols, rows: term.rows });
       } catch {
         // Ignore a resize before layout.
@@ -453,12 +465,27 @@ export function TerminalPanel({
       if (!isFocusedWindow()) return;
       try {
         fit.fit();
+        recordTerminalSize(container, term);
       } catch {
         // Ignore a focus before layout.
       }
       send({ type: 'focus', cols: term.cols, rows: term.rows });
     };
     claimRef.current = claim;
+
+    // xterm measured a cell when it opened; if the bundled face was still
+    // loading, that measurement used the fallback. Wait for both committed
+    // weights, then force a measurement and tell the PTY about the new size.
+    void waitForMonoFont().then(() => {
+      if (termRef.current !== term) return;
+      try {
+        remeasureTerminal(term, fit);
+        recordTerminalSize(container, term);
+        resize();
+      } catch {
+        // The panel may still be settling; the resize observer retries.
+      }
+    });
 
     const dataSubscription = term.onData((data) => send({ type: 'input', data }));
 

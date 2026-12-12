@@ -122,7 +122,7 @@ Regenerate them against the built SPA with the optional Puppeteer tool:
 ```bash
 npm run build
 npm install --no-save puppeteer
-sudo apt-get install -y fonts-dejavu-core fonts-dejavu-mono   # Debian/Ubuntu
+sudo apt-get install -y fonts-dejavu-core fonts-dejavu-mono   # Debian/Ubuntu fallback
 npx puppeteer browsers install chrome@159.0.8154.59
 node scripts/screenshots.mjs
 ```
@@ -158,8 +158,8 @@ The clean-host proof runs from the `deploy/screenshot-smoke-workflow.yml` source
 published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
 `workflow`-scoped credential. It runs daily, on manual `workflow_dispatch`, and on a pull
 request labeled `screenshot-smoke`; installs a pinned Puppeteer, the Chrome for Testing
-build, and the `fonts-dejavu-core`/`fonts-dejavu-mono` host packages the terminal's
-monospace fallback needs, all recorded in `scripts/e2e/capture-environment.json`; refuses
+build, and the `fonts-dejavu-core`/`fonts-dejavu-mono` host packages recorded as a
+last-resort fallback, all recorded in `scripts/e2e/capture-environment.json`; refuses
 an active `agent-process-segments-terminal.service`, proves the committed bytes reproduce
 twice in independent processes, then runs `scripts/screenshot-smoke.sh`. The smoke fails
 unless the capture logs its persistent-daemon proof and rewrites the terminal capture
@@ -176,10 +176,13 @@ the linux64 archive URL
 and its SHA-256
 `90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423` under
 `informational.chromeArchive`, the SPA's bundled `Inter Variable` family in `fonts`, the
-`fonts-dejavu-core`/`fonts-dejavu-mono` host packages and versions behind the terminal's
-monospace fallback under `informational.fontPackages`, and the host details used to
-reproduce the baseline. The run resolves that exact build from the Puppeteer cache, or
-from `APS_SCREENSHOT_CHROME_PATH` when you point it at an existing copy. Before the first
+`fonts-dejavu-core`/`fonts-dejavu-mono` host packages and versions recorded as a
+last-resort fallback under `informational.fontPackages`, and the host details used to
+reproduce the baseline. The SPA also serves `JetBrains Mono` from its own build for every
+monospace surface; the brand-title platform-font probe still records only `Inter
+Variable`, and extending that probe is a separate follow-up. The run resolves that exact
+build from the Puppeteer cache, or from `APS_SCREENSHOT_CHROME_PATH` when you point it at
+an existing copy. Before the first
 shot it compares the Chrome build, OS family and architecture, viewport scale,
 locale/timezone, font families, and launch flags with the record; a mismatch prints every
 differing value plus the pinned install command, archive URL and SHA-256, required font
@@ -884,7 +887,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2113 vitest cases: 1404 server cases across 72 files (state machine,
+`npm test` runs 2122 vitest cases: 1404 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -900,7 +903,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 709 web cases across 47 files (shared contract re-exports, NDJSON
+real socket) and 718 web cases across 48 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -1118,15 +1121,21 @@ refuses a missing, corrupt, or mismatched `src/web/dist/.build.json` or
 image timestamps). The spawned brain, its terminal daemon, and the capture browser all
 get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*`
 settings, credentials, `LANG`, and `TZ` cannot change the staged board.
-UI text is deterministic because the SPA ships its own font: Inter is committed under
-`src/web/public/fonts/` (SIL OFL 1.1, license beside the files), declared with
-`@font-face` in `src/web/src/styles.css`, preloaded by `src/web/index.html`, and drawn
-from the app origin with no CDN and no `local()` source. Before every shot the capture
-waits for that face (`scripts/e2e/screenshot-fonts.mjs`) and fails with the observed
-`document.fonts` state instead of rasterizing the host fallback or the block window, and
-Mermaid diagram labels use the same stack. `src/web/src/fontAssets.test.ts` guards the
-assets, the declarations, the preload, and the untouched public stack; `src/web/public`
-is a web build input, so replacing the font also invalidates `src/web/dist`.
+UI text is deterministic because the SPA ships its own fonts: Inter (roman and italic)
+and JetBrains Mono (regular and bold) are committed under `src/web/public/fonts/` (SIL
+OFL 1.1, licenses beside the files), declared with `@font-face` in
+`src/web/src/styles.css`, and drawn from the app origin with no CDN and no `local()`
+source. `src/web/index.html` preloads the Inter roman and JetBrains Mono regular faces.
+Before every shot the capture explicitly loads every declared face of both families,
+waits for `document.fonts` to settle, and fails with the observed state instead of
+rasterizing the host fallback or the block window (`scripts/e2e/screenshot-fonts.mjs`);
+Mermaid diagram labels use the Inter stack. The mono stack lives in
+`src/web/src/fonts.ts`, disables JetBrains Mono coding ligatures, and both xterm surfaces
+remeasure and re-fit after the two mono weights load. The terminal exposes its fitted
+`cols`/`rows`; the capture logs them and refuses a terminal narrower than the staged
+120-column PTY. `src/web/src/fontAssets.test.ts` guards the assets, licenses,
+declarations, preloads, and stacks; `src/web/public` is a web build input, so replacing a
+font also invalidates `src/web/dist`.
 The run also
 prints the Chrome build, OS/arch, viewport scale, locale/timezone, the platform fonts
 Chromium used, its launch flags, and the recorded host details, then reports each staged
@@ -1135,7 +1144,7 @@ a rendering baseline: a different Chrome major or OS can change bytes even with 
 pinned. Chrome, its archive, and the rendered font families are pinned in
 `scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`, with the record's archive
 URL/checksum, the bundled Inter family in `fonts`, and `fonts-dejavu-core`/`fonts-dejavu-mono`
-recorded as the host packages behind the terminal's monospace fallback); the run refuses
+recorded as a last-resort host fallback); the run refuses
 to capture or publish when the environment does not match that record, and names each
 differing value with the pinned install command, archive URL/checksum, and font packages.
 Run `node scripts/screenshots.mjs --check-unchanged`

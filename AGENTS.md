@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2113 vitest cases: 1404 server across 72 files (one environmental root-skip) and 709 web across 47 files, all green.
+- 2122 vitest cases: 1404 server across 72 files (one environmental root-skip) and 718 web across 48 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1404 server + 709 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1404 server + 718 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -300,14 +300,20 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   browser (`SCREENSHOT_BROWSER_PINS`, `CAPTURE_BROWSER_ARGS`, `--lang=en-US`): the master
   drawer formats clock text in the browser, so an inherited `LANG`/`TZ` would otherwise
   change the committed image. UI text no longer depends on the host: the SPA ships Inter
-  from `src/web/public/fonts/` (SIL OFL 1.1, `OFL.txt` beside the faces), `@font-face`
-  in `src/web/src/styles.css` declares it with `font-display: block`, `index.html`
-  preloads the roman face, and `captureStableShot` waits for that face through
-  `scripts/e2e/screenshot-fonts.mjs` before every shot. `@font-face` never takes a
-  `local()` source or a third-party URL: a host-installed Inter or a CDN would put the
-  committed bytes back under someone else's control. `src/web/public` is a web build
-  input (`scripts/e2e/build-freshness.mjs`), so replacing the font makes the built SPA
-  stale. It prints the exact Chrome build, OS/arch, viewport scale,
+  (roman and italic) and JetBrains Mono (regular and bold) from
+  `src/web/public/fonts/` (SIL OFL 1.1, `OFL.txt` and `OFL-JetBrainsMono.txt` beside the
+  faces), `@font-face` in `src/web/src/styles.css` declares them with `font-display:
+  block`, `index.html` preloads the Inter roman and JetBrains Mono regular faces, and
+  `captureStableShot` explicitly loads and waits for every declared face of both families
+  through `scripts/e2e/screenshot-fonts.mjs` before every shot. `@font-face` never takes a
+  `local()` source or a third-party URL: a host-installed face or a CDN would put the
+  committed bytes back under someone else's control. The shared mono stack in
+  `src/web/src/fonts.ts` is first in Tailwind and both xterm surfaces, disables coding
+  ligatures, and triggers a remeasure/re-fit after the two weights load. The terminal
+  publishes its fitted `cols`/`rows`; the capture refuses a fit narrower than the staged
+  120-column PTY. `src/web/public` is a web build input
+  (`scripts/e2e/build-freshness.mjs`), so replacing a font makes the built SPA stale.
+  It prints the exact Chrome build, OS/arch, viewport scale,
   locale/timezone, platform fonts, launch flags, and recorded host details before the
   first shot, then reports each staged capture as unchanged, changed, or new against the
   committed file. `--check-unchanged` writes nothing and exits non-zero on any
@@ -488,10 +494,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshot-smoke.test.mjs` guards that wiring, and checks the installed build
   and fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The interactive capture pins the same exact build and font set in that record
-  (`chrome@159.0.8154.59` with the bundled `Inter` family the SPA now serves, plus the
-  `DejaVu Sans`/`DejaVu Sans Mono` host families from
-  `fonts-dejavu-core`/`fonts-dejavu-mono`, which only reach the terminal's monospace
-  fallback), resolves it from the Puppeteer cache or
+  (`chrome@159.0.8154.59` with the bundled `Inter` family the brand-title probe observes,
+  plus the `DejaVu Sans`/`DejaVu Sans Mono` host families from
+  `fonts-dejavu-core`/`fonts-dejavu-mono`, recorded only as a last-resort fallback while
+  the terminal itself uses bundled `JetBrains Mono`), resolves it from the Puppeteer cache or
   `APS_SCREENSHOT_CHROME_PATH`, and refuses to capture or publish when the Chrome build,
   OS family/arch, viewport, locale/timezone, font families, or flags differ from the
   record; `--accept-environment-change` is the deliberate opt-in that republishes every
@@ -519,8 +525,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   fallback. It captures
   every page into `docs/screenshots/.staging-*`,
   validates the staged PNG dimensions, and only then replaces the committed images with
-  a synchronous rename/rollback transaction. Before every shot it waits for the bundled
-  Inter face (`scripts/e2e/screenshot-fonts.mjs`), then blurs the active
+  a synchronous rename/rollback transaction. Before every shot it loads and waits for
+  every declared Inter and JetBrains Mono face
+  (`scripts/e2e/screenshot-fonts.mjs`), then blurs the active
   element, clears the selection, and disables carets, animations, and transitions through
   `scripts/e2e/screenshot-stability.mjs`; that helper's unit test runs without Puppeteer,
   Chrome, or a build, and proves a shot never happens while the font is not ready. Before
@@ -547,8 +554,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/e2e/pinned-clock.mjs` (`PINNED_NOW`) and derives every seeded id from a stable
   label through `scripts/e2e/fixture-id.mjs` (`fixtureId()`), so wall-clock time and a
   fresh UUID cannot alter the committed images. Moving the pin, adding or renaming a `fixtureId()` label, or changing the
-  locale/font/browser record in `scripts/e2e/capture-environment.json` (bundled Inter,
-  the `DejaVu` host fallback, `--lang=en-US`, the Chrome for Testing build) changes
+  locale/font/browser record in `scripts/e2e/capture-environment.json` (bundled Inter
+  and JetBrains Mono, the `DejaVu` host fallback, `--lang=en-US`, the Chrome for Testing
+  build) changes
   `docs/screenshots/*.png` on purpose. Capture the full set once, review it, and commit
   that single output; never land it as a routine refresh or let CI or a later run
   silently absorb the bytes. Prove determinism with `scripts/screenshot-byte-stability.mjs`,

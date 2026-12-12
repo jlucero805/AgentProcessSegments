@@ -20,6 +20,26 @@
   src: url('/fonts/InterVariable-Italic.woff2') format('woff2');
 }
 
+/* JetBrains Mono (SIL OFL 1.1) is the bundled monospace face. The terminal,
+   transcript, and code blocks must not resolve their primary glyphs from a host
+   font package. As with Inter, the stable public path lets index.html preload
+   the same URL, and there is no local() source. */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('/fonts/JetBrainsMono-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url('/fonts/JetBrainsMono-Bold.woff2') format('woff2');
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -30,6 +50,20 @@ html.dark {
 
 :root {
   font-family: Inter, system-ui, -apple-system, sans-serif;
+}
+
+/* JetBrains Mono ships coding ligatures. Keep one glyph per cell so `->`, `=>`,
+   and `!=` stay literal in code blocks and the terminal's fixed-width layout
+   cannot change shape with the font's contextual alternates. */
+.font-mono,
+code,
+pre,
+kbd,
+samp {
+  font-variant-ligatures: none;
+  font-feature-settings:
+    'calt' 0,
+    'liga' 0;
 }
 
 * {

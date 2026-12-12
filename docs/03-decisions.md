@@ -4595,10 +4595,10 @@ report remains the signal for that residual drift. The baseline can only be rege
 on a host that matches the record, and no CI job installs Chrome, so the pin is verified
 by the manual two-run proof recorded in the change handoff.
 
-**Superseded by D176.** Inter is bundled now, so the recorded families are the SPA's own
-webfont; the DejaVu packages stay recorded only because the terminal and the harness
-transcript still fall back to a host monospace face. The images were recaptured once, as
-predicted here.
+**Superseded by D176 and D179.** Inter and JetBrains Mono are bundled now, so the
+rendered families are the SPA's own webfonts; the DejaVu packages stay recorded only as a
+last-resort fallback for a missing asset or an uncovered glyph. The images were
+recaptured once for each bundle, as predicted here.
 
 ## D176. The SPA bundles Inter, so screenshot text no longer uses a host font
 
@@ -4635,11 +4635,11 @@ the price of not depending on the host; the italic face is included even though 
 blockquote uses it, because a synthesized oblique is one more rendering input that varies
 by Chrome. The relaxed README wording about host font fallback is now exact rather than
 approximate: the record's `fonts` field carries the bundled family, and the DejaVu
-packages are recorded only as the host families behind the terminal's monospace fallback,
-which is still a host dependency until a monospace face is bundled. The fingerprints only
-prove the brand-title glyphs, so a glyph Inter lacks still falls back silently. Every
-committed image had to be recaptured once under `--accept-environment-change`, which
-rewrote `fonts` and `recordedAt` in D175's record.
+packages are recorded only as a last-resort host fallback; D179 closes the remaining
+monospace dependency. The fingerprints only prove the brand-title glyphs, so a glyph
+Inter or JetBrains Mono lacks still falls back silently. Every committed image had to be
+recaptured once under `--accept-environment-change`, which rewrote `fonts` and
+`recordedAt` in D175's record.
 
 ## D177. The screenshot environment record carries the pinned Chrome archive checksum
 
@@ -4703,3 +4703,50 @@ the dead-terminal chrome in the product screenshot.
 view, and the transcript view cannot close or reopen the terminal while it is shown
 (toggle back first). The terminal view still shows its real exited state, and a future
 deterministic harness replay can supersede this decision.
+
+## D179. The SPA bundles JetBrains Mono, so mono text no longer uses a host font
+
+**Context.** D176 closed the sans-serif half of the screenshot determinism hole, but the
+terminal, the structured request transcript, code blocks, and every other `font-mono`
+surface still resolved from the host's monospace packages. That left `terminal.png`,
+`request.png`, and any mono text in the other captures dependent on
+`fonts-dejavu-mono` even though the product owned its sans face. xterm made the gap worse:
+it measures a cell when the terminal opens and only remeasures on a `fontFamily` or
+`fontSize` change, so a terminal opened before a webfont finished loading would keep the
+fallback's cell width for its lifetime.
+
+**Decision.** JetBrains Mono 2.304 (regular and bold, SIL OFL 1.1) is committed under
+`src/web/public/fonts/` as `JetBrainsMono-Regular.woff2` and `JetBrainsMono-Bold.woff2`,
+with the upstream license as `OFL-JetBrainsMono.txt`. Two `@font-face` blocks in
+`src/web/src/styles.css` declare the family with `font-weight: 400`/`700`,
+`font-display: block`, and a single root-absolute `url('/fonts/...')` source; there is no
+`local()` source and no remote URL. `src/web/index.html` preloads the regular face beside
+Inter's roman face. `src/web/src/fonts.ts` owns the shared stack
+(`'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`), which is
+first in Tailwind's `fontFamily.mono` and in both xterm options. The mono rule disables
+coding ligatures (`font-variant-ligatures: none` and `font-feature-settings: 'calt' 0,
+'liga' 0`) so `->`, `=>`, and `!=` stay literal and one glyph occupies one cell. After the
+regular and bold faces load, both terminal surfaces force xterm's `CharSizeService` to
+remeasure by changing the family, then re-fit and publish the fitted `cols`/`rows`;
+`scripts/screenshots.mjs` logs those values and refuses a terminal narrower than the
+staged 120-column PTY. `scripts/e2e/screenshot-fonts.mjs` now explicitly loads every
+declared Inter and JetBrains Mono face, requires every face to report `loaded`, and keeps
+the face-list gate instead of trusting `document.fonts.check()`.
+
+**Alternatives.** IBM Plex Mono was considered, but its official release ships complete
+woff2 only as split subsets, which would turn one `@font-face` URL per face into a
+unicode-range set. A variable face was rejected because the official JetBrains release
+publishes variable TTF, not woff2, so vendoring it would require a conversion step that
+the repository cannot reproduce. An italic face was rejected because no captured mono
+surface uses italic; synthesized oblique stays inside the bundled roman. Letting xterm
+keep its first measurement and relying on the page-level capture gate was rejected
+because the glyphs would load but the cell grid would not.
+
+**Cost.** The repository and every `dist` grow by about 187 KB for the two faces. The
+public stack keeps host and generic fallbacks for a missing asset or a glyph the bundled
+face does not cover, so absolute host independence is still not claimed. The environment
+record's `fonts` field still names only `Inter Variable` because its CDP probe reads the
+brand-title node; adding a mono surface to that fingerprint is a separate follow-up.
+Every image was recaptured once in this change; because the fingerprint did not change,
+the record was not rewritten. `src/web/public` remains a build input, so replacing either
+font invalidates `src/web/dist`.

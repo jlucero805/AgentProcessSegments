@@ -195,6 +195,27 @@ describe('Board', () => {
     expect(last).toHaveFocus();
   });
 
+  it('ignores a column drop with an unknown payload', async () => {
+    const fetchMock = installFetch([]);
+    const seededOrder = ['review', 'intake', 'clarify', 'dispatch', 'merge', 'finalize'];
+    window.localStorage.clear();
+    window.localStorage.setItem('aps-board-column-order:v1', JSON.stringify(seededOrder));
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+
+    const transfer = fakeDataTransfer();
+    transfer.setData('application/x-aps-column', 'bogus');
+    fireEvent.drop(screen.getByTestId('column-intake'), { dataTransfer: transfer });
+
+    expect(readOrder()).toEqual(seededOrder);
+    expect(screen.queryByTestId('column-bogus')).toBeNull();
+    expect(window.localStorage.getItem('aps-board-column-order:v1')).toBe(
+      JSON.stringify(seededOrder),
+    );
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(false);
+    window.localStorage.clear();
+  });
+
   it('moves a card to Implement without starting a turn', async () => {
     const fetchMock = installFetch([
       makeRequest({ id: 'c', title: 'Kick off', clarifyStarted: true }),

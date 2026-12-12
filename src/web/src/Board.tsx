@@ -39,6 +39,10 @@ const QUERIES: Record<Column, Record<string, string>> = {
 
 const COLUMN_ORDER_KEY = 'aps-board-column-order:v1';
 
+function isColumn(value: string): value is Column {
+  return (COLUMNS as readonly string[]).includes(value);
+}
+
 function readColumnOrder(): Column[] {
   try {
     const raw = window.localStorage.getItem(COLUMN_ORDER_KEY);
@@ -47,7 +51,7 @@ function readColumnOrder(): Column[] {
     if (!Array.isArray(parsed) || parsed.length !== COLUMNS.length) return [...COLUMNS];
     const seen = new Set<string>();
     for (const value of parsed) {
-      if (typeof value !== 'string' || !(COLUMNS as readonly string[]).includes(value)) {
+      if (typeof value !== 'string' || !isColumn(value)) {
         return [...COLUMNS];
       }
       seen.add(value);
@@ -219,8 +223,13 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
   function reorderColumn(from: Column, to: Column): void {
     if (from === to) return;
     setColumnOrder((current) => {
+      // A stale source must not be inserted a second time.
+      if (!current.includes(from)) return current;
       const next = current.filter((column) => column !== from);
-      next.splice(next.indexOf(to), 0, from);
+      const target = next.indexOf(to);
+      // A stale target must not splice the source at -1.
+      if (target === -1) return current;
+      next.splice(target, 0, from);
       writeColumnOrder(next);
       return next;
     });
@@ -261,7 +270,8 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
       event.preventDefault();
       event.stopPropagation();
       setDraggingColumn(null);
-      reorderColumn(movedColumn as Column, column);
+      if (!isColumn(movedColumn)) return;
+      reorderColumn(movedColumn, column);
       return;
     }
     dropRequest(event, column);

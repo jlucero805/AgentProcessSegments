@@ -1116,7 +1116,7 @@ describe('ScorecardsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(latestRequests(urls)).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
     await waitFor(() => expect(onError).toHaveBeenCalledTimes(2));
-  });
+  }, SCORECARDS_TEST_TIMEOUT_MS);
 
   it('reports a focused-cell load failure', async () => {
     const onError = vi.fn();
@@ -1187,7 +1187,7 @@ describe('ScorecardsPage', () => {
     );
     expect(feedRequests(urls)).toHaveLength(0);
     expect(latestRequests(urls)).toHaveLength(1);
-  });
+  }, SCORECARDS_TEST_TIMEOUT_MS);
 
   it('hides the layout control when a cell is focused', async () => {
     stubFetch([makeCell('c1', 'Alpha')], {
@@ -1201,7 +1201,7 @@ describe('ScorecardsPage', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Flat' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Grouped' })).not.toBeInTheDocument();
-  });
+  }, SCORECARDS_TEST_TIMEOUT_MS);
 
   it('loads one flat feed request across cells and renders newest first', async () => {
     const urls = stubFetch(
@@ -1242,7 +1242,7 @@ describe('ScorecardsPage', () => {
     ).toEqual(['Alpha', 'Beta', 'Alpha']);
     expect(screen.getByText('Alpha older report')).toBeInTheDocument();
     expect(screen.queryByText(/Earlier scorecards/)).not.toBeInTheDocument();
-  });
+  }, SCORECARDS_TEST_TIMEOUT_MS);
 
   it('focuses a flat item cell and shows its history when the page switches cells', async () => {
     const onSelectCell = vi.fn();
@@ -1468,7 +1468,7 @@ describe('ScorecardsPage', () => {
       screen.queryByRole('button', { name: 'Focus gone' }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Focus Alpha' })).toBeInTheDocument();
-  });
+  }, SCORECARDS_TEST_TIMEOUT_MS);
 
   it('re-requests the flat feed for a new period and omits since for all time', async () => {
     const urls = stubFetch([makeCell('c1', 'Alpha')], {

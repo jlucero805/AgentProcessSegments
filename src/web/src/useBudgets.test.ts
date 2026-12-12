@@ -7,6 +7,9 @@ import { useBudgets } from './useBudgets';
 // The hook polls budgets and resolves asynchronously. Give its waits room under
 // full-suite load while keeping them bounded.
 const ASYNC_TIMEOUT_MS = 10_000;
+// The case budget stays above the wait budget so a failed wait reports its
+// assertion instead of Vitest's 5 s case timeout.
+const BUDGETS_TEST_TIMEOUT_MS = 30_000;
 
 const periodStart = Date.UTC(2026, 10, 1);
 const periodEnd = Date.UTC(2026, 11, 1);
@@ -71,7 +74,7 @@ describe('useBudgets', () => {
     expect(result.current.loading).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('reports a malformed payload as an error instead of an empty configuration', async () => {
     stubBudgets(() => ({}));
@@ -81,7 +84,7 @@ describe('useBudgets', () => {
     expect(result.current.error).toMatch(/malformed/i);
     expect(result.current.budgets).toBeNull();
     expect(result.current.loading).toBe(false);
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('keeps the last good payload when a refresh fails', async () => {
     const fetchMock = stubBudgets(() => payload({ alerts: [alert()] }));
@@ -96,7 +99,7 @@ describe('useBudgets', () => {
 
     expect(result.current.error).toBe('offline');
     expect(result.current.budgets?.alerts).toHaveLength(1);
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('shares one request between concurrent refreshes', async () => {
     const fetchMock = stubBudgets(() => payload());
@@ -123,7 +126,7 @@ describe('useBudgets', () => {
       release(jsonResponse(payload()));
       await Promise.all([first, second]);
     });
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('forces a reload past an in-flight refresh and ignores the stale response', async () => {
     let releaseStale!: (response: Response) => void;
@@ -169,7 +172,7 @@ describe('useBudgets', () => {
     const snapshot = await reloaded;
     expect(snapshot?.alerts.map((item) => item.id)).toEqual(['fresh']);
     expect(result.current.budgets?.alerts.map((item) => item.id)).toEqual(['fresh']);
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('returns the applied snapshot from reload and null on failure', async () => {
     const fetchMock = stubBudgets(() => payload({ alerts: [alert({ id: 'good' })] }));
@@ -193,7 +196,7 @@ describe('useBudgets', () => {
     expect(await failedReload).toBeNull();
     expect(result.current.error).toBe('offline');
     expect(result.current.budgets?.alerts.map((item) => item.id)).toEqual(['good']);
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('picks up a new alert on the next poll', async () => {
     let alerts: BudgetAlert[] = [];
@@ -205,7 +208,7 @@ describe('useBudgets', () => {
 
     alerts = [alert()];
     await waitFor(() => expect(result.current.budgets?.alerts).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('removes an acknowledged alert and ignores a stale poll that still has it', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -226,7 +229,7 @@ describe('useBudgets', () => {
       await result.current.refresh();
     });
     expect(result.current.budgets?.alerts).toHaveLength(0);
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('keeps an alert and reports the error when acknowledgement fails', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -245,7 +248,7 @@ describe('useBudgets', () => {
 
     expect(onError).toHaveBeenCalledWith('ack failed');
     expect(result.current.budgets?.alerts).toHaveLength(1);
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('posts an override and reloads the snapshot', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -270,7 +273,7 @@ describe('useBudgets', () => {
     expect(
       fetchMock.mock.calls.filter(([input]) => String(input) === '/api/budgets'),
     ).toHaveLength(2);
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('revokes an override and reloads the snapshot', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -295,7 +298,7 @@ describe('useBudgets', () => {
     expect(
       fetchMock.mock.calls.filter(([input]) => String(input) === '/api/budgets'),
     ).toHaveLength(2);
-  });
+  }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('clears its polling interval on unmount', () => {
     stubBudgets(() => payload());

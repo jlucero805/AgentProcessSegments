@@ -819,7 +819,7 @@ describe('App', () => {
       () => expect(new URLSearchParams(window.location.search).has('cell')).toBe(false),
       { timeout: ASYNC_TIMEOUT_MS },
     );
-  });
+  }, APP_TEST_TIMEOUT_MS);
 
   it('treats a whitespace-only cell param as all cells', async () => {
     window.history.replaceState(null, '', '/?cell=%20');
@@ -832,7 +832,7 @@ describe('App', () => {
       () => expect(new URLSearchParams(window.location.search).has('cell')).toBe(false),
       { timeout: ASYNC_TIMEOUT_MS },
     );
-  });
+  }, APP_TEST_TIMEOUT_MS);
 
   it('does not open a master from an empty cell and master param', async () => {
     window.history.replaceState(null, '', '/?cell=&master=1');
@@ -853,7 +853,7 @@ describe('App', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Alpha' }));
     expect(screen.queryByTestId('master-detail')).not.toBeInTheDocument();
-  });
+  }, APP_TEST_TIMEOUT_MS);
 
   it('shows all-cell Scorecards for an empty cell param', async () => {
     window.history.replaceState(null, '', '/?page=scorecards&cell=');
@@ -872,7 +872,7 @@ describe('App', () => {
       () => expect(new URLSearchParams(window.location.search).has('cell')).toBe(false),
       { timeout: ASYNC_TIMEOUT_MS },
     );
-  });
+  }, APP_TEST_TIMEOUT_MS);
 
   it('drops an empty cell and its segment scope on Usage', async () => {
     window.history.replaceState(null, '', '/?page=usage&cell=&segment=review');
@@ -895,7 +895,7 @@ describe('App', () => {
       },
       { timeout: ASYNC_TIMEOUT_MS },
     );
-  });
+  }, APP_TEST_TIMEOUT_MS);
 
   it('keeps the empty model scope while dropping an empty cell param', async () => {
     window.history.replaceState(null, '', '/?page=usage&cell=&model=');
@@ -915,7 +915,7 @@ describe('App', () => {
       },
       { timeout: ASYNC_TIMEOUT_MS },
     );
-  });
+  }, APP_TEST_TIMEOUT_MS);
 
   it('opens the cell policy from the cell master drawer', async () => {
     window.history.replaceState(null, '', '/?cell=c1&master=1');

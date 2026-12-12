@@ -7,6 +7,9 @@ import { useCells } from './useCells';
 // The hook loads asynchronously; give its waits room under full-suite load while
 // keeping them bounded.
 const ASYNC_TIMEOUT_MS = 10_000;
+// The case budget stays above the wait budget so a failed wait reports its
+// assertion instead of Vitest's 5 s case timeout.
+const CELLS_TEST_TIMEOUT_MS = 30_000;
 
 function makeCell(id: string, name: string): CellDetail {
   return {
@@ -47,7 +50,7 @@ describe('useCells', () => {
     expect(result.current.error).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
-  });
+  }, CELLS_TEST_TIMEOUT_MS);
 
   it('keeps the last good list when a reload fails', async () => {
     let fail = false;
@@ -74,7 +77,7 @@ describe('useCells', () => {
     expect(result.current.loaded).toBe(true);
     expect(result.current.error).toBeTruthy();
     expect(onError).toHaveBeenCalled();
-  });
+  }, CELLS_TEST_TIMEOUT_MS);
 
   it('discards a response that started before a newer reload', async () => {
     let releaseFirst!: () => void;
@@ -107,7 +110,7 @@ describe('useCells', () => {
     releaseFirst();
     await act(async () => {});
     expect(result.current.cells.map((cell) => cell.name)).toEqual(['New']);
-  });
+  }, CELLS_TEST_TIMEOUT_MS);
 
   it('replaces or appends on upsert and drops on remove', async () => {
     vi.stubGlobal(
@@ -128,7 +131,7 @@ describe('useCells', () => {
 
     act(() => result.current.remove('c1'));
     expect(result.current.cells.map((cell) => cell.id)).toEqual(['c2']);
-  });
+  }, CELLS_TEST_TIMEOUT_MS);
 
   it('does not report a late failure after unmount', async () => {
     let rejectRequest!: (reason: Error) => void;

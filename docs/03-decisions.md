@@ -4557,19 +4557,21 @@ No new Chromium flags, font bundle, exact Chrome pin, or committed environment m
 added here. Those stronger reproducibility changes each require a deliberate full
 recapture and remain separate work.
 
-## D175. Screenshot captures pin one Chrome for Testing build and font package set
+## D175. Screenshot captures pin one Chrome for Testing build and font package set (font pin superseded by D176, D179, and D180)
 
-**Context.** D172 made a capture print its rendering environment and report
+**Context.** D174 made a capture print its rendering environment and report
 staged-versus-committed byte churn, but the pixels still depended on whichever Chrome
-build and host font fallback a maintainer happened to have. The committed images came
-from an unrecorded host, so the only signal was a changed-file report and the default run
-would republish every differing image without proving the new baseline was deliberate.
+build and host font fallback a maintainer happened to have. The SPA declared `Inter` in
+`:root` and `tailwind.config.js` but shipped no font file, so every capture rasterized
+the host's sans-serif. The committed images came from an unrecorded host, so the only
+signal was a changed-file report and the default run would republish every differing
+image without proving the new baseline was deliberate.
 
 **Decision.** `scripts/e2e/capture-environment.json` records the approved capture
 environment: the exact Chrome for Testing build (`159.0.8154.59`, Stable revision
 `1739869`), platform and architecture (`linux`/`x64`), viewport and device scale, locale
-and timezone, the sorted platform font families (`DejaVu Sans`), and the frozen launch
-flags; the distro release, the pinned font packages (`fonts-dejavu-core`/
+and timezone, the sorted host platform font families (then `DejaVu Sans`), and the frozen
+launch flags; the distro release, the pinned font packages (`fonts-dejavu-core`/
 `fonts-dejavu-mono` with their versions), and the Puppeteer version are recorded as
 informational because only the browser build and the families decide the pixels.
 `scripts/screenshots.mjs` resolves that build from the Puppeteer cache (or
@@ -4585,20 +4587,22 @@ run either refuse or churn. `scripts/e2e/capture-environment.mjs` stays pure for
 matcher tests, and `scripts/e2e/capture-chrome.mjs` owns the filesystem, cache resolution,
 and record I/O.
 
-**Cost.** The DejaVu families are the host fallback because Inter is still not bundled
-(a separate follow-up), so the recaptured images look different from the pre-pin set and
-will be recaptured again when a webfont lands. Changing Chrome or fonts now requires the
-accept flag plus a README update, which a source guard enforces by requiring the record's
+**Cost.** The DejaVu families were the host fallback because Inter was not bundled yet;
+the recaptured images therefore differed from the pre-pin set and were recaptured again
+when D176 and D179 added the bundled faces. Changing Chrome or fonts requires the accept
+flag plus a README update, which a source guard enforces by requiring the record's
 version in the docs. The record pins families and the build, not byte identity: another
 distro with the same Chrome and fonts can still render differently, and the advisory hash
 report remains the signal for that residual drift. The baseline can only be regenerated
 on a host that matches the record, and no CI job installs Chrome, so the pin is verified
 by the manual two-run proof recorded in the change handoff.
 
-**Superseded by D176 and D179.** Inter and JetBrains Mono are bundled now, so the
-rendered families are the SPA's own webfonts; the DejaVu packages stay recorded only as a
-last-resort fallback for a missing asset or an uncovered glyph. The images were
-recaptured once for each bundle, as predicted here.
+**Superseded by D176, D179, and D180.** Inter and JetBrains Mono are bundled now, so the
+rendered families are the SPA's own webfonts and the DejaVu packages stay recorded only as
+a last-resort fallback for a missing asset or an uncovered glyph. The images were
+recaptured once for each bundle, as predicted here. D177 added the pinned archive
+checksum, and D180 extended the font probe from the brand title to every captured route,
+so the record's `fonts` field is the exact family union rather than the host fallback.
 
 ## D176. The SPA bundles Inter, so screenshot text no longer uses a host font
 

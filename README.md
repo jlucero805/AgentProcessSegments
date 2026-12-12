@@ -934,10 +934,11 @@ local copies.
 `npm test` also runs `npm run test:e2e-env`, a `node:test` guard auto-discovered from
 `scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their
 children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the
-screenshot environment report and hash/check-mode helpers, the interrupt cleanup
-coordinator, the clean-host screenshot-smoke wiring, the GitHub credential-scope
-preflight, the web fake-timer wait scanner, and the offline external-link classifier;
-it is not counted in the vitest totals.
+screenshot selector contract (exact test-id matchers, single-owner hooks, the
+harness-terminal thread), the screenshot environment report and hash/check-mode helpers,
+the interrupt cleanup coordinator, the clean-host screenshot-smoke wiring, the GitHub
+credential-scope preflight, the web fake-timer wait scanner, and the offline external-link
+classifier; it is not counted in the vitest totals.
 
 `npm run test:web-stress` and `npm run test:server-stress` are the manual parallel-load
 proofs for the web and server suites. They share one runner

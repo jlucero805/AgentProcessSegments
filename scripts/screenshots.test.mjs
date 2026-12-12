@@ -4,10 +4,11 @@
 // module-resolution hook, so the top-level wiring, exit code, output stream, and
 // untouched PNGs are proven without Puppeteer, Chrome, or a built app. Source
 // checks also prove every data-testid hook and Help slug the capture uses exists
-// in production code, and that it never clicks or scans visible body copy. The
-// expected images come from the capture script itself, and the README paragraph
-// that documents it must name every one, so a new capture cannot leave the docs
-// stale.
+// in production code, that every matcher stays exact and single-owner
+// (scripts/e2e/screenshot-contract.mjs), and that it never clicks or scans
+// visible body copy. The expected images come from the capture script itself,
+// and the README paragraph that documents it must name every one, so a new
+// capture cannot leave the docs stale.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -20,6 +21,10 @@ import {
   chromeDownloadUrl,
   parseCaptureEnvironmentRecord,
 } from './e2e/capture-environment.mjs';
+import {
+  boardColumnProblems,
+  collectScreenshotContractProblems,
+} from './e2e/screenshot-contract.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'screenshots.mjs');
@@ -269,20 +274,17 @@ function appBoardColumns() {
 
 test('the board wait counts exactly the six lane wrappers', () => {
   const source = readFileSync(script, 'utf8');
-  const board = readFileSync(path.join(repoRoot, 'src', 'web', 'src', 'Board.tsx'), 'utf8');
 
   assert.deepEqual(
-    [...BOARD_COLUMN_LANES],
-    appBoardColumns(),
-    'the capture lane list must match the app COLUMNS order',
+    boardColumnProblems({
+      columns: appBoardColumns(),
+      laneIds: [...BOARD_COLUMN_LANES],
+      laneSelector: BOARD_COLUMN_SELECTOR,
+      modules: productionWebModules(),
+    }),
+    [],
+    'the lane selector and Board templates must keep the capture contract',
   );
-  assert.deepEqual(
-    BOARD_COLUMN_SELECTOR.split(', '),
-    BOARD_COLUMN_LANES.map((lane) => `[data-testid="column-${lane}"]`),
-    'the wait must name each lane id exactly',
-  );
-  assert.doesNotMatch(BOARD_COLUMN_SELECTOR, /[\^*]=|:not\(|column-handle/);
-  assert.match(board, /data-testid=\{`column-\$\{column\}`\}/);
   assert.match(source, /from '\.\/e2e\/board-columns\.mjs'/);
   assert.match(source, /BOARD_COLUMN_SELECTOR/);
   assert.match(source, /BOARD_COLUMN_LANES\.length/);
@@ -396,6 +398,17 @@ function productionWebSource() {
   return files.map((file) => readFileSync(path.join(webRoot, file), 'utf8')).join('\n');
 }
 
+function productionWebModules() {
+  const webRoot = path.join(repoRoot, 'src', 'web', 'src');
+  const files = readdirSync(webRoot, { recursive: true }).filter(
+    (file) => file.endsWith('.tsx') && !file.endsWith('.test.tsx'),
+  );
+  return files.map((file) => ({
+    file: file.split(path.sep).join('/'),
+    source: readFileSync(path.join(webRoot, file), 'utf8'),
+  }));
+}
+
 function uniqueMatches(source, pattern) {
   return [...new Set([...source.matchAll(pattern)].map((match) => match[1]))];
 }
@@ -434,6 +447,22 @@ test('screenshots capture locates elements through data-testid hooks that exist 
         'add the attribute or update the capture',
     );
   }
+});
+
+test('the capture selectors satisfy the mounted-UI contract', () => {
+  const problems = collectScreenshotContractProblems({
+    captureSource: readFileSync(script, 'utf8'),
+    modules: productionWebModules(),
+    columns: appBoardColumns(),
+    laneIds: [...BOARD_COLUMN_LANES],
+    laneSelector: BOARD_COLUMN_SELECTOR,
+  });
+
+  assert.deepEqual(
+    problems,
+    [],
+    'every capture locator must be exact, single-owner, correctly scoped, and thread/lane-stable',
+  );
 });
 
 test('the request capture shows the harness terminal transcript', () => {

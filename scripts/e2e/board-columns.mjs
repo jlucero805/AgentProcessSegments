@@ -2,7 +2,9 @@
 // uses a column-* test id, so the capture enumerates the lane ids exactly
 // instead of matching the shared prefix. Keeping the list here lets
 // scripts/screenshots.test.mjs prove it still matches the app's Column set
-// without importing the SPA build.
+// without importing the SPA build, and lets
+// scripts/e2e/screenshot-contract.mjs check the selector against the capture
+// contract.
 export const BOARD_COLUMN_LANES = Object.freeze([
   'intake',
   'clarify',

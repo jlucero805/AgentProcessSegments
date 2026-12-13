@@ -463,6 +463,66 @@ test('a successful load propagates --accept-environment-change', async () => {
   assert.equal(result.checkUnchanged, false);
 });
 
+test('a successful load carries the archive pin from the parsed args', async () => {
+  const sha256 = 'b'.repeat(64);
+  const result = await resolvePuppeteer({
+    argv: [
+      ACCEPT_ENVIRONMENT_CHANGE,
+      `${CHROME_ARCHIVE_REVISION}=1739869`,
+      `${CHROME_ARCHIVE_SHA256}=${sha256}`,
+    ],
+    outputs,
+    load: async () => fakeModule,
+    stat: statWith(knownOutputs),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.acceptEnvironmentChange, true);
+  assert.equal(result.chromeArchiveRevision, '1739869');
+  assert.equal(result.chromeArchiveSha256, sha256);
+
+  const plain = await resolvePuppeteer({
+    argv: [],
+    outputs,
+    load: async () => fakeModule,
+    stat: statWith(knownOutputs),
+  });
+  assert.equal(plain.ok, true);
+  assert.equal(plain.chromeArchiveRevision, null);
+  assert.equal(plain.chromeArchiveSha256, null);
+});
+
+test('a supplied parse is the only interpretation of argv', async () => {
+  const loader = countingLoader({ module: fakeModule });
+  const result = await resolvePuppeteer({
+    argv: ['--definitely-unknown'],
+    parsed: parseScreenshotArgs([ACCEPT_ENVIRONMENT_CHANGE]),
+    outputs,
+    load: loader.load,
+    stat: statWith(knownOutputs),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.acceptEnvironmentChange, true);
+  assert.equal(loader.count, 1);
+});
+
+test('a supplied failed parse fails before the loader runs', async () => {
+  const loader = countingLoader({ error: new Error('should not load') });
+  const failed = parseScreenshotArgs(['--unknown-flag']);
+  const result = await resolvePuppeteer({
+    argv: [],
+    parsed: failed,
+    outputs,
+    load: loader.load,
+    stat: statWith(knownOutputs),
+  });
+
+  assert.deepEqual(result, failed);
+  assert.equal(result.exitCode, 1);
+  assert.equal(loader.count, 0);
+});
+
 test('the pinned install hint replaces the generic chrome install line', async () => {
   const pinned = 'npx puppeteer browsers install chrome@159.0.8154.59';
   const missing = await resolvePuppeteer({

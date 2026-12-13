@@ -245,35 +245,39 @@ function describeBrokenPuppeteer(profile, error, installHint = DEFAULT_INSTALL_H
 }
 
 /**
- * Parse args, then load Puppeteer, then decide: run, skip loudly, or fail.
- * Returns { ok: true, puppeteer, checkUnchanged, acceptEnvironmentChange } or
- * { ok: false, exitCode, lines }.
+ * Parse args (unless an already-validated `parsed` result is supplied), then
+ * load Puppeteer, then decide: run, skip loudly, or fail.
+ *
+ * `parsed` is a parseScreenshotArgs() result. Supplying it keeps the capture to
+ * one interpretation of argv instead of parsing the same flags twice; a failed
+ * parse is returned unchanged and never reaches the loader. When both are
+ * given, `parsed` wins.
+ *
+ * Returns { ok: true, puppeteer, allowMissing, checkUnchanged,
+ * acceptEnvironmentChange, outputDir, chromeArchiveRevision,
+ * chromeArchiveSha256 } or { ok: false, exitCode, lines }.
  */
 export async function resolvePuppeteer({
   argv,
+  parsed,
   outputs = [],
   load,
   stat = statSync,
   profile = SCREENSHOTS_PROFILE,
   installHint = DEFAULT_INSTALL_HINT,
 }) {
-  const parsed = parseGuardArgs(argv, profile);
-  if (!parsed.ok) return parsed;
+  const args = parsed ?? parseGuardArgs(argv, profile);
+  if (!args.ok) return args;
 
   const loaded = await classifyPuppeteerLoad(load);
   if (loaded.ok) {
-    return {
-      ok: true,
-      puppeteer: loaded.puppeteer,
-      checkUnchanged: parsed.checkUnchanged,
-      acceptEnvironmentChange: parsed.acceptEnvironmentChange,
-      outputDir: parsed.outputDir,
-    };
+    // Spread the whole parse so a new flag cannot be dropped here again.
+    return { ...args, puppeteer: loaded.puppeteer };
   }
   if (!loaded.missing) return describeBrokenPuppeteer(profile, loaded.error, installHint);
   return describeMissing({
     profile,
-    allowMissing: parsed.allowMissing,
+    allowMissing: args.allowMissing,
     outputs,
     stat,
     installHint,

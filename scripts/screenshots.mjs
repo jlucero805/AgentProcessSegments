@@ -215,12 +215,13 @@ const PLUGIN_SEEDS = Object.freeze([
 // build instead of "latest".
 const approvedEnvironment = loadApprovedEnvironment();
 const approvedRecord = approvedEnvironment.ok ? approvedEnvironment.record : null;
-const acceptsEnvironmentChange = parsedArgs.ok && parsedArgs.acceptEnvironmentChange;
 
 // The guard runs before the build check so --allow-missing-puppeteer also works
 // on an unbuilt tree; a deliberate skip wins over "run npm run build first".
 const guard = await resolvePuppeteer({
-  argv: process.argv.slice(2),
+  // Hand over the one argv parse: the guard decides from the same result the
+  // capture used for --output-dir, so the two can never disagree.
+  parsed: parsedArgs,
   // Skip diagnostics name the real committed files even under --output-dir,
   // where the capture targets live in a throwaway directory.
   outputs: COMMITTED_SHOTS.map(({ label, name }) => ({
@@ -239,7 +240,7 @@ const puppeteer = guard.puppeteer;
 // unreadable or invalid one is always a restore, never an overwrite.
 if (!approvedEnvironment.ok) {
   const bootstrapable =
-    acceptsEnvironmentChange && approvedEnvironment.reason === 'missing';
+    guard.acceptEnvironmentChange && approvedEnvironment.reason === 'missing';
   if (!bootstrapable) {
     for (const line of describeApprovedEnvironmentFailure(approvedEnvironment)) {
       console.error(line);
@@ -255,7 +256,7 @@ const chromeResolution = await resolveCaptureChrome({
 let executablePath = chromeResolution.ok ? chromeResolution.executablePath : undefined;
 if (!chromeResolution.ok) {
   const bootstrapable =
-    acceptsEnvironmentChange && chromeResolution.reason === 'no-pinned-version';
+    guard.acceptEnvironmentChange && chromeResolution.reason === 'no-pinned-version';
   if (!bootstrapable) {
     for (const line of describeChromeResolutionFailure(chromeResolution, {
       record: approvedRecord,
@@ -1990,8 +1991,8 @@ async function capture() {
       chromeVersion: fingerprint.chromeVersion,
       platform: fingerprint.platform,
       arch: fingerprint.arch,
-      revision: parsedArgs.chromeArchiveRevision,
-      sha256: parsedArgs.chromeArchiveSha256,
+      revision: guard.chromeArchiveRevision,
+      sha256: guard.chromeArchiveSha256,
     });
     if (!archive.ok) {
       for (const line of archive.lines) console.error(line);

@@ -276,6 +276,17 @@ test('screenshots capture resolves the archive pin before the first shot', () =>
   assert.match(source, /fingerprint\.informational\.chromeArchive = archive\.archive/);
   assert.match(source, /--chrome-archive-revision/);
   assert.match(source, /--chrome-archive-sha256/);
+  // The guard result is the one owner of the parsed flags: the accept path must
+  // read the archive values from it, and argv must be parsed only once.
+  assert.match(source, /revision: guard\.chromeArchiveRevision/);
+  assert.match(source, /sha256: guard\.chromeArchiveSha256/);
+  assert.equal(
+    [...source.matchAll(/parseScreenshotArgs\(/g)].length,
+    1,
+    'scripts/screenshots.mjs must parse argv exactly once',
+  );
+  assert.match(source, /parsed: parsedArgs/);
+  assert.doesNotMatch(source, /argv: process\.argv\.slice\(2\)/);
 
   const archiveIndex = source.indexOf('const archive = resolveChromeArchivePin({');
   const firstShotIndex = source.indexOf('captureStableShot(page,');

@@ -12,6 +12,12 @@ describe('web vitest config', () => {
     expect(config.test?.pool).toBe('vmThreads');
   });
 
+  it('leaves the case and hook timeouts at the Vitest defaults for the wait-budget guard', () => {
+    // D150 keeps the 5 s hang detector; check:web-wait-budgets assumes both defaults.
+    expect(config.test?.testTimeout).toBeUndefined();
+    expect(config.test?.hookTimeout).toBeUndefined();
+  });
+
   it('caps the default at four workers without exceeding the core count', () => {
     expect(DEFAULT_MAX_WORKERS).toBe(4);
     expect(resolveMaxWorkers(undefined, 65)).toBe(4);

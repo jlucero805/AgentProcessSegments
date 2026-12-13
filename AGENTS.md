@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2164 vitest cases: 1415 server across 72 files (one environmental root-skip) and 749 web across 50 files, all green.
+- 2165 vitest cases: 1415 server across 72 files (one environmental root-skip) and 750 web across 50 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -130,11 +130,11 @@ npm ci --include=dev           # keeps devDependencies under an inherited NODE_E
 # root typecheck/test/build/e2e inherit that check through their workspace scripts.
 # A missing install prints the `npm ci --include=dev` hint instead of a raw "not found".
 npm run typecheck              # server src + tests + vitest config, then web app + config; must print nothing
-npm run lint                   # eslint + shell + actionlint + systemd unit (sandbox) + markdownlint, zero warnings
+npm run lint                   # eslint + web static guards + shell + actionlint + systemd unit (sandbox) + markdownlint, zero warnings
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1415 server + 749 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1415 server + 750 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -145,6 +145,8 @@ npm run check:web-timer-waits  # static guard: Testing Library waitFor/findBy* a
                                # vi.useFakeTimers in a web test; allowlist with a comment
 npm run check:web-terminal-add # static guard: TerminalPanel toolbar + clicks before
                                # the button is enabled; allowlist with a comment
+npm run check:web-wait-budgets # static guard: a web wait budget at or above its
+                               # enclosing case/hook timeout times out first
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets, decision-entry structure
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -254,6 +256,17 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   installed. For a deliberate
   exception, put `// aps-allow-real-timer-wait: <reason>` on the wait's line or the
   comment-only line immediately above it.
+- **A wait budget must stay below its case/hook budget.** Vitest 5 defaults to
+  5 s per case and 10 s per hook, and `src/web/vite.config.ts` leaves both unset
+  (D150). A `waitFor`/`findBy*`/`waitForUi`/`vi.waitFor` budget at or above the
+  enclosing timeout makes the case die with `Test timed out` before the wait
+  reports its assertion. Keep the wait strictly below; long flows use the
+  30 s/60 s per-case convention. `npm run check:web-wait-budgets` (run by
+  `npm run lint`, so CI covers it) scans `src/web/src/**/*.test.{ts,tsx}`. It
+  does not follow helper calls (a wait in a module/describe-level helper is
+  outside any case), imported/reexported/computed budgets, or aliased
+  `it`/`test`/`vi`, so keep a helper caller's case budget above the helper's
+  internal waits.
 - **The terminal toolbar `+` is disabled until the initial ensure settles.**
   `src/web/src/TerminalPanel.tsx` renders it with `disabled={loading || creating}`,
   and `newTerminal()` returns early while `loading` is true, so a test that clicks

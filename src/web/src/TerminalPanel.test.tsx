@@ -434,6 +434,7 @@ describe('TerminalPanel', () => {
 
     const add = await screen.findByRole('button', { name: /^New terminal:/ });
     expect(add).toBeDisabled();
+    // aps-allow-new-terminal-race: the click must land on a disabled + to prove it is a no-op
     fireEvent.click(add);
 
     resolveEnsure(ensureResponse([session('shared', 1)], true));

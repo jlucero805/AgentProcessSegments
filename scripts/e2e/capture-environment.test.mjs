@@ -240,7 +240,71 @@ test('describeEnvironmentMismatches names the fields, the pin, and both delibera
   assert.match(text, /required Linux fonts: fonts-dejavu-core 2\.37-8build1/);
   assert.match(text, /APS_SCREENSHOT_CHROME_PATH/);
   assert.match(text, /nothing was captured or published/);
-  assert.match(text, /node scripts\/screenshots\.mjs --accept-environment-change/);
+  assert.match(
+    text,
+    /^ {4}node scripts\/screenshots\.mjs --accept-environment-change --chrome-archive-revision=<digits> --chrome-archive-sha256=<64 lowercase hex>$/m,
+  );
+});
+
+function refusalFor(overrides) {
+  const fingerprint = createCaptureFingerprint(captureValues(overrides));
+  const mismatches = compareCaptureFingerprints(approvedRecord, fingerprint);
+  return {
+    fields: mismatches.map((mismatch) => mismatch.field),
+    text: describeEnvironmentMismatches({ approved: approvedRecord, mismatches }).join('\n'),
+  };
+}
+
+function acceptHint(text) {
+  const hint = text
+    .split('\n')
+    .find((line) => line.includes('--accept-environment-change'));
+  assert.ok(hint, 'the refusal must suggest an accept command');
+  return hint.trim();
+}
+
+test('the accept hint adds both archive flags only when the build identity changed', () => {
+  const plainHint = 'node scripts/screenshots.mjs --accept-environment-change';
+  const buildCases = [
+    [
+      'version',
+      { chromeVersion: 'Chrome/158.0.8127.91' },
+      ['chrome version'],
+    ],
+    ['platform', { platform: 'darwin' }, ['platform']],
+    ['architecture', { arch: 'arm64' }, ['architecture']],
+    [
+      'version and viewport',
+      {
+        chromeVersion: 'Chrome/158.0.8127.91',
+        viewport: { width: 1280, height: 950, deviceScaleFactor: 2 },
+      },
+      ['chrome version', 'viewport width'],
+    ],
+  ];
+
+  for (const [label, overrides, expectedFields] of buildCases) {
+    const { fields, text } = refusalFor(overrides);
+    assert.deepEqual(fields, expectedFields, `${label} must be the only build change`);
+    assert.equal(
+      acceptHint(text),
+      `${plainHint} --chrome-archive-revision=<digits> --chrome-archive-sha256=<64 lowercase hex>`,
+      `${label} must print a runnable accept command`,
+    );
+    // The hint must ask for the new build's values, never reprint the pin being replaced.
+    assert.doesNotMatch(acceptHint(text), /1739869/);
+    assert.doesNotMatch(acceptHint(text), new RegExp(ARCHIVE.sha256));
+  }
+
+  const viewportOnly = refusalFor({ viewport: { width: 1280, height: 950, deviceScaleFactor: 2 } });
+  assert.deepEqual(viewportOnly.fields, ['viewport width']);
+  assert.equal(acceptHint(viewportOnly.text), plainHint);
+  assert.doesNotMatch(viewportOnly.text, /--chrome-archive-revision/);
+  assert.doesNotMatch(viewportOnly.text, /--chrome-archive-sha256/);
+
+  const localeOnly = refusalFor({ locale: 'C.UTF-8' });
+  assert.deepEqual(localeOnly.fields, ['locale']);
+  assert.equal(acceptHint(localeOnly.text), plainHint);
 });
 
 test('the install command and download URL follow the approved build', () => {

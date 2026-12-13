@@ -907,7 +907,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2132 vitest cases: 1404 server cases across 72 files (state machine,
+`npm test` runs 2135 vitest cases: 1404 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -923,7 +923,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 728 web cases across 48 files (shared contract re-exports, NDJSON
+real socket) and 731 web cases across 49 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -1013,8 +1013,9 @@ worker cap; all other inherited `APS_*` names remain scrubbed, and unset keeps t
 config's capped default.
 
 Server test fixtures live under one `sbox-tests-*` root per test file in the OS temp
-directory and that root is removed when the file finishes, including after a failing
-assertion. A crashed or killed run can still leave a root behind; run
+directory, and web test fixtures live under one `aps-web-tests-*` root per test file;
+both roots are removed when the file finishes, including after a failing assertion.
+A crashed or killed run can still leave a root behind; run
 `node scripts/clean-test-tmp.mjs` to preview stale `sbox-*`/`aps-*` temp dirs older than
 an hour, and add `--apply` to delete them.
 

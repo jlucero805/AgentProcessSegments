@@ -1,7 +1,6 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { HELP_MANIFEST } from '../../server/src/docs/manifest';
 import {
   checkDecisionEntries,
@@ -21,18 +20,12 @@ import {
   VERIFY_WEBHOOK_SIGNATURES_HELP,
   helpHref,
 } from './links';
+import { tmpDir } from './test/tmp';
 
 const repoRoot = path.resolve(process.cwd(), '../..');
 
-const tempRoots: string[] = [];
-
-afterAll(() => {
-  for (const root of tempRoots) rmSync(root, { recursive: true, force: true });
-});
-
 function makeFixture(): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-doc-links-'));
-  tempRoots.push(root);
+  const root = tmpDir('doc-links');
   const docs = path.join(root, 'docs');
   mkdirSync(docs, { recursive: true });
   writeFileSync(path.join(docs, 'target.md'), '# Target\n\n## Real heading\n');
@@ -60,8 +53,7 @@ function makeFixture(): string {
 }
 
 function makeDecisionFixture(): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-decisions-'));
-  tempRoots.push(root);
+  const root = tmpDir('decisions');
   const docs = path.join(root, 'docs');
   mkdirSync(docs, { recursive: true });
   writeFileSync(
@@ -116,8 +108,7 @@ const HELP_FIXTURE_MANIFEST = [
 ] as const;
 
 function makeHelpFixture(): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-help-links-'));
-  tempRoots.push(root);
+  const root = tmpDir('help-links');
   for (const directory of ['docs', 'notes', 'deploy']) {
     mkdirSync(path.join(root, directory), { recursive: true });
   }
@@ -157,8 +148,7 @@ const ASSET_FIXTURE_MANIFEST = [
 ] as const;
 
 function makeAssetFixture(): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-help-assets-'));
-  tempRoots.push(root);
+  const root = tmpDir('help-assets');
   for (const directory of [
     'docs/screenshots',
     'docs/screenshots/sub',
@@ -611,8 +601,7 @@ const SPA_LINKS = 'src/web/src/links.ts';
 
 /** A temp repo with a tiny manifest and one SPA source tree. */
 function makeSpaFixture(): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-spa-help-'));
-  tempRoots.push(root);
+  const root = tmpDir('spa-help');
   const sources = path.join(root, 'src', 'web', 'src');
   mkdirSync(path.join(root, 'docs'), { recursive: true });
   mkdirSync(sources, { recursive: true });

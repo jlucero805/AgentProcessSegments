@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
-import { afterEach, vi } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
+import { cleanupTmpDirs } from './tmp';
 
 // A vmThreads VM context has no Node web streams, and assistant-stream reads them at
 // import time. Seed them from node:stream/web before any test module loads.
@@ -25,6 +26,10 @@ if (typeof Element.prototype.scrollIntoView !== 'function') {
 if (typeof Element.prototype.scrollTo !== 'function') {
   Element.prototype.scrollTo = () => {};
 }
+
+// Vitest runs after-hooks in reverse registration order, so a test file's own
+// teardown runs before its temp root is deleted.
+afterAll(cleanupTmpDirs);
 
 afterEach(() => {
   cleanup();

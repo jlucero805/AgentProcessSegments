@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Reclaim temp dirs left behind by killed or crashed test runs. Normal runs
-// delete their own per-file root (src/server/test/setup.ts); this only looks at
-// direct children of the OS temp dir whose names look like mkdtemp output.
+// delete their own per-file root (src/server/test/setup.ts and
+// src/web/src/test/setup.ts); this only looks at direct children of the OS temp
+// dir whose names look like mkdtemp output.
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

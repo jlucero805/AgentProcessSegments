@@ -129,7 +129,7 @@ describe('legacy branch migration', () => {
       expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
       expect(branchTip(repo, branchName(id))).toBeNull();
     }
-  });
+  }, 30_000);
 
   it('renames a lone legacy branch only under --apply', async () => {
     const repo = makeRepo();
@@ -147,7 +147,7 @@ describe('legacy branch migration', () => {
     expect(applied[0]).toMatchObject({ action: 'rename', applied: true });
     expect(branchTip(repo, legacyBranchName(id))).toBeNull();
     expect(branchTip(repo, branchName(id))).toBe(tip);
-  });
+  }, 30_000);
 
   it('deletes a legacy ref that is fully contained in the canonical branch', async () => {
     const repo = makeRepo();
@@ -162,7 +162,7 @@ describe('legacy branch migration', () => {
     expect(entries[0]).toMatchObject({ action: 'delete-contained', applied: true });
     expect(branchTip(repo, legacyBranchName(id))).toBeNull();
     expect(branchTip(repo, branchName(id))).toBe(canonicalTip);
-  });
+  }, 30_000);
 
   it('leaves diverged legacy and canonical branches for manual review', async () => {
     const repo = makeRepo();
@@ -177,7 +177,7 @@ describe('legacy branch migration', () => {
     expect(entries[0]).toMatchObject({ action: 'skip-diverged', detail: 'manual review' });
     expect(branchTip(repo, legacyBranchName(id))).toBe(legacyTip);
     expect(branchTip(repo, branchName(id))).toBe(canonicalTip);
-  });
+  }, 30_000);
 
   it('skips a legacy branch that is checked out in a worktree', async () => {
     const repo = makeRepo();
@@ -191,7 +191,7 @@ describe('legacy branch migration', () => {
     expect(entries[0]).toMatchObject({ action: 'skip-checked-out' });
     expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
     expect(branchTip(repo, branchName(id))).toBeNull();
-  });
+  }, 30_000);
 
   it('repairs the row when the legacy ref is gone but the canonical ref exists', async () => {
     const repo = makeRepo();
@@ -202,7 +202,7 @@ describe('legacy branch migration', () => {
 
     expect(entries[0]).toMatchObject({ action: 'repair-db', applied: false });
     expect(branchTip(repo, branchName(id))).not.toBeNull();
-  });
+  }, 30_000);
 
   it('reports a missing repo without aborting other repositories', async () => {
     const absent = path.join(tempDir(), 'missing');
@@ -227,7 +227,7 @@ describe('legacy branch migration', () => {
       expect.objectContaining({ action: 'skip-orphan', legacyBranch: 'sbox/no-such-request' }),
     ]);
     expect(branchTip(repo, 'sbox/no-such-request')).not.toBeNull();
-  });
+  }, 30_000);
 
   it('plans an orphan prune without mutating refs in a dry run', async () => {
     const repo = makeRepo();
@@ -253,7 +253,7 @@ describe('legacy branch migration', () => {
     ]);
     expect(branchTip(repo, 'sbox/no-such-request')).toBe(tip);
     expect(refTip(repo, backupRef)).toBeNull();
-  });
+  }, 30_000);
 
   it('archives and deletes an orphan ref only under apply', async () => {
     const repo = makeRepo();
@@ -283,7 +283,7 @@ describe('legacy branch migration', () => {
       apply: true,
     });
     expect(second).toHaveLength(0);
-  });
+  }, 30_000);
 
   it('does not prune a ref whose id still has any request row', async () => {
     const repo = makeRepo();
@@ -300,7 +300,7 @@ describe('legacy branch migration', () => {
 
     expect(entries).toHaveLength(0);
     expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
-  });
+  }, 30_000);
 
   it('skips an orphan ref checked out in a linked worktree', async () => {
     const repo = makeRepo();
@@ -323,7 +323,7 @@ describe('legacy branch migration', () => {
       }),
     ]);
     expect(branchTip(repo, 'sbox/checked-out-orphan')).not.toBeNull();
-  });
+  }, 30_000);
 
   it('leaves the branch intact when archiving the orphan tip fails', async () => {
     const repo = makeRepo();
@@ -351,7 +351,7 @@ describe('legacy branch migration', () => {
       }),
     ]);
     expect(branchTip(repo, 'sbox/no-such-request')).toBe(tip);
-  });
+  }, 30_000);
 
   it('keeps the archive when the orphan ref moves before deletion', async () => {
     const repo = makeRepo();
@@ -377,7 +377,7 @@ describe('legacy branch migration', () => {
     ]);
     expect(branchTip(repo, 'sbox/no-such-request')).toBe(tip);
     expect(refTip(repo, backupRef)).toBe(tip);
-  });
+  }, 30_000);
 
   it('tolerates an existing identical backup ref and isolates prune failures', async () => {
     const repo = makeRepo();
@@ -418,7 +418,7 @@ describe('legacy branch migration', () => {
     expect(branchTip(repo, 'sbox/good-orphan')).toBeNull();
     expect(branchTip(repo, 'sbox/bad-orphan')).toBe(badTip);
     expect(refTip(repo, `refs/sbox-pruned/good-orphan-${goodTip}`)).toBe(goodTip);
-  });
+  }, 30_000);
 
   it('keeps PRUNE_ACTIONS separate from row migrations', () => {
     expect(PRUNE_ACTIONS).toEqual(['prune-orphan']);
@@ -438,7 +438,7 @@ describe('legacy branch migration', () => {
 
     expect(entries).toHaveLength(0);
     expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
-  });
+  }, 30_000);
 });
 
 describe('single-row legacy branch retirement', () => {
@@ -457,7 +457,7 @@ describe('single-row legacy branch retirement', () => {
     expect(entry).toMatchObject({ action: 'rename', applied: true });
     expect(branchTip(repo, legacyBranchName(id))).toBeNull();
     expect(branchTip(repo, branchName(id))).toBe(tip);
-  });
+  }, 30_000);
 
   it('ignores a row that no longer stores the legacy branch', async () => {
     const repo = makeRepo();
@@ -472,7 +472,7 @@ describe('single-row legacy branch retirement', () => {
 
     expect(entry).toBeNull();
     expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
-  });
+  }, 30_000);
 
   it('reports a missing repo without throwing', async () => {
     const absent = path.join(tempDir(), 'missing');
@@ -705,7 +705,7 @@ describe('legacy branch CLI helpers', () => {
     expect(code).toBe(0);
     expect(branchTip(repoDir, legacyBranchName(request.id))).toBe(legacyTip);
     expect(refTip(repoDir, `refs/sbox-pruned/${request.id}-${legacyTip}`)).toBeNull();
-  });
+  }, 30_000);
 
   it('archives and deletes an orphan through the CLI', async () => {
     const repoDir = makeRepo();
@@ -728,7 +728,7 @@ describe('legacy branch CLI helpers', () => {
     expect(code).toBe(0);
     expect(branchTip(repoDir, 'sbox/no-such-request')).toBeNull();
     expect(refTip(repoDir, `refs/sbox-pruned/no-such-request-${tip}`)).toBe(tip);
-  });
+  }, 30_000);
 
   it('opens a dry run read-only and leaves a pending WAL untouched', async () => {
     const repoDir = makeRepo();
@@ -770,7 +770,7 @@ describe('legacy branch CLI helpers', () => {
     } finally {
       check.close();
     }
-  });
+  }, 30_000);
 
   it.skipIf(process.platform === 'win32')(
     'leaves modes alone and does not reconcile a working request on a dry run',
@@ -870,5 +870,5 @@ describe('legacy branch migration end to end', () => {
     } finally {
       db.close();
     }
-  });
+  }, 30_000);
 });

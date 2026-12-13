@@ -2169,7 +2169,7 @@ describe('request worktree branches', () => {
     expect(existsSync(dir)).toBe(true);
     expect(h.harness.commands[0]?.cwd).toBe(dir);
     expect(calls).toEqual([]);
-  });
+  }, 30_000);
 
   it('runs in the scratch workdir and logs when the target cannot host a worktree', async () => {
     const calls: Array<Record<string, unknown>> = [];

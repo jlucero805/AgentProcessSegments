@@ -222,7 +222,7 @@ describe('test temp dirs', () => {
     expect(await runSweeper(fixture, ['--older-than', '0'], signal)).toContain(
       'nothing to prune',
     );
-  });
+  }, 30_000);
 });
 
 describe('mode helper source guard', () => {

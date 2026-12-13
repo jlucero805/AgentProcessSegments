@@ -120,19 +120,84 @@ function isSpawnCall(node: ts.CallExpression, names: SpawnNames): boolean {
   return false;
 }
 
-function bodySpawns(expression: ts.Expression | undefined, names: SpawnNames): boolean {
-  if (expression === undefined) return false;
-  let found = false;
+/** Collect same-file `function` declarations and function-valued `const`/`let` names. */
+function collectHelpers(sourceFile: ts.SourceFile): Map<string, ts.Node[]> {
+  const helpers = new Map<string, ts.Node[]>();
+  const add = (name: string, value: ts.Node): void => {
+    const existing = helpers.get(name);
+    if (existing === undefined) helpers.set(name, [value]);
+    else existing.push(value);
+  };
   const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (ts.isCallExpression(node) && isSpawnCall(node, names)) {
-      found = true;
-      return;
+    if (ts.isFunctionDeclaration(node) && node.name !== undefined) {
+      add(node.name.text, node);
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+    ) {
+      add(node.name.text, node.initializer);
     }
     ts.forEachChild(node, visit);
   };
-  visit(expression);
+  visit(sourceFile);
+  return helpers;
+}
+
+/** Whether a node calls a spawn API or a helper already known to reach one. */
+function nodeReachesSpawn(
+  node: ts.Node,
+  names: SpawnNames,
+  capable: ReadonlySet<string>,
+): boolean {
+  let found = false;
+  const visit = (child: ts.Node): void => {
+    if (found) return;
+    if (ts.isCallExpression(child)) {
+      if (isSpawnCall(child, names)) {
+        found = true;
+        return;
+      }
+      const parts = calleeParts(child.expression);
+      if (parts !== null && parts.length === 1 && capable.has(parts[0] ?? '')) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(child, visit);
+  };
+  visit(node);
   return found;
+}
+
+/**
+ * Same-file helpers that reach a spawn, including multi-hop chains. A name with several
+ * definitions is capable when any of them is, which can only require an extra bound.
+ */
+function capableHelpers(sourceFile: ts.SourceFile, names: SpawnNames): Set<string> {
+  const helpers = collectHelpers(sourceFile);
+  const capable = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [name, values] of helpers) {
+      if (capable.has(name)) continue;
+      if (values.some((value) => nodeReachesSpawn(value, names, capable))) {
+        capable.add(name);
+        changed = true;
+      }
+    }
+  }
+  return capable;
+}
+
+function bodySpawns(
+  expression: ts.Expression | undefined,
+  names: SpawnNames,
+  capable: ReadonlySet<string>,
+): boolean {
+  return expression !== undefined && nodeReachesSpawn(expression, names, capable);
 }
 
 function buildRegistration(
@@ -189,10 +254,13 @@ function hasExplicitTimeout(expression: ts.Expression | undefined): boolean {
 /**
  * Scan one source string for test registrations that should carry a bound.
  *
- * The scan is deliberately direct-call only: a test that calls a local wrapper
- * (`run()` around `runProcess`) or a production helper that spawns internally is
- * not attributed to the test. The four integration files are covered wholesale,
- * and short helper-driven tests stay under the suite's 5 s default.
+ * Spawn detection follows helper functions defined in the same file, including
+ * multi-hop chains (`run()` around `runProcess`, `gitRepo()` around `execFileSync`), so a
+ * test that spawns only through a local wrapper is still attributed to the test. It does
+ * not resolve imported production helpers (`ensureWorktree`, `migrateRepo`, ...),
+ * helpers imported from other test files, object-literal or class methods, wrapper
+ * aliases (`const r = run`), or higher-order passing; those stay out of static reach.
+ * The four integration files are covered wholesale regardless of body.
  */
 export function scanSource(file: string, source: string): TimeoutOffender[] {
   const sourceFile = ts.createSourceFile(
@@ -203,6 +271,7 @@ export function scanSource(file: string, source: string): TimeoutOffender[] {
     ts.ScriptKind.TS,
   );
   const names = spawnNames(sourceFile);
+  const capable = capableHelpers(sourceFile, names);
   const offenders: TimeoutOffender[] = [];
 
   const visit = (node: ts.Node): void => {
@@ -210,7 +279,7 @@ export function scanSource(file: string, source: string): TimeoutOffender[] {
       const test = registration(node);
       if (test !== null && !test.name.endsWith('.todo')) {
         const integration = INTEGRATION_FILES.has(file);
-        const spawns = bodySpawns(test.callback, names);
+        const spawns = bodySpawns(test.callback, names, capable);
         if ((integration || spawns) && !hasExplicitTimeout(test.timeout)) {
           const line =
             sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
@@ -294,6 +363,61 @@ describe('server test timeout source guard', () => {
     expect(offenders.every((offender) => offender.reason.includes('spawns a process'))).toBe(
       true,
     );
+  });
+
+  it('follows same-file wrapper functions when deciding which tests spawn', () => {
+    const offenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { runProcess } from './run-process.js';",
+        "import { it } from 'vitest';",
+        'async function run() { await runProcess(process.execPath, ["-v"]); }',
+        'async function runner() { await run(); }',
+        'const arrowRun = () => runProcess(process.execPath, ["-v"]);',
+        'function helper() { return 1; }',
+        "it('one hop', async () => { await run(); });",
+        "it('one hop bounded', async () => { await run(); }, 30_000);",
+        "it('two hops', async () => { await runner(); });",
+        "it('arrow helper', async () => { await arrowRun(); });",
+        "it('no spawn', () => { expect(helper()).toBe(1); });",
+        "it('mentions run() in a string', () => { expect('run()').toBe('run()'); });",
+        '// run() only appears in this comment',
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'one hop',
+      'two hops',
+      'arrow helper',
+    ]);
+  });
+
+  it('requires a bound when a wrapper is called from a curried registration', () => {
+    const offenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { runProcess } from './run-process.js';",
+        "import { it } from 'vitest';",
+        'function run() { return runProcess(process.execPath, ["-v"]); }',
+        "it.skipIf(process.platform === 'win32')('curried wrapper', async () => { await run(); });",
+        "it.skipIf(process.platform === 'win32')('line bound', async () => { await run(); }, 30_000);",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual(['curried wrapper']);
+  });
+
+  it('does not attribute imported production helpers to the test', () => {
+    const offenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { ensureWorktree } from '../src/clarify/worktree.js';",
+        "import { it } from 'vitest';",
+        "it('imported helper', async () => { await ensureWorktree({ requestId: 'r' }); });",
+      ].join('\n'),
+    );
+
+    expect(offenders).toEqual([]);
   });
 
   it('accepts positive literals and constants but rejects non-bounds', () => {

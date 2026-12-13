@@ -662,9 +662,11 @@ built and vended by the brain; real-CLI verification is still pending.
   override in `eslint.config.mjs`; the three bounded fail-fast guards carry reviewed
   exemptions, checked by `test/lint-gate.test.ts`.
   Process-spawning server tests carry explicit per-test timeouts: the four integration
-  files plus any test that directly calls `makeApp`, `runProcess`, or a child-process
-  spawn API must pass a third `it` argument. `test/test-timeout-guard.test.ts` enforces
-  it and names the file and test.
+  files plus any test that calls `makeApp`, `runProcess`, or a child-process spawn API,
+  directly or through a helper function defined in the same test file, must pass a third
+  `it` argument. `test/test-timeout-guard.test.ts` enforces it and names the file and
+  test. The scanner follows same-file wrapper functions transitively; imported production
+  helpers and wrapper aliases remain a separate sweep.
   Permission assertions share one helper: `src/server/test/tmp.ts` owns `modeOf(target)`, and
   `src/server/test/tmp.test.ts` rejects local copies plus inline `.mode & 0o777` / `0x1ff` /
   `511` masks. `scripts/grant-github-scope.test.mjs` keeps its own local helper and guards it

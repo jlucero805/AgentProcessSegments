@@ -69,7 +69,7 @@ describe('plugin manager', () => {
 
     expect(plugins.list()).toEqual([{ name: 'demo-kit', description: 'Demo skills', dir: info.dir }]);
     expect(plugins.installedPluginDirs()).toEqual([info.dir]);
-  });
+  }, 30_000);
 
   it('lists slash commands from commands and skills with frontmatter descriptions', async () => {
     const plugins = manager();
@@ -85,7 +85,7 @@ describe('plugin manager', () => {
       'Say hello',
     );
     expect(commands.find((command) => command.command === '/demo-kit:git:pr')?.plugin).toBe('demo-kit');
-  });
+  }, 30_000);
 
   it('installs from a monorepo subdir under a chosen name', async () => {
     const repo = makeRepo({
@@ -98,7 +98,7 @@ describe('plugin manager', () => {
 
     expect(info.name).toBe('custom-name');
     expect(plugins.listCommands().map((command) => command.command)).toEqual(['/custom-name:run']);
-  });
+  }, 30_000);
 
   it('replaces an existing install instead of merging stale files', async () => {
     const repo = makeRepo(pluginFixture());
@@ -139,7 +139,7 @@ describe('plugin manager', () => {
     await expect(plugins.install({ url: repo, subdir: 'missing-dir' })).rejects.toBeInstanceOf(
       PluginError,
     );
-  });
+  }, 30_000);
 
   it('guards removal by slug and reports a missing plugin', async () => {
     const plugins = manager();
@@ -155,7 +155,7 @@ describe('plugin manager', () => {
 
     plugins.remove('demo-kit');
     expect(plugins.list()).toEqual([]);
-  });
+  }, 30_000);
 
   it('slugs display names without letting punctuation through', () => {
     expect(toSlug('Cursor Team Kit')).toBe('cursor-team-kit');

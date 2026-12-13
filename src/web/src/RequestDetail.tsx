@@ -61,6 +61,23 @@ const STATE_TONES: Record<State, 'purple' | 'blue' | 'amber' | 'green' | 'red' |
   dropped: 'red',
 };
 
+/** Bump the load generation for one request id and return the new value. */
+function nextGeneration(generations: Map<string, number>, requestId: string): number {
+  const next = (generations.get(requestId) ?? 0) + 1;
+  generations.set(requestId, next);
+  return next;
+}
+
+/** A response may land only for the card on screen and only if it is the newest for it. */
+function isCurrentLoad(
+  shownId: string,
+  requestId: string,
+  generations: Map<string, number>,
+  generation: number,
+): boolean {
+  return shownId === requestId && generations.get(requestId) === generation;
+}
+
 /** Right-side request drawer: editable fields, workflow actions, chat, and digest. */
 export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: RequestDetailProps) {
   const drawerSize = usePanelSize({
@@ -86,23 +103,60 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const [streamText, setStreamText] = useState('');
   const [maximized, setMaximized] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [usageRequestId, setUsageRequestId] = useState<string | null>(null);
+  // Reload triggers for work that finishes outside the loaders, so only the
+  // effects below call them instead of every action handler.
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [usageRefreshToken, setUsageRefreshToken] = useState(0);
+
+  // This drawer is mounted once and re-pointed by the `id` prop. Track the
+  // committed prop so a response for a card the operator already left cannot
+  // replace the current one, and number loads per request so only the newest
+  // response for a card wins.
+  const shownId = useRef(id);
+  useEffect(() => {
+    shownId.current = id;
+  }, [id]);
+  const loadGeneration = useRef(new Map<string, number>());
+  const usageGeneration = useRef(new Map<string, number>());
+
+  // Model discovery and its harness hint have no request id of their own, so a
+  // switch starts that state clean instead of letting the previous card's
+  // adapter survive the repaint.
+  const [discoveryId, setDiscoveryId] = useState(id);
+  if (discoveryId !== id) {
+    setDiscoveryId(id);
+    setModels([]);
+    setEfforts(EFFORT_LEVELS);
+    setHarness(null);
+    setSupportsEffort(true);
+  }
+
+  // A row fetched for another card must not render here, even for the tick
+  // between the switch and the new card's load landing.
+  const stale = request !== null && request.id !== id;
 
   const load = useCallback(async () => {
+    const generation = nextGeneration(loadGeneration.current, id);
     try {
-      const found = await api.getRequest(id);
-      setRequest(found);
-      setForm(formFromRequest(found));
-      setDigest(found.digest ?? '');
-
-      const [clarify, commandList, skillList] = await Promise.all([
-        api.getClarify(id).catch(() => ({ started: found.clarifyStarted, transcript: [] })),
+      // Read the row and its thread together so the new card can never paint
+      // beside the previous card's transcript.
+      const [found, clarify, commandList, skillList] = await Promise.all([
+        api.getRequest(id),
+        api.getClarify(id).catch(() => ({ started: false, transcript: [] as TranscriptMsg[] })),
         api.getCommands().catch(() => [] as CommandInfo[]),
         api.getSkills(id).catch(() => []),
       ]);
+      if (!isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) return;
+      setRequest(found);
+      setForm(formFromRequest(found));
+      setDigest(found.digest ?? '');
       setTranscript(clarify.transcript);
       setCommands(mergeSlashCommands(commandList, skillList));
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) {
+        onError(describeError(error));
+      }
     }
   }, [id, onError]);
 
@@ -110,14 +164,20 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     void (async () => {
       await load();
     })();
-  }, [load]);
+  }, [load, refreshToken]);
 
   const loadUsage = useCallback(async () => {
+    const generation = nextGeneration(usageGeneration.current, id);
     try {
-      setUsage(await api.getUsage({ requestId: id }));
+      const result = await api.getUsage({ requestId: id });
+      if (!isCurrentLoad(shownId.current, id, usageGeneration.current, generation)) return;
+      setUsage(result);
+      setUsageRequestId(id);
     } catch {
+      if (!isCurrentLoad(shownId.current, id, usageGeneration.current, generation)) return;
       // Usage is supplementary; a failed card must not break the request drawer.
       setUsage(null);
+      setUsageRequestId(null);
     }
   }, [id]);
 
@@ -125,7 +185,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     void (async () => {
       await loadUsage();
     })();
-  }, [loadUsage]);
+  }, [loadUsage, usageRefreshToken]);
 
   useEffect(() => {
     api.markSeen(id).catch(() => {});
@@ -139,7 +199,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   useEffect(() => {
     modelContextRef.current = undefined;
   }, [id]);
-  const formReady = form !== null;
+  const formReady = form !== null && !stale;
   const selectedCell = form?.cellId
     ? cellsFeed.cells.find((candidate) => candidate.id === form.cellId)
     : undefined;
@@ -200,7 +260,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   };
 
   async function save() {
-    if (!form) return;
+    if (!form || stale) return;
     setBusy('save');
     try {
       const saveForm = missingFormCell ? { ...form, cellId: '' } : form;
@@ -234,7 +294,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
               setForm(formFromRequest(event.request));
             }
             setTranscript(event.transcript);
-            void loadUsage();
+            setUsageRefreshToken((value) => value + 1);
             onChanged?.();
             if (key === 'finalize') {
               const text = event.transcript
@@ -254,7 +314,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       setBusy(null);
       // On a clean `done` the event already carried fresh row data. A stream
       // that ends early may have changed state server-side, so resync then.
-      if (!sawDone) await load();
+      if (!sawDone) setRefreshToken((value) => value + 1);
     }
   }
 
@@ -312,7 +372,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     }
   }
 
-  const terminal = request ? isTerminal(request.state) : false;
+  const terminal = request && !stale ? isTerminal(request.state) : false;
   const effectiveHarness = form?.harness || selectedCell?.harness || harness;
   const harnessLabel = effectiveHarness
     ? (HARNESS_LABELS[effectiveHarness as HarnessId] ?? effectiveHarness)
@@ -324,7 +384,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       : 'brain default';
 
   const actions = useMemo(() => {
-    if (!request) return null;
+    if (!request || stale) return null;
     const states: { key: string; label: string; run: () => Promise<void>; tone?: 'danger' }[] = [];
 
     if (request.state === 'clarify') {
@@ -390,7 +450,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
         />
       ) : null}
       <header className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
-        {request ? (
+        {request && !stale ? (
           <>
             <Badge tone={STATE_TONES[request.state]}>{STATE_LABELS[request.state]}</Badge>
             <span
@@ -418,7 +478,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {!request || !form ? (
+        {!request || !form || stale ? (
           <div className="flex h-40 items-center justify-center gap-2 text-sm text-zinc-500">
             <Spinner /> Loading request...
           </div>
@@ -615,7 +675,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
               ) : null}
             </Card>
 
-            {usage ? (
+            {usage && usageRequestId === id ? (
               <Card className="space-y-2 p-3" testId="request-usage-card">
                 <div className="flex items-center justify-between gap-3">
                   <SectionTitle>Usage</SectionTitle>
@@ -700,7 +760,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                     setRequest(updated);
                     setForm(formFromRequest(updated));
                   }}
-                  onDone={() => void loadUsage()}
+                  onDone={() => setUsageRefreshToken((value) => value + 1)}
                   placeholder="Message this thread…"
                 />
               }

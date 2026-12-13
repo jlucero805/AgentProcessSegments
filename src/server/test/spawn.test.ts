@@ -5,6 +5,22 @@ import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
 
+// The PID-file wait is a startup condition, not a reap, so it keeps its own bound;
+// the abort case below then spends the reap budget on top of it.
+const SPAWN_SETUP_TIMEOUT_MS = 10_000;
+
+/**
+ * The pid bash wrote before `exec`, or 0 while the redirect has truncated the file
+ * but the command has not written yet. `existsSync` alone is not enough: the empty
+ * file parses to 0, and `process.kill(0, 0)` probes this process's own group, so the
+ * liveness wait would burn its whole budget instead of failing.
+ */
+function readPid(pidFile: string): number {
+  if (!existsSync(pidFile)) return 0;
+  const text = readFileSync(pidFile, 'utf8').trim();
+  return /^[1-9]\d*$/.test(text) ? Number(text) : 0;
+}
+
 describe('runProcess', () => {
   it('captures standard output, standard error, and the exit status', async () => {
     const result = await runProcess(process.execPath, [
@@ -30,10 +46,10 @@ describe('runProcess', () => {
       signal: controller.signal,
     });
 
-    await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), {
-      timeout: PROCESS_GONE_TIMEOUT_MS,
+    await vi.waitFor(() => expect(readPid(pidFile)).toBeGreaterThan(0), {
+      timeout: SPAWN_SETUP_TIMEOUT_MS,
     });
-    const pid = Number(readFileSync(pidFile, 'utf8'));
+    const pid = readPid(pidFile);
 
     controller.abort();
     const result = await pending;
@@ -41,5 +57,5 @@ describe('runProcess', () => {
     expect(result.aborted).toBe(true);
     expect(result.status).toBeNull();
     await expectProcessGone(pid);
-  }, 30_000);
+  }, SPAWN_SETUP_TIMEOUT_MS + PROCESS_GONE_TIMEOUT_MS + 10_000);
 });

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { walkFiles } from '../src/util/files.js';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 
@@ -22,8 +22,8 @@ function pidOf(child: ChildProcess): number {
 }
 
 describe('expectProcessGone', () => {
-  it('keeps load headroom above the vi.waitFor default', () => {
-    expect(PROCESS_GONE_TIMEOUT_MS).toBeGreaterThanOrEqual(5_000);
+  it('keeps a load-tolerant reap budget above the vi.waitFor default', () => {
+    expect(PROCESS_GONE_TIMEOUT_MS).toBeGreaterThanOrEqual(20_000);
   });
 
   it('resolves once the process is gone', async () => {
@@ -33,16 +33,38 @@ describe('expectProcessGone', () => {
     } finally {
       child.kill('SIGKILL');
     }
-  }, 15_000);
+  }, PROCESS_GONE_TIMEOUT_MS + 10_000);
 
   it('rejects when the process outlives the requested bound', async () => {
     const child = spawnNode('setInterval(() => {}, 1000)');
+    const pid = pidOf(child);
     try {
-      await expect(expectProcessGone(pidOf(child), { timeoutMs: 250 })).rejects.toThrow();
+      await expect(expectProcessGone(pid, { timeoutMs: 250 })).rejects.toThrow(
+        `process ${pid} was not gone within 250 ms`,
+      );
     } finally {
       child.kill('SIGKILL');
     }
   }, 15_000);
+
+  it('rejects a non-positive pid instead of probing its own process group', async () => {
+    await expect(expectProcessGone(0)).rejects.toThrow('a PID must be a positive integer');
+    await expect(expectProcessGone(-1)).rejects.toThrow('a PID must be a positive integer');
+  });
+
+  it('rejects instead of reporting gone when the probe is not ESRCH', async () => {
+    const pid = process.pid;
+    const spy = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+    });
+    try {
+      await expect(expectProcessGone(pid)).rejects.toThrow(
+        `cannot check process ${pid}: process.kill(${pid}, 0) failed with EPERM`,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  }, 5_000);
 });
 
 describe('process-gone source guard', () => {

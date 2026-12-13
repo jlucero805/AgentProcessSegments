@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expectProcessGone } from './process-gone.js';
+import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { tmpDir } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CellDraftStore } from '../src/cells/drafts.js';
@@ -76,6 +76,10 @@ let open: Open | null = null;
 // Integration tests that build the whole app or spawn a script need more than
 // Vitest's 5 s default under the loaded server-stress run.
 const TEST_TIMEOUT = 30_000;
+
+// The shutdown case closes the app and its database and then spends the reap
+// budget, so it needs its own bound above TEST_TIMEOUT.
+const SHUTDOWN_TEST_TIMEOUT = PROCESS_GONE_TIMEOUT_MS + 20_000;
 
 async function makeApp(
   config: ConfigOverrides = {},
@@ -722,7 +726,7 @@ describe('http api', () => {
     open = null;
 
     await expectProcessGone(pid);
-  }, 30_000);
+  }, SHUTDOWN_TEST_TIMEOUT);
 
   it('reports an unavailable daemon without hanging and refuses terminal work', async () => {
     const socket = path.join(tmpDir('terminal-daemon'), 'missing.sock');

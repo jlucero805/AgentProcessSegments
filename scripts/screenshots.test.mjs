@@ -381,6 +381,7 @@ test('the README documents the capture environment and check mode', () => {
   assert.match(readme, /Chrome build/);
   assert.match(readme, /--accept-environment-change/);
   assert.match(readme, /capture-environment\.json/);
+  assert.match(readme, /install-capture-chrome\.mjs/);
   assert.match(readme, /fonts-dejavu-core/);
   assert.ok(
     record.fonts.includes('Inter Variable'),

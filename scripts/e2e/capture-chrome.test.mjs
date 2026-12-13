@@ -157,6 +157,7 @@ test('a pinned build that is not installed names the exact install command', asy
     ),
   );
   assert.doesNotMatch(text, /pinned archive revision|pinned archive sha256/);
+  assert.doesNotMatch(text, /install-capture-chrome/);
   assert.match(text, new RegExp(CHROME_PATH_ENV));
 });
 
@@ -184,6 +185,10 @@ test('a record archive wins over a non-linux host', () => {
   assert.match(
     text,
     /pinned archive sha256: 90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423/,
+  );
+  assert.match(
+    text,
+    /install with the recorded archive verified: node scripts\/e2e\/install-capture-chrome\.mjs/,
   );
   assert.match(text, /verify the download: sha256sum <archive>/);
   assert.doesNotMatch(text, /mac-arm64/);

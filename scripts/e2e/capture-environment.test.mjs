@@ -4,6 +4,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   CAPTURE_BROWSER_ARGS,
+  CHROME_VERIFIED_INSTALL_COMMAND,
   chromeDownloadUrl,
   chromeInstallCommand,
   compareCaptureFingerprints,
@@ -236,6 +237,10 @@ test('describeEnvironmentMismatches names the fields, the pin, and both delibera
   assert.match(text, /pinned download: https:\/\/storage\.googleapis\.com\/chrome-for-testing-public\/159\.0\.8154\.59\/linux64\/chrome-linux64\.zip/);
   assert.match(text, /pinned archive revision: 1739869/);
   assert.match(text, new RegExp(`pinned archive sha256: ${ARCHIVE.sha256}`));
+  assert.match(
+    text,
+    /install with the recorded archive verified: node scripts\/e2e\/install-capture-chrome\.mjs/,
+  );
   assert.match(text, /verify the download: sha256sum <archive>/);
   assert.match(text, /required Linux fonts: fonts-dejavu-core 2\.37-8build1/);
   assert.match(text, /APS_SCREENSHOT_CHROME_PATH/);
@@ -313,6 +318,10 @@ test('the install command and download URL follow the approved build', () => {
     'npx puppeteer browsers install chrome@159.0.8154.59',
   );
   assert.equal(chromeInstallCommand(), 'npx puppeteer browsers install chrome');
+  assert.equal(
+    CHROME_VERIFIED_INSTALL_COMMAND,
+    'node scripts/e2e/install-capture-chrome.mjs',
+  );
   assert.equal(chromeDownloadUrl(approvedRecord.chromeVersion, 'plan9', 'vax'), null);
 });
 

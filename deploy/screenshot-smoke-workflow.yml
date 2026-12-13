@@ -48,7 +48,9 @@ jobs:
 
       # The capture refuses to run unless the browser is the build recorded in
       # scripts/e2e/capture-environment.json, so install exactly that build. The
-      # Puppeteer release is pinned separately for the cache layout.
+      # helper passes the recorded archive SHA-256 to @puppeteer/browsers and
+      # fails this job on a mismatch. The Puppeteer release is pinned separately
+      # for the cache layout.
       - name: Install pinned Puppeteer
         env:
           PUPPETEER_VERSION: '26.0.0'
@@ -58,8 +60,8 @@ jobs:
       # The ubuntu-latest image already carries Chrome's shared libraries. If the
       # launch reports a missing library, install that package here; never ignore
       # the failure or pass the capture's skip flag.
-      - name: Install pinned Chrome for Testing
-        run: npx --no-install puppeteer browsers install chrome@159.0.8154.59
+      - name: Install and verify pinned Chrome for Testing
+        run: node scripts/e2e/install-capture-chrome.mjs
 
       - run: npm run build
 

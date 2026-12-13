@@ -31,13 +31,6 @@ function destination(root, name = 'board.png') {
   return path.join(root, 'docs', name);
 }
 
-function sibling(destinationPath, suffix, kind) {
-  return path.join(
-    path.dirname(destinationPath),
-    `.${path.basename(destinationPath)}.${suffix}.${kind}`,
-  );
-}
-
 function write(file, body, mtime) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, body);
@@ -59,50 +52,26 @@ test('exports the one-hour default age', () => {
   assert.equal(DEFAULT_SCREENSHOT_SIBLING_AGE_MS, HOUR_MS);
 });
 
-test('removes old .tmp and .bak siblings for known destinations only', (t) => {
+test('leaves legacy .tmp and .bak commit siblings alone', (t) => {
   const root = tempDir(t);
   const board = destination(root, 'board.png');
-  const usage = destination(root, 'usage.png');
   write(board, 'board');
-  write(usage, 'usage');
+  const docs = path.dirname(board);
 
-  const oldBoardTmp = sibling(board, 'run-1', 'tmp');
-  const oldBoardBak = sibling(board, 'run-1', 'bak');
-  const oldUsageTmp = sibling(usage, 'run-2', 'tmp');
-  const freshBoardTmp = sibling(board, 'run-3', 'tmp');
-  const unrelated = path.join(path.dirname(board), '.notes.tmp');
-  const visible = path.join(path.dirname(board), 'board.png.tmp');
-  const unknown = sibling(destination(root, 'other.png'), 'run-4', 'tmp');
-  const spaced = path.join(path.dirname(board), '.board.png.bad suffix.tmp');
-  const directory = sibling(board, 'run-5', 'bak');
-
-  write(oldBoardTmp, 'tmp', NOW - 2 * HOUR_MS);
-  write(oldBoardBak, 'bak', NOW - 2 * HOUR_MS);
-  write(oldUsageTmp, 'tmp', NOW - 2 * HOUR_MS);
-  write(freshBoardTmp, 'tmp', NOW - 10 * 60_000);
-  write(unrelated, 'notes', NOW - 2 * HOUR_MS);
-  write(visible, 'visible', NOW - 2 * HOUR_MS);
-  write(unknown, 'unknown', NOW - 2 * HOUR_MS);
-  write(spaced, 'spaced', NOW - 2 * HOUR_MS);
-  mkdirSync(directory, { recursive: true });
+  const oldTmp = path.join(docs, '.board.png.run-1.tmp');
+  const oldBak = path.join(docs, '.board.png.run-2.bak');
+  write(oldTmp, 'tmp', NOW - 2 * HOUR_MS);
+  write(oldBak, 'bak', NOW - 2 * HOUR_MS);
 
   const result = sweepStaleScreenshotSiblings({
-    destinations: [board, usage],
+    destinations: [board],
     now: NOW,
     olderThanMs: HOUR_MS,
   });
 
-  assert.deepEqual(
-    new Set(result.removed),
-    new Set([path.resolve(oldBoardTmp), path.resolve(oldBoardBak), path.resolve(oldUsageTmp)]),
-  );
-  assert.deepEqual(result.failed, []);
-  assert.equal(readFileSync(board, 'utf8'), 'board');
-  assert.equal(readFileSync(usage, 'utf8'), 'usage');
-  for (const file of [freshBoardTmp, unrelated, visible, unknown, spaced]) {
-    assert.equal(fs.existsSync(file), true, `${file} must remain`);
-  }
-  assert.equal(fs.statSync(directory).isDirectory(), true);
+  assert.deepEqual(result, { removed: [], failed: [] });
+  assert.equal(readFileSync(oldTmp, 'utf8'), 'tmp');
+  assert.equal(readFileSync(oldBak, 'utf8'), 'bak');
 });
 
 test('removes old .staging-* directories but keeps fresh or file-shaped decoys', (t) => {
@@ -287,46 +256,6 @@ test('treats a staging directory that vanishes before stat or removal as already
   assert.equal(fs.existsSync(vanishedOnRemove), true);
 });
 
-test('keeps the exact age boundary and future mtimes', (t) => {
-  const root = tempDir(t);
-  const board = destination(root);
-  write(board, 'board');
-
-  const boundary = sibling(board, 'boundary', 'tmp');
-  const younger = sibling(board, 'younger', 'bak');
-  const future = sibling(board, 'future', 'tmp');
-  write(boundary, 'boundary');
-  write(younger, 'younger');
-  write(future, 'future');
-
-  const times = new Map([
-    [path.resolve(boundary), NOW - HOUR_MS],
-    [path.resolve(younger), NOW - HOUR_MS + 1],
-    [path.resolve(future), NOW + 60_000],
-  ]);
-  const fsSeam = {
-    ...fs,
-    lstatSync(file) {
-      const stats = fs.lstatSync(file);
-      const mtimeMs = times.get(path.resolve(file));
-      if (mtimeMs === undefined) return stats;
-      return Object.assign(Object.create(stats), { mtimeMs });
-    },
-  };
-
-  const result = sweepStaleScreenshotSiblings({
-    destinations: [board],
-    now: NOW,
-    olderThanMs: HOUR_MS,
-    fs: fsSeam,
-  });
-
-  assert.deepEqual(result.removed, [path.resolve(boundary)]);
-  assert.deepEqual(result.failed, []);
-  assert.equal(fs.existsSync(younger), true);
-  assert.equal(fs.existsSync(future), true);
-});
-
 test('ignores a missing destination directory', (t) => {
   const root = tempDir(t);
   const result = sweepStaleScreenshotSiblings({
@@ -338,28 +267,25 @@ test('ignores a missing destination directory', (t) => {
   assert.deepEqual(result, { removed: [], failed: [] });
 });
 
-test('reports an unlink failure and continues with other siblings', (t) => {
+test('reports a removal failure and continues with other staging directories', (t) => {
   const root = tempDir(t);
   const board = destination(root);
   write(board, 'board');
+  const docs = path.dirname(board);
 
-  const first = sibling(board, 'first', 'tmp');
-  const second = sibling(board, 'second', 'tmp');
-  write(first, 'first', NOW - 2 * HOUR_MS);
-  write(second, 'second', NOW - 2 * HOUR_MS);
+  const failing = makeStage(docs, 'fail', NOW - 2 * HOUR_MS);
+  const removed = makeStage(docs, 'gone', NOW - 2 * HOUR_MS);
 
   const messages = [];
-  let failed = false;
   const fsSeam = {
     ...fs,
-    unlinkSync(file) {
-      if (!failed && path.resolve(file) === path.resolve(first)) {
-        failed = true;
-        const error = new Error('injected unlink failure');
+    rmSync(target, options) {
+      if (path.resolve(target) === path.resolve(failing)) {
+        const error = new Error('injected staging removal failure');
         error.code = 'EACCES';
         throw error;
       }
-      return fs.unlinkSync(file);
+      return fs.rmSync(target, options);
     },
   };
 
@@ -371,63 +297,20 @@ test('reports an unlink failure and continues with other siblings', (t) => {
     log: (message) => messages.push(message),
   });
 
-  assert.deepEqual(result.removed, [path.resolve(second)]);
+  assert.deepEqual(result.removed, [path.resolve(removed)]);
   assert.equal(result.failed.length, 1);
-  assert.equal(result.failed[0].file, path.resolve(first));
-  assert.match(result.failed[0].message, /injected unlink failure/);
+  assert.equal(result.failed[0].file, path.resolve(failing));
+  assert.match(result.failed[0].message, /injected staging removal failure/);
   assert.equal(messages.length, 1);
-  assert.equal(fs.existsSync(first), true);
-  assert.equal(fs.existsSync(second), false);
-});
-
-test('treats a sibling that disappears before stat or unlink as already gone', (t) => {
-  const root = tempDir(t);
-  const board = destination(root);
-  write(board, 'board');
-
-  const vanishedOnStat = sibling(board, 'stat', 'tmp');
-  const vanishedOnUnlink = sibling(board, 'unlink', 'bak');
-  write(vanishedOnStat, 'stat', NOW - 2 * HOUR_MS);
-  write(vanishedOnUnlink, 'unlink', NOW - 2 * HOUR_MS);
-
-  const gone = () => {
-    const error = new Error('gone');
-    error.code = 'ENOENT';
-    return error;
-  };
-  const fsSeam = {
-    ...fs,
-    lstatSync(file) {
-      if (path.resolve(file) === path.resolve(vanishedOnStat)) throw gone();
-      return fs.lstatSync(file);
-    },
-    unlinkSync(file) {
-      if (path.resolve(file) === path.resolve(vanishedOnUnlink)) throw gone();
-      return fs.unlinkSync(file);
-    },
-  };
-  const messages = [];
-
-  const result = sweepStaleScreenshotSiblings({
-    destinations: [board],
-    now: NOW,
-    olderThanMs: HOUR_MS,
-    fs: fsSeam,
-    log: (message) => messages.push(message),
-  });
-
-  assert.deepEqual(result, { removed: [], failed: [] });
-  assert.deepEqual(messages, []);
-  assert.equal(fs.existsSync(vanishedOnStat), true);
-  assert.equal(fs.existsSync(vanishedOnUnlink), true);
+  assert.equal(fs.existsSync(failing), true);
+  assert.equal(fs.existsSync(removed), false);
 });
 
 test('reports a directory read failure and sweeps other directories', (t) => {
   const root = tempDir(t);
   const board = destination(root);
   write(board, 'board');
-  const old = sibling(board, 'run', 'tmp');
-  write(old, 'old', NOW - 2 * HOUR_MS);
+  const old = makeStage(path.dirname(board), 'run', NOW - 2 * HOUR_MS);
   const missing = path.join(root, 'missing', 'board.png');
 
   const messages = [];

@@ -46,8 +46,8 @@
 // committed PNGs are replaced only after every image is captured and its size
 // is validated; a failure before or during that publish leaves the old set intact.
 // A hard kill skips cleanup, so before capturing the script removes stale
-// .staging-* directories and .tmp/.bak commit siblings older than an hour. The
-// age gate keeps a live run's artifacts out of the sweep.
+// .staging-* directories older than an hour. The age gate keeps a live run's
+// artifacts out of the sweep.
 //
 // Everything runs against a throwaway database, data dir, and config. The
 // script starts its own brain and terminal daemon on that temp socket, so no

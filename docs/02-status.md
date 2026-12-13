@@ -104,7 +104,9 @@ built and vended by the brain; real-CLI verification is still pending.
   explicit tab close kills the shell; at the four-session cap the oldest exited sessions
   are evicted before creation is refused with an actionable error that says to close a
   terminal tab. After `+` creates a shell, the panel re-reads `GET /api/terminals` so any
-  evicted exited tabs disappear immediately.
+  evicted exited tabs disappear immediately. The desktop panel and the request drawer
+  build xterm from one shared option set (`src/web/src/terminalOptions.ts`), so the font,
+  cursor, theme, and 5000-line scrollback cannot drift between them.
   The daemon is a separate user unit, so shells and scrollback survive a brain restart;
   a daemon restart or host reboot still loses them. In daemon mode a normal brain
   shutdown only disposes client sockets; the in-process fallback still closes its PTYs.

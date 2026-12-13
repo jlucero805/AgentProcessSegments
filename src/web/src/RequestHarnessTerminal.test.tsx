@@ -261,11 +261,19 @@ describe('RequestHarnessTerminal', () => {
     await waitFor(() => expect(xtermMock.terminals).toHaveLength(1));
     const term = xtermMock.terminals[0];
     expect(term.options).toMatchObject({
+      cursorBlink: true,
       fontFamily: MONO_FONT_STACK,
       fontSize: MONO_FONT_SIZE,
       lineHeight: MONO_LINE_HEIGHT,
       fontWeight: '400',
       fontWeightBold: '700',
+      scrollback: 5000,
+      theme: {
+        background: '#09090b',
+        foreground: '#d4d4d8',
+        cursor: '#a1a1aa',
+        selectionBackground: '#3f3f46',
+      },
     });
     await waitFor(() => {
       const body = screen

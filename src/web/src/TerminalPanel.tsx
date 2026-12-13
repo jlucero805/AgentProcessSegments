@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import type { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, describeError } from './api';
-import {
-  MONO_FONT_SIZE,
-  MONO_FONT_STACK,
-  MONO_LINE_HEIGHT,
-  remeasureTerminal,
-  waitForMonoFont,
-} from './fonts';
+import { remeasureTerminal, waitForMonoFont } from './fonts';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { usePanelSize } from './panelSize';
 import {
@@ -24,6 +17,7 @@ import {
   updateTerminalLayout,
 } from './terminalLayout';
 import { recordTerminalSize } from './terminalMetrics';
+import { createTerminal } from './terminalOptions';
 import { sameTerminalSessions, TERMINAL_SYNC_INTERVAL_MS } from './terminalSync';
 import type { TerminalSessionInfo, TerminalStatus } from './types';
 import { Button, IconButton, cn } from './ui';
@@ -420,30 +414,7 @@ export function TerminalPanel({
     const container = containerRef.current;
     if (!container) return;
 
-    const term = new Terminal({
-      cursorBlink: true,
-      fontFamily: MONO_FONT_STACK,
-      fontSize: MONO_FONT_SIZE,
-      lineHeight: MONO_LINE_HEIGHT,
-      fontWeight: '400',
-      fontWeightBold: '700',
-      scrollback: 5000,
-      theme: {
-        background: '#09090b',
-        foreground: '#d4d4d8',
-        cursor: '#a1a1aa',
-        selectionBackground: '#3f3f46',
-      },
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(container);
-    try {
-      fit.fit();
-      recordTerminalSize(container, term);
-    } catch {
-      // The panel may mount while its height is still settling.
-    }
+    const { term, fit } = createTerminal(container);
     termRef.current = term;
     hasOutput.current = false;
 

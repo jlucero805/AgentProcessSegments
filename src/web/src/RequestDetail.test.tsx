@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it, vi } from 'vitest';
 import { RequestDetail } from './RequestDetail';
 import { jsonResponse, makeCellsFeed, makeRequest, makeUsageResponse } from './test/fixtures';
-import type { CellDetail, UsageResponse, UsageTotals } from './types';
+import type { CellDetail, Request, TranscriptMsg, UsageResponse, UsageTotals } from './types';
 
 // The harness override reloads models and the request. Give its queries and
 // whole-case budget room under full-suite load while keeping them bounded.
@@ -490,5 +490,275 @@ describe('RequestDetail usage cache card', () => {
     await act(async () => {});
 
     expect(screen.queryByTestId('request-usage-card')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+});
+
+interface PendingFetch {
+  url: string;
+  respond: (body: unknown) => void;
+  fail: () => void;
+}
+
+function deferredFetch(url: string): { pending: PendingFetch; promise: Promise<Response> } {
+  let settle!: { respond: (body: unknown) => void; fail: () => void };
+  const promise = new Promise<Response>((resolve, reject) => {
+    settle = {
+      respond: (body) => resolve(jsonResponse(body)),
+      fail: () => reject(new Error(`${url} failed`)),
+    };
+  });
+  return { pending: { url, ...settle }, promise };
+}
+
+// Two request ids on one fetch stub: rows and thread data answer immediately
+// unless a test gates them, so a stale response can be released on demand.
+function installSwitchingFetch(options: {
+  rows: Record<string, Request>;
+  usage?: Record<string, UsageResponse>;
+  transcripts?: Record<string, TranscriptMsg[]>;
+  gateRequests?: string[];
+  gateUsage?: string[];
+  gateClarify?: string[];
+}) {
+  const pending: PendingFetch[] = [];
+  const patched: Record<string, unknown>[] = [];
+  const urls: string[] = [];
+  const hold = (url: string) => {
+    const entry = deferredFetch(url);
+    pending.push(entry.pending);
+    return entry.promise;
+  };
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      urls.push(url);
+      const method = init?.method ?? 'GET';
+
+      const row = /^\/api\/requests\/([^/?]+)$/.exec(url);
+      if (row) {
+        const requestId = row[1]!;
+        if (method === 'PATCH') {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          patched.push(body);
+          return jsonResponse({ ...options.rows[requestId], ...body });
+        }
+        if (options.gateRequests?.includes(requestId)) return hold(url);
+        return jsonResponse(options.rows[requestId]);
+      }
+      const clarify = /^\/api\/requests\/([^/?]+)\/clarify$/.exec(url);
+      if (clarify) {
+        const requestId = clarify[1]!;
+        if (options.gateClarify?.includes(requestId)) return hold(url);
+        return jsonResponse({
+          started: false,
+          transcript: options.transcripts?.[requestId] ?? [],
+        });
+      }
+      const ensure = /^\/api\/requests\/([^/?]+)\/harness-terminal\/ensure$/.exec(url);
+      if (ensure) {
+        const session = {
+          id: `${ensure[1]}-harness`,
+          pid: 1,
+          shell: 'opencode',
+          cwd: '/tmp/harness',
+          createdAt: 1,
+          lastActivityAt: 1,
+          attached: 1,
+          alive: true,
+          exitCode: null,
+          kind: 'harness',
+        };
+        return jsonResponse({ session, created: true, sessions: [session] });
+      }
+      const seen = /^\/api\/requests\/([^/?]+)\/seen$/.exec(url);
+      if (seen) return jsonResponse(options.rows[seen[1]!]);
+      if (url.startsWith('/api/usage')) {
+        const requestId = new URL(url, 'http://aps.test').searchParams.get('requestId') ?? '';
+        if (options.gateUsage?.includes(requestId)) return hold(url);
+        const usage = options.usage?.[requestId];
+        return usage
+          ? jsonResponse(usage)
+          : jsonResponse({ error: 'not_found', message: 'no usage' }, 404);
+      }
+      if (url === '/api/commands') return jsonResponse([]);
+      if (url.startsWith('/api/skills')) return jsonResponse([]);
+      if (url.startsWith('/api/models')) return jsonResponse(models('claude'));
+      return jsonResponse([]);
+    }),
+  );
+  return { pending, patched, urls };
+}
+
+describe('RequestDetail card switching', () => {
+  const first = makeRequest({
+    id: 'req-1',
+    cellId: cell.id,
+    model: 'claude-opus-5-5',
+    title: 'First request',
+  });
+  const second = makeRequest({
+    id: 'req-2',
+    cellId: cell.id,
+    model: 'claude-opus-5-5',
+    title: 'Second request',
+  });
+
+  function drawer(requestId: string, onError: (message: string) => void = () => {}) {
+    return (
+      <RequestDetail
+        id={requestId}
+        onClose={() => {}}
+        onError={onError}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />
+    );
+  }
+
+  function usageWithTurns(turns: number): UsageResponse {
+    const usage = makeUsageResponse();
+    return { ...usage, totals: { ...usage.totals, turns } };
+  }
+
+  it('ignores a slower request response from the card the drawer already left', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-1', 'req-2'],
+    });
+    const view = render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    view.rerender(drawer('req-2', onError));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const [stale, newest] = pending.splice(0);
+    expect(stale!.url).toContain('/api/requests/req-1');
+    expect(newest!.url).toContain('/api/requests/req-2');
+
+    expect(screen.getByText('Loading request...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+
+    await act(async () => {
+      newest!.respond(second);
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+
+    await act(async () => {
+      stale!.respond(first);
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.queryByText('First request')).not.toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps the newest response when the operator switches away and back', async () => {
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-1'],
+    });
+    const view = render(drawer('req-1'));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    view.rerender(drawer('req-2'));
+    expect(await screen.findByText('Second request')).toBeInTheDocument();
+
+    view.rerender(drawer('req-1'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const [stale, newest] = pending.splice(0);
+
+    await act(async () => {
+      newest!.respond({ ...first, title: 'First request (fresh)' });
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('First request (fresh)');
+
+    await act(async () => {
+      stale!.respond({ ...first, title: 'First request (stale)' });
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('First request (fresh)');
+    expect(screen.queryByText('First request (stale)')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a slower usage response from the card the drawer already left', async () => {
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateUsage: ['req-1', 'req-2'],
+    });
+    const view = render(drawer('req-1'));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    view.rerender(drawer('req-2'));
+    expect(await screen.findByText('Second request')).toBeInTheDocument();
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const [stale, newest] = pending.splice(0);
+    expect(stale!.url).toContain('requestId=req-1');
+    expect(newest!.url).toContain('requestId=req-2');
+
+    await act(async () => {
+      newest!.respond(usageWithTurns(11));
+    });
+    const card = await screen.findByTestId('request-usage-card');
+    expect(within(card).getByText('11')).toBeInTheDocument();
+
+    await act(async () => {
+      stale!.respond(usageWithTurns(3));
+    });
+    expect(within(card).getByText('11')).toBeInTheDocument();
+    expect(within(card).queryByText('3')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps the usage card when a superseded usage request fails', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateUsage: ['req-1', 'req-2'],
+    });
+    const view = render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    view.rerender(drawer('req-2', onError));
+    expect(await screen.findByText('Second request')).toBeInTheDocument();
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const [stale, newest] = pending.splice(0);
+
+    await act(async () => {
+      newest!.respond(usageWithTurns(11));
+    });
+    const card = await screen.findByTestId('request-usage-card');
+
+    await act(async () => {
+      stale!.fail();
+    });
+    expect(within(card).getByText('11')).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('shows the loading state until the new card row and thread land together', async () => {
+    const doneFirst = { ...first, state: 'done' as const };
+    const doneSecond = { ...second, state: 'done' as const };
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': doneFirst, 'req-2': doneSecond },
+      transcripts: {
+        'req-1': [{ role: 'agent', kind: 'text', text: 'first card output', ts: 1 }],
+      },
+      gateClarify: ['req-2'],
+    });
+    const view = render(drawer('req-1'));
+
+    expect(await screen.findByText('first card output')).toBeInTheDocument();
+    view.rerender(drawer('req-2'));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(screen.getByText('Loading request...')).toBeInTheDocument();
+    expect(screen.queryByText('first card output')).not.toBeInTheDocument();
+
+    await act(async () => {
+      pending[0]!.respond({
+        started: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'second card output', ts: 2 }],
+      });
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.getByText('second card output')).toBeInTheDocument();
+    expect(screen.queryByText('first card output')).not.toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });

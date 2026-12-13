@@ -77,7 +77,7 @@ describe('per-request git worktrees', () => {
 
     writeFileSync(path.join(b.cwd, 'only-b.txt'), 'b');
     expect(existsSync(path.join(a.cwd, 'only-b.txt'))).toBe(false);
-  });
+  }, 30_000);
 
   it('reuses an existing checkout instead of recreating it', async () => {
     const repo = makeRepo();
@@ -90,7 +90,7 @@ describe('per-request git worktrees', () => {
 
     expect(second.cwd).toBe(first.cwd);
     expect(existsSync(path.join(first.cwd, 'kept.txt'))).toBe(true);
-  });
+  }, 30_000);
 
   it('removes the checkout and keeps the branch', async () => {
     const repo = makeRepo();
@@ -102,7 +102,7 @@ describe('per-request git worktrees', () => {
 
     expect(existsSync(worktree.cwd)).toBe(false);
     expect(branches(repo)).toContain('aps/req-d');
-  });
+  }, 30_000);
 
   it('reuses a legacy sbox branch instead of creating the new prefix', async () => {
     const repo = makeRepo();
@@ -312,7 +312,7 @@ describe('per-request git worktrees', () => {
 
     expect(result.isolated).toBe(true);
     expect(calls).toEqual([]);
-  });
+  }, 30_000);
 
   it('falls back without an error sink', async () => {
     const base = tempDir();
@@ -342,7 +342,7 @@ describe('worktree removal helper', () => {
 
     expect(existsSync(worktree.cwd)).toBe(false);
     expect(branches(repo)).toContain('aps/req-rm');
-  });
+  }, 30_000);
 
   it('resolves the common repository from the checkout when no hint is given', async () => {
     const repo = makeRepo();
@@ -354,7 +354,7 @@ describe('worktree removal helper', () => {
 
     expect(existsSync(worktree.cwd)).toBe(false);
     expect(branches(repo)).toContain('aps/req-orphan');
-  });
+  }, 30_000);
 
   it('throws for a plain directory and removeWorktree still swallows its failure', async () => {
     const plain = tempDir();

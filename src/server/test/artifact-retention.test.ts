@@ -254,7 +254,7 @@ describe('ArtifactRetention', () => {
     expect(existsSync(dir)).toBe(false);
     expect(listWorktrees(repo)).not.toContain(dir);
     expect(branchExists(repo, `aps/${request.id}`)).toBe(true);
-  });
+  }, 30_000);
 
   it('removes an orphan checkout with no request row', async () => {
     const env = makeEnv();
@@ -280,7 +280,7 @@ describe('ArtifactRetention', () => {
 
     expect(existsSync(dir)).toBe(false);
     expect(branchExists(repo, `aps/${request.id}`)).toBe(true);
-  });
+  }, 30_000);
 
   it('removes a checkout when a non-terminal request has no target repo', async () => {
     const env = makeEnv();
@@ -306,7 +306,7 @@ describe('ArtifactRetention', () => {
     await retention.runOnce();
 
     expect(existsSync(dir)).toBe(false);
-  });
+  }, 30_000);
 
   it('keeps a non-terminal checkout with a live target repo', async () => {
     const env = makeEnv();
@@ -331,7 +331,7 @@ describe('ArtifactRetention', () => {
     await retention.runOnce();
 
     expect(existsSync(dir)).toBe(true);
-  });
+  }, 30_000);
 
   it('removes a plain worktree directory with the rm fallback without reporting an error', async () => {
     const env = makeEnv();
@@ -379,7 +379,7 @@ describe('ArtifactRetention', () => {
     await retention.runOnce();
 
     expect(listWorktrees(repo)).not.toContain(dir);
-  });
+  }, 30_000);
 
   it('drains a backlog with a small batch size', async () => {
     const env = makeEnv();

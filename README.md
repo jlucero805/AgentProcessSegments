@@ -965,10 +965,12 @@ reviewed `eslint-disable-next-line no-restricted-syntax -- <reason>` exemptions,
 
 Process-spawning server tests also carry an explicit per-test timeout: every test in
 `cutover.test.ts`, `upgrade.test.ts`, `http.test.ts`, and `dev-preflight.test.ts`, plus
-any test that directly calls `makeApp`, `runProcess`, or a child-process spawn API,
-must pass a third argument such as `30_000` or `TEST_TIMEOUT`.
-`src/server/test/test-timeout-guard.test.ts` rejects a missing bound and names the file
-and test. The rest of the suite keeps Vitest's 5 s default.
+any test that calls `makeApp`, `runProcess`, or a child-process spawn API — directly or
+through a helper function defined in the same test file — must pass a third argument
+such as `30_000` or `TEST_TIMEOUT`. `src/server/test/test-timeout-guard.test.ts` rejects a
+missing bound and names the file and test. The scanner follows same-file wrapper
+functions transitively; imported production helpers, object/class methods, and wrapper
+aliases remain out of reach. The rest of the suite keeps Vitest's 5 s default.
 
 Permission assertions use `modeOf()` from `src/server/test/tmp.ts`; `src/server/test/tmp.test.ts`
 rejects local copies of that helper and inline `mode & 0o777` masks.

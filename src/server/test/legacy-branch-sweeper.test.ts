@@ -93,7 +93,7 @@ describe('legacy branch sweeper', () => {
     } finally {
       db.close();
     }
-  });
+  }, 30_000);
 
   it('skips a row with a live turn', async () => {
     const repoDir = makeRepo();
@@ -115,7 +115,7 @@ describe('legacy branch sweeper', () => {
     } finally {
       db.close();
     }
-  });
+  }, 30_000);
 
   it('logs a git failure and still resolves', async () => {
     const repoDir = makeRepo();
@@ -146,7 +146,7 @@ describe('legacy branch sweeper', () => {
     } finally {
       db.close();
     }
-  });
+  }, 30_000);
 
   it('joins a concurrent run instead of starting a second sweep', async () => {
     const db = openDb(':memory:');

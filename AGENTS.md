@@ -264,13 +264,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   or empty keeps the capped default inside the stress run.
 - **Script, HTTP, and process-spawning server tests carry an explicit timeout.** The
   four integration files (`src/server/test/cutover.test.ts`, `upgrade.test.ts`,
-  `http.test.ts`, `dev-preflight.test.ts`) and any test elsewhere that directly calls
-  `makeApp`, `runProcess`, or a `node:child_process` spawn API must pass a third
-  `it`/`test` argument, for example `30_000` or a local `TEST_TIMEOUT`. The rest of the
-  suite keeps Vitest's 5 s default; do not add a global `testTimeout`.
+  `http.test.ts`, `dev-preflight.test.ts`) and any test elsewhere that calls `makeApp`,
+  `runProcess`, or a `node:child_process` spawn API — directly or through a helper
+  function defined in the same test file — must pass a third `it`/`test` argument, for
+  example `30_000` or a local `TEST_TIMEOUT`. The rest of the suite keeps Vitest's 5 s
+  default; do not add a global `testTimeout`.
   `src/server/test/test-timeout-guard.test.ts` enforces this and names the file and
-  test. The scanner does not follow wrapper functions; wrapper-mediated spawns are a
-  separate sweep.
+  test. The scanner follows same-file wrapper functions transitively; imported production
+  helpers, object/class methods, wrapper aliases, and higher-order passing remain out of
+  reach and are a separate sweep.
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair

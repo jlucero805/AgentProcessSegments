@@ -95,7 +95,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual(dirs.slice(2));
     expect(result.stdout).toContain('2 run directories pruned');
-  });
+  }, 30_000);
 
   it('keeps every run modified inside the age window', async ({ signal }) => {
     const { root, runs } = workspace();
@@ -111,7 +111,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual(dirs.slice(9));
     expect(result.stdout).toContain('9 run directories pruned');
-  });
+  }, 30_000);
 
   it('never removes the latest target or the only successful run', async ({ signal }) => {
     const { root, runs } = workspace();
@@ -130,7 +130,7 @@ describe('prune-cutover-runs script', () => {
     expect(list(runs)).toEqual([first, second, sixth]);
     expect(result.stdout).toContain('(latest)');
     expect(result.stdout).toContain('(rollback point)');
-  });
+  }, 30_000);
 
   it('keeps upgrade runs by the upgrade layout and terminal states', async ({ signal }) => {
     const { root, runs } = workspace('upgrade');
@@ -166,7 +166,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.stdout).toContain('(latest)');
     expect(result.stdout).toContain('(rollback point)');
     expect(result.stdout).toContain('incomplete within 7d');
-  });
+  }, 30_000);
 
   it('protects upgrades/latest and does not report it as a foreign entry', async ({ signal }) => {
     const { root, runs } = workspace('upgrade');
@@ -185,7 +185,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.stdout).toContain('(latest)');
     expect(result.stdout).toContain('(rollback point)');
     expect(result.stdout).not.toContain('skip   latest');
-  });
+  }, 30_000);
 
   it('scans only the upgrade directory for --kind upgrade', async ({ signal }) => {
     const root = tmpDir('prune-upgrade-layout');
@@ -205,7 +205,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.status).toBe(0);
     expect(list(cutoverRuns)).toEqual(['20260101T000000Z']);
     expect(list(upgradeRuns)).toEqual([]);
-  });
+  }, 30_000);
 
   it('gives incomplete runs a grace window and then removes them', async ({ signal }) => {
     const { root, runs } = workspace();
@@ -243,7 +243,7 @@ describe('prune-cutover-runs script', () => {
     ], { signal });
     expect(result.status).toBe(0);
     expect(list(runs)).toEqual([recent[2]]);
-  });
+  }, 30_000);
 
   it('ignores foreign entries and a dangling latest link', async ({ signal }) => {
     const { root, runs } = workspace();
@@ -266,7 +266,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.stdout).toContain('2 run directories pruned');
     expect(result.stdout).toContain('skip   README.txt');
     expect(result.stderr).toContain('missing run directory');
-  });
+  }, 30_000);
 
   it('changes nothing in dry-run mode', async ({ signal }) => {
     const { root, runs } = workspace();
@@ -283,7 +283,7 @@ describe('prune-cutover-runs script', () => {
     expect(result.stdout).toContain('prune  20260101T000000Z');
     expect(result.stdout).toContain('4 run directories pruned');
     expect(result.stdout).toContain('(dry run: nothing removed)');
-  });
+  }, 30_000);
 
   it('reports usage errors and treats a missing root as empty', async ({ signal }) => {
     const { root } = workspace();
@@ -331,5 +331,5 @@ describe('prune-cutover-runs script', () => {
     expect(second.status).toBe(0);
     expect(list(runs)).toEqual(remaining);
     expect(second.stdout).toContain('0 run directories pruned');
-  });
+  }, 30_000);
 });

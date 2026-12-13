@@ -265,6 +265,8 @@ export interface RequestHarnessTerminalProps {
   harnessLabel: string;
   modelLabel: string;
   effortLabel: string;
+  /** Request branch for the header label; falls back to the PTY cwd when absent. */
+  branch?: string | null;
   onError: (message: string) => void;
   /** Read-only structured transcript for diagnosis; never used as the chat. */
   transcript?: TranscriptMsg[];
@@ -282,6 +284,7 @@ export function RequestHarnessTerminal({
   harnessLabel,
   modelLabel,
   effortLabel,
+  branch,
   onError,
   transcript,
   fallback,
@@ -448,6 +451,18 @@ export function RequestHarnessTerminal({
   // The transcript is a read-only view of the conversation, not a terminal
   // surface, so it carries none of the terminal's lifecycle chrome.
   const transcriptView = showTranscript && Boolean(transcript);
+  // The request branch identifies the checkout better than the host-specific
+  // worktree path; keep the cwd until a branch exists.
+  const contextLabel =
+    phase === 'busy'
+      ? 'master working'
+      : phase === 'exited'
+        ? 'exited'
+        : connection === 'reconnecting'
+          ? 'reconnecting…'
+          : session
+            ? branch?.trim() || session.cwd
+            : '';
 
   return (
     <section
@@ -482,16 +497,12 @@ export function RequestHarnessTerminal({
         </span>
         <span className="min-w-0 flex-1" />
         {transcriptView ? null : (
-          <span className="text-[11px] text-zinc-500">
-            {phase === 'busy'
-              ? 'master working'
-              : phase === 'exited'
-                ? 'exited'
-                : connection === 'reconnecting'
-                  ? 'reconnecting…'
-                  : session
-                    ? session.cwd
-                    : ''}
+          <span
+            data-testid="request-terminal-context"
+            className="max-w-48 truncate text-[11px] text-zinc-500"
+            title={contextLabel || undefined}
+          >
+            {contextLabel}
           </span>
         )}
         {transcript ? (

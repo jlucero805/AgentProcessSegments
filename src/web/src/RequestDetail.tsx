@@ -686,6 +686,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
               harnessLabel={harnessLabel}
               modelLabel={form?.model ?? ''}
               effortLabel={form?.effort ?? ''}
+              branch={request.branch}
               onError={onError}
               transcript={transcript}
               fallback={

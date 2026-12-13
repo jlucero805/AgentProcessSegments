@@ -108,13 +108,14 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | unde
   return calls;
 }
 
-function renderPane(fallback?: ReactNode) {
+function renderPane(fallback?: ReactNode, branch?: string | null) {
   return render(
     <RequestHarnessTerminal
       requestId="req-1"
       harnessLabel="OpenCode"
       modelLabel="model-a"
       effortLabel=""
+      branch={branch}
       onError={() => {}}
       fallback={fallback}
     />,
@@ -170,6 +171,62 @@ describe('RequestHarnessTerminal', () => {
     expect(FakeWebSocket.instances[0]?.sent).toContain(
       JSON.stringify({ type: 'input', data: 'ls' }),
     );
+  });
+
+  it('shows the request branch instead of the worktree path', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    renderPane(undefined, 'aps/req-1');
+
+    const context = screen.getByTestId('request-terminal-context');
+    await waitFor(() => expect(context).toHaveTextContent('aps/req-1'));
+    expect(context).not.toHaveTextContent('/tmp/request');
+    expect(context).toHaveAttribute('title', 'aps/req-1');
+  });
+
+  it('falls back to the session cwd when the request has no branch', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    const { rerender } = renderPane();
+    const context = screen.getByTestId('request-terminal-context');
+    await waitFor(() => expect(context).toHaveTextContent('/tmp/request'));
+
+    for (const branch of [null, '', '   '] as const) {
+      rerender(
+        <RequestHarnessTerminal
+          requestId="req-1"
+          harnessLabel="OpenCode"
+          modelLabel="model-a"
+          effortLabel=""
+          branch={branch}
+          onError={() => {}}
+        />,
+      );
+      expect(context).toHaveTextContent('/tmp/request');
+      expect(context).toHaveAttribute('title', '/tmp/request');
+    }
+  });
+
+  it('shows reconnecting instead of the branch while the socket retries', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    renderPane(undefined, 'aps/req-1');
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const context = screen.getByTestId('request-terminal-context');
+    await waitFor(() => expect(context).toHaveTextContent('aps/req-1'));
+
+    act(() => FakeWebSocket.instances[0]?.onclose?.({ code: 1006 }));
+
+    expect(context).toHaveTextContent('reconnecting…');
   });
 
   it('creates xterm with the bundled mono stack and publishes the fitted size', async () => {
@@ -253,11 +310,12 @@ describe('RequestHarnessTerminal', () => {
       return undefined;
     });
 
-    renderPane(<div data-testid="fallback-chat">live master transcript</div>);
+    renderPane(<div data-testid="fallback-chat">live master transcript</div>, 'aps/req-1');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(screen.getByText(/Master is working/i)).toBeInTheDocument();
+    expect(screen.getByTestId('request-terminal-context')).toHaveTextContent('master working');
     expect(screen.getByTestId('fallback-chat')).toBeInTheDocument();
     expect(screen.queryByLabelText('Request terminal output')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
@@ -360,15 +418,40 @@ describe('RequestHarnessTerminal', () => {
       return undefined;
     });
 
-    const { rerender } = renderPane();
+    const onError = () => {};
+    const { rerender } = render(
+      <RequestHarnessTerminal
+        requestId="req-1"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch="aps/req-1"
+        onError={onError}
+      />,
+    );
     await waitFor(() => expect(ensures).toBe(1));
+    rerender(
+      <RequestHarnessTerminal
+        requestId="req-1"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch="aps/req-2"
+        onError={onError}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('request-terminal-context')).toHaveTextContent('aps/req-2'),
+    );
+    expect(ensures).toBe(1);
     rerender(
       <RequestHarnessTerminal
         requestId="req-1"
         harnessLabel="OpenCode"
         modelLabel="model-b"
         effortLabel=""
-        onError={() => {}}
+        branch="aps/req-2"
+        onError={onError}
       />,
     );
     await waitFor(() => expect(ensures).toBe(2));

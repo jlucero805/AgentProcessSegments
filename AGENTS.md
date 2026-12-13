@@ -457,7 +457,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **Request chats are leased harness terminals.** The request drawer mounts a PTY running
   the selected harness TUI; the browser never supplies its command, args, env, or cwd.
   `Engine.prepareInteractive` derives them from the request worktree and generated MCP
-  config. `HarnessTerminalService` owns the single-driver lease. Only real input
+  config. `HarnessTerminalService` owns the single-driver lease. The pane header shows the
+  request branch (when one exists), not the absolute worktree path. Only real input
   (keystroke/paste) refreshes it; attach/focus/resize/replay do not. Opening or
   re-ensuring never invents input, so an unused pane is immediately eligible for a
   takeover (`APS_TERMINAL_IDLE_MS`, default 60 s after the last real input). A master turn defers while fresh
@@ -553,7 +554,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   the environment report/check mode stops being wired, or when a capture stops writing
   through the staging path. The request capture opens the thread's `data-view="transcript"`
   view, so the committed image shows the structured transcript with no terminal status,
-  cwd, Close, or Reopen chrome; a live harness TUI is never captured. The capture also
+  branch, Close, or Reopen chrome; a live harness TUI is never captured. The capture also
   refuses a missing, corrupt, or mismatched
   `src/web/dist/.build.json` or `src/server/dist/.build.json` before any image is
   written; `scripts/e2e/build-freshness.test.mjs` proves that policy and

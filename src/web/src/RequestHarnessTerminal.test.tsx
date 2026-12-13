@@ -122,13 +122,14 @@ function renderPane(fallback?: ReactNode, branch?: string | null) {
   );
 }
 
-function renderTranscriptPane(transcript: TranscriptMsg[]) {
+function renderTranscriptPane(transcript: TranscriptMsg[], branch?: string | null) {
   return render(
     <RequestHarnessTerminal
       requestId="req-1"
       harnessLabel="OpenCode"
       modelLabel="model-a"
       effortLabel=""
+      branch={branch}
       onError={() => {}}
       transcript={transcript}
     />,
@@ -173,29 +174,42 @@ describe('RequestHarnessTerminal', () => {
     );
   });
 
-  it('shows the request branch instead of the worktree path', async () => {
+  it('shows the request branch instead of the worktree path and hides it in the transcript view', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     stubFetch((url) =>
       url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
     );
 
-    renderPane(undefined, 'aps/req-1');
+    renderTranscriptPane(
+      [{ role: 'you', kind: 'text', text: 'Branch transcript line', ts: 1 }],
+      'aps/req-1',
+    );
 
-    const context = screen.getByTestId('request-terminal-context');
+    let context = screen.getByTestId('request-terminal-context');
     await waitFor(() => expect(context).toHaveTextContent('aps/req-1'));
     expect(context).not.toHaveTextContent('/tmp/request');
     expect(context).toHaveAttribute('title', 'aps/req-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+    expect(await screen.findByText('Branch transcript line')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-terminal-context')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+    context = await screen.findByTestId('request-terminal-context');
+    expect(context).toHaveTextContent('aps/req-1');
   });
 
-  it('falls back to the session cwd when the request has no branch', async () => {
+  it('shows no location when the request has no branch', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     stubFetch((url) =>
       url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
     );
 
     const { rerender } = renderPane();
-    const context = screen.getByTestId('request-terminal-context');
-    await waitFor(() => expect(context).toHaveTextContent('/tmp/request'));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    let context = screen.getByTestId('request-terminal-context');
+    expect(context.textContent).toBe('');
+    expect(context).not.toHaveAttribute('title');
 
     for (const branch of [null, '', '   '] as const) {
       rerender(
@@ -208,8 +222,10 @@ describe('RequestHarnessTerminal', () => {
           onError={() => {}}
         />,
       );
-      expect(context).toHaveTextContent('/tmp/request');
-      expect(context).toHaveAttribute('title', '/tmp/request');
+      context = screen.getByTestId('request-terminal-context');
+      expect(context.textContent).toBe('');
+      expect(context).not.toHaveAttribute('title');
+      expect(context).not.toHaveTextContent('/tmp/request');
     }
   });
 

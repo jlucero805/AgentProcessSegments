@@ -265,7 +265,7 @@ export interface RequestHarnessTerminalProps {
   harnessLabel: string;
   modelLabel: string;
   effortLabel: string;
-  /** Request branch for the header label; falls back to the PTY cwd when absent. */
+  /** Request branch for the header label; absent until a worktree branch exists. */
   branch?: string | null;
   onError: (message: string) => void;
   /** Read-only structured transcript for diagnosis; never used as the chat. */
@@ -452,7 +452,7 @@ export function RequestHarnessTerminal({
   // surface, so it carries none of the terminal's lifecycle chrome.
   const transcriptView = showTranscript && Boolean(transcript);
   // The request branch identifies the checkout better than the host-specific
-  // worktree path; keep the cwd until a branch exists.
+  // worktree path; a request without one shows no location.
   const contextLabel =
     phase === 'busy'
       ? 'master working'
@@ -461,7 +461,7 @@ export function RequestHarnessTerminal({
         : connection === 'reconnecting'
           ? 'reconnecting…'
           : session
-            ? branch?.trim() || session.cwd
+            ? branch?.trim() || ''
             : '';
 
   return (

@@ -114,7 +114,7 @@ has representative content without starting an agent turn.
 
 The request drawer image shows the thread's **Transcript** view. A pinned capture cannot
 reproduce a live harness TUI, so the structured transcript is the documented Thread state;
-opening it hides the terminal's status, cwd, and Close/Reopen controls, and the live
+opening it hides the terminal's status, branch, and Close/Reopen controls, and the live
 harness terminal itself is never captured.
 
 Regenerate them against the built SPA with the optional Puppeteer tool:

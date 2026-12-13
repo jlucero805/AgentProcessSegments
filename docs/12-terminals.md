@@ -174,16 +174,16 @@ The request drawer's **Thread** pane is a native harness terminal: a real PTY ru
 model/effort, plugins, and saved harness session id the structured turn path uses. It
 supports typing, approvals, slash commands, scrollback replay, resize/focus ownership,
 and reattach across reloads. Closing it keeps the harness conversation; reopening resumes
-the same session. The header identifies the checkout by the request branch, falling back
-to the worktree cwd until the request has a branch. The cell-master and KB chats still use
-the structured Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript
-renderer and does not attach to a PTY.
+the same session. The header identifies the checkout by the request branch; a request with
+no branch yet shows no location. The cell-master and KB chats still use the structured
+Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript renderer and
+does not attach to a PTY.
 
 The pane's **Transcript** toggle shows the read-only structured transcript of the same
 conversation. That view also omits the master-working and unavailable banners and the
-closed notice, along with the terminal status, branch (or cwd fallback), and Close/Reopen
-controls, because the terminal surface and its controls are not shown; the transcript
-never attaches to the PTY.
+closed notice, along with the terminal status, request branch, and Close/Reopen controls,
+because the terminal surface and its controls are not shown; the transcript never attaches
+to the PTY.
 
 ### Request harness terminals and the single-driver lease
 

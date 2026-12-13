@@ -4710,7 +4710,8 @@ the dead-terminal chrome in the product screenshot.
 **Cost.** The docs no longer show the product's primary harness chat, only its transcript
 view, and the transcript view cannot close or reopen the terminal while it is shown
 (toggle back first). The terminal view still shows its real exited state, and a future
-deterministic harness replay can supersede this decision.
+deterministic harness replay can supersede this decision. D183 later replaced the terminal
+view's worktree cwd with the request branch.
 
 ## D179. The SPA bundles JetBrains Mono, so mono text no longer uses a host font
 
@@ -4867,3 +4868,29 @@ symbol face in this change was rejected as a separate, larger recapture.
 `fonts-dejavu-mono` through apt's dependency graph; the record now documents the package
 that actually supplies a painted family rather than every package installed. A future
 fully host-independent capture still needs the symbol-fallback follow-up.
+
+## D183. The request terminal header shows the request branch, not its worktree path
+
+**Context.** D168 made the request drawer's Thread a native harness terminal. Its header
+used the session's absolute `cwd` (`$APS_DATA_DIR/worktrees/<id>`) as the only location
+label. That path is host-specific, can be long, and names the checkout rather than the
+branch; the drawer already showed `requests.branch` as a metadata pill.
+
+**Decision.** In the terminal view, the header's status slot shows the branch stored on
+the request (typically `aps/<id>`, a legacy `sbox/<id>`, or the branch an existing
+worktree is checked out on) instead of `session.cwd`. The busy, exited, and reconnecting
+labels keep their precedence. A null branch renders no location text; the SPA does not
+synthesize a branch name and does not fall back to the absolute path. The transcript view
+still omits the status slot, and the desktop `TerminalPanel` keeps its shell cwd.
+
+**Alternatives.** Showing the cwd's basename was rejected because it is the worktree id,
+not a branch. Deriving `aps/<id>` in the SPA was rejected because it duplicates the
+server's branch naming and can disagree with a legacy or custom checkout. Adding the
+branch to the harness-terminal status response was deferred because the drawer already
+owns `requests.branch` and is the only caller; a first ensure can still leave the label
+empty until the request reloads.
+
+**Cost.** A fresh terminal ensure can create `aps/<id>` after the drawer loaded its
+request, so the header can stay blank until a reload. The header no longer tells the
+operator where the checkout lives; the request metadata pill and the terminal API still
+expose the path when needed.

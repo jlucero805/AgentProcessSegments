@@ -863,7 +863,7 @@ src/web
   src/App.tsx         shell: nav, cell bar, board, usage page, detail drawer, Help route
   src/HelpPanel.tsx   full-height docs overlay: nav rail, markdown, on-this-page
   src/docs.ts         help slugs, relative link/image rewriting, heading anchors
-  src/Board.tsx       six columns, drag to any lane, agent badges
+  src/Board.tsx       six columns, drag cards to any lane, Left/Right lane reorder, agent badges
   src/UsagePage.tsx   overall/cell usage dashboard, reported/estimated cost chart
   src/ScorecardsPage.tsx persisted scorecard history: grouped per cell, flat cross-cell, or latest per cell
   src/Scorecard.tsx   shared markdown renderer for one report

@@ -288,6 +288,60 @@ test('--update bootstraps disk file counts before measuring, then writes measure
   assert.deepEqual(agents.command, { server: measured.server, web: measured.web });
 });
 
+test('--update lowers stale file counts when a test file was removed', () => {
+  const counts = { total: 15, server: 10, serverFiles: 2, web: 5, webFiles: 2 };
+  const disk = { serverFiles: 1, webFiles: 1 };
+  const measured = { total: 13, server: 9, serverFiles: 1, web: 4, webFiles: 1 };
+  const fixture = makeFixture({ counts, disk });
+  const stdout = capture();
+  const stderr = capture();
+  let sawBootstrap = false;
+
+  const code = main(['--update'], {
+    repoRoot: fixture,
+    measure: () => {
+      sawBootstrap = true;
+      const current = DOCS.map((file) =>
+        parseDoc(file, readFileSync(path.join(fixture, file), 'utf8')),
+      );
+      assert.deepEqual(
+        current.map((doc) => doc.counts.serverFiles),
+        [1, 1, 1],
+      );
+      assert.deepEqual(
+        current.map((doc) => doc.counts.webFiles),
+        [1, 1, 1],
+      );
+      assert.deepEqual(
+        current.map((doc) => doc.counts.server),
+        [10, 10, 10],
+      );
+      assert.deepEqual(consistencyProblems(current, disk), []);
+      return measured;
+    },
+    stdout: stdout.write,
+    stderr: stderr.write,
+  });
+
+  assert.equal(code, 0, stderr.text());
+  assert.equal(sawBootstrap, true);
+  assert.equal(stderr.text(), '');
+  assert.match(
+    stdout.text(),
+    /bootstrapped file counts in AGENTS\.md, README\.md, docs\/02-status\.md/,
+  );
+  for (const file of DOCS) {
+    const doc = parseDoc(file, readFileSync(path.join(fixture, file), 'utf8'));
+    assert.deepEqual(doc.counts, measured);
+    assert.doesNotMatch(doc.text, /2 server across 2 files|2 web across 2 files/);
+  }
+  const agents = parseDoc(
+    'AGENTS.md',
+    readFileSync(path.join(fixture, 'AGENTS.md'), 'utf8'),
+  );
+  assert.deepEqual(agents.command, { server: measured.server, web: measured.web });
+});
+
 test('--update refuses a missing quoted line before measuring or writing', () => {
   const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
   const fixture = makeFixture({

@@ -4547,17 +4547,27 @@ comparison against the committed bytes, so the only signal was an unexplained di
 frozen `CAPTURE_BROWSER_ARGS` constant and prints one environment block before the first
 shot: the exact `browser.version()`, `process.platform`/`process.arch`, viewport scale,
 pinned locale/timezone, the platform fonts Chromium used for the brand title's visible
-text (via CDP, or `unavailable`), and the flags. Before publishing it compares every staged PNG's SHA-256
-with the committed file and prints `unchanged`, `changed`, or `new` per image. The default
-run remains an atomic full-set refresh; the opt-in `--check-unchanged` mode validates the
-same captures but writes nothing and exits non-zero on any difference. The README states
-that the committed images are a rendering baseline and that a deliberate recapture must
-replace the full set.
+text (via CDP, or `unavailable`; D180 later widened this probe to every captured route's
+visible text owners), and the flags. Before publishing it compares every staged PNG's
+SHA-256 with the committed file and prints `unchanged`, `changed`, or `new` per image. The
+default run remains an atomic full-set refresh; the opt-in `--check-unchanged` mode
+validates the same captures but writes nothing and exits non-zero on any difference. The
+README states that the committed images are a rendering baseline and that a deliberate
+recapture must replace the full set.
 
 **Cost.** This reports and detects cross-host rendering drift; it does not eliminate it.
 No new Chromium flags, font bundle, exact Chrome pin, or committed environment manifest is
-added here. Those stronger reproducibility changes each require a deliberate full
-recapture and remain separate work.
+added here; D176 and D179 add the bundled Inter and JetBrains Mono faces later. Those
+stronger reproducibility changes each require a deliberate full recapture and remain
+separate work.
+
+**Superseded in part by D180.** The environment block no longer names one node's fonts:
+D180 sweeps every visible text owner on every captured route before the first shot and
+records the sorted family union, so `scripts/e2e/capture-environment.json` lists
+`DejaVu Sans`, `DejaVu Serif`, `Inter Variable`, and `JetBrains Mono`. D176 and D179
+bundle Inter and JetBrains Mono, so the DejaVu families are fallback-only for a missing
+asset or an uncovered glyph. The SHA-256 comparison and `--check-unchanged` behavior
+above are unchanged.
 
 ## D175. Screenshot captures pin one Chrome for Testing build and font package set (font pin superseded by D176, D179, D180, and D182)
 

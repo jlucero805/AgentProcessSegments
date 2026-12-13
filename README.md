@@ -907,7 +907,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2159 vitest cases: 1410 server cases across 72 files (state machine,
+`npm test` runs 2164 vitest cases: 1415 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -980,6 +980,7 @@ Permission assertions use `modeOf()` from `src/server/test/tmp.ts`; `src/server/
 rejects local copies of that helper and inline `mode & 0o777` masks.
 
 PID liveness waits use `expectProcessGone()` from `src/server/test/process-gone.ts`;
+it requires a positive integer PID and treats only `ESRCH` as proof the process is gone.
 `src/server/test/process-gone.test.ts` rejects inline `process.kill(pid, 0)` polls and
 local copies.
 

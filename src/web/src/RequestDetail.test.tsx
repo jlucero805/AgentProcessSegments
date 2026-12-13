@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it, vi } from 'vitest';
 import { RequestDetail } from './RequestDetail';
 import { jsonResponse, makeCellsFeed, makeRequest, makeUsageResponse } from './test/fixtures';
-import type { CellDetail, UsageResponse, UsageTotals } from './types';
+import type { CellDetail, Request, UsageResponse, UsageTotals } from './types';
 
 // The harness override reloads models and the request. Give its queries and
 // whole-case budget room under full-suite load while keeping them bounded.
@@ -490,5 +490,341 @@ describe('RequestDetail usage cache card', () => {
     await act(async () => {});
 
     expect(screen.queryByTestId('request-usage-card')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+});
+
+interface DrawerFetchOptions {
+  rowGate?: (id: string) => Promise<void> | undefined;
+  usageGate?: (id: string) => Promise<void> | undefined;
+  usage?: (id: string) => UsageResponse | 'fail';
+  workflow?: (url: string) => Response | undefined;
+}
+
+interface Gate {
+  promise: Promise<void>;
+  release: () => void;
+}
+
+function gate(): Gate {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+function gatesFor(): (id: string) => Gate {
+  const gates = new Map<string, Gate>();
+  return (id) => {
+    let found = gates.get(id);
+    if (!found) {
+      found = gate();
+      gates.set(id, found);
+    }
+    return found;
+  };
+}
+
+function drawerSession(requestId: string) {
+  return {
+    id: `harness-${requestId}`,
+    pid: 1,
+    shell: 'opencode',
+    cwd: '/tmp/harness',
+    createdAt: 1,
+    lastActivityAt: 1,
+    attached: 1,
+    alive: true,
+    exitCode: null,
+    kind: 'harness',
+  };
+}
+
+/** Serve any number of drawer requests so one test can switch between them. */
+function installDrawerFetch(requests: Request[], options: DrawerFetchOptions = {}) {
+  const urls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      urls.push(url);
+      if (options.workflow && init?.method === 'POST') {
+        const stream = options.workflow(url);
+        if (stream) return stream;
+      }
+      for (const request of requests) {
+        const base = `/api/requests/${request.id}`;
+        if (url === base && (init?.method ?? 'GET') === 'GET') {
+          const held = options.rowGate?.(request.id);
+          if (held) await held;
+          return jsonResponse(request);
+        }
+        if (url === `${base}/clarify`) {
+          return jsonResponse({ started: request.clarifyStarted, transcript: [] });
+        }
+        if (url === `${base}/seen`) return jsonResponse(request);
+        if (url === `${base}/harness-terminal/ensure`) {
+          const session = drawerSession(request.id);
+          return jsonResponse({ session, created: false, sessions: [session] });
+        }
+        if (url === `${base}/harness-terminal`) {
+          return jsonResponse({ humanHeld: false, owner: null, agentStatus: request.agentStatus });
+        }
+      }
+      if (url.startsWith('/api/usage')) {
+        const requestId = new URL(url, 'http://localhost').searchParams.get('requestId') ?? '';
+        const held = options.usageGate?.(requestId);
+        if (held) await held;
+        const usage = options.usage?.(requestId) ?? makeUsageResponse();
+        if (usage === 'fail') return jsonResponse({ error: 'boom', message: 'usage failed' }, 500);
+        return jsonResponse(usage);
+      }
+      if (url.startsWith('/api/models')) return jsonResponse(models('claude'));
+      if (url === '/api/commands') return jsonResponse([]);
+      if (url.startsWith('/api/skills')) return jsonResponse([]);
+      return jsonResponse([]);
+    }),
+  );
+  return { urls };
+}
+
+/** An NDJSON response whose events the test pushes after the drawer switches. */
+function controllableNdjson() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(streamController) {
+      controller = streamController;
+    },
+  });
+  const encoder = new TextEncoder();
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'application/x-ndjson' },
+    }),
+    push: (event: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)),
+    close: () => controller.close(),
+  };
+}
+
+function usageWithTurns(turns: number): UsageResponse {
+  const usage = makeUsageResponse();
+  return { ...usage, totals: { ...usage.totals, turns } };
+}
+
+describe('RequestDetail request switching', () => {
+  function drawerElement(
+    id: string,
+    handlers: { onError?: (message: string) => void; onChanged?: () => void; keyed?: boolean } = {},
+  ) {
+    return (
+      <RequestDetail
+        key={handlers.keyed ? id : undefined}
+        id={id}
+        onClose={() => {}}
+        onError={handlers.onError ?? (() => {})}
+        onChanged={handlers.onChanged}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />
+    );
+  }
+
+  it('keeps the newly selected request when an older row response lands last', async () => {
+    const gateFor = gatesFor();
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha request', body: 'alpha body', digest: 'alpha digest' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta request', body: 'beta body', digest: 'beta digest' });
+    installDrawerFetch([alpha, beta], { rowGate: (id) => gateFor(id).promise });
+
+    const view = render(drawerElement('req-1'));
+    await waitFor(() => expect(gateFor('req-1')).toBeDefined());
+    view.rerender(drawerElement('req-2'));
+    await waitFor(() => expect(gateFor('req-2')).toBeDefined());
+
+    await act(async () => {
+      gateFor('req-2').release();
+    });
+    expect(await screen.findByDisplayValue('Beta request')).toBeInTheDocument();
+
+    await act(async () => {
+      gateFor('req-1').release();
+      await Promise.resolve();
+    });
+    expect(screen.getByDisplayValue('Beta request')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Alpha request')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('alpha digest')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('drops an older row response that lands while the new request still loads', async () => {
+    const gateFor = gatesFor();
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha request', digest: 'alpha digest' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta request' });
+    installDrawerFetch([alpha, beta], { rowGate: (id) => gateFor(id).promise });
+
+    const view = render(drawerElement('req-1'));
+    await waitFor(() => expect(gateFor('req-1')).toBeDefined());
+    view.rerender(drawerElement('req-2'));
+    await waitFor(() => expect(gateFor('req-2')).toBeDefined());
+
+    await act(async () => {
+      gateFor('req-1').release();
+      await Promise.resolve();
+    });
+    expect(screen.queryByDisplayValue('Alpha request')).not.toBeInTheDocument();
+
+    await act(async () => {
+      gateFor('req-2').release();
+    });
+    expect(await screen.findByDisplayValue('Beta request')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Alpha request')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a slower usage response from a request the drawer left', async () => {
+    const gateFor = gatesFor();
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha request' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta request' });
+    installDrawerFetch([alpha, beta], {
+      usageGate: (id) => gateFor(id).promise,
+      usage: (id) => usageWithTurns(id === 'req-1' ? 7 : 3),
+    });
+
+    const view = render(drawerElement('req-1'));
+    expect(await screen.findByDisplayValue('Alpha request')).toBeInTheDocument();
+    view.rerender(drawerElement('req-2'));
+    expect(await screen.findByDisplayValue('Beta request')).toBeInTheDocument();
+
+    await act(async () => {
+      gateFor('req-2').release();
+    });
+    const card = await screen.findByTestId('request-usage-card', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    expect(within(card).getByText('3')).toBeInTheDocument();
+
+    await act(async () => {
+      gateFor('req-1').release();
+      await Promise.resolve();
+    });
+    const kept = await screen.findByTestId('request-usage-card');
+    expect(within(kept).getByText('3')).toBeInTheDocument();
+    expect(within(kept).queryByText('7')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a late usage failure from a request the drawer left', async () => {
+    const gateFor = gatesFor();
+    const onError = vi.fn();
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha request' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta request' });
+    installDrawerFetch([alpha, beta], {
+      usageGate: (id) => gateFor(id).promise,
+      usage: (id) => (id === 'req-1' ? 'fail' : usageWithTurns(3)),
+    });
+
+    const view = render(drawerElement('req-1', { onError }));
+    expect(await screen.findByDisplayValue('Alpha request')).toBeInTheDocument();
+    view.rerender(drawerElement('req-2', { onError }));
+    expect(await screen.findByDisplayValue('Beta request')).toBeInTheDocument();
+
+    await act(async () => {
+      gateFor('req-2').release();
+    });
+    const card = await screen.findByTestId('request-usage-card', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    expect(within(card).getByText('3')).toBeInTheDocument();
+
+    await act(async () => {
+      gateFor('req-1').release();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('request-usage-card')).toBeInTheDocument();
+    expect(within(screen.getByTestId('request-usage-card')).getByText('3')).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a workflow stream and its done payload after the drawer moved on', async () => {
+    const live = controllableNdjson();
+    const onError = vi.fn();
+    const onChanged = vi.fn();
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha request', state: 'clarify' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta request', state: 'clarify' });
+    installDrawerFetch([alpha, beta], {
+      workflow: (url) => (url === '/api/requests/req-1/dispatch' ? live.response : undefined),
+    });
+
+    const view = render(drawerElement('req-1', { onError, onChanged }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dispatch' }, { timeout: ASYNC_TIMEOUT_MS }));
+
+    view.rerender(drawerElement('req-2', { onError, onChanged }));
+    expect(await screen.findByDisplayValue('Beta request')).toBeInTheDocument();
+
+    await act(async () => {
+      live.push({ t: 'text', text: 'alpha stream' });
+      live.push({ t: 'error', message: 'alpha stream failed' });
+      live.push({
+        t: 'done',
+        request: alpha,
+        transcript: [{ role: 'agent', kind: 'text', text: 'alpha transcript', ts: 1 }],
+      });
+      live.close();
+      await Promise.resolve();
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalled();
+    expect(screen.queryByText('alpha stream')).not.toBeInTheDocument();
+    expect(screen.queryByText('alpha transcript')).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('Beta request')).toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('does not resync a request after the drawer moved on', async () => {
+    const live = controllableNdjson();
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha request', state: 'clarify' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta request', state: 'clarify' });
+    const { urls } = installDrawerFetch([alpha, beta], {
+      workflow: (url) => (url === '/api/requests/req-1/dispatch' ? live.response : undefined),
+    });
+
+    const view = render(drawerElement('req-1'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dispatch' }, { timeout: ASYNC_TIMEOUT_MS }));
+
+    view.rerender(drawerElement('req-2'));
+    expect(await screen.findByDisplayValue('Beta request')).toBeInTheDocument();
+    const before = urls.filter((url) => url === '/api/requests/req-1').length;
+
+    await act(async () => {
+      live.close();
+      await Promise.resolve();
+    });
+    expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(before);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('opens a clean drawer when the shell switches requests', async () => {
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha request' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta request' });
+    installDrawerFetch([alpha, beta]);
+
+    const view = render(drawerElement('req-1', { keyed: true }));
+    const title = await screen.findByDisplayValue('Alpha request');
+    fireEvent.change(title, { target: { value: 'Unsaved alpha edit' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Drop' }));
+    expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument();
+
+    view.rerender(drawerElement('req-2', { keyed: true }));
+    expect(await screen.findByDisplayValue('Beta request')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Unsaved alpha edit')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm?' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeInTheDocument();
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('fetches a request again after the drawer visited another one', async () => {
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha request' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta request' });
+    const { urls } = installDrawerFetch([alpha, beta]);
+
+    const view = render(drawerElement('req-1', { keyed: true }));
+    expect(await screen.findByDisplayValue('Alpha request')).toBeInTheDocument();
+    view.rerender(drawerElement('req-2', { keyed: true }));
+    expect(await screen.findByDisplayValue('Beta request')).toBeInTheDocument();
+    view.rerender(drawerElement('req-1', { keyed: true }));
+    expect(await screen.findByDisplayValue('Alpha request')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Beta request')).not.toBeInTheDocument();
+    expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(2);
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });

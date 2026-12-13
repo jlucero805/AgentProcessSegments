@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import {
@@ -300,7 +300,9 @@ function installFetch(
   cells: CellDetail[] = [],
   budgetAlerts: BudgetAlert[] = [],
   feedReports: unknown[] = [],
+  extra: { requests?: Request[]; rowGate?: (id: string) => Promise<void> | undefined } = {},
 ) {
+  const requests = [request, ...(extra.requests ?? [])];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/cells') return jsonResponse(cells);
@@ -417,24 +419,33 @@ function installFetch(
     }
     if (url.startsWith('/api/summaries')) return jsonResponse([]);
     if (url.startsWith('/api/usage')) return jsonResponse(makeUsageResponse());
-    if (url === `/api/requests/${request.id}`) return jsonResponse(request);
-    if (url === `/api/requests/${request.id}/clarify`) {
-      return jsonResponse({ started: request.clarifyStarted, transcript });
+    for (const candidate of requests) {
+      const base = `/api/requests/${candidate.id}`;
+      if (url === base) {
+        const held = extra.rowGate?.(candidate.id);
+        if (held) await held;
+        return jsonResponse(candidate);
+      }
+      if (url === `${base}/clarify`) {
+        return jsonResponse({ started: candidate.clarifyStarted, transcript });
+      }
+      if (url === `${base}/clarify/stream`) {
+        return jsonResponse({ active: false });
+      }
+      if (url === `${base}/seen`) return jsonResponse(candidate);
     }
-    if (url === `/api/requests/${request.id}/clarify/stream`) {
-      return jsonResponse({ active: false });
-    }
-    if (url === `/api/requests/${request.id}/seen`) return jsonResponse(request);
-    if (url === '/api/requests?view=intake') {
+    if (url.startsWith('/api/requests?')) {
+      const params = new URL(url, 'http://localhost').searchParams;
+      if (params.get('view') === 'intake') {
+        return jsonResponse(
+          requests.filter((candidate) => candidate.state === 'clarify' && !candidate.clarifyStarted),
+        );
+      }
+      const state = params.get('state');
       return jsonResponse(
-        request.state === 'clarify' && !request.clarifyStarted ? [request] : [],
+        state === null ? [] : requests.filter((candidate) => candidate.state === state),
       );
     }
-    if (url === '/api/requests?state=clarify') {
-      return jsonResponse(request.state === 'clarify' ? [request] : []);
-    }
-    if (url === `/api/requests?state=${request.state}`) return jsonResponse([request]);
-    if (url.startsWith('/api/requests?state=')) return jsonResponse([]);
     return jsonResponse([]);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -775,6 +786,56 @@ describe('App', () => {
     });
     expect(within(card).getByText('10 / 5')).toBeInTheDocument();
     expect(within(card).getByText('7.4%')).toBeInTheDocument();
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('opens the drawer fresh when another request is selected', async () => {
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha card' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta card' });
+    installFetch(alpha, [], [], [], [], { requests: [beta] });
+
+    await renderApp();
+    fireEvent.click(await screen.findByText('Alpha card', undefined, { timeout: ASYNC_TIMEOUT_MS }));
+    const title = await screen.findByDisplayValue('Alpha card', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    fireEvent.change(title, { target: { value: 'Unsaved alpha edit' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Drop' }));
+    expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByText('Beta card', undefined, { timeout: ASYNC_TIMEOUT_MS }));
+
+    expect(await screen.findByDisplayValue('Beta card', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Unsaved alpha edit')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm?' })).not.toBeInTheDocument();
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('drops a late row response for the previous drawer request', async () => {
+    const alpha = makeRequest({ id: 'req-1', title: 'Alpha card' });
+    const beta = makeRequest({ id: 'req-2', title: 'Beta card' });
+    let releaseAlpha!: () => void;
+    const alphaGate = new Promise<void>((resolve) => {
+      releaseAlpha = resolve;
+    });
+    installFetch(alpha, [], [], [], [], {
+      requests: [beta],
+      rowGate: (id) => (id === 'req-1' ? alphaGate : undefined),
+    });
+
+    await renderApp();
+    fireEvent.click(await screen.findByText('Alpha card', undefined, { timeout: ASYNC_TIMEOUT_MS }));
+    expect(
+      await screen.findByTestId('request-detail', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByText('Beta card', undefined, { timeout: ASYNC_TIMEOUT_MS }));
+    expect(await screen.findByDisplayValue('Beta card', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+
+    await act(async () => {
+      releaseAlpha();
+      await Promise.resolve();
+    });
+    expect(screen.getByDisplayValue('Beta card')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Alpha card')).not.toBeInTheDocument();
   }, APP_TEST_TIMEOUT_MS);
 
   it('opens the cell master detail from the sidebar', async () => {

@@ -756,6 +756,7 @@ function OperatorShell() {
 
       {detailId ? (
         <RequestDetail
+          key={detailId}
           id={detailId}
           onClose={() => {
             setDetailId(null);

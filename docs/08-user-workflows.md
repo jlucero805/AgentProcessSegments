@@ -98,6 +98,9 @@ request and never reorders lanes.
 3. The request starts in **Requests** (intake). If the cell’s intake segment is enabled,
    the master starts clarification; otherwise open the request and press **Start
    clarify**.
+   Opening a different request starts a fresh drawer and discards unsaved edits to the
+   request it replaces; the new request loads from scratch instead of inheriting the
+   previous one’s fields.
 4. The request drawer's **Thread** pane is a native harness terminal. Type into the real
    CLI, use its slash commands, approvals, model picker, and tool rendering, and scroll
    back through the PTY output; the terminal reattaches after a reload. The harness runs

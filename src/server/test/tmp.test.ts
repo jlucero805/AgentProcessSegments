@@ -24,6 +24,11 @@ async function runSweeper(
 
 const OS_MODULES = new Set(['os', 'node:os']);
 const TEMP_DIR_NEEDLES = ['mkdtemp', ['os', 'tmpdir('].join('.')];
+/** Building a require in an ESM test exists only to launder a banned module. */
+const REQUIRE_FACTORY_NEEDLES = ['createRequire'];
+/** `require('node:os').tmpdir` with a dot, optional dot, or literal bracket. */
+const CHAINED_OS_REQUIRE =
+  /(?<![.\w$])require\s*\(\s*['"](?:node:os|os)['"]\s*\)\s*(?:\?\.|\.)?\s*(?:tmpdir\b|\[\s*['"]tmpdir['"]\s*\])/;
 const IMPORT_FROM = /\bimport\b(?!\.)([^'"]*?)from\s*['"]([^'"]+)['"]/g;
 const REQUIRE_NAMESPACE =
   /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/g;
@@ -63,6 +68,14 @@ function tempDirOffenders(file: string, source: string): string[] {
 
   for (const needle of TEMP_DIR_NEEDLES) {
     if (source.includes(needle)) add(`contains "${needle}"`);
+  }
+
+  for (const needle of REQUIRE_FACTORY_NEEDLES) {
+    if (source.includes(needle)) add(`builds a require with ${needle}`);
+  }
+
+  if (CHAINED_OS_REQUIRE.test(source)) {
+    add('calls tmpdir inline from require("node:os")');
   }
 
   for (const match of source.matchAll(IMPORT_FROM)) {
@@ -136,6 +149,16 @@ describe('test temp dirs', () => {
       "const { tmpdir: makeTemp } = require('node:os');",
       "const nodeOs = require('node:os');\nnodeOs.tmpdir();",
       "import { mkdtemp as makeTemp } from 'node:fs';",
+      "require('node:os').tmpdir();",
+      "require('os').tmpdir();",
+      "require('node:os')?.tmpdir();",
+      "require('node:os')['tmpdir']();",
+      "const dir = require('node:os').tmpdir;",
+      "import { createRequire } from 'node:module';",
+      "import { createRequire as makeRequire } from 'node:module';",
+      "import * as nodeModule from 'node:module';\nnodeModule.createRequire(import.meta.url);",
+      "const { createRequire } = await import('node:module');",
+      "createRequire(import.meta.url)('node:os').tmpdir();",
     ];
     for (const source of rejected) {
       const found = tempDirOffenders('probe.test.ts', source);
@@ -151,6 +174,8 @@ describe('test temp dirs', () => {
       "import { homedir } from 'node:os';\nhomedir();",
       "import * as os from 'node:os';\nos.platform();",
       "const os = require('node:os');\nos.homedir();",
+      "require('node:os').homedir();",
+      "const after = h.repo.require(requestId);",
     ];
     for (const source of allowed) {
       expect(tempDirOffenders('probe.test.ts', source), source).toEqual([]);

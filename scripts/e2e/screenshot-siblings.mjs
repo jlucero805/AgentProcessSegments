@@ -1,38 +1,19 @@
-// Remove stale hidden working artifacts left by a hard-killed screenshot run.
+// Remove stale staging directories left by a hard-killed screenshot run.
 //
 // The capture stages each image in a throwaway `.staging-*` directory under
-// docs/screenshots/ and the older atomic publisher can leave hidden
-// `.<basename>.<suffix>.tmp` / `.bak` commit siblings. Normal cleanup removes
-// both, but SIGKILL or power loss cannot. This helper removes only artifacts
-// that belong to a known screenshot run and are old enough that no live run can
-// own them. The staging prefix is imported from screenshot-output.mjs so the
-// stage creator and this sweep cannot drift apart.
+// docs/screenshots/. Normal cleanup removes that staging directory, but SIGKILL
+// or power loss cannot. This helper removes only staging directories for known
+// screenshot destinations that are old enough that no live run can own them.
+// The staging prefix is imported from screenshot-output.mjs so the stage creator
+// and this sweep cannot drift apart.
 import * as nodeFs from 'node:fs';
 import path from 'node:path';
 import { SCREENSHOT_STAGE_PREFIX } from './screenshot-output.mjs';
 
 export const DEFAULT_SCREENSHOT_SIBLING_AGE_MS = 60 * 60_000;
-const SUFFIX_PATTERN = /^[A-Za-z0-9._-]+$/;
-const KINDS = new Set(['tmp', 'bak']);
 
 function describe(error) {
   return error instanceof Error ? error.message : String(error);
-}
-
-function isCommitSibling(name, basenames) {
-  if (!name.startsWith('.')) return false;
-  const rest = name.slice(1);
-  for (const basename of basenames) {
-    const prefix = `${basename}.`;
-    if (!rest.startsWith(prefix)) continue;
-    const tail = rest.slice(prefix.length);
-    const separator = tail.lastIndexOf('.');
-    if (separator <= 0) continue;
-    const suffix = tail.slice(0, separator);
-    const kind = tail.slice(separator + 1);
-    if (KINDS.has(kind) && SUFFIX_PATTERN.test(suffix)) return true;
-  }
-  return false;
 }
 
 function isStagingDirectory(name) {
@@ -42,12 +23,11 @@ function isStagingDirectory(name) {
 }
 
 /**
- * Remove stale hidden working artifacts for the supplied screenshot destinations.
+ * Remove stale screenshot staging directories for the supplied destinations.
  *
- * Only `.staging-*` directories and `.<basename>.<suffix>.tmp|.bak` regular
- * files whose mtime is at least `olderThanMs` old are removed. A missing
- * directory is ignored, and per-artifact cleanup errors are reported through
- * `log` without aborting the sweep. Invalid arguments throw.
+ * Only `.staging-*` directories whose mtime is at least `olderThanMs` old are
+ * removed. A missing directory is ignored, and per-directory cleanup errors are
+ * reported through `log` without aborting the sweep. Invalid arguments throw.
  *
  * @param {object} options
  * @param {string[]} options.destinations Committed screenshot paths.
@@ -74,19 +54,12 @@ export function sweepStaleScreenshotSiblings({
     throw new TypeError('sweepStaleScreenshotSiblings needs a finite now');
   }
 
-  const byDirectory = new Map();
+  const directories = new Set();
   for (const destination of destinations) {
     if (typeof destination !== 'string' || destination === '') {
       throw new TypeError('sweepStaleScreenshotSiblings destinations must be non-empty strings');
     }
-    const resolved = path.resolve(destination);
-    const directory = path.dirname(resolved);
-    let basenames = byDirectory.get(directory);
-    if (basenames === undefined) {
-      basenames = new Set();
-      byDirectory.set(directory, basenames);
-    }
-    basenames.add(path.basename(resolved));
+    directories.add(path.dirname(path.resolve(destination)));
   }
 
   const removed = [];
@@ -97,7 +70,7 @@ export function sweepStaleScreenshotSiblings({
     log(`failed to ${action} ${file}: ${message}`);
   };
 
-  for (const [directory, basenames] of byDirectory) {
+  for (const directory of directories) {
     let entries;
     try {
       entries = fs.readdirSync(directory, { withFileTypes: true });
@@ -107,37 +80,27 @@ export function sweepStaleScreenshotSiblings({
     }
 
     for (const entry of entries) {
-      const staging = entry.isDirectory() && isStagingDirectory(entry.name);
-      const sibling = entry.isFile() && isCommitSibling(entry.name, basenames);
-      if (!staging && !sibling) continue;
+      if (!entry.isDirectory() || !isStagingDirectory(entry.name)) continue;
 
       const file = path.join(directory, entry.name);
       let stats;
       try {
         stats = fs.lstatSync(file);
       } catch (error) {
-        if (error?.code !== 'ENOENT') fail(file, error, 'inspect stale screenshot artifact');
+        if (error?.code !== 'ENOENT') {
+          fail(file, error, 'inspect stale screenshot staging directory');
+        }
         continue;
       }
+      if (!stats.isDirectory()) continue;
       if (now - stats.mtimeMs < olderThanMs) continue;
 
-      if (staging) {
-        if (!stats.isDirectory()) continue;
-        try {
-          fs.rmSync(file, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-          removed.push(file);
-        } catch (error) {
-          if (error?.code !== 'ENOENT') {
-            fail(file, error, 'remove stale screenshot staging directory');
-          }
-        }
-      } else {
-        if (!stats.isFile()) continue;
-        try {
-          fs.unlinkSync(file);
-          removed.push(file);
-        } catch (error) {
-          if (error?.code !== 'ENOENT') fail(file, error, 'remove stale screenshot sibling');
+      try {
+        fs.rmSync(file, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+        removed.push(file);
+      } catch (error) {
+        if (error?.code !== 'ENOENT') {
+          fail(file, error, 'remove stale screenshot staging directory');
         }
       }
     }

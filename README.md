@@ -144,9 +144,9 @@ The script refuses to run when either build is missing, corrupt, or no longer ma
 content-hash manifest written by `npm run build`; rerun `npm run build` rather than
 capturing from a stale build.
 
-Before capturing, it also removes stale hidden working artifacts older than one hour from
-`docs/screenshots/`: leftover `.staging-*` directories and `.tmp`/`.bak` commit siblings.
-These are working files a hard-killed run can leave behind, never the committed PNGs.
+Before capturing, it also removes stale hidden working directories older than one hour from
+`docs/screenshots/`: leftover `.staging-*` capture directories. These are working
+directories a hard-killed run can leave behind, never the committed PNGs.
 
 The script exits non-zero when Puppeteer is missing, because a skipped capture is not a
 refresh of the committed images. Rerun with `--allow-missing-puppeteer` only when you

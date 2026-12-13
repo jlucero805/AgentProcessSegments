@@ -566,10 +566,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   written; `scripts/e2e/build-freshness.test.mjs` proves that policy and
   `scripts/e2e/build-manifest.test.mjs` proves the writer without a build, Puppeteer, or
   Chrome. Before capture,
-  it also sweeps stale hidden `.staging-*` directories and `.tmp`/`.bak` commit
-  siblings older than an hour from `docs/screenshots/`;
-  `scripts/e2e/screenshot-siblings.test.mjs` proves the age gate, exact-name matching,
-  and best-effort error handling without Puppeteer.
+  it also sweeps stale hidden `.staging-*` directories older than an hour from
+  `docs/screenshots/`; `scripts/e2e/screenshot-siblings.test.mjs` proves the age gate,
+  exact-prefix matching, and best-effort error handling without Puppeteer.
 - **A moved screenshot pin is a deliberate recapture, not a refresh.** The capture runs
   its seed, spawned server, and browser at one fixture instant from
   `scripts/e2e/pinned-clock.mjs` (`PINNED_NOW`) and derives every seeded id from a stable

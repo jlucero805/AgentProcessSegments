@@ -1,26 +1,28 @@
 #!/usr/bin/env node
-// Reject web-test waits whose budget cannot finish before the case/hook timeout.
+// Reject web-test waits whose budget is not strictly below their case/hook timeout.
 //
-// Vitest defaults to a 5 s case timeout and a 10 s hook timeout. A wait that is
-// allowed to run for at least that long can never report its own assertion: the
-// case dies with "Test timed out" first. Every recognized wait inside an
-// `it`/`test` case or a `beforeEach`/`afterEach`/`beforeAll`/`afterAll` hook must
-// therefore have a budget strictly below the enclosing container timeout.
+// Vitest 5 defaults to a 5 s testTimeout and a 10 s hookTimeout. A wait whose
+// budget meets or exceeds its enclosing timeout cannot report its assertion: the
+// case dies with "Test timed out" first. `src/web/vite.config.ts` leaves both
+// defaults unset (D150), and `viteConfig.test.ts` locks that assumption;
+// `waitForUi` from `src/web/src/test/waitFor.ts` defaults to 3 s.
 //
-// Recognized waits are Testing Library `waitFor`, `findBy*`, `findAllBy*`, and
-// `waitForElementToBeRemoved`; `vi.waitFor`; and the repo's `waitForUi` helper.
-// A wait budget comes from a `timeout` property in an inline object-literal
-// argument, a numeric literal, or a module-scope numeric const. Without one, the
-// framework defaults apply: 1000 ms for Testing Library and `vi.waitFor`, 3000 ms
-// for `waitForUi`. Case budgets come from the third argument or the
-// `{ timeout }` options object; hook budgets from the second argument.
+// The scanner parses each test file with TypeScript's per-file `createSourceFile`
+// API (no Program or typecheck) and walks call expressions. It recognizes
+// `waitFor`, `findBy*`, `findAllBy*`, `waitForUi`, `waitForElementToBeRemoved`,
+// `vi.waitFor`, and property-access `findBy*`/`findAllBy*` on any receiver
+// (`screen`, `within(...)`, render results, ...). Case budgets come from the third
+// argument or the `{ timeout }` options object; hook budgets come from the second
+// argument; absent budgets use the Vitest defaults above. A timeout that is
+// present but not a numeric literal or module-scope numeric const is skipped, not
+// guessed, so imported, reexported, computed, local, and non-object options
+// budgets cannot produce a false pass.
 //
-// The scanner parses each test file with TypeScript's per-file
-// `createSourceFile` API (no Program or typecheck) and walks call expressions,
-// so comments, strings, template literals, regexes, and JSX text cannot produce
-// false matches. It does not follow helper functions, imported/re-exported or
-// computed budgets, non-object-literal options variables, or aliased
-// `it`/`test`/`vi` bindings; those forms are skipped rather than guessed.
+// Limits: it does not follow helper calls, imported/reexported/computed budgets,
+// or aliased `it`/`test`/`vi`. A wait in a module/describe-level helper is outside
+// any case/hook range and is skipped; callers must keep their case budget above
+// the helper's internal waits. A nested function defined inside a case is inside
+// that case's range and is attributed to it.
 //
 // Usage:
 //   node scripts/check-web-wait-budgets.mjs [--root <dir>] [--help]
@@ -35,10 +37,10 @@ const repoRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 
 const USAGE = `Usage: node scripts/check-web-wait-budgets.mjs [--root <dir>] [--help]
 
-Scans src/web/src/**/*.test.{ts,tsx} for async waits whose timeout is not
-strictly below the enclosing case or hook timeout. Give the case a larger
-third-argument timeout, or lower the wait below Vitest's 5000 ms case and
-10000 ms hook defaults.
+Scans src/web/src/**/*.test.{ts,tsx} for waitFor/findBy*/waitForUi budgets that
+are not strictly below the enclosing Vitest case or hook timeout (5 s/10 s
+defaults; waitForUi defaults to 3 s). A timeout that is present but not a numeric
+literal or module-scope numeric const is skipped.
 
 Exit codes: 0 = clean; 1 = violations; 2 = usage or I/O error.`;
 
@@ -47,8 +49,7 @@ const HOOK_NAMES = new Set(['beforeEach', 'afterEach', 'beforeAll', 'afterAll'])
 const DEFAULT_CASE_TIMEOUT_MS = 5_000;
 const DEFAULT_HOOK_TIMEOUT_MS = 10_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 1_000;
-const DEFAULT_WAIT_FOR_UI_TIMEOUT_MS = 3_000;
-const FIND_BY = /^find(?:All)?By[A-Z]/;
+const DEFAULT_UI_WAIT_TIMEOUT_MS = 3_000;
 
 export class UsageError extends Error {}
 
@@ -95,7 +96,8 @@ function rootName(expression) {
   return ts.isIdentifier(current) ? current.text : null;
 }
 
-function propertyName(expression) {
+/** The member name of a possibly computed property access. */
+function memberName(expression) {
   if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
   if (
     ts.isElementAccessExpression(expression) &&
@@ -106,152 +108,201 @@ function propertyName(expression) {
   return null;
 }
 
-function propertyKeyName(name) {
-  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
-  if (ts.isNumericLiteral(name)) return name.text;
+/** The name of a property declaration (identifier, string, or numeric). */
+function declaredName(name) {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) {
+    return name.text;
+  }
   return null;
 }
 
-function isViReceiver(expression) {
-  return ts.isIdentifier(expression) && expression.text === 'vi';
+function callbackArgument(args) {
+  return args.find((argument) => ts.isArrowFunction(argument) || ts.isFunctionExpression(argument));
 }
 
-function literalNumericValue(expression) {
-  if (ts.isNumericLiteral(expression)) return Number(expression.text.replaceAll('_', ''));
-  if (ts.isParenthesizedExpression(expression)) return literalNumericValue(expression.expression);
-  return null;
+/** Unwrap the wrappers that do not change a numeric literal's value. */
+function unwrapNumeric(node) {
+  let current = node;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
 }
 
-/** Numeric literal or module-scope const, or null when the value is not static. */
-function resolveBudget(expression, consts) {
-  const literal = literalNumericValue(expression);
-  if (literal !== null) return literal;
-  if (ts.isIdentifier(expression)) return consts.get(expression.text) ?? null;
-  return null;
+/** A numeric literal or a module-scope numeric const, or undefined. */
+function numericValue(node, consts) {
+  if (node === undefined) return undefined;
+  const valueNode = unwrapNumeric(node);
+  if (ts.isNumericLiteral(valueNode)) {
+    const value = Number(valueNode.text.replaceAll('_', ''));
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (ts.isIdentifier(valueNode)) return consts.get(valueNode.text);
+  return undefined;
 }
 
-function moduleNumericConsts(sourceFile) {
+/** Module-scope numeric consts only; imported/reexported/computed values are skipped. */
+function collectModuleConsts(sourceFile) {
   const consts = new Map();
   for (const statement of sourceFile.statements) {
     if (!ts.isVariableStatement(statement)) continue;
     if ((statement.declarationList.flags & ts.NodeFlags.Const) === 0) continue;
     for (const declaration of statement.declarationList.declarations) {
       if (!ts.isIdentifier(declaration.name) || declaration.initializer === undefined) continue;
-      const value = literalNumericValue(declaration.initializer);
-      if (value !== null) consts.set(declaration.name.text, value);
+      const value = numericValue(declaration.initializer, new Map());
+      if (value !== undefined) consts.set(declaration.name.text, value);
     }
   }
   return consts;
 }
 
-/** `{ present, value }` for a `timeout` property; value is null when unresolved. */
-function timeoutProperty(objectLiteral, consts) {
-  for (const property of objectLiteral.properties) {
-    if (!ts.isPropertyAssignment(property)) continue;
-    if (propertyKeyName(property.name) !== 'timeout') continue;
-    return { present: true, value: resolveBudget(property.initializer, consts) };
+/** A direct `timeout` property in an object literal, if present. */
+function timeoutFromObject(object, consts) {
+  for (const property of object.properties) {
+    if (ts.isPropertyAssignment(property)) {
+      if (declaredName(property.name) !== 'timeout') continue;
+      return { present: true, value: numericValue(property.initializer, consts) };
+    }
+    if (ts.isShorthandPropertyAssignment(property) && property.name.text === 'timeout') {
+      return { present: true, value: numericValue(property.name, consts) };
+    }
   }
-  return { present: false, value: null };
+  return { present: false, value: undefined };
 }
 
-function caseTimeout(call, consts) {
-  const options = call.arguments[1];
+function caseName(argument) {
+  return argument !== undefined && ts.isStringLiteralLike(argument)
+    ? argument.text
+    : '<case>';
+}
+
+function caseTimeout(args, consts) {
+  const options = args[1];
   if (options !== undefined && ts.isObjectLiteralExpression(options)) {
-    const timeout = timeoutProperty(options, consts);
-    return timeout.present ? timeout.value : DEFAULT_CASE_TIMEOUT_MS;
+    const result = timeoutFromObject(options, consts);
+    if (result.present) return result.value ?? null;
+    return DEFAULT_CASE_TIMEOUT_MS;
   }
-
-  if (call.arguments.length >= 3) {
-    const timeout = call.arguments[2];
-    return timeout === undefined ? DEFAULT_CASE_TIMEOUT_MS : resolveBudget(timeout, consts);
-  }
-
+  if (args.length >= 3) return numericValue(args[2], consts) ?? null;
   return DEFAULT_CASE_TIMEOUT_MS;
 }
 
-function hookTimeout(call, consts) {
-  if (call.arguments.length < 2) return DEFAULT_HOOK_TIMEOUT_MS;
-  const timeout = call.arguments[1];
-  return timeout === undefined ? DEFAULT_HOOK_TIMEOUT_MS : resolveBudget(timeout, consts);
+function hookTimeout(args, consts) {
+  if (args.length >= 2) return numericValue(args[1], consts) ?? null;
+  return DEFAULT_HOOK_TIMEOUT_MS;
 }
 
-function containerName(call, sourceFile) {
-  const first = call.arguments[0];
-  if (first === undefined) return '<anonymous>';
-  if (ts.isStringLiteralLike(first)) return first.text;
-  return first.getText(sourceFile);
-}
-
-/** True for `it(...)`/`test(...)` and the outer `it.each([...])(...)` call. */
-function isTestContainer(node) {
-  if (!ts.isCallExpression(node)) return false;
-  if (!TEST_NAMES.has(rootName(node.expression) ?? '')) return false;
-  const first = node.arguments[0];
-  return first !== undefined && !ts.isArrayLiteralExpression(first);
-}
-
-function isHookContainer(node) {
-  return ts.isCallExpression(node) && HOOK_NAMES.has(rootName(node.expression) ?? '');
-}
-
-/** The wait name, or null when the call is not a recognized wait. */
-function waitName(call) {
-  const callee = call.expression;
+function waitCall(node) {
+  if (!ts.isCallExpression(node)) return null;
+  const callee = node.expression;
 
   if (ts.isIdentifier(callee)) {
     if (
       callee.text === 'waitFor' ||
       callee.text === 'waitForUi' ||
-      callee.text === 'waitForElementToBeRemoved' ||
-      FIND_BY.test(callee.text)
+      callee.text === 'waitForElementToBeRemoved'
     ) {
       return callee.text;
     }
-    return null;
+    return /^find(?:All)?By[A-Z]/.test(callee.text) ? callee.text : null;
   }
 
-  const name = propertyName(callee);
+  const name = memberName(callee);
   if (name === null) return null;
   if (name === 'waitFor') {
     const receiver =
       ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)
         ? callee.expression
         : null;
-    return receiver !== null && isViReceiver(receiver) ? 'vi.waitFor' : null;
+    return ts.isIdentifier(receiver) && receiver.text === 'vi' ? 'vi.waitFor' : null;
   }
-  return FIND_BY.test(name) ? name : null;
+  return /^find(?:All)?By[A-Z]/.test(name) ? name : null;
+}
+
+function defaultWaitTimeout(call) {
+  return call === 'waitForUi' ? DEFAULT_UI_WAIT_TIMEOUT_MS : DEFAULT_WAIT_TIMEOUT_MS;
 }
 
 /** Where a framework wait reads its options object, or -1 when it has none. */
-function waitOptionsIndex(wait) {
-  if (wait === 'waitFor' || wait === 'vi.waitFor' || wait === 'waitForUi') return 1;
-  if (wait === 'waitForElementToBeRemoved') return 1;
-  if (FIND_BY.test(wait)) return 2;
+function waitOptionsIndex(call) {
+  if (
+    call === 'waitFor' ||
+    call === 'waitForUi' ||
+    call === 'waitForElementToBeRemoved' ||
+    call === 'vi.waitFor'
+  ) {
+    return 1;
+  }
+  if (/^find(?:All)?By[A-Z]/.test(call)) return 2;
   return -1;
 }
 
-function waitTimeout(call, wait, consts) {
-  for (const argument of call.arguments) {
-    if (!ts.isObjectLiteralExpression(argument)) continue;
-    const timeout = timeoutProperty(argument, consts);
-    if (timeout.present) return timeout.value;
-  }
+function isUndefinedIdentifier(node) {
+  return ts.isIdentifier(node) && node.text === 'undefined';
+}
 
-  const index = waitOptionsIndex(wait);
-  const options = index === -1 ? undefined : call.arguments[index];
-  if (options !== undefined && !(ts.isIdentifier(options) && options.text === 'undefined')) {
+/**
+ * The declared wait budget, null when the framework options or a timeout property
+ * is present but unresolvable.
+ */
+function waitBudget(call, name, consts) {
+  const optionsIndex = waitOptionsIndex(name);
+  const options = optionsIndex === -1 ? undefined : call.arguments[optionsIndex];
+  if (
+    options !== undefined &&
+    !ts.isObjectLiteralExpression(options) &&
+    !isUndefinedIdentifier(options)
+  ) {
     return null;
   }
 
-  return wait === 'waitForUi' ? DEFAULT_WAIT_FOR_UI_TIMEOUT_MS : DEFAULT_WAIT_TIMEOUT_MS;
+  let present = false;
+  for (const argument of call.arguments) {
+    if (!ts.isObjectLiteralExpression(argument)) continue;
+    const result = timeoutFromObject(argument, consts);
+    if (!result.present) continue;
+    present = true;
+    if (result.value !== undefined) return result.value;
+  }
+  return present ? null : undefined;
 }
 
-function innermost(ranges, position) {
+function testContainer(node, sourceFile, consts) {
+  if (!ts.isCallExpression(node)) return null;
+  if (!TEST_NAMES.has(rootName(node.expression) ?? '')) return null;
+  if (callbackArgument(node.arguments) === undefined) return null;
+  return {
+    name: caseName(node.arguments[0]),
+    start: node.getStart(sourceFile),
+    end: node.getEnd(),
+    timeout: caseTimeout(node.arguments, consts),
+  };
+}
+
+function hookContainer(node, sourceFile, consts) {
+  if (!ts.isCallExpression(node)) return null;
+  if (!ts.isIdentifier(node.expression) || !HOOK_NAMES.has(node.expression.text)) return null;
+  if (callbackArgument(node.arguments) === undefined) return null;
+  return {
+    name: node.expression.text,
+    start: node.getStart(sourceFile),
+    end: node.getEnd(),
+    timeout: hookTimeout(node.arguments, consts),
+  };
+}
+
+/** The smallest container whose source range contains `position`. */
+function innermostContainer(containers, position) {
   let best = null;
-  for (const candidate of ranges) {
-    if (position < candidate.start || position >= candidate.end) continue;
-    if (best === null || candidate.end - candidate.start < best.end - best.start) {
-      best = candidate;
+  for (const container of containers) {
+    if (position < container.start || position >= container.end) continue;
+    if (best === null || container.end - container.start < best.end - best.start) {
+      best = container;
     }
   }
   return best;
@@ -269,46 +320,28 @@ export function scanSource(file, source) {
     true,
     file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
-  const consts = moduleNumericConsts(sourceFile);
+  const consts = collectModuleConsts(sourceFile);
   const containers = [];
   const waits = [];
 
   function visit(node) {
-    if (isTestContainer(node)) {
-      const budget = caseTimeout(node, consts);
-      if (budget !== null) {
-        containers.push({
-          start: node.getStart(sourceFile),
-          end: node.getEnd(),
-          name: containerName(node, sourceFile),
-          budget,
-        });
-      }
-    } else if (isHookContainer(node)) {
-      const budget = hookTimeout(node, consts);
-      if (budget !== null) {
-        containers.push({
-          start: node.getStart(sourceFile),
-          end: node.getEnd(),
-          name: node.expression.getText(sourceFile),
-          budget,
-        });
-      }
+    const test = testContainer(node, sourceFile, consts);
+    if (test !== null) {
+      containers.push(test);
+    } else {
+      const hook = hookContainer(node, sourceFile, consts);
+      if (hook !== null) containers.push(hook);
     }
 
-    if (ts.isCallExpression(node)) {
-      const name = waitName(node);
-      if (name !== null) {
-        const budget = waitTimeout(node, name, consts);
-        if (budget !== null) {
-          waits.push({
-            start: node.getStart(sourceFile),
-            position: node.getStart(sourceFile),
-            name,
-            budget,
-          });
-        }
-      }
+    const call = waitCall(node);
+    if (call !== null) {
+      const start = node.getStart(sourceFile);
+      const resolved = waitBudget(node, call, consts);
+      waits.push({
+        start,
+        line: sourceFile.getLineAndCharacterOfPosition(start).line + 1,
+        budget: resolved === null ? null : resolved ?? defaultWaitTimeout(call),
+      });
     }
 
     ts.forEachChild(node, visit);
@@ -318,21 +351,19 @@ export function scanSource(file, source) {
 
   const violations = [];
   for (const wait of waits) {
-    const container = innermost(containers, wait.start);
-    if (container === null) continue;
-    if (wait.budget >= container.budget) {
-      violations.push({
-        file,
-        line: sourceFile.getLineAndCharacterOfPosition(wait.position).line + 1,
-        name: container.name,
-        wait: wait.name,
-        budget: wait.budget,
-        containerBudget: container.budget,
-      });
-    }
+    const container = innermostContainer(containers, wait.start);
+    if (container === null || container.timeout === null || wait.budget === null) continue;
+    if (wait.budget < container.timeout) continue;
+    violations.push({
+      file,
+      line: wait.line,
+      name: container.name,
+      waitTimeout: wait.budget,
+      timeout: container.timeout,
+    });
   }
 
-  return violations;
+  return violations.sort((left, right) => left.line - right.line);
 }
 
 function listTestFiles(directory) {
@@ -361,9 +392,9 @@ export function scanRepo(root = repoRoot) {
 
 export function formatViolation(violation) {
   return (
-    `${violation.file}:${violation.line}: "${violation.name}": ` +
-    `wait timeout ${violation.budget} ms is not below the case timeout ` +
-    `${violation.containerBudget} ms`
+    `${violation.file}:${violation.line}: ${JSON.stringify(violation.name)}: ` +
+    `wait timeout ${violation.waitTimeout} ms is not below the case timeout ` +
+    `${violation.timeout} ms`
   );
 }
 

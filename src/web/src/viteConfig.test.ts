@@ -12,9 +12,8 @@ describe('web vitest config', () => {
     expect(config.test?.pool).toBe('vmThreads');
   });
 
-  it('leaves the Vitest case and hook timeouts at their defaults', () => {
-    // D150 keeps the 5 s default so genuine hangs stay visible; check:web-wait-budgets
-    // relies on the 5 s case / 10 s hook defaults when it compares wait budgets.
+  it('leaves the case and hook timeouts at the Vitest defaults for the wait-budget guard', () => {
+    // D150 keeps the 5 s hang detector; check:web-wait-budgets assumes both defaults.
     expect(config.test?.testTimeout).toBeUndefined();
     expect(config.test?.hookTimeout).toBeUndefined();
   });

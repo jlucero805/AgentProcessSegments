@@ -130,7 +130,7 @@ npm ci --include=dev           # keeps devDependencies under an inherited NODE_E
 # root typecheck/test/build/e2e inherit that check through their workspace scripts.
 # A missing install prints the `npm ci --include=dev` hint instead of a raw "not found".
 npm run typecheck              # server src + tests + vitest config, then web app + config; must print nothing
-npm run lint                   # eslint + shell + actionlint + systemd unit (sandbox) + markdownlint, zero warnings
+npm run lint                   # eslint + web static guards + shell + actionlint + systemd unit (sandbox) + markdownlint, zero warnings
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
@@ -145,8 +145,8 @@ npm run check:web-timer-waits  # static guard: Testing Library waitFor/findBy* a
                                # vi.useFakeTimers in a web test; allowlist with a comment
 npm run check:web-terminal-add # static guard: TerminalPanel toolbar + clicks before
                                # the button is enabled; allowlist with a comment
-npm run check:web-wait-budgets # static guard: a web wait budget must stay strictly
-                               # below the case or hook timeout that contains it
+npm run check:web-wait-budgets # static guard: a web wait budget at or above its
+                               # enclosing case/hook timeout times out first
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets, decision-entry structure
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -256,17 +256,17 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   installed. For a deliberate
   exception, put `// aps-allow-real-timer-wait: <reason>` on the wait's line or the
   comment-only line immediately above it.
-- **A web wait budget must be below the case or hook timeout that contains it.**
-  Vitest defaults to a 5 s case and a 10 s hook timeout, and `src/web/vite.config.ts`
-  keeps those defaults (D150). A wait allowed to run at least that long dies as
-  `Test timed out` before its assertion can report. Give a slow case a larger third
-  argument (`30_000` or `60_000`) instead of raising a global timeout;
-  `src/web/src/test/waitFor.ts` (`waitForUi`) defaults to 3 s.
-  `npm run check:web-wait-budgets` (run by `npm run lint`, so CI covers it) rejects a
-  recognized `waitFor`/`findBy*`/`findAllBy*`/`waitForElementToBeRemoved`/`vi.waitFor`/
-  `waitForUi` budget at or above its enclosing case or hook. It reads numeric literals
-  and module-scope consts; helper-function waits, computed or imported budgets,
-  options variables, and aliased `it`/`test`/`vi` are skipped rather than guessed.
+- **A wait budget must stay below its case/hook budget.** Vitest 5 defaults to
+  5 s per case and 10 s per hook, and `src/web/vite.config.ts` leaves both unset
+  (D150). A `waitFor`/`findBy*`/`waitForUi`/`vi.waitFor` budget at or above the
+  enclosing timeout makes the case die with `Test timed out` before the wait
+  reports its assertion. Keep the wait strictly below; long flows use the
+  30 s/60 s per-case convention. `npm run check:web-wait-budgets` (run by
+  `npm run lint`, so CI covers it) scans `src/web/src/**/*.test.{ts,tsx}`. It
+  does not follow helper calls (a wait in a module/describe-level helper is
+  outside any case), imported/reexported/computed budgets, or aliased
+  `it`/`test`/`vi`, so keep a helper caller's case budget above the helper's
+  internal waits.
 - **The terminal toolbar `+` is disabled until the initial ensure settles.**
   `src/web/src/TerminalPanel.tsx` renders it with `disabled={loading || creating}`,
   and `newTerminal()` returns early while `loading` is true, so a test that clicks

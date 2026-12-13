@@ -52,232 +52,351 @@ function writeFixture(root, name, text) {
   writeFileSync(file, text);
 }
 
-test('reports waits at or above their case timeout and accepts the safe ones', () => {
+test('reports every recognized wait form when its budget meets or exceeds the case', () => {
   const text = source(
-    "import { screen, waitFor } from '@testing-library/react';",
-    "import { it } from 'vitest';",
-    "import { waitForUi } from './test/waitFor';",
-    "it('ten in thirty', async () => {",
-    "  await waitFor(() => expect(screen.getByText('ten-thirty')).toBeTruthy(), { timeout: 10_000 });",
-    '}, 30_000);',
-    "it('ten in default', async () => {",
-    "  await waitFor(() => expect(screen.getByText('ten-default')).toBeTruthy(), { timeout: 10_000 });",
+    "it('budget traps', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    "  await findByText('x', undefined, { timeout: 10_000 });",
+    "  await findAllByText('x', undefined, { timeout: 10_000 });",
+    "  await screen.findByRole('button', undefined, { timeout: 10_000 });",
+    "  await within(el).findByText('x', undefined, { timeout: 10_000 });",
+    "  await within(el).findByRole('button', { name: 'Open' }, { timeout: 10_000 });",
+    "  await card.findByText('x', undefined, { timeout: 10_000 });",
+    '  await waitForUi(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '  await waitForElementToBeRemoved(() => el, { timeout: 10_000 });',
+    '  await vi.waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
     '});',
-    "it('five in five', async () => {",
-    "  await waitFor(() => expect(screen.getByText('five-five')).toBeTruthy(), { timeout: 5_000 });",
-    '}, 5_000);',
-    "it('implicit in five', async () => {",
-    "  await screen.findByText('implicit');",
-    '}, 5_000);',
-    "it('ui default', async () => {",
-    "  await waitForUi(() => expect(screen.getByText('ui-default')).toBeTruthy());",
-    '});',
-    "it('ui six in five', async () => {",
-    "  await waitForUi(() => expect(screen.getByText('ui-six')).toBeTruthy(), { timeout: 6_000 });",
-    '}, 5_000);',
   );
 
-  const violations = scanSource('budgets.test.tsx', text);
+  const violations = scanSource('fixture.test.tsx', text);
 
   assert.deepEqual(
-    violations.map(({ line, name, budget, containerBudget }) => ({
-      line,
+    violations.map(({ line }) => line),
+    [
+      lineOf(text, 'await waitFor('),
+      lineOf(text, 'await findByText('),
+      lineOf(text, 'await findAllByText('),
+      lineOf(text, 'await screen.findByRole('),
+      lineOf(text, 'await within(el).findByText('),
+      lineOf(text, 'await within(el).findByRole('),
+      lineOf(text, 'await card.findByText('),
+      lineOf(text, 'await waitForUi('),
+      lineOf(text, 'await waitForElementToBeRemoved('),
+      lineOf(text, 'await vi.waitFor('),
+    ],
+  );
+  assert.ok(
+    violations.every(
+      ({ name, waitTimeout, timeout }) =>
+        name === 'budget traps' && waitTimeout === 10_000 && timeout === 5_000,
+    ),
+  );
+});
+
+test('leaves default and explicit below-budget waits alone', () => {
+  const text = source(
+    "it('default case', async () => {",
+    '  await waitFor(() => expect(true).toBe(true));',
+    '  await waitForUi(() => expect(true).toBe(true));',
+    "  await screen.findByText('x');",
+    '});',
+    "it('explicit case', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '}, 30_000);',
+  );
+
+  assert.deepEqual(scanSource('clean.test.tsx', text), []);
+});
+
+test('treats a budget equal to the case timeout as a violation', () => {
+  const text = source(
+    "it('equal case default', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 5_000 });',
+    '});',
+    "it('below case default', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 4_999 });',
+    '});',
+    "it('equal case explicit', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 30_000 });',
+    '}, 30_000);',
+    "it('below case explicit', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 29_999 });',
+    '}, 30_000);',
+  );
+
+  assert.deepEqual(
+    scanSource('boundary.test.tsx', text).map(({ name, waitTimeout, timeout }) => ({
       name,
-      budget,
-      containerBudget,
+      waitTimeout,
+      timeout,
     })),
     [
-      {
-        line: lineOf(text, "getByText('ten-default')"),
-        name: 'ten in default',
-        budget: 10_000,
-        containerBudget: 5_000,
-      },
-      {
-        line: lineOf(text, "getByText('five-five')"),
-        name: 'five in five',
-        budget: 5_000,
-        containerBudget: 5_000,
-      },
-      {
-        line: lineOf(text, "getByText('ui-six')"),
-        name: 'ui six in five',
-        budget: 6_000,
-        containerBudget: 5_000,
-      },
+      { name: 'equal case default', waitTimeout: 5_000, timeout: 5_000 },
+      { name: 'equal case explicit', waitTimeout: 30_000, timeout: 30_000 },
     ],
   );
 });
 
-test('resolves module-scope numeric consts on both sides', () => {
+test('uses the 10 s hook default and a hook explicit timeout', () => {
   const text = source(
-    "import { screen, waitFor } from '@testing-library/react';",
-    "import { it } from 'vitest';",
-    'const CASE_TIMEOUT_MS = 30_000;',
-    'const WAIT_TIMEOUT_MS = 10_000;',
-    'const DEFAULT_TIMEOUT_MS = 5_000;',
-    "it('const clean', async () => {",
-    "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), { timeout: WAIT_TIMEOUT_MS });",
-    '}, CASE_TIMEOUT_MS);',
-    "it('const bad', async () => {",
-    "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), { timeout: WAIT_TIMEOUT_MS });",
-    '}, DEFAULT_TIMEOUT_MS);',
+    'beforeEach(async () => {',
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '});',
+    'afterEach(async () => {',
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 9_999 });',
+    '});',
+    'beforeAll(async () => {',
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '}, 12_000);',
+    'afterAll(async () => {',
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '}, 10_000);',
   );
 
   assert.deepEqual(
-    scanSource('consts.test.tsx', text).map(({ name }) => name),
-    ['const bad'],
+    scanSource('hooks.test.tsx', text).map(({ name, waitTimeout, timeout }) => ({
+      name,
+      waitTimeout,
+      timeout,
+    })),
+    [
+      { name: 'beforeEach', waitTimeout: 10_000, timeout: 10_000 },
+      { name: 'afterAll', waitTimeout: 10_000, timeout: 10_000 },
+    ],
   );
 });
 
-test('handles it.each outer calls and the case options-object form', () => {
+test('resolves module-scope consts, underscored literals, and trivial wrappers', () => {
   const text = source(
-    "import { screen, waitFor } from '@testing-library/react';",
-    "import { it } from 'vitest';",
+    'const CASE_TIMEOUT = 30_000;',
+    'const WAIT_TIMEOUT = 10_000;',
+    'const WRAPPED_TIMEOUT = (20_000 as const);',
+    "it('clean consts', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: WAIT_TIMEOUT });',
+    '}, CASE_TIMEOUT);',
+    "it('bad consts', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: CASE_TIMEOUT });',
+    '}, WAIT_TIMEOUT);',
+    "it('wrapped consts', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: WAIT_TIMEOUT });',
+    '}, WRAPPED_TIMEOUT);',
+  );
+
+  assert.deepEqual(
+    scanSource('consts.test.tsx', text).map(({ name, waitTimeout, timeout }) => ({
+      name,
+      waitTimeout,
+      timeout,
+    })),
+    [{ name: 'bad consts', waitTimeout: 30_000, timeout: 10_000 }],
+  );
+});
+
+test('handles it.each, options-object case timeouts, and test.concurrent', () => {
+  const text = source(
     "it.each([1, 2])('each clean %i', async () => {",
-    "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), { timeout: 10_000 });",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
     '}, 30_000);',
-    "it.each([1])('each bad %i', async () => {",
-    "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), { timeout: 10_000 });",
+    "it.each([1, 2])('each bad %i', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
     '});',
     "it('options clean', { timeout: 30_000 }, async () => {",
-    "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), { timeout: 10_000 });",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
     '});',
-    "it('options bad', { timeout: 5_000 }, async () => {",
-    "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), { timeout: 10_000 });",
+    "it('options bad', { timeout: 10_000 }, async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '});',
+    "test.concurrent('concurrent bad', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
     '});',
   );
 
   assert.deepEqual(
-    scanSource('each.test.tsx', text).map(({ name, containerBudget }) => ({
+    scanSource('each.test.tsx', text).map(({ name, waitTimeout, timeout }) => ({
       name,
-      containerBudget,
+      waitTimeout,
+      timeout,
     })),
     [
-      { name: 'each bad %i', containerBudget: 5_000 },
-      { name: 'options bad', containerBudget: 5_000 },
+      { name: 'each bad %i', waitTimeout: 10_000, timeout: 5_000 },
+      { name: 'options bad', waitTimeout: 10_000, timeout: 10_000 },
+      { name: 'concurrent bad', waitTimeout: 10_000, timeout: 5_000 },
     ],
   );
 });
 
-test('attributes waits to the innermost case across nested describes', () => {
+test('attributes a nested case to its own timeout', () => {
   const text = source(
-    "import { screen, waitFor } from '@testing-library/react';",
-    "import { describe, it } from 'vitest';",
     "describe('outer', () => {",
-    "  it('nested clean', async () => {",
-    "    await waitFor(() => expect(screen.getByText('nested-clean')).toBeTruthy(), { timeout: 10_000 });",
+    "  it('outer clean', async () => {",
+    '    await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
     '  }, 30_000);',
-    "  it('nested bad', async () => {",
-    "    await waitFor(() => expect(screen.getByText('nested-bad')).toBeTruthy(), { timeout: 10_000 });",
+    "  describe('inner', () => {",
+    "    it('inner bad', async () => {",
+    '      await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '    });',
+    "    it('inner clean', async () => {",
+    '      await waitFor(() => expect(true).toBe(true), { timeout: 4_000 });',
+    '    });',
     '  });',
-    '});',
-    "it('sibling bad', async () => {",
-    "  await waitFor(() => expect(screen.getByText('sibling-bad')).toBeTruthy(), { timeout: 10_000 });",
     '});',
   );
 
   assert.deepEqual(
-    scanSource('nested.test.tsx', text).map(({ name, line }) => ({ name, line })),
-    [
-      { name: 'nested bad', line: lineOf(text, "getByText('nested-bad')") },
-      { name: 'sibling bad', line: lineOf(text, "getByText('sibling-bad')") },
-    ],
+    scanSource('nested.test.tsx', text).map(({ name, waitTimeout, timeout }) => ({
+      name,
+      waitTimeout,
+      timeout,
+    })),
+    [{ name: 'inner bad', waitTimeout: 10_000, timeout: 5_000 }],
   );
 });
 
-test('uses the 10 s hook default unless the hook has its own budget', () => {
+test('skips a timeout that is present but not a literal or module const', () => {
   const text = source(
-    "import { screen, waitFor } from '@testing-library/react';",
-    "import { beforeEach, describe, it } from 'vitest';",
-    "describe('hooked', () => {",
-    '  beforeEach(async () => {',
-    "    await waitFor(() => expect(screen.getByText('slow')).toBeTruthy(), { timeout: 10_000 });",
-    '  });',
-    '  beforeEach(async () => {',
-    "    await waitFor(() => expect(screen.getByText('safe')).toBeTruthy(), { timeout: 10_000 });",
-    '  }, 30_000);',
-    "  it('case', async () => {",
-    "    expect(screen.getByText('case')).toBeTruthy();",
-    '  });',
-    '});',
-  );
-
-  const violations = scanSource('hooks.test.tsx', text);
-  assert.deepEqual(
-    violations.map(({ name, budget, containerBudget }) => ({ name, budget, containerBudget })),
-    [{ name: 'beforeEach', budget: 10_000, containerBudget: 10_000 }],
-  );
-  assert.equal(violations[0].line, lineOf(text, "await waitFor(() => expect(screen.getByText('slow'))"));
-});
-
-test('ignores unrelated timeout options and waits outside a case', () => {
-  const text = source(
-    "import { screen, waitFor } from '@testing-library/react';",
-    "import { it } from 'vitest';",
-    'async function helper() {',
-    "  await waitFor(() => expect(screen.getByText('helper')).toBeTruthy(), { timeout: 10_000 });",
-    '}',
-    "it('unrelated options', async () => {",
-    "  await fetch('/api', { timeout: 30_000 });",
-    "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy());",
-    "  await helper();",
-    '}, 5_000);',
-  );
-
-  assert.deepEqual(scanSource('ignored.test.tsx', text), []);
-});
-
-test('skips an options variable instead of guessing its timeout', () => {
-  const text = source(
-    "import { screen, waitFor } from '@testing-library/react';",
-    "import { it } from 'vitest';",
-    'const OPTIONS = { timeout: 10_000 };',
-    "it('options variable', async () => {",
-    "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), OPTIONS);",
+    "it('unresolved case', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '}, IMPORTED_CASE);',
+    "it('unresolved wait', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: IMPORTED_WAIT });',
+    '}, 500);',
+    "it('local wait', async () => {",
+    '  const localTimeout = 10_000;',
+    '  await waitFor(() => expect(true).toBe(true), { timeout: localTimeout });',
+    '}, 500);',
+    "it('resolved small case', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
     '}, 500);',
   );
 
-  assert.deepEqual(scanSource('options-variable.test.tsx', text), []);
+  assert.deepEqual(
+    scanSource('unresolved.test.tsx', text).map(({ name, waitTimeout, timeout }) => ({
+      name,
+      waitTimeout,
+      timeout,
+    })),
+    [{ name: 'resolved small case', waitTimeout: 10_000, timeout: 500 }],
+  );
 });
 
-test('the CLI reports file:line and exits non-zero, and stays quiet on a clean root', () => {
-  const fixtureRoot = mkdtempSync(path.join(tempRoot, 'cli-'));
+test('ignores timeout properties on non-waits and decoys in text', () => {
+  const text = source(
+    "it('decoys', async () => {",
+    "  await fetch('/api', { timeout: 9_000 });",
+    "  screen.getByText('x', { timeout: 9_000 });",
+    "  const text = 'waitFor(() => {}, { timeout: 9_000 })';",
+    '  // waitFor(() => {}, { timeout: 9_000 });',
+    '  const el = <p>waitFor( is not a call</p>;',
+    '  expect(el).toBeTruthy();',
+    '  expect(text).toBeTruthy();',
+    '});',
+  );
+
+  assert.deepEqual(scanSource('decoys.test.tsx', text), []);
+});
+
+test('skips module helper waits but attributes a function defined inside the case', () => {
+  const text = source(
+    'async function helper(el: unknown) {',
+    '  await waitFor(() => expect(el).toBeTruthy(), { timeout: 60_000 });',
+    '}',
+    "it('calls module helper', async () => {",
+    '  await helper(document.body);',
+    '});',
+    "it('local helper', async () => {",
+    '  const localHelper = async () => {',
+    '    await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
+    '  };',
+    '  await localHelper();',
+    '});',
+  );
+
+  assert.deepEqual(
+    scanSource('helpers.test.ts', text).map(({ name }) => name),
+    ['local helper'],
+  );
+});
+
+test('uses the waitForUi default and override budgets', () => {
+  const text = source(
+    "it('ui default equal', async () => {",
+    '  await waitForUi(() => expect(true).toBe(true));',
+    '}, 3_000);',
+    "it('ui default below', async () => {",
+    '  await waitForUi(() => expect(true).toBe(true));',
+    '}, 3_001);',
+    "it('ui override bad', async () => {",
+    '  await waitForUi(() => expect(true).toBe(true), { timeout: 6_000 });',
+    '});',
+    "it('ui override clean', async () => {",
+    '  await waitForUi(() => expect(true).toBe(true), { timeout: 6_000 });',
+    '}, 30_000);',
+  );
+
+  assert.deepEqual(
+    scanSource('ui.test.tsx', text).map(({ name, waitTimeout, timeout }) => ({
+      name,
+      waitTimeout,
+      timeout,
+    })),
+    [
+      { name: 'ui default equal', waitTimeout: 3_000, timeout: 3_000 },
+      { name: 'ui override bad', waitTimeout: 6_000, timeout: 5_000 },
+    ],
+  );
+});
+
+test('skips a non-object options variable instead of guessing its timeout', () => {
+  const waitForText = source(
+    "it('options variable', async () => {",
+    '  await waitFor(() => expect(true).toBe(true), OPTIONS);',
+    '}, 500);',
+  );
+  assert.deepEqual(scanSource('options-variable.test.tsx', waitForText), []);
+
+  const findByText = source(
+    "it('find options variable', async () => {",
+    "  await screen.findByText('x', undefined, OPTIONS);",
+    '}, 500);',
+  );
+  assert.deepEqual(scanSource('find-options-variable.test.tsx', findByText), []);
+});
+
+test('the CLI reports violations and handles help, clean, and bad roots', () => {
+  const badRoot = mkdtempSync(path.join(tempRoot, 'bad-'));
   try {
     writeFixture(
-      fixtureRoot,
+      badRoot,
       'bad.test.tsx',
       source(
-        "import { screen, waitFor } from '@testing-library/react';",
-        "import { it } from 'vitest';",
-        "it('bad', async () => {",
-        "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), { timeout: 10_000 });",
+        "it('bad case', async () => {",
+        '  await waitFor(() => expect(true).toBe(true), { timeout: 10_000 });',
         '});',
       ),
     );
 
-    const failed = runCli(['--root', fixtureRoot]);
+    const failed = runCli(['--root', badRoot]);
     assert.equal(failed.status, 1);
     assert.equal(failed.stdout, '');
     assert.match(
       failed.stderr,
-      /src\/web\/src\/bad\.test\.tsx:4: "bad": wait timeout 10000 ms is not below the case timeout 5000 ms/,
+      /src\/web\/src\/bad\.test\.tsx:2: "bad case": wait timeout 10000 ms is not below the case timeout 5000 ms/,
     );
 
-    rmSync(path.join(fixtureRoot, 'src'), { recursive: true, force: true });
+    assert.equal(runCli([`--root=${badRoot}`]).status, 1);
+
+    rmSync(path.join(badRoot, 'src'), { recursive: true, force: true });
     writeFixture(
-      fixtureRoot,
+      badRoot,
       'clean.test.tsx',
       source(
-        "import { screen, waitFor } from '@testing-library/react';",
-        "import { it } from 'vitest';",
-        "it('clean', async () => {",
-        "  await waitFor(() => expect(screen.getByText('x')).toBeTruthy(), { timeout: 10_000 });",
-        '}, 30_000);',
+        "it('clean case', async () => {",
+        '  await waitFor(() => expect(true).toBe(true), { timeout: 4_000 });',
+        '});',
       ),
     );
 
-    const clean = runCli(['--root', fixtureRoot]);
+    const clean = runCli(['--root', badRoot]);
     assert.equal(clean.status, 0);
     assert.equal(clean.stdout, '');
     assert.equal(clean.stderr, '');
@@ -286,11 +405,15 @@ test('the CLI reports file:line and exits non-zero, and stays quiet on a clean r
     assert.equal(help.status, 0);
     assert.match(help.stdout, /Usage: node scripts\/check-web-wait-budgets\.mjs/);
 
-    const missing = runCli(['--root', path.join(fixtureRoot, 'missing')]);
+    const missing = runCli(['--root', path.join(badRoot, 'missing')]);
     assert.equal(missing.status, 2);
     assert.match(missing.stderr, /check-web-wait-budgets:/);
+
+    assert.equal(runCli(['--nope']).status, 2);
+    assert.equal(runCli(['--root']).status, 2);
+    assert.equal(runCli(['extra']).status, 2);
   } finally {
-    rmSync(fixtureRoot, { recursive: true, force: true });
+    rmSync(badRoot, { recursive: true, force: true });
   }
 });
 
@@ -302,10 +425,21 @@ test('the current tree is clean and the npm/lint wiring is present', () => {
     packageJson.scripts['check:web-wait-budgets'],
     'node scripts/check-web-wait-budgets.mjs',
   );
-  assert.match(
-    packageJson.scripts.lint ?? '',
-    /npm run --silent check:web-wait-budgets/,
-    'npm run lint must invoke the guard so the existing CI lint step covers it',
+
+  const steps = (packageJson.scripts.lint ?? '').split(' && ');
+  const timerIndex = steps.indexOf('npm run --silent check:web-timer-waits');
+  const terminalIndex = steps.indexOf('npm run --silent check:web-terminal-add');
+  const budgetIndex = steps.indexOf('npm run --silent check:web-wait-budgets');
+  assert.ok(timerIndex >= 0, 'npm run lint must still invoke the timer-wait guard');
+  assert.equal(
+    terminalIndex,
+    timerIndex + 1,
+    'npm run lint must run the toolbar guard right after the timer-wait guard',
+  );
+  assert.equal(
+    budgetIndex,
+    terminalIndex + 1,
+    'npm run lint must run the wait-budget guard right after the toolbar guard',
   );
 
   const waitFor = readFileSync(
@@ -325,6 +459,12 @@ test('parseArgs and formatViolation expose the CLI contract', () => {
     root: '/tmp/example',
     help: false,
   });
+  assert.deepEqual(parseArgs(['--root=/tmp/example']), {
+    root: '/tmp/example',
+    help: false,
+  });
+  assert.deepEqual(parseArgs(['--help']), { root: repoRoot, help: true });
+  assert.deepEqual(parseArgs(['-h']), { root: repoRoot, help: true });
   assert.throws(() => parseArgs(['--nope']), UsageError);
   assert.throws(() => parseArgs(['--root']), UsageError);
   assert.throws(() => parseArgs(['extra']), UsageError);
@@ -333,11 +473,10 @@ test('parseArgs and formatViolation expose the CLI contract', () => {
     formatViolation({
       file: 'src/web/src/A.test.tsx',
       line: 12,
-      name: 'slow case',
-      budget: 10_000,
-      containerBudget: 5_000,
+      name: 'loads',
+      waitTimeout: 10_000,
+      timeout: 5_000,
     }),
-    'src/web/src/A.test.tsx:12: "slow case": wait timeout 10000 ms is not below ' +
-      'the case timeout 5000 ms',
+    'src/web/src/A.test.tsx:12: "loads": wait timeout 10000 ms is not below the case timeout 5000 ms',
   );
 });

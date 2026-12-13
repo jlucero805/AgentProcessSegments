@@ -92,7 +92,7 @@ const approvedRecord = {
   flags: [...CAPTURE_BROWSER_ARGS],
   informational: {
     osRelease: 'ubuntu-26.04',
-    fontPackages: ['fonts-dejavu-core 2.37-8build1', 'fonts-dejavu-mono 2.37-8build1'],
+    fontPackages: ['fonts-dejavu-core 2.37-8build1'],
     puppeteerVersion: '26.0.0',
     chromeArchive: ARCHIVE,
   },
@@ -109,7 +109,7 @@ function captureValues(overrides = {}) {
     platformFonts: ['DejaVu Sans', 'DejaVu Sans'],
     flags: [...CAPTURE_BROWSER_ARGS],
     osRelease: 'ubuntu-26.04',
-    fontPackages: ['fonts-dejavu-mono 2.37-8build1', 'fonts-dejavu-core 2.37-8build1'],
+    fontPackages: ['fonts-dejavu-core 2.37-8build1'],
     puppeteerVersion: '26.0.0',
     chromeArchive: { ...ARCHIVE },
     ...overrides,
@@ -132,10 +132,7 @@ test('createCaptureFingerprint normalizes the browser, fonts, and viewport', () 
   assert.deepEqual(fingerprint.informational.chromeArchive, ARCHIVE);
   assert.deepEqual(fingerprint.fonts, ['DejaVu Sans', 'DejaVu Sans Mono']);
   assert.deepEqual(fingerprint.viewport, { width: 1440, height: 950, deviceScaleFactor: 2 });
-  assert.deepEqual(fingerprint.informational.fontPackages, [
-    'fonts-dejavu-core 2.37-8build1',
-    'fonts-dejavu-mono 2.37-8build1',
-  ]);
+  assert.deepEqual(fingerprint.informational.fontPackages, ['fonts-dejavu-core 2.37-8build1']);
   assert.equal('hostName' in fingerprint, false);
   assert.equal('homeDir' in fingerprint, false);
   assert.equal(JSON.stringify(fingerprint).includes('/root'), false);
@@ -240,7 +237,7 @@ test('describeEnvironmentMismatches names the fields, the pin, and both delibera
   assert.match(text, /pinned archive revision: 1739869/);
   assert.match(text, new RegExp(`pinned archive sha256: ${ARCHIVE.sha256}`));
   assert.match(text, /verify the download: sha256sum <archive>/);
-  assert.match(text, /required Linux fonts: fonts-dejavu-core 2\.37-8build1, fonts-dejavu-mono 2\.37-8build1/);
+  assert.match(text, /required Linux fonts: fonts-dejavu-core 2\.37-8build1/);
   assert.match(text, /APS_SCREENSHOT_CHROME_PATH/);
   assert.match(text, /nothing was captured or published/);
   assert.match(text, /node scripts\/screenshots\.mjs --accept-environment-change/);

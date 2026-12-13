@@ -157,6 +157,34 @@ describe('RequestDetail harness override', () => {
     expect(urls).not.toContain('/api/cells');
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
+  it('passes the request branch into the harness terminal header', async () => {
+    installFetch(
+      makeRequest({
+        id: 'req-1',
+        cellId: cell.id,
+        model: 'claude-opus-5-5',
+        branch: 'aps/req-1',
+      }),
+    );
+
+    render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    const pane = await screen.findByTestId('request-harness-terminal');
+    const context = within(pane).getByTestId('request-terminal-context');
+    await waitFor(
+      () => expect(context).toHaveTextContent('aps/req-1'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(context).toHaveAttribute('title', 'aps/req-1');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
   it('shows an inherited OpenCode cell harness and disables effort', async () => {
     installFetch(
       makeRequest({

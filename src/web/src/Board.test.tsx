@@ -330,6 +330,25 @@ describe('Board', () => {
     window.localStorage.clear();
   });
 
+  it('applies a restored lane order to keyboard moves', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    const savedOrder = ['finalize', 'intake', 'clarify', 'dispatch', 'merge', 'review'];
+    window.localStorage.setItem('aps-board-column-order:v1', JSON.stringify(savedOrder));
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const handle = screen.getByTestId('column-handle-review');
+    handle.focus();
+
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+
+    expect(screen.getByRole('status')).toHaveTextContent('Review is already the last column.');
+    expect(readOrder()).toEqual(savedOrder);
+    expect(window.localStorage.getItem('aps-board-column-order:v1')).toBe(
+      JSON.stringify(savedOrder),
+    );
+  });
+
   it.each<[string, string | null, boolean]>([
     ['a missing key', null, false],
     ['invalid JSON', 'not-json', false],

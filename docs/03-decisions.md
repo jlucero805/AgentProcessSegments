@@ -4557,7 +4557,7 @@ No new Chromium flags, font bundle, exact Chrome pin, or committed environment m
 added here. Those stronger reproducibility changes each require a deliberate full
 recapture and remain separate work.
 
-## D175. Screenshot captures pin one Chrome for Testing build and font package set (font pin superseded by D176, D179, and D180)
+## D175. Screenshot captures pin one Chrome for Testing build and font package set (font pin superseded by D176, D179, D180, and D182)
 
 **Context.** D174 made a capture print its rendering environment and report
 staged-versus-committed byte churn, but the pixels still depended on whichever Chrome
@@ -4597,12 +4597,14 @@ report remains the signal for that residual drift. The baseline can only be rege
 on a host that matches the record, and no CI job installs Chrome, so the pin is verified
 by the manual two-run proof recorded in the change handoff.
 
-**Superseded by D176, D179, and D180.** Inter and JetBrains Mono are bundled now, so the
-rendered families are the SPA's own webfonts and the DejaVu packages stay recorded only as
-a last-resort fallback for a missing asset or an uncovered glyph. The images were
+**Superseded by D176, D179, D180, and D182.** Inter and JetBrains Mono are bundled now, so
+the rendered families are the SPA's own webfonts and `fonts-dejavu-core` stays recorded
+only as a last-resort fallback for a missing asset or an uncovered glyph. The images were
 recaptured once for each bundle, as predicted here. D177 added the pinned archive
-checksum, and D180 extended the font probe from the brand title to every captured route,
-so the record's `fonts` field is the exact family union rather than the host fallback.
+checksum, D180 extended the font probe from the brand title to every captured route, so
+the record's `fonts` field is the exact family union rather than the host fallback, and
+D182 narrowed the recorded package to `fonts-dejavu-core` because no captured family uses
+DejaVu Sans Mono.
 
 ## D176. The SPA bundles Inter, so screenshot text no longer uses a host font
 
@@ -4638,12 +4640,13 @@ font makes the built SPA stale.
 the price of not depending on the host; the italic face is included even though one Help
 blockquote uses it, because a synthesized oblique is one more rendering input that varies
 by Chrome. The relaxed README wording about host font fallback is now exact rather than
-approximate: the record's `fonts` field carries the bundled family, and the DejaVu
-packages are recorded only as a last-resort host fallback; D179 closes the remaining
-monospace dependency. The fingerprint at this point proved only the brand-title glyphs,
-so a glyph Inter or JetBrains Mono lacked still fell back silently; D180 extends it to
-every captured route. Every committed image had to be
-recaptured once under `--accept-environment-change`, which rewrote `fonts` and
+approximate: the record's `fonts` field carries the bundled family, and
+`fonts-dejavu-core` is recorded only as a last-resort host fallback; D179 closes the
+remaining monospace dependency and D182 drops the unused DejaVu Sans Mono package pin.
+The fingerprint at this point proved only the brand-title glyphs, so a glyph Inter or
+JetBrains Mono lacked still fell back silently; D180 extends it to every captured route.
+Every committed image had to be recaptured once under `--accept-environment-change`,
+which rewrote `fonts` and
 `recordedAt` in D175's record.
 
 ## D177. The screenshot environment record carries the pinned Chrome archive checksum

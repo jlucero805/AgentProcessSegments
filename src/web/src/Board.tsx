@@ -280,6 +280,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
   }
 
   function startDrag(event: DragEvent<HTMLButtonElement>, request: Request) {
+    // Native affordance only; the board never reads this back.
     event.dataTransfer.setData('text/plain', request.id);
     event.dataTransfer.effectAllowed = 'move';
     dragRef.current = { id: request.id };
@@ -294,9 +295,10 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
 
   function dropRequest(event: DragEvent<HTMLDivElement>, column: Column) {
     event.preventDefault();
-    const id = dragRef.current?.id ?? event.dataTransfer.getData('text/plain');
+    const id = dragRef.current?.id;
     endDrag();
-    if (id) void move(id, column);
+    if (!id) return;
+    void move(id, column);
   }
 
   if (loading) {

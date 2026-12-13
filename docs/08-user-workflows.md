@@ -89,7 +89,8 @@ Drag a card to move it directly to another lane. That is an operator override, n
 workflow transition: it can skip or rewind steps, it starts no agent turn, and it is
 refused while the agent is working. **Requests** only accepts a card still in **Plan**.
 A header drag only reorders lanes and never moves a request; a card drag only moves that
-request and never reorders lanes.
+request and never reorders lanes. Only a card drag started on this board moves a request;
+text or a file dragged in from another app is ignored.
 
 ## 3. Create and groom a request
 

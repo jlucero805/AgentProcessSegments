@@ -1262,7 +1262,8 @@ carried in the `done` event:
   this browser, with an invalid saved order falling back to the default. A lane drop is
   checked against the same six ids, so an unknown payload is ignored.
   Dragging a card moves it directly to that lane, starts no turn, and is refused while
-  its agent is working.
+  its agent is working. Only an in-app card drag can move a request; external drag data is
+  never read as a request id.
   `columnOf` and `STATE_LABELS` map state to label; `types.ts` mirrors the server state
   machine. The Finalize header has a small white **Index all** button. It is scoped to
   the current cell filter, requires a second

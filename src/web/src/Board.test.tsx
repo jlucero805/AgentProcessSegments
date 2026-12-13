@@ -318,15 +318,58 @@ describe('Board', () => {
     window.localStorage.clear();
   });
 
-  it('falls back to the default order when a saved order names an unknown lane', async () => {
+  it('restores a saved lane order on mount', async () => {
     installFetch([]);
     window.localStorage.clear();
-    window.localStorage.setItem(
-      'aps-board-column-order:v1',
-      JSON.stringify(['review', 'intake', 'clarify', 'dispatch', 'merge', 'archive']),
-    );
+    const savedOrder = ['merge', 'finalize', 'review', 'intake', 'clarify', 'dispatch'];
+    window.localStorage.setItem('aps-board-column-order:v1', JSON.stringify(savedOrder));
     render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
     await screen.findByTestId('column-intake');
+
+    expect(readOrder()).toEqual(savedOrder);
+    window.localStorage.clear();
+  });
+
+  it.each<[string, string | null, boolean]>([
+    ['a missing key', null, false],
+    ['invalid JSON', 'not-json', false],
+    ['a non-array value', '{}', false],
+    ['a short array', JSON.stringify(['review', 'intake', 'clarify', 'dispatch', 'merge']), false],
+    ['a long array', JSON.stringify([...COLUMNS, 'review']), false],
+    [
+      'a non-string lane',
+      JSON.stringify(['review', 1, 'clarify', 'dispatch', 'merge', 'finalize']),
+      false,
+    ],
+    [
+      'an unknown lane',
+      JSON.stringify(['review', 'intake', 'clarify', 'dispatch', 'merge', 'archive']),
+      false,
+    ],
+    [
+      'a duplicate lane',
+      JSON.stringify(['review', 'review', 'clarify', 'dispatch', 'merge', 'finalize']),
+      false,
+    ],
+    ['unreadable storage', null, true],
+  ])('falls back to the default order for %s', async (_name, saved, throws) => {
+    installFetch([]);
+    window.localStorage.clear();
+    if (!throws && saved !== null) {
+      window.localStorage.setItem('aps-board-column-order:v1', saved);
+    }
+    const getItem = throws
+      ? vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+          throw new Error('storage blocked');
+        })
+      : null;
+
+    try {
+      render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+      await screen.findByTestId('column-intake');
+    } finally {
+      getItem?.mockRestore();
+    }
 
     expect(readOrder()).toEqual([...COLUMNS]);
     window.localStorage.clear();

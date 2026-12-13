@@ -180,10 +180,11 @@ Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript rende
 does not attach to a PTY.
 
 The pane's **Transcript** toggle shows the read-only structured transcript of the same
-conversation. That view also omits the master-working and unavailable banners and the
-closed notice, along with the terminal status, request branch, and Close/Reopen controls,
-because the terminal surface and its controls are not shown; the transcript never attaches
-to the PTY.
+conversation, so it also omits the master-working and unavailable banners, the closed
+notice, and the text chat those states show below the terminal, along with the terminal
+status, request branch, and Close/Reopen controls: the chat would repeat the same thread,
+and the transcript never attaches to the PTY. Toggling the transcript off restores the
+banners, the notice, and the chat.
 
 ### Request harness terminals and the single-driver lease
 

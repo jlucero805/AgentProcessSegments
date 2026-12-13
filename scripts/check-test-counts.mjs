@@ -3,10 +3,16 @@
 //
 //   npm run check:test-counts                # run both suites, compare, exit 1 on drift
 //   npm run check:test-counts -- --docs-only # cross-doc agreement and file counts only
-//   npm run check:test-counts -- --update    # run both suites and rewrite the totals
+//   npm run check:test-counts -- --update    # apply disk file counts, run both
+//                                            # suites, and rewrite the totals
 //
 // npm swallows bare flags, so npm invocations need the `--` separator; direct
 // `node scripts/check-test-counts.mjs --update` also works.
+//
+// `--update` writes the on-disk file counts to all three docs before starting either
+// suite. Otherwise a tree that added or removed a test file trips
+// `doc-counts.test.ts`'s disk-file-count guard first, and the refresh never runs. The
+// suites then supply the case counts; the guard itself stays strict.
 //
 // `src/server/test/doc-counts.test.ts` cannot know case counts without running Vitest,
 // and `vitest list --json` undercounts because runtime-generated cases are not listed
@@ -44,8 +50,9 @@ const USAGE = `Usage: node scripts/check-test-counts.mjs [--docs-only | --update
                totals quoted in ${DOCS.join(', ')} and the AGENTS.md npm test comment
   --docs-only  check only that the three docs agree, add up, match the test files on
                disk, and keep the npm test comment in step; runs no tests
-  --update     run both suites and rewrite the five quoted numbers and the npm test
-               comment from the measured totals
+  --update     write the on-disk file counts first, then run both suites and rewrite
+               the five quoted numbers and the npm test comment from the measured
+               totals
   --help       print this message
 
 Exit codes: 0 current, 1 drift (one line per mismatch), 2 usage or tool failure.`;
@@ -227,15 +234,48 @@ export function applyCounts(doc, counts) {
   return text;
 }
 
-function readDocs() {
-  return DOCS.map((file) => parseDoc(file, readFileSync(path.join(root, file), 'utf8')));
+/**
+ * Replace the on-disk file counts in every doc that already quotes all five numbers.
+ * The case counts and npm test comment stay untouched until the suites are measured.
+ * Returns the rewritten docs and the ones whose text actually changed.
+ */
+export function bootstrapDocs(docs, disk) {
+  const next = docs.map((doc) => {
+    if (doc.missing.length > 0) return doc;
+    const counts = { ...doc.counts, ...disk };
+    const text = applyCounts(doc, counts);
+    return text === doc.text ? doc : { ...doc, text, counts };
+  });
+  const changed = next.filter((doc, index) => doc.text !== docs[index].text);
+  return { docs: next, changed };
+}
+
+/** Missing quoted numbers that would make `--update` unsafe to start. */
+export function validateDocs(docs) {
+  const problems = [];
+  for (const doc of docs) {
+    if (doc.missing.length > 0) {
+      problems.push(`${doc.file} is missing: ${doc.missing.join(', ')}`);
+    }
+  }
+  const base = docs[0];
+  if (base !== undefined && base.command === null) {
+    problems.push(`${base.file} is missing: npm test comment`);
+  }
+  return problems;
+}
+
+function readDocs(repoRoot = root) {
+  return DOCS.map((file) =>
+    parseDoc(file, readFileSync(path.join(repoRoot, file), 'utf8')),
+  );
 }
 
 function npmCommand() {
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
-function runSuite(suite, tempDir) {
+function runSuite(suite, tempDir, repoRoot = root) {
   const resultsPath = path.join(tempDir, `${suite.label}-results.json`);
   const result = spawnSync(
     npmCommand(),
@@ -248,7 +288,7 @@ function runSuite(suite, tempDir) {
       '--reporter=json',
       `--outputFile.json=${resultsPath}`,
     ],
-    { cwd: root, stdio: 'inherit' },
+    { cwd: repoRoot, stdio: 'inherit' },
   );
   if (result.error) throw new Error(`${suite.label}: could not start npm (${result.error.message})`);
   if (result.status !== 0) {
@@ -257,12 +297,12 @@ function runSuite(suite, tempDir) {
   return readResults(resultsPath).total;
 }
 
-function measure() {
+function measure(repoRoot = root) {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), 'aps-test-counts-'));
   try {
-    const server = runSuite(SUITES.server, tempDir);
-    const web = runSuite(SUITES.web, tempDir);
-    const disk = fileCounts();
+    const server = runSuite(SUITES.server, tempDir, repoRoot);
+    const web = runSuite(SUITES.web, tempDir, repoRoot);
+    const disk = fileCounts(repoRoot);
     return {
       total: server + web,
       server,
@@ -282,121 +322,146 @@ function summarize(measured) {
   );
 }
 
-function update(docs, measured) {
-  const problems = [];
-  for (const doc of docs) {
-    if (doc.missing.length > 0) {
-      problems.push(`${doc.file} is missing: ${doc.missing.join(', ')}`);
-    }
+function reportUpdateProblems(problems, stderr) {
+  for (const problem of problems) {
+    stderr(`check-test-counts: cannot update: ${problem}`);
   }
-  const base = docs[0];
-  if (base !== undefined && base.command === null) {
-    problems.push(`${base.file} is missing: npm test comment`);
-  }
-  if (problems.length > 0) {
-    for (const problem of problems) {
-      console.error(`check-test-counts: cannot update: ${problem}`);
-    }
-    console.error('check-test-counts: add the missing quoted line by hand, then re-run --update');
-    process.exitCode = 2;
-    return;
-  }
+  stderr('check-test-counts: add the missing quoted line by hand, then re-run --update');
+  return 2;
+}
+
+function update(
+  docs,
+  measured,
+  {
+    repoRoot = root,
+    stdout = console.log,
+    stderr = console.error,
+    writeFile = writeFileSync,
+  } = {},
+) {
+  const problems = validateDocs(docs);
+  if (problems.length > 0) return reportUpdateProblems(problems, stderr);
 
   let changed = 0;
   for (const doc of docs) {
     const next = applyCounts(doc, measured);
     if (next === doc.text) continue;
-    writeFileSync(path.join(root, doc.file), next);
+    writeFile(path.join(repoRoot, doc.file), next);
     changed += 1;
-    console.log(`check-test-counts: updated ${doc.file}`);
+    stdout(`check-test-counts: updated ${doc.file}`);
   }
-  console.log(
+  stdout(
     changed === 0
       ? `check-test-counts: docs already current at ${summarize(measured)}`
       : `check-test-counts: updated ${changed} doc(s) to ${summarize(measured)}`,
   );
+  return 0;
 }
 
-function report(problems) {
-  if (problems.length === 0) return;
-  for (const problem of problems) console.error(`check-test-counts: ${problem}`);
-  process.exitCode = 1;
+function report(problems, stderr = console.error) {
+  if (problems.length === 0) return 0;
+  for (const problem of problems) stderr(`check-test-counts: ${problem}`);
+  return 1;
 }
 
-export function main(argv) {
+export function main(
+  argv = process.argv.slice(2),
+  {
+    repoRoot = root,
+    measure: measureSuites = measure,
+    stdout = console.log,
+    stderr = console.error,
+    writeFile = writeFileSync,
+  } = {},
+) {
   let docsOnly = false;
   let updateDocs = false;
   for (const arg of argv) {
     if (arg === '--docs-only') docsOnly = true;
     else if (arg === '--update') updateDocs = true;
     else if (arg === '--help' || arg === '-h') {
-      console.log(USAGE);
-      return;
+      stdout(USAGE);
+      return 0;
     } else {
-      console.error(`check-test-counts: unknown option: ${arg}`);
-      console.error(USAGE);
-      process.exitCode = 2;
-      return;
+      stderr(`check-test-counts: unknown option: ${arg}`);
+      stderr(USAGE);
+      return 2;
     }
   }
   if (docsOnly && updateDocs) {
-    console.error('check-test-counts: --docs-only and --update are mutually exclusive');
-    console.error(USAGE);
-    process.exitCode = 2;
-    return;
+    stderr('check-test-counts: --docs-only and --update are mutually exclusive');
+    stderr(USAGE);
+    return 2;
   }
 
   let docs;
   let disk;
   try {
-    docs = readDocs();
-    disk = fileCounts();
+    docs = readDocs(repoRoot);
+    disk = fileCounts(repoRoot);
   } catch (error) {
-    console.error(
-      `check-test-counts: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    process.exitCode = 2;
-    return;
+    stderr(`check-test-counts: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
   }
 
   if (docsOnly) {
     const problems = consistencyProblems(docs, disk);
-    report(problems);
+    const code = report(problems, stderr);
     if (problems.length === 0) {
-      console.log(
+      stdout(
         `check-test-counts: docs agree at ${docs[0].counts.total} vitest cases ` +
           `(${disk.serverFiles} server files, ${disk.webFiles} web files)`,
       );
     }
-    return;
+    return code;
+  }
+
+  if (updateDocs) {
+    const problems = validateDocs(docs);
+    if (problems.length > 0) return reportUpdateProblems(problems, stderr);
+
+    const bootstrapped = bootstrapDocs(docs, disk);
+    for (const doc of bootstrapped.changed) {
+      writeFile(path.join(repoRoot, doc.file), doc.text);
+    }
+    if (bootstrapped.changed.length > 0) {
+      stdout(
+        `check-test-counts: bootstrapped file counts in ` +
+          `${bootstrapped.changed.map((doc) => doc.file).join(', ')}`,
+      );
+    }
+
+    let measured;
+    try {
+      measured = measureSuites(repoRoot);
+    } catch (error) {
+      stderr(`check-test-counts: ${error instanceof Error ? error.message : String(error)}`);
+      return 2;
+    }
+
+    return update(bootstrapped.docs, measured, { repoRoot, stdout, stderr, writeFile });
   }
 
   let measured;
   try {
-    measured = measure();
+    measured = measureSuites(repoRoot);
   } catch (error) {
-    console.error(
-      `check-test-counts: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    process.exitCode = 2;
-    return;
-  }
-
-  if (updateDocs) {
-    update(docs, measured);
-    return;
+    stderr(`check-test-counts: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
   }
 
   const problems = measuredProblems(docs, measured);
-  report(problems);
+  const code = report(problems, stderr);
   if (problems.length === 0) {
-    console.log(`check-test-counts: docs match a real run at ${summarize(measured)}`);
+    stdout(`check-test-counts: docs match a real run at ${summarize(measured)}`);
   }
+  return code;
 }
 
 if (
   process.argv[1] !== undefined &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
-  main(process.argv.slice(2));
+  process.exitCode = main(process.argv.slice(2));
 }

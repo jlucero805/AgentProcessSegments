@@ -1,17 +1,22 @@
 // Guards the checker that keeps the documented Vitest totals honest. The checker
 // itself runs the real suites and cannot run inside Vitest, so its parsing, comparison,
-// and rewrite rules are exercised here through the pure exports, and one subprocess
-// case proves `--docs-only` passes on the real tree.
+// and rewrite rules are exercised here through the pure exports. Fixture-backed update
+// cases prove `--update` bootstraps disk file counts before measuring without running a
+// suite, and subprocess cases keep the real CLI behavior honest.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   applyCounts,
+  bootstrapDocs,
   consistencyProblems,
+  DOCS,
   fileCounts,
+  main,
   measuredProblems,
   parseDoc,
 } from './check-test-counts.mjs';
@@ -46,6 +51,59 @@ function docs(counts = CURRENT, comment) {
 }
 
 const DISK = Object.freeze({ serverFiles: CURRENT.serverFiles, webFiles: CURRENT.webFiles });
+
+const tempRoots = [];
+
+after(() => {
+  for (const root of tempRoots) rmSync(root, { recursive: true, force: true });
+});
+
+/** Write one file under a throwaway repo root, creating parent directories. */
+function writeFixtureFile(root, relative, text) {
+  const absolute = path.join(root, relative);
+  mkdirSync(path.dirname(absolute), { recursive: true });
+  writeFileSync(absolute, text);
+}
+
+/**
+ * A throwaway repo with the three quoted docs and the requested number of test files.
+ * `counts` is what the docs quote; `disk` is how many test files actually exist.
+ */
+function makeFixture({
+  counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 },
+  disk = { serverFiles: 2, webFiles: 2 },
+  docTexts = {
+    'AGENTS.md': docText(counts),
+    'README.md': docText(counts).split('\n')[0],
+    'docs/02-status.md': docText(counts).split('\n')[0],
+  },
+} = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-test-counts-'));
+  tempRoots.push(root);
+  for (let index = 0; index < disk.serverFiles; index += 1) {
+    writeFixtureFile(root, `src/server/test/case-${index}.test.ts`, '');
+  }
+  for (let index = 0; index < disk.webFiles; index += 1) {
+    writeFixtureFile(root, `src/web/src/case-${index}.test.tsx`, '');
+  }
+  for (const [file, text] of Object.entries(docTexts)) {
+    writeFixtureFile(root, file, `${text}\n`);
+  }
+  return root;
+}
+
+function fixtureDocTexts(root) {
+  return DOCS.map((file) => readFileSync(path.join(root, file), 'utf8'));
+}
+
+/** Collect the strings a script writes through an injected stdout/stderr. */
+function capture() {
+  const chunks = [];
+  return {
+    write: (chunk) => chunks.push(String(chunk)),
+    text: () => chunks.join('\n'),
+  };
+}
 
 test('parses the five quoted numbers and the npm test comment', () => {
   const doc = parseDoc('AGENTS.md', docText());
@@ -157,6 +215,143 @@ test('rewrites the numbers and comment without touching the prose', () => {
 test('rewriting the current numbers is a no-op', () => {
   const doc = parseDoc('AGENTS.md', docText());
   assert.equal(applyCounts(doc, CURRENT), doc.text);
+});
+
+test('bootstrapDocs rewrites only the file counts and reports changed docs', () => {
+  const { docs: next, changed } = bootstrapDocs(docs(), { serverFiles: 69, webFiles: 43 });
+
+  assert.deepEqual(
+    changed.map((doc) => doc.file),
+    ['AGENTS.md', 'README.md', 'docs/02-status.md'],
+  );
+  for (const doc of next) {
+    assert.equal(doc.counts.server, CURRENT.server);
+    assert.equal(doc.counts.web, CURRENT.web);
+    assert.equal(doc.counts.total, CURRENT.total);
+    assert.equal(doc.counts.serverFiles, 69);
+    assert.equal(doc.counts.webFiles, 43);
+  }
+  assert.match(next[0].text, /1348 server across 69 files/);
+  assert.match(next[0].text, /658 web across 43 files/);
+  assert.deepEqual(consistencyProblems(next, { serverFiles: 69, webFiles: 43 }), []);
+});
+
+test('--update bootstraps disk file counts before measuring, then writes measured totals', () => {
+  const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
+  const disk = { serverFiles: 2, webFiles: 2 };
+  const measured = { total: 17, server: 11, serverFiles: 2, web: 6, webFiles: 2 };
+  const fixture = makeFixture({ counts, disk });
+  const stdout = capture();
+  const stderr = capture();
+  let sawBootstrap = false;
+
+  const code = main(['--update'], {
+    repoRoot: fixture,
+    measure: () => {
+      sawBootstrap = true;
+      const current = DOCS.map((file) =>
+        parseDoc(file, readFileSync(path.join(fixture, file), 'utf8')),
+      );
+      assert.deepEqual(
+        current.map((doc) => doc.counts.serverFiles),
+        [2, 2, 2],
+      );
+      assert.deepEqual(
+        current.map((doc) => doc.counts.webFiles),
+        [2, 2, 2],
+      );
+      assert.deepEqual(
+        current.map((doc) => doc.counts.server),
+        [10, 10, 10],
+      );
+      assert.deepEqual(consistencyProblems(current, disk), []);
+      return measured;
+    },
+    stdout: stdout.write,
+    stderr: stderr.write,
+  });
+
+  assert.equal(code, 0, stderr.text());
+  assert.equal(sawBootstrap, true);
+  assert.match(
+    stdout.text(),
+    /bootstrapped file counts in AGENTS\.md, README\.md, docs\/02-status\.md/,
+  );
+  for (const file of DOCS) {
+    const doc = parseDoc(file, readFileSync(path.join(fixture, file), 'utf8'));
+    assert.deepEqual(doc.counts, measured);
+  }
+  const agents = parseDoc(
+    'AGENTS.md',
+    readFileSync(path.join(fixture, 'AGENTS.md'), 'utf8'),
+  );
+  assert.deepEqual(agents.command, { server: measured.server, web: measured.web });
+});
+
+test('--update refuses a missing quoted line before measuring or writing', () => {
+  const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
+  const fixture = makeFixture({
+    counts,
+    disk: { serverFiles: 1, webFiles: 1 },
+    docTexts: {
+      'AGENTS.md': docText(counts),
+      'README.md': 'This README dropped its test totals.',
+      'docs/02-status.md': docText(counts).split('\n')[0],
+    },
+  });
+  const before = fixtureDocTexts(fixture);
+  const stdout = capture();
+  const stderr = capture();
+  let measured = false;
+
+  const code = main(['--update'], {
+    repoRoot: fixture,
+    measure: () => {
+      measured = true;
+      return counts;
+    },
+    stdout: stdout.write,
+    stderr: stderr.write,
+  });
+
+  assert.equal(code, 2);
+  assert.equal(measured, false);
+  assert.match(
+    stderr.text(),
+    /cannot update: README\.md is missing: total vitest cases, server cases and files, web cases and files/,
+  );
+  assert.match(stderr.text(), /add the missing quoted line by hand/);
+  assert.deepEqual(fixtureDocTexts(fixture), before);
+});
+
+test('a second --update is a no-op', () => {
+  const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
+  const disk = { serverFiles: 2, webFiles: 2 };
+  const measured = { total: 17, server: 11, serverFiles: 2, web: 6, webFiles: 2 };
+  const fixture = makeFixture({ counts, disk });
+  const writes = [];
+  const writeFile = (file, text) => {
+    writes.push(path.relative(fixture, file));
+    writeFileSync(file, text);
+  };
+  const options = {
+    repoRoot: fixture,
+    measure: () => measured,
+    writeFile,
+    stdout: capture().write,
+    stderr: capture().write,
+  };
+
+  assert.equal(main(['--update'], options), 0);
+  assert.ok(writes.length > 0, 'the first run must write the refreshed docs');
+
+  writes.length = 0;
+  const stdout = capture();
+  const stderr = capture();
+  assert.equal(main(['--update'], { ...options, stdout: stdout.write, stderr: stderr.write }), 0);
+  assert.deepEqual(writes, []);
+  assert.match(stdout.text(), /docs already current/);
+  assert.equal(stderr.text(), '');
 });
 
 test('counts the same test files the docs quote', () => {

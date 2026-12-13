@@ -320,7 +320,9 @@ built and vended by the brain; real-CLI verification is still pending.
   live region), a cell bar with inline create/rename/delete, a
   create modal, a
   Finalize-column **Index all** control with a four-second two-click confirm, a
-  right-side request drawer with editable fields and two-step confirms, assistant-ui
+  right-side request drawer with editable fields and two-step confirms (mounted per
+  request, so switching requests discards unsaved edits and drops a superseded row,
+  usage, or workflow-stream response), assistant-ui
   chat with markdown and tool cards, slash-command autocomplete from `/api/commands`,
   a skills page, and a knowledge-base page with the `__kb__` chat. Single-origin vend
   was verified against the built server: `/` and client-side routes serve `index.html`,
@@ -629,7 +631,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2153 vitest cases (one environmental root-skip): 1410 server across 72 files and 743 web across 50 files.
+- 2159 vitest cases (one environmental root-skip): 1410 server across 72 files and 749 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

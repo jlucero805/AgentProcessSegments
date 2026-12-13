@@ -519,6 +519,7 @@ function installSwitchingFetch(options: {
   gateRequests?: string[];
   gateUsage?: string[];
   gateClarify?: string[];
+  workflow?: (url: string) => Response | undefined;
 }) {
   const pending: PendingFetch[] = [];
   const patched: Record<string, unknown>[] = [];
@@ -535,6 +536,10 @@ function installSwitchingFetch(options: {
       const url = String(input);
       urls.push(url);
       const method = init?.method ?? 'GET';
+      if (options.workflow && method === 'POST') {
+        const streamed = options.workflow(url);
+        if (streamed) return streamed;
+      }
 
       const row = /^\/api\/requests\/([^/?]+)$/.exec(url);
       if (row) {
@@ -591,6 +596,24 @@ function installSwitchingFetch(options: {
   return { pending, patched, urls };
 }
 
+function controllableNdjson() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(streamController) {
+      controller = streamController;
+    },
+  });
+  const encoder = new TextEncoder();
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'application/x-ndjson' },
+    }),
+    push: (event: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)),
+    close: () => controller.close(),
+  };
+}
+
 describe('RequestDetail card switching', () => {
   const first = makeRequest({
     id: 'req-1',
@@ -605,12 +628,30 @@ describe('RequestDetail card switching', () => {
     title: 'Second request',
   });
 
-  function drawer(requestId: string, onError: (message: string) => void = () => {}) {
+  function drawer(
+    requestId: string,
+    onError: (message: string) => void = () => {},
+    onChanged?: () => void,
+  ) {
     return (
       <RequestDetail
         id={requestId}
         onClose={() => {}}
         onError={onError}
+        onChanged={onChanged}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />
+    );
+  }
+
+  // The shell keys the drawer by request id; this mirrors that mount.
+  function keyedDrawer(requestId: string) {
+    return (
+      <RequestDetail
+        key={requestId}
+        id={requestId}
+        onClose={() => {}}
+        onError={() => {}}
         cellsFeed={makeCellsFeed({ cells: [cell] })}
       />
     );
@@ -760,5 +801,89 @@ describe('RequestDetail card switching', () => {
     expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
     expect(screen.getByText('second card output')).toBeInTheDocument();
     expect(screen.queryByText('first card output')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a workflow stream and its done payload after the drawer moved on', async () => {
+    const live = controllableNdjson();
+    const onError = vi.fn();
+    const onChanged = vi.fn();
+    installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      workflow: (url) => (url === '/api/requests/req-1/dispatch' ? live.response : undefined),
+    });
+
+    const view = render(drawer('req-1', onError, onChanged));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dispatch' }, { timeout: ASYNC_TIMEOUT_MS }));
+
+    view.rerender(drawer('req-2', onError, onChanged));
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
+
+    await act(async () => {
+      live.push({ t: 'text', text: 'first stream output' });
+      live.push({ t: 'error', message: 'first stream failed' });
+      live.push({
+        t: 'done',
+        request: first,
+        transcript: [{ role: 'agent', kind: 'text', text: 'first done output', ts: 1 }],
+      });
+      live.close();
+      await Promise.resolve();
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalled();
+    expect(screen.queryByText('first stream output')).not.toBeInTheDocument();
+    expect(screen.queryByText('first done output')).not.toBeInTheDocument();
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('does not resync a request after the drawer moved on', async () => {
+    const live = controllableNdjson();
+    const { urls } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      workflow: (url) => (url === '/api/requests/req-1/dispatch' ? live.response : undefined),
+    });
+
+    const view = render(drawer('req-1'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dispatch' }, { timeout: ASYNC_TIMEOUT_MS }));
+
+    view.rerender(drawer('req-2'));
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
+    const before = urls.length;
+
+    await act(async () => {
+      live.close();
+      await Promise.resolve();
+    });
+    expect(urls).toHaveLength(before);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('opens a clean drawer when the shell switches requests', async () => {
+    installSwitchingFetch({ rows: { 'req-1': first, 'req-2': second } });
+
+    const view = render(keyedDrawer('req-1'));
+    const title = await screen.findByDisplayValue('First request');
+    fireEvent.change(title, { target: { value: 'Unsaved first edit' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Drop' }));
+    expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument();
+
+    view.rerender(keyedDrawer('req-2'));
+    expect(await screen.findByDisplayValue('Second request')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Unsaved first edit')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm?' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeInTheDocument();
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('fetches a request again after the drawer visited another one', async () => {
+    const { urls } = installSwitchingFetch({ rows: { 'req-1': first, 'req-2': second } });
+
+    const view = render(keyedDrawer('req-1'));
+    expect(await screen.findByDisplayValue('First request')).toBeInTheDocument();
+    view.rerender(keyedDrawer('req-2'));
+    expect(await screen.findByDisplayValue('Second request')).toBeInTheDocument();
+    view.rerender(keyedDrawer('req-1'));
+    expect(await screen.findByDisplayValue('First request')).toBeInTheDocument();
+    expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(2);
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });

@@ -108,6 +108,18 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   // effects below call them instead of every action handler.
   const [refreshToken, setRefreshToken] = useState(0);
   const [usageRefreshToken, setUsageRefreshToken] = useState(0);
+  // A workflow stream outlives the click that started it. Bump the token when
+  // the drawer moves to another request or unmounts so its events go inert.
+  const streamToken = useRef(0);
+  useEffect(() => {
+    streamToken.current += 1;
+  }, [id]);
+  useEffect(
+    () => () => {
+      streamToken.current += 1;
+    },
+    [],
+  );
 
   // This drawer is mounted once and re-pointed by the `id` prop. Track the
   // committed prop so a response for a card the operator already left cannot
@@ -277,6 +289,8 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   }
 
   async function runStream(path: string, key: string) {
+    const token = streamToken.current;
+    const superseded = () => token !== streamToken.current;
     setBusy(key);
     setPending(null);
     setStreamText('');
@@ -285,36 +299,45 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       await streamNdjson(
         path,
         (event) => {
+          if (event.t === 'done') {
+            sawDone = true;
+            // A completion may have changed server-side state even if the
+            // drawer moved on, so the shell still refreshes its feeds.
+            if (!superseded()) {
+              if (event.request) {
+                setRequest(event.request);
+                setForm(formFromRequest(event.request));
+              }
+              setTranscript(event.transcript);
+              setUsageRefreshToken((value) => value + 1);
+              if (key === 'finalize') {
+                const text = event.transcript
+                  .filter((message) => message.role === 'agent' && message.kind === 'text')
+                  .map((message) => message.text)
+                  .join('\n\n')
+                  .trim();
+                if (text) setDigest(text);
+              }
+            }
+            onChanged?.();
+            return;
+          }
+          if (superseded()) return;
           if (event.t === 'text') setStreamText((current) => current + event.text);
           else if (event.t === 'error') onError(event.message);
-          else if (event.t === 'done') {
-            sawDone = true;
-            if (event.request) {
-              setRequest(event.request);
-              setForm(formFromRequest(event.request));
-            }
-            setTranscript(event.transcript);
-            setUsageRefreshToken((value) => value + 1);
-            onChanged?.();
-            if (key === 'finalize') {
-              const text = event.transcript
-                .filter((message) => message.role === 'agent' && message.kind === 'text')
-                .map((message) => message.text)
-                .join('\n\n')
-                .trim();
-              if (text) setDigest(text);
-            }
-          }
         },
         { method: 'POST' },
       );
     } catch (error) {
-      onError(describeError(error));
+      if (!superseded()) onError(describeError(error));
     } finally {
-      setBusy(null);
       // On a clean `done` the event already carried fresh row data. A stream
-      // that ends early may have changed state server-side, so resync then.
-      if (!sawDone) setRefreshToken((value) => value + 1);
+      // that ends early or fails may have changed state server-side, so resync
+      // then; a stream whose drawer moved on must not reload another request.
+      if (!superseded()) {
+        setBusy(null);
+        if (!sawDone) setRefreshToken((value) => value + 1);
+      }
     }
   }
 
@@ -385,49 +408,48 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
 
   const actions = useMemo(() => {
     if (!request || stale) return null;
-    const states: { key: string; label: string; run: () => Promise<void>; tone?: 'danger' }[] = [];
+    const states: { key: string; label: string; tone?: 'danger' }[] = [];
 
     if (request.state === 'clarify') {
       if (!request.clarifyStarted) {
-        states.push({
-          key: 'start',
-          label: 'Start clarify',
-          run: () => runStream(`/api/requests/${encodeURIComponent(id)}/clarify/start`, 'start'),
-        });
+        states.push({ key: 'start', label: 'Start clarify' });
       }
-      states.push({
-        key: 'dispatch',
-        label: 'Dispatch',
-        run: () => runStream(`/api/requests/${encodeURIComponent(id)}/dispatch`, 'dispatch'),
-      });
+      states.push({ key: 'dispatch', label: 'Dispatch' });
     } else if (request.state === 'dispatch') {
-      states.push({ key: 'review', label: 'Send to review', run: () => transitionTo('review') });
-      states.push({ key: 'clarify', label: 'Back to plan', run: () => transitionTo('clarify') });
+      states.push({ key: 'review', label: 'Send to review' });
+      states.push({ key: 'clarify', label: 'Back to plan' });
     } else if (request.state === 'review') {
-      states.push({
-        key: 'merge',
-        label: 'Send to merge',
-        run: () => transitionTo('merge'),
-      });
-      states.push({
-        key: 'finalize',
-        label: 'Finalize',
-        run: () => runStream(`/api/requests/${encodeURIComponent(id)}/finalize`, 'finalize'),
-      });
-      states.push({ key: 'dispatch', label: 'Back to implement', run: () => transitionTo('dispatch') });
+      states.push({ key: 'merge', label: 'Send to merge' });
+      states.push({ key: 'finalize', label: 'Finalize' });
+      states.push({ key: 'dispatch', label: 'Back to implement' });
     } else if (request.state === 'merge') {
-      states.push({
-        key: 'finalize',
-        label: 'Finalize',
-        run: () => runStream(`/api/requests/${encodeURIComponent(id)}/finalize`, 'finalize'),
-      });
-      states.push({ key: 'review', label: 'Back to review', run: () => transitionTo('review') });
+      states.push({ key: 'finalize', label: 'Finalize' });
+      states.push({ key: 'review', label: 'Back to review' });
     }
     if (request.state !== 'done' && request.state !== 'dropped') {
-      states.push({ key: 'drop', label: 'Drop', run: dropRequest, tone: 'danger' });
+      states.push({ key: 'drop', label: 'Drop', tone: 'danger' });
     }
     return states;
-  }, [request, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [request, stale]);
+
+  // Dispatch from the button's click handler, never while rendering, so the
+  // stream guard can read its ref the way event handlers are allowed to.
+  function runAction(key: string) {
+    switch (key) {
+      case 'start':
+        return runStream(`/api/requests/${encodeURIComponent(id)}/clarify/start`, 'start');
+      case 'dispatch':
+        return request?.state === 'clarify'
+          ? runStream(`/api/requests/${encodeURIComponent(id)}/dispatch`, 'dispatch')
+          : transitionTo('dispatch');
+      case 'finalize':
+        return runStream(`/api/requests/${encodeURIComponent(id)}/finalize`, 'finalize');
+      case 'drop':
+        return dropRequest();
+      default:
+        return transitionTo(key as State);
+    }
+  }
 
   return (
     <aside
@@ -654,8 +676,8 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                     disabled={busy !== null}
                     onClick={() =>
                       action.tone === 'danger'
-                        ? confirmThen(action.key, action.run)
-                        : void action.run()
+                        ? confirmThen(action.key, () => runAction(action.key))
+                        : void runAction(action.key)
                     }
                   >
                     {busy === action.key ? (

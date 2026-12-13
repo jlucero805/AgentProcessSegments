@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2164 vitest cases: 1415 server across 72 files (one environmental root-skip) and 749 web across 50 files, all green.
+- 2165 vitest cases: 1415 server across 72 files (one environmental root-skip) and 750 web across 50 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1415 server + 749 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1415 server + 750 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -145,6 +145,8 @@ npm run check:web-timer-waits  # static guard: Testing Library waitFor/findBy* a
                                # vi.useFakeTimers in a web test; allowlist with a comment
 npm run check:web-terminal-add # static guard: TerminalPanel toolbar + clicks before
                                # the button is enabled; allowlist with a comment
+npm run check:web-wait-budgets # static guard: a web wait budget must stay strictly
+                               # below the case or hook timeout that contains it
 npm run check:docs             # local Markdown links, images, Help anchors, manifest pages,
                                # served screenshots, SPA Help targets, decision-entry structure
 npm run check:docs:external    # manual/periodic: fetch external Markdown links; never a gate
@@ -254,6 +256,17 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   installed. For a deliberate
   exception, put `// aps-allow-real-timer-wait: <reason>` on the wait's line or the
   comment-only line immediately above it.
+- **A web wait budget must be below the case or hook timeout that contains it.**
+  Vitest defaults to a 5 s case and a 10 s hook timeout, and `src/web/vite.config.ts`
+  keeps those defaults (D150). A wait allowed to run at least that long dies as
+  `Test timed out` before its assertion can report. Give a slow case a larger third
+  argument (`30_000` or `60_000`) instead of raising a global timeout;
+  `src/web/src/test/waitFor.ts` (`waitForUi`) defaults to 3 s.
+  `npm run check:web-wait-budgets` (run by `npm run lint`, so CI covers it) rejects a
+  recognized `waitFor`/`findBy*`/`findAllBy*`/`waitForElementToBeRemoved`/`vi.waitFor`/
+  `waitForUi` budget at or above its enclosing case or hook. It reads numeric literals
+  and module-scope consts; helper-function waits, computed or imported budgets,
+  options variables, and aliased `it`/`test`/`vi` are skipped rather than guessed.
 - **The terminal toolbar `+` is disabled until the initial ensure settles.**
   `src/web/src/TerminalPanel.tsx` renders it with `disabled={loading || creating}`,
   and `newTerminal()` returns early while `loading` is true, so a test that clicks

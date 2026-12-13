@@ -225,19 +225,20 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
     setColumnOrder((current) => {
       // A stale source must not be inserted a second time.
       if (!current.includes(from)) return current;
-      const next = current.filter((column) => column !== from);
-      const target = next.indexOf(to);
+      // Index the target in the full order: once `from` is removed, this index lands the
+      // lane after the target when moving right and before it when moving left.
+      const target = current.indexOf(to);
       // A stale target must not splice the source at -1.
       if (target === -1) return current;
+      const next = current.filter((column) => column !== from);
       next.splice(target, 0, from);
       writeColumnOrder(next);
       return next;
     });
   }
 
-  // Move a lane by one slot without going through reorderColumn: that helper inserts
-  // before its drop target, so a right move would land on the same index and the last
-  // position could never be reached.
+  // Keyboard moves are index-based and need the resulting position for the announcement,
+  // so they keep their own helper; a drop is addressed by the target lane instead.
   function moveColumnBy(column: Column, offset: -1 | 1): number | null {
     const index = columnOrder.indexOf(column);
     const target = index + offset;

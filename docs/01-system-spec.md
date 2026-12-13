@@ -1257,9 +1257,10 @@ carried in the `done` event:
 - **Board:** six columns labelled Requests (intake), Plan (clarify), Implement
   (dispatch), Review, Merge, and Finalize, in that default order. `done` leaves the
   board. Reorder the columns by dragging a lane header, or focus the header button and
-  press Left/Right to move that lane; the new position is announced and the order
-  persists in this browser, with an invalid saved order falling back to the default. A
-  lane drop is checked against the same six ids, so an unknown payload is ignored.
+  press Left/Right to move that lane; a dropped lane takes the target column's position,
+  so the last slot is reachable, the new position is announced, and the order persists in
+  this browser, with an invalid saved order falling back to the default. A lane drop is
+  checked against the same six ids, so an unknown payload is ignored.
   Dragging a card moves it directly to that lane, starts no turn, and is refused while
   its agent is working.
   `columnOf` and `STATE_LABELS` map state to label; `types.ts` mirrors the server state

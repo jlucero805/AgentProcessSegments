@@ -173,6 +173,92 @@ describe('Board', () => {
     window.localStorage.clear();
   });
 
+  it('moves a lane past its immediate right neighbor when it is dropped on it', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+
+    const transfer = fakeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId('column-handle-intake'), { dataTransfer: transfer });
+    fireEvent.drop(screen.getByTestId('column-clarify'), { dataTransfer: transfer });
+
+    await waitFor(() =>
+      expect(readOrder()).toEqual([
+        'clarify',
+        'intake',
+        'dispatch',
+        'review',
+        'merge',
+        'finalize',
+      ]),
+    );
+    expect(JSON.parse(window.localStorage.getItem('aps-board-column-order:v1') ?? '[]')).toEqual(
+      readOrder(),
+    );
+    window.localStorage.clear();
+  });
+
+  it('lands a lane in the last slot and still inserts it before a leftward target', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const handle = screen.getByTestId('column-handle-intake');
+
+    const forward = fakeDataTransfer();
+    fireEvent.dragStart(handle, { dataTransfer: forward });
+    fireEvent.drop(screen.getByTestId('column-finalize'), { dataTransfer: forward });
+
+    await waitFor(() =>
+      expect(readOrder()).toEqual([
+        'clarify',
+        'dispatch',
+        'review',
+        'merge',
+        'finalize',
+        'intake',
+      ]),
+    );
+    expect(JSON.parse(window.localStorage.getItem('aps-board-column-order:v1') ?? '[]')).toEqual(
+      readOrder(),
+    );
+
+    const back = fakeDataTransfer();
+    fireEvent.dragStart(handle, { dataTransfer: back });
+    fireEvent.drop(screen.getByTestId('column-merge'), { dataTransfer: back });
+
+    await waitFor(() =>
+      expect(readOrder()).toEqual([
+        'clarify',
+        'dispatch',
+        'review',
+        'intake',
+        'merge',
+        'finalize',
+      ]),
+    );
+    expect(JSON.parse(window.localStorage.getItem('aps-board-column-order:v1') ?? '[]')).toEqual(
+      readOrder(),
+    );
+    window.localStorage.clear();
+  });
+
+  it('keeps the order when a lane is dropped on itself', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+
+    const transfer = fakeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId('column-handle-review'), { dataTransfer: transfer });
+    fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: transfer });
+
+    expect(readOrder()).toEqual([...COLUMNS]);
+    expect(window.localStorage.getItem('aps-board-column-order:v1')).toBeNull();
+    window.localStorage.clear();
+  });
+
   it('keeps the lane order when an arrow key is pressed at either end', async () => {
     installFetch([]);
     window.localStorage.clear();

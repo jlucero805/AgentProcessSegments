@@ -1,17 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal } from '@xterm/xterm';
+import type { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, describeError } from './api';
-import {
-  MONO_FONT_SIZE,
-  MONO_FONT_STACK,
-  MONO_LINE_HEIGHT,
-  remeasureTerminal,
-  waitForMonoFont,
-} from './fonts';
+import { remeasureTerminal, waitForMonoFont } from './fonts';
 import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
 import { recordTerminalSize } from './terminalMetrics';
+import { createTerminal } from './terminalOptions';
 import { TranscriptList } from './TranscriptList';
 import type { TerminalSessionInfo, TranscriptMsg } from './types';
 import { Button, cn } from './ui';
@@ -72,38 +66,15 @@ function TerminalSurface({
     const container = containerRef.current;
     if (!container) return;
     missingRef.current = false;
-    let term: Terminal;
-    let fit: FitAddon;
+    let created: ReturnType<typeof createTerminal>;
     try {
-      term = new Terminal({
-        cursorBlink: true,
-        fontFamily: MONO_FONT_STACK,
-        fontSize: MONO_FONT_SIZE,
-        lineHeight: MONO_LINE_HEIGHT,
-        fontWeight: '400',
-        fontWeightBold: '700',
-        scrollback: 5000,
-        theme: {
-          background: '#09090b',
-          foreground: '#d4d4d8',
-          cursor: '#a1a1aa',
-          selectionBackground: '#3f3f46',
-        },
-      });
-      fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(container);
-      try {
-        fit.fit();
-        recordTerminalSize(container, term);
-      } catch {
-        // The pane may mount while its height is still settling.
-      }
+      created = createTerminal(container);
     } catch {
       // A non-canvas test environment or a missing layout can fail xterm open.
       // The pane header and fallback still work; the next mount retries.
       return;
     }
+    const { term, fit } = created;
     termRef.current = term;
     term.focus();
 

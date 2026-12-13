@@ -20,6 +20,9 @@ export const CAPTURE_BROWSER_ARGS = Object.freeze([
 // capture instead of being silently replaced by a newer shape.
 export const CAPTURE_ENVIRONMENT_RECORD_VERSION = 2;
 export const CAPTURE_ENVIRONMENT_FILE_LABEL = 'scripts/e2e/capture-environment.json';
+// The pinned record is the only place the archive checksum lives, so the
+// verified install path reads it instead of repeating the hash on a command line.
+export const CHROME_VERIFIED_INSTALL_COMMAND = 'node scripts/e2e/install-capture-chrome.mjs';
 
 const RECORD_KEYS = Object.freeze([
   'schemaVersion',
@@ -508,6 +511,7 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
       lines.push(`  pinned archive revision: ${archive.revision.trim()}`);
     }
     lines.push(`  pinned archive sha256: ${archive.sha256.trim()}`);
+    lines.push(`  install with the recorded archive verified: ${CHROME_VERIFIED_INSTALL_COMMAND}`);
     lines.push('  verify the download: sha256sum <archive>');
   }
   const fontPackages = approved?.informational?.fontPackages ?? [];

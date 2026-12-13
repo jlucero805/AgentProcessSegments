@@ -56,7 +56,8 @@ test('screenshot smoke installs a pinned browser and builds before the capture',
     job,
     /npm install --no-save --no-package-lock "puppeteer@\$PUPPETEER_VERSION"/,
   );
-  assert.match(job, /npx --no-install puppeteer browsers install chrome@\d+\.\d+\.\d+\.\d+/);
+  assert.match(job, /^ {8}run: node scripts\/e2e\/install-capture-chrome\.mjs$/m);
+  assert.doesNotMatch(job, /puppeteer browsers install/);
   assert.match(job, /npm run build/);
   assert.match(job, /\.\/scripts\/screenshot-smoke\.sh/);
   assert.doesNotMatch(job, /--allow-missing-puppeteer/);
@@ -64,7 +65,7 @@ test('screenshot smoke installs a pinned browser and builds before the capture',
   const expectedOrder = [
     'npm ci',
     'npm install --no-save --no-package-lock',
-    'npx --no-install puppeteer browsers install chrome',
+    'node scripts/e2e/install-capture-chrome.mjs',
     'npm run build',
     'node scripts/screenshot-byte-stability.mjs',
     './scripts/screenshot-smoke.sh',
@@ -112,13 +113,17 @@ test('screenshot smoke proves two-run byte stability before the publishing captu
 test('screenshot smoke installs the capture record browser build and fonts', () => {
   const job = jobBlock('screenshot-smoke');
   const record = JSON.parse(read('scripts/e2e/capture-environment.json'));
-  const version = record.chromeVersion.replace(/\./g, '\\.');
+  const helper = read('scripts/e2e/install-capture-chrome.mjs');
 
   assert.match(
     job,
-    new RegExp(`puppeteer browsers install chrome@${version}`),
-    'the smoke must install the browser build the capture record pins',
+    /^ {8}run: node scripts\/e2e\/install-capture-chrome\.mjs$/m,
+    'the smoke must install through the recorded-archive helper',
   );
+  assert.match(helper, /loadApprovedEnvironment/);
+  assert.match(helper, /record\.chromeVersion/);
+  assert.match(helper, /chromeArchive\?\.sha256/);
+  assert.match(helper, /expectedHash/);
   for (const entry of record.informational.fontPackages) {
     const [packageName] = entry.split(' ');
     assert.match(

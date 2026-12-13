@@ -726,8 +726,9 @@ built and vended by the brain; real-CLI verification is still pending.
   script's missing-Puppeteer policy, its bundled-font wait, its paint freeze before each
   capture, its stale
   screenshot artifact sweep, its pinned visible fixture root, its environment report and
-  staged-vs-committed hash/`--check-unchanged` mode, its two-run byte-stability driver
-  (each run under a different `TMPDIR`), its per-route
+  staged-vs-committed hash/`--check-unchanged` mode, its verified Chrome archive install
+  helper, its two-run byte-stability driver (each run under a different `TMPDIR`), its
+  per-route
   platform-font fingerprint (every captured route's visible text owners, not one
   brand title) and refusal/accept
   path, the exact six-lane board waits in both scripts, their shared selector contract
@@ -769,8 +770,10 @@ built and vended by the brain; real-CLI verification is still pending.
   template for `.github/workflows/screenshot-smoke.yml`; publish it byte-for-byte with a
   `workflow`-scoped credential. Once published it runs daily, on manual
   `workflow_dispatch`, and on a pull request labeled `screenshot-smoke`. It installs a
-  pinned Puppeteer and its matching Chrome for Testing, refuses an active
-  `agent-process-segments-terminal.service`, runs the two-run
+  pinned Puppeteer and the recorded Chrome for Testing through
+  `scripts/e2e/install-capture-chrome.mjs`, which verifies the archive SHA-256 and fails
+  on a mismatch. It refuses an active `agent-process-segments-terminal.service`, runs the
+  two-run
   `scripts/screenshot-byte-stability.mjs` check with a different `TMPDIR` per run, and
   then runs `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs the
   persistent-daemon proof and rewrites `docs/screenshots/terminal.png` during the run;

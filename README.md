@@ -161,8 +161,10 @@ The clean-host proof runs from the `deploy/screenshot-smoke-workflow.yml` source
 published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
 `workflow`-scoped credential. It runs daily, on manual `workflow_dispatch`, and on a pull
 request labeled `screenshot-smoke`; installs a pinned Puppeteer, the Chrome for Testing
-build, and the `fonts-dejavu-core` host package recorded as the last-resort symbol
-fallback, all recorded in `scripts/e2e/capture-environment.json`; refuses
+build through `scripts/e2e/install-capture-chrome.mjs` (which passes the recorded archive
+SHA-256 to `@puppeteer/browsers` and fails on a mismatch), and the `fonts-dejavu-core` host
+package recorded as the last-resort symbol fallback, all recorded in
+`scripts/e2e/capture-environment.json`; refuses
 an active `agent-process-segments-terminal.service`, proves the committed bytes reproduce
 twice in independent processes, then runs `scripts/screenshot-smoke.sh`. The smoke fails
 unless the capture logs its persistent-daemon proof and rewrites the terminal capture
@@ -186,11 +188,16 @@ The SPA also serves JetBrains Mono from its own build for every monospace surfac
 captured route: the bundled `Inter Variable` and `JetBrains Mono`, plus deliberate host
 fallbacks such as `DejaVu Sans`/`DejaVu Serif` for glyphs the bundled faces lack.
 `fonts-dejavu-mono` is only a dependency of `fonts-dejavu-core` and is not a captured
-family, so it is not part of the package pin. The run resolves that exact build from the
-Puppeteer cache, or from `APS_SCREENSHOT_CHROME_PATH` when you point it at an existing
-copy. If that build is missing or unresolvable, the refusal prints the record's archive
-URL, revision, and SHA-256; the host triple is used only for a bootstrap run that has no
-record yet. Before the first shot
+family, so it is not part of the package pin. Install that build with
+`node scripts/e2e/install-capture-chrome.mjs` to verify the recorded archive while
+downloading; a mismatch fails with the expected and actual hashes. A warm Puppeteer cache
+reuses the installed browser without re-reading the archive, so the clean-host smoke is
+the fresh-download proof. The direct `npx puppeteer browsers install chrome@...` command
+installs the build without checking the record's hash. The run resolves the exact build
+from the Puppeteer cache, or from `APS_SCREENSHOT_CHROME_PATH` when you point it at an
+existing copy. If that build is missing or unresolvable, the refusal prints the record's
+archive URL, revision, and SHA-256; the host triple is used only for a bootstrap run that
+has no record yet. Before the first shot
 it visits every captured route, probes every visible text owner, and compares the Chrome
 build, OS family and architecture, viewport scale, locale/timezone, the exact font family
 union, and launch flags with the record; a mismatch prints every differing value plus the
@@ -976,7 +983,8 @@ screenshot and ui-smoke selector contract (exact test-id matchers, single-owner 
 the harness-terminal thread with its pinned phase/view literals and fallback-only
 ClarifyChat),
 the screenshot environment report and hash/check-mode helpers,
-the two-run screenshot byte-stability driver, the interrupt cleanup coordinator,
+the verified Chrome archive install helper, the two-run screenshot byte-stability driver,
+the interrupt cleanup coordinator,
 the clean-host screenshot-smoke wiring, the GitHub
 credential-scope preflight, the web fake-timer wait scanner, and the offline external-link
 classifier; it is not counted in the vitest totals.
@@ -1164,7 +1172,8 @@ with the record's archive URL/checksum, the bundled Inter and JetBrains Mono fam
 `fonts-dejavu-core` is the host package behind those fallbacks, while
 `fonts-dejavu-mono` is not a captured family); the run refuses to capture or publish when
 the environment does not match that record, and names each differing value with the pinned
-install command, archive URL/checksum, and font packages.
+install command, the verified archive install helper, archive URL/checksum, and font
+packages.
 Run `node scripts/screenshots.mjs --check-unchanged`
 before committing a refresh; it captures and validates without writing and exits non-zero
 on any difference. Treat a non-zero result as environment drift, not automatically a bug.

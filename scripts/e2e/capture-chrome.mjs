@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CAPTURE_ENVIRONMENT_FILE_LABEL,
+  CHROME_VERIFIED_INSTALL_COMMAND,
   chromeDownloadUrl,
   chromeInstallCommand,
   parseCaptureEnvironmentRecord,
@@ -38,7 +39,7 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-function defaultCacheDir() {
+export function defaultCacheDir() {
   const configured = process.env.PUPPETEER_CACHE_DIR;
   return isNonEmptyString(configured)
     ? configured.trim()
@@ -235,6 +236,7 @@ export function describeChromeResolutionFailure(
     }
     if (isNonEmptyString(archive.sha256)) {
       lines.push(`  pinned archive sha256: ${archive.sha256.trim()}`);
+      lines.push(`  install with the recorded archive verified: ${CHROME_VERIFIED_INSTALL_COMMAND}`);
     }
     lines.push('  verify the download: sha256sum <archive>');
   }

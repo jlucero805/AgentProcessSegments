@@ -154,6 +154,7 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # screenshot paint freeze and bundled-font wait, stale
                                # screenshot artifacts, pinned visible fixture root,
                                # screenshot environment/hash-report and --check-unchanged guards,
+                               # verified Chrome archive install helper,
                                # two-run screenshot byte-stability guard,
                                # interrupt cleanup, clean-host screenshot-smoke wiring,
                                # native-module preflight, repair umask runner, GitHub scope
@@ -322,10 +323,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   any difference, so a cross-host Chrome or font change is evidence to explain rather
   than silent churn. The capture browser, archive, and fonts are pinned by
   `scripts/e2e/capture-environment.json`; a mismatch refuses the run before the first
-  shot and names each expected/actual value, the pinned install command, the archive URL
-  and checksum, and the required font packages, while `--accept-environment-change`
-  republishes every image and then rewrites the record. A changed Chrome build, platform,
-  or architecture also needs `--chrome-archive-revision` and `--chrome-archive-sha256`.
+  shot and names each expected/actual value, the pinned install command, the verified
+  archive install helper, the archive URL and checksum, and the required font packages,
+  while `--accept-environment-change` republishes every image and then rewrites the
+  record. The verified helper reads `scripts/e2e/capture-environment.json` and passes the
+  recorded archive SHA-256 to `@puppeteer/browsers`; a mismatch fails with the expected
+  and actual hashes, while a warm cache is reported as a reuse rather than a fresh proof.
+  A changed Chrome build, platform, or architecture also needs
+  `--chrome-archive-revision` and `--chrome-archive-sha256`.
   It
   starts its own terminal daemon from the built `daemon-main.js` with the same pins, so
   the terminal capture stays on the daemon backend and never attaches to the host's

@@ -4674,13 +4674,18 @@ same build carries the approved archive forward; a new build cannot reuse the ol
 The flags are accepted only with `--accept-environment-change`, and the record is still
 written only after every image publishes.
 
-**Cost.** The checksum is a documentation pin, not a runtime proof: Puppeteer extracts the
-archive and the capture never re-downloads it, so the code cannot prove the installed bytes
-match the hash. A Chrome refresh now requires downloading the archive and running
-`sha256sum` in addition to the accept run and README edit; the revision comes from Chrome
-for Testing's known-good-versions JSON. The docs guard keeps the record and README aligned,
-but a deliberately wrong checksum in both still passes. The archive metadata is not part of
-the fingerprint, so a checksum-only edit does not force a recapture.
+**Cost.** At the time, the checksum was a documentation pin, not a runtime proof:
+Puppeteer extracts the archive and the capture never re-downloads it, so the code could
+not prove the installed bytes matched the hash. A Chrome refresh then required downloading
+the archive and running `sha256sum` in addition to the accept run and README edit; the
+revision comes from Chrome for Testing's known-good-versions JSON. The docs guard keeps
+the record and README aligned, but a deliberately wrong checksum in both still passes. The
+archive metadata is not part of the fingerprint, so a checksum-only edit does not force a
+recapture.
+
+**Superseded in part by D184.** The clean-host smoke now verifies the checksum while
+downloading the recorded archive. A warm Puppeteer cache still reuses an installed browser
+without re-reading the archive, so the runtime proof is the clean-host fresh download.
 
 ## D178. The request drawer screenshot documents the structured transcript
 
@@ -4894,3 +4899,47 @@ empty until the request reloads.
 request, so the header can stay blank until a reload. The header no longer tells the
 operator where the checkout lives; the request metadata pill and the terminal API still
 expose the path when needed.
+
+## D184. The clean-host smoke proves the pinned Chrome archive checksum during install
+
+**Context.** D177 recorded the Chrome for Testing revision and linux64 archive SHA-256 in
+`scripts/e2e/capture-environment.json`, but only as documentation.
+`resolveChromeArchivePin()` checked the shape and refused to carry a checksum to a
+different build; it never compared the value with the bytes. The README guard therefore
+repeated whatever the record said, so a typo or a checksum copied from the previous build
+survived both the capture and the clean-host smoke. `@puppeteer/browsers`
+`install({ expectedHash })` already verifies the SHA-256 while downloading and reports both
+expected and actual values on a mismatch, and the smoke already downloads the pinned
+archive on a clean runner.
+
+**Decision.** `scripts/e2e/install-capture-chrome.mjs` reads the committed record through
+the existing loader, maps the recorded platform/arch to the `@puppeteer/browsers` platform
+id, and calls `install({ browser: 'chrome', buildId, platform, cacheDir, expectedHash })`.
+The helper uses the same `PUPPETEER_CACHE_DIR` fallback as the capture, prints the resolved
+executable path, and fails with the underlying integrity error and the expected checksum on
+a mismatch. It refuses a record for another platform or architecture instead of installing
+a browser the capture cannot launch. `deploy/screenshot-smoke-workflow.yml` replaces the
+unverified `npx puppeteer browsers install` step with the helper and keeps the pinned
+Puppeteer install for the cache layout. `scripts/screenshots.test.mjs` still requires the
+README to name the recorded version, revision, checksum, URL, and verified helper, and
+`scripts/e2e/install-capture-chrome.test.mjs` proves the target resolution, the exact
+`expectedHash` call, the mismatch failure, and the unsupported/host-mismatch paths without
+a network or a browser. The environment refusal now names the helper alongside the plain
+install command and `sha256sum` fallback.
+
+**Alternatives.** Downloading the archive separately in the workflow and running
+`sha256sum` was rejected: `install({ expectedHash })` already performs the check on the
+download the workflow needs, and a second download doubles the transfer and the failure
+surface. Adding `puppeteer` or `@puppeteer/browsers` to `package.json` was rejected because
+Puppeteer remains an optional proof dependency. Making the checksum part of the
+environment fingerprint was rejected because it would force an image recapture for
+metadata that does not change pixels.
+
+**Cost.** The check runs only when the browser is downloaded. If the build is already in
+the Puppeteer cache, `install()` returns the existing executable before reading the
+archive, so a warm local run is reported as a reuse, not a fresh proof; the clean-host
+smoke is the runtime proof. A changed Chrome build still needs its own download and
+checksum in the record, and a checksum-only edit still does not force a recapture. The
+helper depends on `@puppeteer/browsers` exposing `expectedHash`; the pinned Puppeteer
+26.0.0 resolves `@puppeteer/browsers` 3.3.1, and the record's informational Puppeteer
+26.1.0 resolves 3.3.2, both of which support it.

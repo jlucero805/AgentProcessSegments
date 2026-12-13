@@ -16,15 +16,23 @@ export function KbEntries({ commands, onError }: KbEntriesProps) {
   const [selected, setSelected] = useState<KbEntry | null>(null);
   const [loading, setLoading] = useState(true);
   const firstLoad = useRef(true);
+  // Only the newest search may touch entries, the error toast, or the spinner.
+  const loadGeneration = useRef(0);
 
   const load = useCallback(
     async (q: string) => {
+      // Bump before the await: a superseded search must not apply its results,
+      // surface its error, or clear the spinner the newest search still owns.
+      const generation = ++loadGeneration.current;
       try {
-        setEntries(await api.getKb(q || undefined));
+        const result = await api.getKb(q || undefined);
+        if (generation !== loadGeneration.current) return;
+        setEntries(result);
       } catch (error) {
+        if (generation !== loadGeneration.current) return;
         onError(describeError(error));
       } finally {
-        setLoading(false);
+        if (generation === loadGeneration.current) setLoading(false);
       }
     },
     [onError],
@@ -35,7 +43,12 @@ export function KbEntries({ commands, onError }: KbEntriesProps) {
     const delay = firstLoad.current ? 0 : 250;
     firstLoad.current = false;
     const timer = window.setTimeout(() => void load(query), delay);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      // Any search still in flight belongs to the previous query or a dead
+      // component, so its result must never reach this one.
+      loadGeneration.current += 1;
+    };
   }, [query, load]);
 
   return (

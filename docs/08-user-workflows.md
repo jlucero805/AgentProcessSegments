@@ -76,7 +76,9 @@ order, and closed requests leave the board.
 
 Drag a lane header (the uppercase lane label) onto another column to reorder the lanes.
 The header is also a button: focus it with Tab and press Left or Right to move that lane
-one position. The move is announced to screen readers. The order is saved in this
+one position. The move is announced to screen readers. Only an unmodified Left or Right
+moves a lane. At either end the lane stays put, the announcement says it is already the
+first or last column, and the saved order does not change. The order is saved in this
 browser and restored the next time you open the board; if a saved order is unreadable,
 the default order is used. A lane drop counts only when it carries one of the six lane
 ids; anything else is ignored, so it cannot add a lane or move a request.

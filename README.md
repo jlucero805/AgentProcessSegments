@@ -907,7 +907,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2135 vitest cases: 1404 server cases across 72 files (state machine,
+`npm test` runs 2138 vitest cases: 1407 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -948,7 +948,7 @@ matching disk during `npm test`.
 
 Do not derive the totals from `vitest list --json`: it lists each `it.each` block once
 rather than once per case and cannot see tests generated in a loop, so on this tree it
-reports 1315 server cases instead of 1404 and 707 web cases instead of 731. Neither kind
+reports 1318 server cases instead of 1407 and 707 web cases instead of 731. Neither kind
 of case appears in that list, which is why the case count is checked by a real run.
 
 The root `npm test` script re-runs the full server suite under `umask 077`

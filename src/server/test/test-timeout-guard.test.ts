@@ -219,10 +219,60 @@ function buildRegistration(
   };
 }
 
+/** Whether an identifier names a test root or a same-file alias of one. */
+function isTestRoot(name: string, aliases: Set<string>): boolean {
+  return TEST_ROOTS.has(name) || aliases.has(name);
+}
+
+/** Whether an alias initializer names a test function or a curried factory result. */
+function isTestAliasInitializer(expression: ts.Expression, aliases: Set<string>): boolean {
+  if (ts.isIdentifier(expression)) return isTestRoot(expression.text, aliases);
+  if (!ts.isCallExpression(expression)) return false;
+  const parts = calleeParts(expression.expression);
+  if (parts === null || !isTestRoot(parts[0] ?? '', aliases)) return false;
+  const method = parts[parts.length - 1] ?? '';
+  return parts.length > 1 && FACTORY_METHODS.has(method);
+}
+
+/**
+ * Same-file names bound to a test registration function.
+ *
+ * Resolve to a fixpoint so `const b = a` follows `const a = it`, and accept
+ * curried factory results such as `const posixIt = it.skipIf(cond)`. Names are
+ * file-wide, not lexical: a shadowed same-named callable can therefore be
+ * attributed as a test, which only over-approximates the required bound.
+ */
+function testAliases(sourceFile: ts.SourceFile): Set<string> {
+  const declarations: ts.VariableDeclaration[] = [];
+  const collect = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node)) declarations.push(node);
+    ts.forEachChild(node, collect);
+  };
+  collect(sourceFile);
+
+  const aliases = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const declaration of declarations) {
+      if (!ts.isIdentifier(declaration.name)) continue;
+      const name = declaration.name.text;
+      if (aliases.has(name) || declaration.initializer === undefined) continue;
+      if (!isTestAliasInitializer(declaration.initializer, aliases)) continue;
+      aliases.add(name);
+      changed = true;
+    }
+  }
+  return aliases;
+}
+
 /** Recognize a direct or curried Vitest test registration, never its factory call. */
-function registration(node: ts.CallExpression): Registration | null {
+function registration(
+  node: ts.CallExpression,
+  aliases: Set<string>,
+): Registration | null {
   const parts = calleeParts(node.expression);
-  if (parts !== null && TEST_ROOTS.has(parts[0] ?? '')) {
+  if (parts !== null && isTestRoot(parts[0] ?? '', aliases)) {
     const method = parts[parts.length - 1] ?? '';
     if (parts.length > 1 && FACTORY_METHODS.has(method)) return null;
     return buildRegistration(node, parts.join('.'), node.arguments);
@@ -230,7 +280,7 @@ function registration(node: ts.CallExpression): Registration | null {
 
   if (!ts.isCallExpression(node.expression)) return null;
   const inner = calleeParts(node.expression.expression);
-  if (inner === null || !TEST_ROOTS.has(inner[0] ?? '')) return null;
+  if (inner === null || !isTestRoot(inner[0] ?? '', aliases)) return null;
   const method = inner[inner.length - 1] ?? '';
   if (inner.length === 1 || !FACTORY_METHODS.has(method)) return null;
   return buildRegistration(node, `${inner.join('.')}(...)`, node.arguments);
@@ -256,11 +306,14 @@ function hasExplicitTimeout(expression: ts.Expression | undefined): boolean {
  *
  * Spawn detection follows helper functions defined in the same file, including
  * multi-hop chains (`run()` around `runProcess`, `gitRepo()` around `execFileSync`), so a
- * test that spawns only through a local wrapper is still attributed to the test. It does
- * not resolve imported production helpers (`ensureWorktree`, `migrateRepo`, ...),
- * helpers imported from other test files, object-literal or class methods, wrapper
- * aliases (`const r = run`), or higher-order passing; those stay out of static reach.
- * The four integration files are covered wholesale regardless of body.
+ * test that spawns only through a local wrapper is still attributed to the test. It also
+ * resolves same-file test-registration aliases such as
+ * `const posixIt = it.skipIf(...)`. It does not resolve imported production helpers
+ * (`ensureWorktree`, `migrateRepo`, ...), helpers imported from other test files,
+ * object-literal or class methods, wrapper aliases (`const r = run`), higher-order
+ * passing, imported/modifier test aliases, or assignments after declaration; those stay
+ * out of static reach. The four integration files are covered wholesale regardless of
+ * body.
  */
 export function scanSource(file: string, source: string): TimeoutOffender[] {
   const sourceFile = ts.createSourceFile(
@@ -272,11 +325,12 @@ export function scanSource(file: string, source: string): TimeoutOffender[] {
   );
   const names = spawnNames(sourceFile);
   const capable = capableHelpers(sourceFile, names);
+  const aliases = testAliases(sourceFile);
   const offenders: TimeoutOffender[] = [];
 
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const test = registration(node);
+      const test = registration(node, aliases);
       if (test !== null && !test.name.endsWith('.todo')) {
         const integration = INTEGRATION_FILES.has(file);
         const spawns = bodySpawns(test.callback, names, capable);
@@ -335,6 +389,86 @@ describe('server test timeout source guard', () => {
       'cutover.test.ts:5 "curried no bound" (integration file); add an explicit third ' +
         'it() argument such as 30_000 or TEST_TIMEOUT',
     ]);
+  });
+
+  it('resolves a same-file alias in the four integration files', () => {
+    const offenders = scanSource(
+      'cutover.test.ts',
+      [
+        "import { it } from 'vitest';",
+        "const posixIt = it.skipIf(process.platform === 'win32');",
+        'const plainIt = it;',
+        "posixIt('alias no bound', async () => {});",
+        "posixIt('alias bound', async () => {}, 30_000);",
+        "plainIt.todo('alias todo');",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual(['alias no bound']);
+    expect(offenders.map(describeOffender)).toEqual([
+      'cutover.test.ts:4 "alias no bound" (integration file); add an explicit third ' +
+        'it() argument such as 30_000 or TEST_TIMEOUT',
+    ]);
+  });
+
+  it('resolves aliases, alias chains, and factory aliases outside the integration files', () => {
+    const offenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { runProcess } from './run-process.js';",
+        "import { it, test } from 'vitest';",
+        "const posixIt = it.skipIf(process.platform === 'win32');",
+        'const plainIt = it;',
+        'const alsoTest = test;',
+        'const chainedIt = plainIt;',
+        'const eachIt = it.each([[1]]);',
+        'const forIt = test.for([[1]]);',
+        'let letIt = it;',
+        "posixIt('alias spawns', async () => { await runProcess('node', ['-v']); });",
+        "plainIt('plain alias spawns', async () => { await runProcess('node', ['-v']); });",
+        "alsoTest('test alias spawns', async () => { await runProcess('node', ['-v']); });",
+        "chainedIt('chained alias spawns', async () => { await runProcess('node', ['-v']); });",
+        "eachIt('each alias spawns', async () => { await runProcess('node', ['-v']); });",
+        "forIt('for alias spawns', async () => { await runProcess('node', ['-v']); });",
+        "letIt('let alias spawns', async () => { await runProcess('node', ['-v']); });",
+        "plainIt.skipIf(process.platform === 'win32')('curried alias spawns', async () => {",
+        "  await runProcess('node', ['-v']);",
+        '});',
+        "plainIt.skipIf(process.platform === 'win32')('curried alias bounded', async () => {",
+        "  await runProcess('node', ['-v']);",
+        '}, 30_000);',
+        "plainIt('alias bounded', async () => { await runProcess('node', ['-v']); }, 30_000);",
+        "plainIt('alias fast', () => { expect(1).toBe(1); });",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'alias spawns',
+      'plain alias spawns',
+      'test alias spawns',
+      'chained alias spawns',
+      'each alias spawns',
+      'for alias spawns',
+      'let alias spawns',
+      'curried alias spawns',
+    ]);
+    expect(offenders.every((offender) => offender.reason.includes('spawns a process'))).toBe(
+      true,
+    );
+  });
+
+  it('does not treat comment, string, or unrelated local names as aliases', () => {
+    const offenders = scanSource(
+      'cutover.test.ts',
+      [
+        "// const posixIt = it.skipIf(process.platform === 'win32');",
+        'const note = "const posixIt = it.skipIf(process.platform === \'win32\')";',
+        'const posixIt = (_title: string): string => note;',
+        "posixIt('not a test');",
+      ].join('\n'),
+    );
+
+    expect(offenders).toEqual([]);
   });
 
   it('requires a bound for direct spawns and makeApp outside the integration files', () => {

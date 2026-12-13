@@ -907,7 +907,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2138 vitest cases: 1407 server cases across 72 files (state machine,
+`npm test` runs 2141 vitest cases: 1410 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -968,9 +968,11 @@ Process-spawning server tests also carry an explicit per-test timeout: every tes
 any test that calls `makeApp`, `runProcess`, or a child-process spawn API — directly or
 through a helper function defined in the same test file — must pass a third argument
 such as `30_000` or `TEST_TIMEOUT`. `src/server/test/test-timeout-guard.test.ts` rejects a
-missing bound and names the file and test. The scanner follows same-file wrapper
-functions transitively; imported production helpers, object/class methods, and wrapper
-aliases remain out of reach. The rest of the suite keeps Vitest's 5 s default.
+missing bound and names the file and test. It resolves same-file test-registration
+aliases such as `const posixIt = it.skipIf(...)` and follows same-file wrapper functions
+transitively; imported/modifier aliases, imported production helpers, object/class
+methods, and wrapper aliases remain out of reach. The rest of the suite keeps Vitest's
+5 s default.
 
 Permission assertions use `modeOf()` from `src/server/test/tmp.ts`; `src/server/test/tmp.test.ts`
 rejects local copies of that helper and inline `mode & 0o777` masks.

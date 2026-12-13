@@ -629,7 +629,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2135 vitest cases (one environmental root-skip): 1404 server across 72 files and 731 web across 49 files.
+- 2138 vitest cases (one environmental root-skip): 1407 server across 72 files and 731 web across 49 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -664,7 +664,8 @@ built and vended by the brain; real-CLI verification is still pending.
   Process-spawning server tests carry explicit per-test timeouts: the four integration
   files plus any test that directly calls `makeApp`, `runProcess`, or a child-process
   spawn API must pass a third `it` argument. `test/test-timeout-guard.test.ts` enforces
-  it and names the file and test.
+  it and names the file and test. It resolves same-file test-registration aliases such as
+  `const posixIt = it.skipIf(...)`; imported/modifier aliases are not followed.
   Permission assertions share one helper: `src/server/test/tmp.ts` owns `modeOf(target)`, and
   `src/server/test/tmp.test.ts` rejects local copies plus inline `.mode & 0o777` / `0x1ff` /
   `511` masks. `scripts/grant-github-scope.test.mjs` keeps its own local helper and guards it

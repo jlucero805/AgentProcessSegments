@@ -197,10 +197,18 @@ banners, the notice, and the chat.
   takeover; the first real keystroke starts the window. The window
   is 60 seconds by default and configurable with `APS_TERMINAL_IDLE_MS` (1000–3600000 ms,
   integer).
-- **Human lane moves always win.** Dragging a request to Plan, Implement, or Finalize is
-  explicit consent. The server stops the TUI with the bounded Ctrl-C → SIGTERM → SIGKILL
-  sequence, starts the turn, and any half-typed input is lost (documented). A stop that
-  cannot clear the PTY returns `409 handoff_failed` and starts no turn.
+- **A lane move is not consent.** Dragging a request to another lane calls
+  `POST /api/requests/:id/move`, which sets the lane directly and starts no turn. It is
+  refused with `409 BUSY` while a turn is live or the agent is working. It leaves an
+  attached human TUI alone, except that a move to a terminal lane (`done` or `dropped`)
+  disposes the request and closes its TUI through the normal dispose path. Moving into
+  Requests clears `clarifyStarted` and moving into Plan sets it, but the move itself
+  starts no work; an explicit action or the cell master may start a turn later.
+- **Explicit turn starts preempt the TUI.** Start clarify, the first clarify message,
+  Dispatch, and Finalize are requests to run a turn. The server stops the TUI with the
+  bounded Ctrl-C → SIGTERM → SIGKILL sequence, starts the turn, and any half-typed input
+  is lost (documented). A stop that cannot clear the PTY returns `409 handoff_failed` and
+  starts no turn.
 - **Master handoff.** Before a master `start`/`send`, the engine asks the terminal service
   for the conversation. With no attached terminal it stops any detached harness TUI, then
   runs the existing headless turn (`claude -p … --resume` / `opencode run --session`).
@@ -211,9 +219,10 @@ banners, the notice, and the chat.
 - **While the master runs.** The request terminal WebSocket closes, but the pane keeps a
   live read-only view of the structured turn and offers **Take over**. Taking over cancels
   the current master turn, holds the conversation for the operator (30 minutes, or until
-  **Hand to master**), and re-ensures the TUI once the turn settles. A human lane move also
-  clears the hold. The harness conversation is resumed, not restarted; PTY scrollback is
-  not preserved.
+  **Hand to master**), and re-ensures the TUI once the turn settles. An explicit turn
+  start clears the hold; a move between active lanes does not, and a move to a terminal
+  lane releases it by disposing the request. The harness conversation is resumed, not
+  restarted; PTY scrollback is not preserved.
 - **Human TUI usage.** The server reads the harness's own completed turn usage while the
   TUI is alive (on a bounded poll), just before a handoff/close, and before resetting the
   cursor for a new PTY. Rows keep the request cell and current process segment but use

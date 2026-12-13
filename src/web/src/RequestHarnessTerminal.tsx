@@ -265,6 +265,8 @@ export interface RequestHarnessTerminalProps {
   harnessLabel: string;
   modelLabel: string;
   effortLabel: string;
+  /** The branch this request's worktree is on; null before a worktree exists. */
+  branch: string | null;
   onError: (message: string) => void;
   /** Read-only structured transcript for diagnosis; never used as the chat. */
   transcript?: TranscriptMsg[];
@@ -282,6 +284,7 @@ export function RequestHarnessTerminal({
   harnessLabel,
   modelLabel,
   effortLabel,
+  branch,
   onError,
   transcript,
   fallback,
@@ -490,7 +493,7 @@ export function RequestHarnessTerminal({
                 : connection === 'reconnecting'
                   ? 'reconnecting…'
                   : session
-                    ? session.cwd
+                    ? (branch ?? '')
                     : ''}
           </span>
         )}

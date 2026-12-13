@@ -176,11 +176,13 @@ supports typing, approvals, slash commands, scrollback replay, resize/focus owne
 and reattach across reloads. Closing it keeps the harness conversation; reopening resumes
 the same session. The cell-master and KB chats still use the structured
 Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript renderer and
-does not attach to a PTY.
+does not attach to a PTY. The pane header shows the request's branch (for example
+`aps/<id>`) when one exists, not the absolute worktree path; a request with no branch yet
+shows no location.
 
 The pane's **Transcript** toggle shows the read-only structured transcript of the same
 conversation. That view also omits the master-working and unavailable banners and the
-closed notice, along with the terminal status, worktree cwd, and Close/Reopen controls,
+closed notice, along with the terminal status, request branch, and Close/Reopen controls,
 because the terminal surface and its controls are not shown; the transcript never attaches
 to the PTY.
 

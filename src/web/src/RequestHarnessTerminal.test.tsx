@@ -108,26 +108,31 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | unde
   return calls;
 }
 
-function renderPane(fallback?: ReactNode) {
+function renderPane(fallback?: ReactNode, branch: string | null = 'aps/req-1') {
   return render(
     <RequestHarnessTerminal
       requestId="req-1"
       harnessLabel="OpenCode"
       modelLabel="model-a"
       effortLabel=""
+      branch={branch}
       onError={() => {}}
       fallback={fallback}
     />,
   );
 }
 
-function renderTranscriptPane(transcript: TranscriptMsg[]) {
+function renderTranscriptPane(
+  transcript: TranscriptMsg[],
+  branch: string | null = 'aps/req-1',
+) {
   return render(
     <RequestHarnessTerminal
       requestId="req-1"
       harnessLabel="OpenCode"
       modelLabel="model-a"
       effortLabel=""
+      branch={branch}
       onError={() => {}}
       transcript={transcript}
     />,
@@ -170,6 +175,45 @@ describe('RequestHarnessTerminal', () => {
     expect(FakeWebSocket.instances[0]?.sent).toContain(
       JSON.stringify({ type: 'input', data: 'ls' }),
     );
+  });
+
+  it('shows the request branch instead of the worktree cwd and hides it in the transcript view', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    const transcript: TranscriptMsg[] = [
+      { role: 'you', kind: 'text', text: 'Branch transcript line', ts: 1 },
+    ];
+    const { rerender } = renderTranscriptPane(transcript, 'impl/req-1');
+
+    expect(await screen.findByText('impl/req-1')).toBeInTheDocument();
+    expect(screen.queryByText('/tmp/request')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(await screen.findByText('Branch transcript line')).toBeInTheDocument();
+    expect(screen.queryByText('impl/req-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('/tmp/request')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+    expect(await screen.findByText('impl/req-1')).toBeInTheDocument();
+
+    rerender(
+      <RequestHarnessTerminal
+        requestId="req-1"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch={null}
+        onError={() => {}}
+        transcript={transcript}
+      />,
+    );
+
+    expect(screen.queryByText('impl/req-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('/tmp/request')).not.toBeInTheDocument();
   });
 
   it('creates xterm with the bundled mono stack and publishes the fitted size', async () => {
@@ -368,6 +412,7 @@ describe('RequestHarnessTerminal', () => {
         harnessLabel="OpenCode"
         modelLabel="model-b"
         effortLabel=""
+        branch="aps/req-1"
         onError={() => {}}
       />,
     );

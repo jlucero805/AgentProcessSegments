@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2126 vitest cases: 1404 server across 72 files (one environmental root-skip) and 722 web across 48 files, all green.
+- 2127 vitest cases: 1404 server across 72 files (one environmental root-skip) and 723 web across 48 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + shell + actionlint + systemd unit (san
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1404 server + 722 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1404 server + 723 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -457,7 +457,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
 - **Request chats are leased harness terminals.** The request drawer mounts a PTY running
   the selected harness TUI; the browser never supplies its command, args, env, or cwd.
   `Engine.prepareInteractive` derives them from the request worktree and generated MCP
-  config. `HarnessTerminalService` owns the single-driver lease. Only real input
+  config. `HarnessTerminalService` owns the single-driver lease. The pane header shows the
+  request branch (when one exists), not the absolute worktree path. Only real input
   (keystroke/paste) refreshes it; attach/focus/resize/replay do not. Opening or
   re-ensuring never invents input, so an unused pane is immediately eligible for a
   takeover (`APS_TERMINAL_IDLE_MS`, default 60 s after the last real input). A master turn defers while fresh
@@ -553,7 +554,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   the environment report/check mode stops being wired, or when a capture stops writing
   through the staging path. The request capture opens the thread's `data-view="transcript"`
   view, so the committed image shows the structured transcript with no terminal status,
-  cwd, Close, or Reopen chrome; a live harness TUI is never captured. The capture also
+  branch, Close, or Reopen chrome; a live harness TUI is never captured. The capture also
   refuses a missing, corrupt, or mismatched
   `src/web/dist/.build.json` or `src/server/dist/.build.json` before any image is
   written; `scripts/e2e/build-freshness.test.mjs` proves that policy and

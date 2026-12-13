@@ -4523,11 +4523,13 @@ exits 1 with one line per mismatch and 2 on a usage or tool failure. `--docs-onl
 the suites and checks only cross-doc agreement, the sum, disk file counts, and the
 comment; `scripts/check-test-counts.test.mjs` runs that mode inside `npm test` through
 the existing `scripts/**/*.test.mjs` discovery. `npm run check:test-counts -- --update`
-runs both suites and rewrites all five numbers and the comment while preserving the
-surrounding prose, so a refresh is one command. A CI step after `npm test` runs the
-full check in both workflow files. The existing unit test keeps its five cross-doc
-assertions and remains the first line of defence during `npm test`; the new script
-owns the case counts.
+applies the test-file counts from disk to all three docs before running either suite, so
+a tree that added or removed a test file does not fail the strict disk-count guard before
+the refresh starts; it then runs both suites and rewrites all five numbers and the
+comment while preserving the surrounding prose, so a refresh is one command. A CI step
+after `npm test` runs the full check in both workflow files. The existing unit test keeps
+its five cross-doc assertions and remains the first line of defence during `npm test`;
+the new script owns the case counts.
 
 **Cost.** One script, one `node:test` guard, one package script, one CI step (about four
 extra minutes for a second real run), and documentation. No Vitest case is added, so the

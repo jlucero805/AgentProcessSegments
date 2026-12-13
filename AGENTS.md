@@ -139,7 +139,8 @@ npm test                       # 1410 server + 742 web, the umask 077 re-run, an
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
                                # pass -- --docs-only to check the docs without running
-                               # suites, or -- --update to rewrite the five numbers and comment
+                               # suites, or -- --update to apply disk file counts, run
+                               # the suites, and rewrite the five numbers and comment
 npm run check:web-timer-waits  # static guard: Testing Library waitFor/findBy* after
                                # vi.useFakeTimers in a web test; allowlist with a comment
 npm run check:web-terminal-add # static guard: TerminalPanel toolbar + clicks before
@@ -1293,4 +1294,6 @@ by mutating the global file.
   that the three docs agree, add up, and match the test files on disk, while
   `npm run check:test-counts` re-runs both suites and compares the case counts in CI.
   Refresh all five numbers and the `npm test` comment with
-  `npm run check:test-counts -- --update` when the totals change.
+  `npm run check:test-counts -- --update` when the totals change; it applies the
+  test-file counts from disk before running the suites, so adding or removing a test
+  file does not block the refresh.

@@ -126,6 +126,32 @@ describe('KbEntries search ordering', () => {
     expect(screen.getByText('AB entry')).toBeInTheDocument();
   });
 
+  it('surfaces the newest query failure once and clears the spinner', async () => {
+    vi.useFakeTimers();
+    const { pending } = installDeferredKb();
+    const { onError } = await renderKb();
+
+    searchFor('a');
+    await advance(250);
+    const [initial, newest] = pending.splice(0);
+
+    // The superseded first load lands first: it must not clear the spinner the
+    // query the operator is waiting on still owns.
+    await settle(initial!, [makeEntry({ id: 'initial', title: 'Initial entry' })]);
+    expect(screen.getByText('Loading entries...')).toBeInTheDocument();
+    expect(screen.queryByText('Initial entry')).not.toBeInTheDocument();
+
+    await act(async () => {
+      newest!.fail(new Error('kb boom'));
+    });
+
+    // Dropping stale responses must never swallow the newest search's failure.
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith('kb boom');
+    expect(screen.queryByText('Loading entries...')).not.toBeInTheDocument();
+    expect(screen.queryByText('Initial entry')).not.toBeInTheDocument();
+  });
+
   it('drops a response that lands during the debounce for the next query', async () => {
     vi.useFakeTimers();
     const { pending } = installDeferredKb();

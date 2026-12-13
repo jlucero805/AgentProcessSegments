@@ -65,6 +65,17 @@ function readOrder(): Array<string | undefined> {
     .map((element) => element.getAttribute('data-testid')?.replace('column-', ''));
 }
 
+const ORDER_KEY = 'aps-board-column-order:v1';
+
+/** Seeds the saved order (or any raw stored value) before mounting the board. */
+async function mountWithSavedOrder(raw: string | null, store: Request[] = []): Promise<void> {
+  installFetch(store);
+  window.localStorage.clear();
+  if (raw !== null) window.localStorage.setItem(ORDER_KEY, raw);
+  render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+  await screen.findByTestId('column-intake');
+}
+
 describe('Board', () => {
   it('renders intake and started clarify requests in their own columns', async () => {
     installFetch([
@@ -279,6 +290,79 @@ describe('Board', () => {
     expect(window.localStorage.getItem('aps-board-column-order:v1')).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent('Finalize is already the last column.');
     expect(last).toHaveFocus();
+  });
+
+  describe('saved column order', () => {
+    it('restores a saved column order on mount', async () => {
+      const seeded = ['review', 'intake', 'clarify', 'dispatch', 'merge', 'finalize'];
+      await mountWithSavedOrder(JSON.stringify(seeded));
+
+      expect(readOrder()).toEqual(seeded);
+    });
+
+    it('applies the restored order to keyboard moves', async () => {
+      const seeded = ['finalize', 'intake', 'clarify', 'dispatch', 'merge', 'review'];
+      await mountWithSavedOrder(JSON.stringify(seeded));
+      const handle = screen.getByTestId('column-handle-review');
+      handle.focus();
+
+      fireEvent.keyDown(handle, { key: 'ArrowRight' });
+
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Review is already the last column.',
+      );
+      expect(readOrder()).toEqual(seeded);
+      expect(window.localStorage.getItem(ORDER_KEY)).toBe(JSON.stringify(seeded));
+    });
+
+    it('renders the default order when no order is saved', async () => {
+      await mountWithSavedOrder(null);
+
+      expect(readOrder()).toEqual([...COLUMNS]);
+    });
+
+    it('falls back when the saved order is too short', async () => {
+      await mountWithSavedOrder(
+        JSON.stringify(['intake', 'clarify', 'dispatch', 'review', 'merge']),
+      );
+
+      expect(readOrder()).toEqual([...COLUMNS]);
+    });
+
+    it('falls back when the saved order is too long', async () => {
+      await mountWithSavedOrder(
+        JSON.stringify(['review', 'intake', 'clarify', 'dispatch', 'merge', 'finalize', 'review']),
+      );
+
+      expect(readOrder()).toEqual([...COLUMNS]);
+    });
+
+    it('falls back when a saved order repeats a lane', async () => {
+      await mountWithSavedOrder(
+        JSON.stringify(['intake', 'intake', 'clarify', 'dispatch', 'review', 'finalize']),
+      );
+
+      expect(readOrder()).toEqual([...COLUMNS]);
+    });
+
+    it('falls back when a saved order contains a non-string entry', async () => {
+      await mountWithSavedOrder(JSON.stringify([1, 2, 3, 4, 5, 6]));
+
+      expect(readOrder()).toEqual([...COLUMNS]);
+    });
+
+    it('falls back when the saved order is not an array', async () => {
+      await mountWithSavedOrder(JSON.stringify({ order: ['intake'] }));
+
+      expect(readOrder()).toEqual([...COLUMNS]);
+    });
+
+    it('falls back when the saved order is not valid JSON', async () => {
+      await mountWithSavedOrder('not-json', [makeRequest({ id: 'a', title: 'Groom this' })]);
+
+      expect(await screen.findByText('Groom this')).toBeInTheDocument();
+      expect(readOrder()).toEqual([...COLUMNS]);
+    });
   });
 
   it('ignores a column drop with an unknown payload', async () => {

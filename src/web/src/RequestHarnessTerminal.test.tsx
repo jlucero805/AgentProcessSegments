@@ -122,7 +122,11 @@ function renderPane(fallback?: ReactNode, branch?: string | null) {
   );
 }
 
-function renderTranscriptPane(transcript: TranscriptMsg[], branch?: string | null) {
+function renderTranscriptPane(
+  transcript: TranscriptMsg[],
+  branch?: string | null,
+  fallback?: ReactNode,
+) {
   return render(
     <RequestHarnessTerminal
       requestId="req-1"
@@ -132,6 +136,7 @@ function renderTranscriptPane(transcript: TranscriptMsg[], branch?: string | nul
       branch={branch}
       onError={() => {}}
       transcript={transcript}
+      fallback={fallback}
     />,
   );
 }
@@ -611,5 +616,60 @@ describe('RequestHarnessTerminal', () => {
 
     expect(screen.getByText(/daemon down/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry terminal' })).toBeInTheDocument();
+  });
+
+  it('hides the fallback chat while the transcript is open and the master is busy', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure')
+        ? jsonResponse({ error: 'session_busy', message: 'The master is working.' }, 409)
+        : undefined,
+    );
+
+    renderTranscriptPane(
+      [{ role: 'you', kind: 'text', text: 'Busy fallback line', ts: 1 }],
+      null,
+      <div data-testid="fallback-chat">live master transcript</div>,
+    );
+
+    expect(await screen.findByText(/Master is working/i)).toBeInTheDocument();
+    expect(screen.getByTestId('fallback-chat')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(await screen.findByText('Busy fallback line')).toBeInTheDocument();
+    expect(screen.queryByTestId('fallback-chat')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Master is working/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(screen.getByText(/Master is working/i)).toBeInTheDocument();
+    expect(screen.getByTestId('fallback-chat')).toBeInTheDocument();
+  });
+
+  it('hides the fallback chat while the transcript is open and the terminal is unavailable', async () => {
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure')
+        ? jsonResponse({ error: 'terminal_unavailable', message: 'daemon down' }, 503)
+        : undefined,
+    );
+
+    renderTranscriptPane(
+      [{ role: 'you', kind: 'text', text: 'Unavailable fallback line', ts: 1 }],
+      null,
+      <div data-testid="fallback-chat">legacy chat</div>,
+    );
+
+    expect(await screen.findByText(/daemon down/i)).toBeInTheDocument();
+    expect(screen.getByTestId('fallback-chat')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(await screen.findByText('Unavailable fallback line')).toBeInTheDocument();
+    expect(screen.queryByTestId('fallback-chat')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show structured transcript' }));
+
+    expect(screen.getByTestId('fallback-chat')).toBeInTheDocument();
   });
 });

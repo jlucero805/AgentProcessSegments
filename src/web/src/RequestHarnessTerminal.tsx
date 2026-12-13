@@ -449,7 +449,8 @@ export function RequestHarnessTerminal({
 
   const unavailable = phase === 'unavailable' || phase === 'error';
   // The transcript is a read-only view of the conversation, not a terminal
-  // surface, so it carries none of the terminal's lifecycle chrome.
+  // surface, so it carries neither the terminal's lifecycle chrome nor the
+  // fallback chat, which would render the same thread a second time.
   const transcriptView = showTranscript && Boolean(transcript);
   // The request branch identifies the checkout better than the host-specific
   // worktree path; a request without one shows no location.
@@ -606,7 +607,7 @@ export function RequestHarnessTerminal({
         </div>
       ) : null}
 
-      {(unavailable || phase === 'busy') && fallback ? (
+      {(unavailable || phase === 'busy') && fallback && !transcriptView ? (
         <div className="min-h-0 flex-1 overflow-auto">{fallback}</div>
       ) : null}
     </section>

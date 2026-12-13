@@ -21,6 +21,12 @@ export const CAPTURE_BROWSER_ARGS = Object.freeze([
 export const CAPTURE_ENVIRONMENT_RECORD_VERSION = 2;
 export const CAPTURE_ENVIRONMENT_FILE_LABEL = 'scripts/e2e/capture-environment.json';
 
+// The placeholders an operator fills in when adopting a new Chrome build. Both
+// checks share one copy so the archive-requirement block and the suggested
+// accept command cannot drift apart.
+export const CHROME_ARCHIVE_REVISION_FLAG = '--chrome-archive-revision=<digits>';
+export const CHROME_ARCHIVE_SHA256_FLAG = '--chrome-archive-sha256=<64 lowercase hex>';
+
 const RECORD_KEYS = Object.freeze([
   'schemaVersion',
   'recordedAt',
@@ -71,6 +77,13 @@ const FINGERPRINT_FIELDS = Object.freeze([
   { label: 'platform fonts', read: (record) => record.fonts },
   { label: 'flags', read: (record) => record.flags },
 ]);
+
+// A changed row here changes which browser produces the pixels, so adopting it
+// needs a fresh archive revision and checksum instead of the approved pin. Keep
+// this set in step with the build rows of FINGERPRINT_FIELDS.
+const BUILD_IDENTITY_FIELDS = Object.freeze(
+  new Set(['chrome version', 'platform', 'architecture']),
+);
 
 function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim() !== '';
@@ -367,8 +380,8 @@ function describeChromeArchiveRequirement({ chromeVersion, platform, arch }) {
   const downloadUrl = chromeDownloadUrl(chromeVersion, platform, arch);
   if (downloadUrl) lines.push(`  download the pinned build: ${downloadUrl}`);
   lines.push('  record both values when accepting the change:');
-  lines.push('    --chrome-archive-revision=<digits>');
-  lines.push('    --chrome-archive-sha256=<64 lowercase hex>');
+  lines.push(`    ${CHROME_ARCHIVE_REVISION_FLAG}`);
+  lines.push(`    ${CHROME_ARCHIVE_SHA256_FLAG}`);
   lines.push(`  find the revision in ${KNOWN_GOOD_VERSIONS_URL}`);
   lines.push('  compute the checksum with: sha256sum <downloaded archive>');
   return lines;
@@ -486,7 +499,8 @@ export function resolveChromeArchivePin({
  * Explain a fingerprint mismatch: every differing field with its expected and
  * actual value, then the pinned build, its archive URL and checksum, the
  * required fonts, and both deliberate paths (adopt the environment, or verify
- * without writing).
+ * without writing). The suggested accept command is runnable as printed: a
+ * changed build, platform, or architecture also needs the two archive flags.
  */
 export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
   const lines = [
@@ -495,6 +509,9 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
   for (const mismatch of mismatches ?? []) {
     lines.push(`  ${mismatch.field}: expected ${mismatch.expected}, actual ${mismatch.actual}`);
   }
+  const buildChanged = (mismatches ?? []).some((mismatch) =>
+    BUILD_IDENTITY_FIELDS.has(mismatch?.field),
+  );
   lines.push(`  install the pinned browser: ${chromeInstallCommand(approved?.chromeVersion)}`);
   const downloadUrl = chromeDownloadUrl(
     approved?.chromeVersion,
@@ -519,7 +536,13 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
   lines.push('  or point at an existing pinned build: APS_SCREENSHOT_CHROME_PATH=/path/to/chrome');
   lines.push('  nothing was captured or published.');
   lines.push('  to adopt this environment deliberately (recaptures every image and rewrites the record):');
-  lines.push('    node scripts/screenshots.mjs --accept-environment-change');
+  const acceptCommand = ['node scripts/screenshots.mjs', '--accept-environment-change'];
+  if (buildChanged) {
+    // The approved archive describes the build being replaced, so the operator
+    // supplies the new values; showing placeholders keeps a copy-paste honest.
+    acceptCommand.push(CHROME_ARCHIVE_REVISION_FLAG, CHROME_ARCHIVE_SHA256_FLAG);
+  }
+  lines.push(`    ${acceptCommand.join(' ')}`);
   return lines;
 }
 

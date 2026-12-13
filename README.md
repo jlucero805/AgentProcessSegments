@@ -195,7 +195,9 @@ it visits every captured route, probes every visible text owner, and compares th
 build, OS family and architecture, viewport scale, locale/timezone, the exact font family
 union, and launch flags with the record; a mismatch prints every differing value plus the
 pinned install command, archive URL and SHA-256, required font packages, and the deliberate
-opt-ins, then refuses to capture or publish anything.
+opt-ins, then refuses to capture or publish anything. The suggested accept command is
+runnable as printed: it carries both archive flags when the Chrome version, platform, or
+architecture changed, and stays plain for a same-build change.
 `--accept-environment-change` is the deliberate opt-in: it recaptures and publishes every
 image in one run and only then rewrites the record, so a failed run cannot leave a
 fingerprint that describes unpublished images. A changed Chrome version, platform, or

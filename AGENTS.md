@@ -324,8 +324,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/e2e/capture-environment.json`; a mismatch refuses the run before the first
   shot and names each expected/actual value, the pinned install command, the archive URL
   and checksum, and the required font packages, while `--accept-environment-change`
-  republishes every image and then rewrites the record. A changed Chrome build, platform,
-  or architecture also needs `--chrome-archive-revision` and `--chrome-archive-sha256`.
+  republishes every image and then rewrites the record. The suggested command is runnable
+  as printed: a changed Chrome build, platform, or architecture also lists
+  `--chrome-archive-revision` and `--chrome-archive-sha256`, and a same-build change keeps
+  the plain command.
   It
   starts its own terminal daemon from the built `daemon-main.js` with the same pins, so
   the terminal capture stays on the daemon backend and never attaches to the host's

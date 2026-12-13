@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expectProcessGone } from './process-gone.js';
+import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { tmpDir } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CellDraftStore } from '../src/cells/drafts.js';
@@ -722,7 +722,7 @@ describe('http api', () => {
     open = null;
 
     await expectProcessGone(pid);
-  }, 30_000);
+  }, PROCESS_GONE_TIMEOUT_MS + 10_000);
 
   it('reports an unavailable daemon without hanging and refuses terminal work', async () => {
     const socket = path.join(tmpDir('terminal-daemon'), 'missing.sock');

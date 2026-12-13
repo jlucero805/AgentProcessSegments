@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { walkFiles } from '../src/util/files.js';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 
@@ -23,8 +23,17 @@ function pidOf(child: ChildProcess): number {
 
 describe('expectProcessGone', () => {
   it('keeps load headroom above the vi.waitFor default', () => {
-    expect(PROCESS_GONE_TIMEOUT_MS).toBeGreaterThanOrEqual(5_000);
+    expect(PROCESS_GONE_TIMEOUT_MS).toBeGreaterThanOrEqual(20_000);
   });
+
+  it.each([0, -1, 1.5, Number.NaN])(
+    'rejects the meaningless pid %s without polling',
+    async (pid) => {
+      await expect(expectProcessGone(pid, { timeoutMs: 250 })).rejects.toThrow(
+        new RegExp(`positive integer pid, received ${pid}`),
+      );
+    },
+  );
 
   it('resolves once the process is gone', async () => {
     const child = spawnNode('process.exit(0)');
@@ -33,13 +42,33 @@ describe('expectProcessGone', () => {
     } finally {
       child.kill('SIGKILL');
     }
-  }, 15_000);
+  }, PROCESS_GONE_TIMEOUT_MS + 5_000);
 
   it('rejects when the process outlives the requested bound', async () => {
     const child = spawnNode('setInterval(() => {}, 1000)');
+    const pid = pidOf(child);
     try {
-      await expect(expectProcessGone(pidOf(child), { timeoutMs: 250 })).rejects.toThrow();
+      await expect(expectProcessGone(pid, { timeoutMs: 250 })).rejects.toThrow(
+        new RegExp(`process ${pid} was not gone within 250ms`),
+      );
     } finally {
+      child.kill('SIGKILL');
+    }
+  }, 15_000);
+
+  it('rejects EPERM instead of treating a live process as gone', async () => {
+    const child = spawnNode('setInterval(() => {}, 1000)');
+    const pid = pidOf(child);
+    const denied = Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw denied;
+    });
+    try {
+      await expect(expectProcessGone(pid, { timeoutMs: 250 })).rejects.toThrow(
+        new RegExp(`process ${pid} was not gone within 250ms.*EPERM`),
+      );
+    } finally {
+      kill.mockRestore();
       child.kill('SIGKILL');
     }
   }, 15_000);

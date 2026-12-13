@@ -1,9 +1,23 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
+
+const PID_FILE_TIMEOUT_MS = 5_000;
+
+/** Read a PID only once the child has written a complete positive integer. */
+function readPidFile(file: string): number | undefined {
+  try {
+    const raw = readFileSync(file, 'utf8').trim();
+    if (raw === '') return undefined;
+    const pid = Number(raw);
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 describe('runProcess', () => {
   it('captures standard output, standard error, and the exit status', async () => {
@@ -25,15 +39,27 @@ describe('runProcess', () => {
     const dir = tmpDir('run-process');
     const pidFile = path.join(dir, 'pid');
     const controller = new AbortController();
-    const pending = runProcess('bash', ['-c', 'echo $$ > "$PIDFILE"; exec sleep 30'], {
-      env: { ...process.env, PIDFILE: pidFile },
-      signal: controller.signal,
-    });
+    const pending = runProcess(
+      'bash',
+      [
+        '-c',
+        'printf "%s\\n" "$$" > "$PIDFILE.tmp" && mv "$PIDFILE.tmp" "$PIDFILE"; exec sleep 30',
+      ],
+      {
+        env: { ...process.env, PIDFILE: pidFile },
+        signal: controller.signal,
+      },
+    );
 
-    await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), {
-      timeout: PROCESS_GONE_TIMEOUT_MS,
-    });
-    const pid = Number(readFileSync(pidFile, 'utf8'));
+    const pid = await vi.waitFor(
+      () => {
+        const found = readPidFile(pidFile);
+        if (found === undefined) throw new Error(`pid file ${pidFile} is not populated`);
+        return found;
+      },
+      { timeout: PID_FILE_TIMEOUT_MS },
+    );
+    expect(pid).toBeGreaterThan(0);
 
     controller.abort();
     const result = await pending;
@@ -41,5 +67,5 @@ describe('runProcess', () => {
     expect(result.aborted).toBe(true);
     expect(result.status).toBeNull();
     await expectProcessGone(pid);
-  }, 30_000);
+  }, PROCESS_GONE_TIMEOUT_MS + 10_000);
 });

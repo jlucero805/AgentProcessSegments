@@ -318,6 +318,24 @@ describe('Board', () => {
     window.localStorage.clear();
   });
 
+  it('ignores an external text drop on a lane', async () => {
+    const fetchMock = installFetch([makeRequest({ id: 'a', title: 'Groom this' })]);
+    const onError = vi.fn();
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={onError} />);
+    await screen.findByText('Groom this');
+
+    const transfer = fakeDataTransfer();
+    // Matches a real request id on purpose: the board must not trust external text.
+    transfer.setData('text/plain', 'a');
+    fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: transfer });
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByTestId('column-intake')).toHaveTextContent('Groom this');
+    window.localStorage.clear();
+  });
+
   it('restores a saved lane order on mount', async () => {
     installFetch([]);
     window.localStorage.clear();

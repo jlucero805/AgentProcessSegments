@@ -316,10 +316,10 @@ built and vended by the brain; real-CLI verification is still pending.
   discovery from `commands/**/*.md` and `skills/*/SKILL.md`. Local directory sources are
   accepted in addition to `http(s)`, `git`, and `ssh` (D9).
 - SPA (`src/web`): Vite + React 18 + Tailwind v3, dark by default. Six board columns
-  (Requests, Plan, Implement, Review, Merge, Finalize) with card drag to any lane and
-  header drag or Left/Right keyboard moves to reorder the lanes (order kept per browser
-  and validated against the six lane ids, unknown lane drags ignored, announced through a
-  live region), a cell bar with inline create/rename/delete, a
+  (Requests, Plan, Implement, Review, Merge, Finalize) with in-app card drag to any lane
+  (external drag data ignored) and header drag or Left/Right keyboard moves to reorder the
+  lanes (order kept per browser and validated against the six lane ids, unknown lane drags
+  ignored, announced through a live region), a cell bar with inline create/rename/delete, a
   create modal, a
   Finalize-column **Index all** control with a four-second two-click confirm, a
   right-side request drawer with editable fields and two-step confirms (mounted per

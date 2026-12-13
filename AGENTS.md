@@ -520,7 +520,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (refusing a working request) and starts no turn. Requests vs Plan sets `clarifyStarted`.
   Lane drags are checked with `isColumn` against `COLUMNS`; an unknown or spoofed
   `application/x-aps-column` payload is ignored and never reaches `columnOrder` or
-  localStorage. Keep the master/segment marker flow as the automation authority. The
+  localStorage. A lane drop moves a card only while an in-app card drag is active
+  (`dragRef.current`); external `text/plain` or file drags are ignored and never read as
+  a request id. Keep the master/segment marker flow as the automation authority. The
   left menu, request drawer, cell-master drawer, and bottom terminal resize through
   `usePanelSize`/`PanelResizeHandle`: clamped,
   keyboard-adjustable, double-click reset, persisted per pane, mobile and maximized

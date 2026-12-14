@@ -4,8 +4,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  describeFixtureRootSpace,
+  readFixtureRootSpace,
   SCREENSHOT_FIXTURE_LOCK,
   SCREENSHOT_FIXTURE_PATHS,
+  SCREENSHOT_FIXTURE_REQUIRED_BYTES,
   SCREENSHOT_FIXTURE_ROOT,
 } from './screenshot-fixtures.mjs';
 
@@ -81,4 +84,108 @@ test('the fixture module has no host temp or environment source', () => {
   assert.doesNotMatch(code, /\bfrom\s+['"]node:os['"]/);
   assert.doesNotMatch(code, /\bos\.tmpdir\s*\(/);
   assert.doesNotMatch(code, /\bprocess\.env\b/);
+});
+
+const MIB = 1024 * 1024;
+
+function statfsError(code, target) {
+  const error = new Error(`${code}: statfs failed on '${target}'`);
+  error.code = code;
+  return error;
+}
+
+function spaceFor(availableBytes, probe = '/tmp') {
+  return { ok: true, probe, availableBytes };
+}
+
+test('the pinned fixture root requires a documented free-space floor', () => {
+  assert.equal(SCREENSHOT_FIXTURE_REQUIRED_BYTES, 256 * MIB);
+  assert.equal(Number.isInteger(SCREENSHOT_FIXTURE_REQUIRED_BYTES), true);
+});
+
+test('sufficient free space for the pinned root produces no refusal', () => {
+  assert.deepEqual(
+    describeFixtureRootSpace({ space: spaceFor(SCREENSHOT_FIXTURE_REQUIRED_BYTES) }),
+    [],
+  );
+  assert.deepEqual(
+    describeFixtureRootSpace({ space: spaceFor(SCREENSHOT_FIXTURE_REQUIRED_BYTES + 1) }),
+    [],
+  );
+});
+
+test('insufficient free space names the root, both amounts, and the TMPDIR limit', () => {
+  const available = 24 * MIB;
+  const lines = describeFixtureRootSpace({ space: spaceFor(available) });
+  const text = lines.join('\n');
+
+  assert.ok(lines.length > 0, 'a shortage must print a refusal');
+  assert.match(text, /not enough space for the pinned screenshot fixture root/);
+  assert.match(text, /root: \/tmp\/aps-screenshots-demo/);
+  assert.match(text, /filesystem: \/tmp/);
+  assert.match(text, /needs: 256 MiB \(268435456 bytes\) free/);
+  assert.match(text, /available: 24 MiB \(25165824 bytes\)/);
+  assert.match(text, /TMPDIR cannot relocate \/tmp\/aps-screenshots-demo/);
+  assert.match(text, /--accept-environment-change/);
+  assert.match(text, /the capture deletes and reseeds the pinned root itself/);
+  assert.doesNotMatch(text, /skipp/i, 'a shortage is a refusal, never a skip');
+});
+
+test('a missing pinned root probes its nearest existing ancestor', () => {
+  const calls = [];
+  const statfs = (target) => {
+    calls.push(target);
+    if (target === SCREENSHOT_FIXTURE_ROOT) throw statfsError('ENOENT', target);
+    return { bavail: 65536, bsize: 4096 };
+  };
+
+  const space = readFixtureRootSpace(undefined, statfs);
+
+  assert.deepEqual(calls, [SCREENSHOT_FIXTURE_ROOT, '/tmp']);
+  assert.deepEqual(space, { ok: true, probe: '/tmp', availableBytes: 65536 * 4096 });
+  assert.deepEqual(describeFixtureRootSpace({ space }), []);
+});
+
+test('an unreadable pinned root fails closed without walking to another filesystem', () => {
+  const calls = [];
+  const statfs = (target) => {
+    calls.push(target);
+    throw statfsError('EACCES', target);
+  };
+
+  const space = readFixtureRootSpace(undefined, statfs);
+
+  assert.deepEqual(calls, [SCREENSHOT_FIXTURE_ROOT], 'only ENOENT/ENOTDIR may walk up');
+  assert.equal(space.ok, false);
+  assert.equal(space.probe, SCREENSHOT_FIXTURE_ROOT);
+  assert.equal(space.error.code, 'EACCES');
+
+  const text = describeFixtureRootSpace({ space }).join('\n');
+  assert.match(text, /cannot verify free space for the pinned screenshot fixture root/);
+  assert.match(text, /error \(EACCES\)/);
+  assert.match(text, /refuses instead of skipping this check/);
+});
+
+test('a statfs failure on every path fails closed at the filesystem root', () => {
+  const calls = [];
+  const statfs = (target) => {
+    calls.push(target);
+    throw statfsError('ENOENT', target);
+  };
+
+  const space = readFixtureRootSpace(undefined, statfs);
+
+  assert.equal(space.ok, false);
+  assert.equal(space.probe, '/');
+  assert.equal(space.error.code, 'ENOENT');
+  assert.equal(calls.at(-1), '/');
+  assert.match(describeFixtureRootSpace({ space }).join('\n'), /cannot verify free space/);
+});
+
+test('the real statfs probe reads the fixture root filesystem', () => {
+  const space = readFixtureRootSpace();
+
+  assert.equal(space.ok, true, 'statfs must work on a supported host');
+  assert.equal(Number.isFinite(space.availableBytes), true);
+  assert.ok(space.availableBytes >= 0);
 });

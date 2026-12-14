@@ -442,12 +442,12 @@ test('the current tree is clean and the npm/lint wiring is present', () => {
     'npm run lint must run the wait-budget guard right after the toolbar guard',
   );
 
-  const waitFor = readFileSync(
+  const waitForSource = readFileSync(
     path.join(repoRoot, 'src', 'web', 'src', 'test', 'waitFor.ts'),
     'utf8',
   );
   assert.match(
-    waitFor,
+    waitForSource,
     /const DEFAULT_TIMEOUT_MS = 3_000;/,
     'the waitForUi default is part of the guard contract',
   );

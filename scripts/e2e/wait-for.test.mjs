@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +32,30 @@ function mjsFiles(dir) {
     else if (entry.name.endsWith('.mjs')) files.push(full);
   }
   return files;
+}
+
+// Any local binding named `waitFor` re-splits the helper, whatever shape it
+// takes: a function declaration (optionally async/exported), a const/let/var
+// binding, or a re-export alias. The line-start anchor keeps comments, strings,
+// and call sites out, and the name boundary keeps longer names such as
+// waitForBrain or waitForText from matching.
+const DECLARATIONS = [
+  /^\s*(?:export\s+)?(?:async\s+)?function\s+waitFor\s*\(/,
+  /^\s*(?:export\s+)?(?:const|let|var)\s+waitFor\s*=/,
+  /^\s*export\s*\{[^}]*\bas\s+waitFor\b/,
+];
+
+function scanOffenders(root, { skip = [] } = {}) {
+  const skipped = new Set(skip.map((file) => path.resolve(file)));
+  const offenders = [];
+  for (const file of mjsFiles(root)) {
+    const resolved = path.resolve(file);
+    if (skipped.has(resolved)) continue;
+    const source = readFileSync(resolved, 'utf8');
+    const declares = source.split(/\r?\n/).some((line) => DECLARATIONS.some((rx) => rx.test(line)));
+    if (declares) offenders.push(path.relative(root, resolved));
+  }
+  return offenders;
 }
 
 test('returns immediately on a truthy check without sleeping', async () => {
@@ -180,19 +205,9 @@ test('timeoutDetail appends late context after the last error', async () => {
 });
 
 test('one waitFor declaration remains and all five drivers import it', () => {
-  const declaration = /^\s*(?:export\s+)?(?:async\s+)?function\s+waitFor\s*\(/;
-  const offenders = [];
-
-  for (const file of mjsFiles(scriptsRoot)) {
-    if (path.resolve(file) === guardName) continue;
-    const source = readFileSync(file, 'utf8');
-    const declares = source.split(/\r?\n/).some((line) => declaration.test(line));
-    if (declares && path.resolve(file) !== helperName) {
-      offenders.push(path.relative(scriptsRoot, file));
-    }
-  }
-
-  assert.deepEqual(offenders, []);
+  assert.deepEqual(scanOffenders(scriptsRoot, { skip: [guardName] }).sort(), [
+    path.join('e2e', 'wait-for.mjs'),
+  ]);
   assert.match(readFileSync(helperName, 'utf8'), /export async function waitFor\(/);
 
   for (const driver of [
@@ -209,4 +224,33 @@ test('one waitFor declaration remains and all five drivers import it', () => {
       `${driver} must import the shared waitFor`,
     );
   }
+});
+
+test('the declaration guard catches every local waitFor binding shape', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'aps-waitfor-guard-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const fixtures = {
+    'arrow-const.mjs': 'const waitFor = () => {};\n',
+    'exported-let.mjs': 'export let waitFor = make();\n',
+    'var-binding.mjs': 'var waitFor = make();\n',
+    'reexport-alias.mjs': "export { poll as waitFor } from './poll.mjs';\n",
+    'plain-reexport.mjs': 'export { waitFor };\n',
+    'longer-names.mjs':
+      'async function waitForBrain() {}\n' +
+      'const waitForText = 1;\n' +
+      'const waitForPidsGone = () => [];\n' +
+      'const waitForSource = "text";\n',
+    'comments-and-calls.mjs': '// const waitFor = () => {};\nawait waitFor(() => true);\n',
+  };
+  for (const [name, source] of Object.entries(fixtures)) {
+    writeFileSync(path.join(dir, name), source);
+  }
+
+  assert.deepEqual(scanOffenders(dir).sort(), [
+    'arrow-const.mjs',
+    'exported-let.mjs',
+    'reexport-alias.mjs',
+    'var-binding.mjs',
+  ]);
 });

@@ -198,7 +198,8 @@ installs the build without checking the record's hash. The run resolves the exac
 from the Puppeteer cache, or from `APS_SCREENSHOT_CHROME_PATH` when you point it at an
 existing copy. If that build is missing or unresolvable, the refusal prints the record's
 archive URL, revision, and SHA-256; the host triple is used only for a bootstrap run that
-has no record yet. Before the first shot
+has no record yet, whose refusal prints the full accept command with both archive flags.
+Before the first shot
 it visits every captured route, probes every visible text owner, and compares the Chrome
 build, OS family and architecture, viewport scale, locale/timezone, the exact font family
 union, and launch flags with the record; a mismatch prints every differing value plus the

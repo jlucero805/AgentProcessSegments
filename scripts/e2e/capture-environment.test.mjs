@@ -10,6 +10,7 @@ import {
   compareCaptureFingerprints,
   createCaptureFingerprint,
   describeEnvironmentMismatches,
+  formatAcceptEnvironmentCommand,
   formatCaptureEnvironment,
   mergePlatformFonts,
   parseCaptureEnvironmentRecord,
@@ -267,6 +268,16 @@ function acceptHint(text) {
   assert.ok(hint, 'the refusal must suggest an accept command');
   return hint.trim();
 }
+
+test('the shared accept command carries the archive flags only on request', () => {
+  const plain = 'node scripts/screenshots.mjs --accept-environment-change';
+  assert.equal(formatAcceptEnvironmentCommand(), plain);
+  assert.equal(formatAcceptEnvironmentCommand({ archiveFlags: false }), plain);
+  assert.equal(
+    formatAcceptEnvironmentCommand({ archiveFlags: true }),
+    `${plain} --chrome-archive-revision=<digits> --chrome-archive-sha256=<64 lowercase hex>`,
+  );
+});
 
 test('the accept hint adds both archive flags only when the build identity changed', () => {
   const plainHint = 'node scripts/screenshots.mjs --accept-environment-change';

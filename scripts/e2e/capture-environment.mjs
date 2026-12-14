@@ -30,6 +30,18 @@ export const CHROME_VERIFIED_INSTALL_COMMAND = 'node scripts/e2e/install-capture
 export const CHROME_ARCHIVE_REVISION_FLAG = '--chrome-archive-revision=<digits>';
 export const CHROME_ARCHIVE_SHA256_FLAG = '--chrome-archive-sha256=<64 lowercase hex>';
 
+/**
+ * The one suggested accept command, shared by the mismatch refusal and the
+ * missing-record hint so both name the same runnable line. A missing record
+ * always needs the archive flags: it has no pin to inherit, so the bootstrap
+ * run supplies the new build's revision and checksum.
+ */
+export function formatAcceptEnvironmentCommand({ archiveFlags = false } = {}) {
+  const command = ['node scripts/screenshots.mjs', '--accept-environment-change'];
+  if (archiveFlags) command.push(CHROME_ARCHIVE_REVISION_FLAG, CHROME_ARCHIVE_SHA256_FLAG);
+  return command.join(' ');
+}
+
 const RECORD_KEYS = Object.freeze([
   'schemaVersion',
   'recordedAt',
@@ -541,13 +553,10 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
   lines.push('  or point at an existing pinned build: APS_SCREENSHOT_CHROME_PATH=/path/to/chrome');
   lines.push('  nothing was captured or published.');
   lines.push('  to adopt this environment deliberately (recaptures every image and rewrites the record):');
-  const acceptCommand = ['node scripts/screenshots.mjs', '--accept-environment-change'];
-  if (buildChanged) {
-    // The approved archive describes the build being replaced, so the operator
-    // supplies the new values; showing placeholders keeps a copy-paste honest.
-    acceptCommand.push(CHROME_ARCHIVE_REVISION_FLAG, CHROME_ARCHIVE_SHA256_FLAG);
-  }
-  lines.push(`    ${acceptCommand.join(' ')}`);
+  // A changed build, platform, or architecture replaces the approved archive,
+  // so the operator supplies the new values; showing placeholders keeps a
+  // copy-paste honest.
+  lines.push(`    ${formatAcceptEnvironmentCommand({ archiveFlags: buildChanged })}`);
   return lines;
 }
 

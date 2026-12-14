@@ -17,6 +17,7 @@ import {
   CHROME_VERIFIED_INSTALL_COMMAND,
   chromeDownloadUrl,
   chromeInstallCommand,
+  formatAcceptEnvironmentCommand,
   parseCaptureEnvironmentRecord,
   serializeCaptureEnvironmentRecord,
 } from './capture-environment.mjs';
@@ -141,13 +142,19 @@ export function writeApprovedEnvironment(
   }
 }
 
-/** Explain why the committed record could not be used. */
+/**
+ * Explain why the committed record could not be used. A missing record can be
+ * bootstrapped, so its hint prints the full accept command with both archive
+ * flags; an unreadable or invalid record is always a restore.
+ */
 export function describeApprovedEnvironmentFailure(result) {
   if (result.reason === 'missing') {
     return [
       `screenshots: ${CAPTURE_ENVIRONMENT_FILE_LABEL} is missing`,
       `  restore the committed record: git checkout -- ${CAPTURE_ENVIRONMENT_FILE_LABEL}`,
-      '  or, to adopt this host deliberately, rerun with --accept-environment-change',
+      '  or bootstrap a new record on this host deliberately (recaptures every image),',
+      "  supplying the new browser's archive revision and checksum:",
+      `    ${formatAcceptEnvironmentCommand({ archiveFlags: true })}`,
     ];
   }
   if (result.reason === 'invalid') {

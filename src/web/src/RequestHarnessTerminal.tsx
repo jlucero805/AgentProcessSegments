@@ -243,6 +243,8 @@ export interface RequestHarnessTerminalProps {
   onError: (message: string) => void;
   /** Read-only structured transcript for diagnosis; never used as the chat. */
   transcript?: TranscriptMsg[];
+  /** Text of a turn that is still running, shown after the saved transcript. */
+  liveText?: string;
   /** Rendered when the terminal backend is unavailable; usually the legacy chat. */
   fallback?: ReactNode;
 }
@@ -261,6 +263,7 @@ export function RequestHarnessTerminal({
   onBranch,
   onError,
   transcript,
+  liveText,
   fallback,
 }: RequestHarnessTerminalProps) {
   const [phase, setPhase] = useState<Phase>('loading');
@@ -577,7 +580,7 @@ export function RequestHarnessTerminal({
 
       {showTranscript && transcript ? (
         <div className={cn('min-h-0 overflow-auto', maximized ? 'flex-1' : 'h-[26rem]')}>
-          <TranscriptList transcript={transcript} />
+          <TranscriptList transcript={transcript} liveText={liveText} />
         </div>
       ) : null}
 

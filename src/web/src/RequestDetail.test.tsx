@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { RequestDetail } from './RequestDetail';
+import { RequestDetail, REQUEST_ROW_POLL_MS } from './RequestDetail';
 import { jsonResponse, makeCellsFeed, makeRequest, makeUsageResponse } from './test/fixtures';
+import { waitForUi } from './test/waitFor';
 import type { CellDetail, Request, TranscriptMsg, UsageResponse, UsageTotals } from './types';
 
 // The harness override reloads models and the request. Give its queries and
@@ -243,7 +244,9 @@ describe('RequestDetail harness override', () => {
     );
     // The metadata pill and the pane header read one row, so both update.
     expect(screen.getAllByText('aps/req-1')).toHaveLength(2);
-    expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(1);
+    // The row poll may read the request again later; what this case pins is that
+    // the branch came from the status read rather than a reload.
+    expect(urls.filter((url) => url === '/api/requests/req-1').length).toBeGreaterThanOrEqual(1);
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('keeps an unsaved edit when the first ensure supplies the branch', async () => {
@@ -340,7 +343,8 @@ describe('RequestDetail harness override', () => {
       />,
     );
     await waitFor(
-      () => expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(2),
+      () =>
+        expect(urls.filter((url) => url === '/api/requests/req-1').length).toBeGreaterThanOrEqual(2),
       { timeout: ASYNC_TIMEOUT_MS },
     );
 
@@ -690,6 +694,8 @@ function installSwitchingFetch(options: {
   gateUsage?: string[];
   gateClarify?: string[];
   workflow?: (url: string) => Response | undefined;
+  /** Serve a GET (for example the clarify NDJSON stream) instead of JSON. */
+  stream?: (url: string) => Response | undefined;
 }) {
   const pending: PendingFetch[] = [];
   const patched: Record<string, unknown>[] = [];
@@ -706,6 +712,10 @@ function installSwitchingFetch(options: {
       const url = String(input);
       urls.push(url);
       const method = init?.method ?? 'GET';
+      if (options.stream) {
+        const streamed = options.stream(url);
+        if (streamed) return streamed;
+      }
       if (options.workflow && method === 'POST') {
         const streamed = options.workflow(url);
         if (streamed) return streamed;
@@ -1057,6 +1067,255 @@ describe('RequestDetail card switching', () => {
     expect(await screen.findByDisplayValue('Second request')).toBeInTheDocument();
     view.rerender(keyedDrawer('req-1'));
     expect(await screen.findByDisplayValue('First request')).toBeInTheDocument();
-    expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(2);
+    expect(urls.filter((url) => url === '/api/requests/req-1').length).toBeGreaterThanOrEqual(2);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+});
+
+// A turn the browser did not start is announced only by the request row: the
+// master sets `agent_status` to `working` at the start and back to `idle` when
+// the turn finishes, bumping `updated_at` both times.
+describe('RequestDetail master turn', () => {
+  const baseRow = makeRequest({
+    id: 'req-1',
+    cellId: cell.id,
+    model: 'claude-opus-5-5',
+    title: 'Master turn',
+    agentStatus: 'idle',
+    updatedAt: 1_000,
+  });
+
+  function drawer(onError: () => void = () => {}, onChanged: () => void = () => {}) {
+    return (
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={onError}
+        onChanged={onChanged}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />
+    );
+  }
+
+  function showTranscript() {
+    fireEvent.click(screen.getByTestId('request-transcript-toggle'));
+    expect(screen.getByTestId('request-harness-terminal')).toHaveAttribute(
+      'data-view',
+      'transcript',
+    );
+  }
+
+  // `document.hidden` is a prototype getter; an own property shadows it for one
+  // case and a delete restores the shared default.
+  function setHidden(hidden: boolean) {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+  }
+
+  function resetHidden() {
+    delete (document as unknown as { hidden?: boolean }).hidden;
+  }
+
+  it('follows a live master turn and adopts its finished transcript', async () => {
+    const live = controllableNdjson();
+    const onChanged = vi.fn();
+    const rows: Record<string, Request> = {
+      'req-1': { ...baseRow, agentStatus: 'working', updatedAt: 2_000 },
+    };
+    const transcripts: Record<string, TranscriptMsg[]> = { 'req-1': [] };
+    const { urls } = installSwitchingFetch({
+      rows,
+      transcripts,
+      stream: (url) => (url === '/api/requests/req-1/clarify/stream' ? live.response : undefined),
+    });
+
+    render(drawer(() => {}, onChanged));
+    await screen.findByTestId('request-harness-terminal', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    await waitFor(() => expect(urls).toContain('/api/requests/req-1/clarify/stream'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    showTranscript();
+
+    await act(async () => {
+      live.push({ t: 'text', text: 'The master is drafting.' });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('transcript-pending')).toHaveTextContent('The master is drafting.');
+
+    const finished: TranscriptMsg[] = [
+      { role: 'agent', kind: 'text', text: 'Finished by the master.', ts: 2 },
+    ];
+    transcripts['req-1'] = finished;
+    rows['req-1'] = { ...baseRow, updatedAt: 3_000 };
+    await act(async () => {
+      live.push({ t: 'done', request: rows['req-1'], transcript: finished });
+      live.close();
+      await Promise.resolve();
+    });
+
+    expect(
+      await screen.findByText('Finished by the master.', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('transcript-pending')).not.toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('settles a turn that started and ended between two row polls', async () => {
+    vi.useFakeTimers();
+    try {
+      const rows: Record<string, Request> = { 'req-1': baseRow };
+      const transcripts: Record<string, TranscriptMsg[]> = { 'req-1': [] };
+      const { urls } = installSwitchingFetch({ rows, transcripts });
+      render(drawer());
+      await act(async () => {});
+      showTranscript();
+      expect(screen.queryByTestId('transcript-pending')).not.toBeInTheDocument();
+      const usageReads = () => urls.filter((url) => url.startsWith('/api/usage')).length;
+      expect(usageReads()).toBe(1);
+
+      rows['req-1'] = { ...baseRow, updatedAt: 2_000 };
+      transcripts['req-1'] = [
+        { role: 'agent', kind: 'text', text: 'Short turn output', ts: 4 },
+      ];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+
+      expect(await waitForUi(() => screen.getByText('Short turn output'))).toBeInTheDocument();
+      expect(urls.filter((url) => url === '/api/requests/req-1/clarify')).toHaveLength(2);
+      // The turn also wrote a usage row, so the card is re-read.
+      expect(usageReads()).toBeGreaterThan(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('reads the saved thread when the follow stream reports no live turn', async () => {
+    const rows: Record<string, Request> = {
+      'req-1': { ...baseRow, agentStatus: 'working', updatedAt: 2_000 },
+    };
+    const transcripts: Record<string, TranscriptMsg[]> = {
+      'req-1': [{ role: 'agent', kind: 'text', text: 'Already finished', ts: 5 }],
+    };
+    const { urls } = installSwitchingFetch({
+      rows,
+      transcripts,
+      stream: (url) =>
+        url === '/api/requests/req-1/clarify/stream' ? jsonResponse({ active: false }) : undefined,
+    });
+
+    render(drawer());
+    await screen.findByTestId('request-harness-terminal', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    showTranscript();
+
+    expect(
+      await screen.findByText('Already finished', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(urls.filter((url) => url === '/api/requests/req-1/clarify')).toHaveLength(2);
+    expect(screen.queryByTestId('transcript-pending')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('pauses the row poll while the tab is hidden and stops it on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      const { urls } = installSwitchingFetch({ rows: { 'req-1': baseRow } });
+      const view = render(drawer());
+      await act(async () => {});
+      const rowReads = () => urls.filter((url) => url === '/api/requests/req-1').length;
+      expect(rowReads()).toBe(1);
+
+      setHidden(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS * 3);
+      });
+      expect(rowReads()).toBe(1);
+
+      setHidden(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(rowReads()).toBe(2);
+
+      view.unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS * 3);
+      });
+      expect(rowReads()).toBe(2);
+    } finally {
+      resetHidden();
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('never polls a terminal request', async () => {
+    vi.useFakeTimers();
+    try {
+      const { urls } = installSwitchingFetch({ rows: { 'req-1': { ...baseRow, state: 'done' } } });
+      render(drawer());
+      await act(async () => {});
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS * 3);
+      });
+      expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a stale row and a row for another request', async () => {
+    vi.useFakeTimers();
+    try {
+      const rows: Record<string, Request> = { 'req-1': baseRow };
+      installSwitchingFetch({ rows });
+      render(drawer());
+      await act(async () => {});
+      expect(screen.getByTestId('request-title')).toHaveTextContent('Master turn');
+
+      rows['req-1'] = { ...baseRow, title: 'Older snapshot', updatedAt: baseRow.updatedAt - 1 };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      expect(screen.getByTestId('request-title')).toHaveTextContent('Master turn');
+
+      rows['req-1'] = {
+        ...baseRow,
+        id: 'req-2',
+        title: 'Another request',
+        updatedAt: baseRow.updatedAt + 1,
+      };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      expect(screen.getByTestId('request-title')).toHaveTextContent('Master turn');
+    } finally {
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps an unsaved edit when a master turn settles', async () => {
+    const live = controllableNdjson();
+    const rows: Record<string, Request> = {
+      'req-1': { ...baseRow, agentStatus: 'working', updatedAt: 2_000 },
+    };
+    installSwitchingFetch({
+      rows,
+      stream: (url) => (url === '/api/requests/req-1/clarify/stream' ? live.response : undefined),
+    });
+
+    render(drawer());
+    const title = await screen.findByDisplayValue('Master turn', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    fireEvent.change(title, { target: { value: 'Unsaved master edit' } });
+
+    rows['req-1'] = { ...baseRow, agentStatus: 'idle', title: 'Renamed by the master', updatedAt: 3_000 };
+    await act(async () => {
+      live.push({ t: 'done', request: rows['req-1'], transcript: [] });
+      live.close();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Renamed by the master');
+    expect(screen.getByDisplayValue('Unsaved master edit')).toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });

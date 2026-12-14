@@ -2,9 +2,19 @@ import { normalizeToolName } from './chat';
 import type { TranscriptMsg } from './types';
 import { EmptyState, cn } from './ui';
 
-/** Read-only transcript used once a request reaches a terminal state. */
-export function TranscriptList({ transcript }: { transcript: TranscriptMsg[] }) {
-  if (transcript.length === 0) {
+interface TranscriptListProps {
+  transcript: TranscriptMsg[];
+  /** Text of a turn that is still running, shown after the saved messages. */
+  liveText?: string;
+}
+
+/**
+ * Read-only transcript: the drawer's transcript view and a terminal request's
+ * saved thread. `liveText` is a turn that is still running, shown after it.
+ */
+export function TranscriptList({ transcript, liveText }: TranscriptListProps) {
+  const live = liveText?.trim() ? liveText : '';
+  if (transcript.length === 0 && !live) {
     return <EmptyState title="No agent output yet" hint="Start a step to see the transcript." />;
   }
   return (
@@ -36,6 +46,20 @@ export function TranscriptList({ transcript }: { transcript: TranscriptMsg[] }) 
           ) : null}
         </div>
       ))}
+      {live ? (
+        <div
+          data-testid="transcript-pending"
+          className="rounded-lg border border-zinc-900 bg-zinc-950 p-2 text-xs"
+        >
+          <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            <span>Agent</span>
+            <span className="font-normal normal-case tracking-normal text-zinc-600">
+              working…
+            </span>
+          </div>
+          <pre className="whitespace-pre-wrap font-sans text-zinc-300">{live}</pre>
+        </div>
+      ) : null}
     </div>
   );
 }

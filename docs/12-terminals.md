@@ -188,7 +188,10 @@ conversation, so it also omits the master-working and unavailable banners, the c
 notice, and the text chat those states show below the terminal, along with the terminal
 status, request branch, and Close/Reopen controls: the chat would repeat the same thread,
 and the transcript never attaches to the PTY. Toggling the transcript off restores the
-banners, the notice, and the chat.
+banners, the notice, and the chat. A turn the browser did not start still lands here: the
+drawer follows the live turn's text under a **working…** bubble while it runs and swaps in
+the saved transcript when it ends, so the pane never shows a thread that stopped at the
+moment the drawer opened.
 
 ### Request harness terminals and the single-driver lease
 

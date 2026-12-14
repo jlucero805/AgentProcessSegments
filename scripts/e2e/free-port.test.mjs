@@ -18,6 +18,17 @@ const drivers = [
   'systemd-sandbox-probe.mjs',
 ];
 
+// Every way a script could redeclare the helper, not just the current
+// `export async function` form, so a `const` or reassignment copy cannot slip
+// past the guard.
+const FREEPORT_DECLARATION =
+  /(?:^|\n)[ \t]*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+freePort\s*\(|(?:^|\n)[ \t]*(?:export\s+(?:default\s+)?)?(?:const|let|var)\s+freePort\s*=|(?:^|\n)[ \t]*freePort\s*=/;
+
+// The primitive a renamed copy would use: bind an ephemeral port and read it
+// back. This scan is deliberately textual and conservative; the only allowed
+// owner in `scripts/` is `free-port.mjs`.
+const EPHEMERAL_LISTEN = /\.listen\(\s*0\s*[,)]/;
+
 function walkScripts(dir) {
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -124,12 +135,24 @@ test('binds port 0 on loopback by default', async (t) => {
   assert.ok(Number.isInteger(port));
 });
 
-test('no script redeclares freePort and every driver imports the helper', () => {
-  const definitions = walkScripts(scriptsRoot)
-    .filter((file) => /function\s+freePort\s*\(/.test(readFileSync(file, 'utf8')))
+test('no script redeclares freePort or probes an ephemeral port directly', () => {
+  const scripts = walkScripts(scriptsRoot);
+
+  const definitions = scripts
+    .filter((file) => FREEPORT_DECLARATION.test(readFileSync(file, 'utf8')))
     .map((file) => path.relative(repoRoot, file))
     .sort();
   assert.deepEqual(definitions, [path.join('scripts', 'e2e', 'free-port.mjs')]);
+
+  const probes = scripts
+    .filter((file) => file !== helperPath && EPHEMERAL_LISTEN.test(readFileSync(file, 'utf8')))
+    .map((file) => path.relative(repoRoot, file))
+    .sort();
+  assert.deepEqual(
+    probes,
+    [],
+    'bind an ephemeral port only through freePort() from scripts/e2e/free-port.mjs',
+  );
 
   for (const driver of drivers) {
     const source = readFileSync(path.join(scriptsRoot, driver), 'utf8');
@@ -143,4 +166,42 @@ test('no script redeclares freePort and every driver imports the helper', () => 
   const helper = readFileSync(helperPath, 'utf8');
   assert.match(helper, /\.once\('error', reject\)/);
   assert.doesNotMatch(helper, /\.on\('error'/);
+});
+
+test('the guard patterns match every declaration and probe form', () => {
+  const declarations = [
+    'function freePort() {}',
+    'async function freePort({ host }) {}',
+    'export function freePort() {}',
+    'export default function freePort() {}',
+    'export async function freePort({ host = "127.0.0.1" } = {}) {}',
+    'const freePort = async () => 1;',
+    'export const freePort = async () => 1;',
+    'let freePort = () => 1;',
+    'var freePort = () => 1;',
+    'freePort = () => 1;',
+  ];
+  for (const source of declarations) {
+    assert.ok(FREEPORT_DECLARATION.test(source), `declaration not matched: ${source}`);
+  }
+
+  const lookalikes = [
+    'function freePortGuard() {}',
+    'const myFreePort = () => 1;',
+    'client.freePort = 1;',
+    '// freePort stays in the helper',
+  ];
+  for (const source of lookalikes) {
+    assert.ok(!FREEPORT_DECLARATION.test(source), `lookalike matched: ${source}`);
+  }
+
+  const probes = ['probe.listen(0, host, cb)', 'probe.listen(0)', 'probe.listen(\n  0,\n)'];
+  for (const source of probes) {
+    assert.ok(EPHEMERAL_LISTEN.test(source), `probe form not matched: ${source}`);
+  }
+
+  const nonProbes = ['probe.listen(port, cb)', 'probe.listen(8080, cb)', 'probe.listen(0.5)'];
+  for (const source of nonProbes) {
+    assert.ok(!EPHEMERAL_LISTEN.test(source), `non-probe matched: ${source}`);
+  }
 });

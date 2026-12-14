@@ -6,7 +6,6 @@
 // recorded for reproduction, and reads/writes the committed JSON. It is the only
 // environment module that touches the filesystem or spawns a command, and it
 // imports @puppeteer/browsers lazily so its tests never load a browser.
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -25,11 +24,6 @@ export const DEFAULT_ENVIRONMENT_FILE = fileURLToPath(
   new URL('./capture-environment.json', import.meta.url),
 );
 export const CHROME_PATH_ENV = 'APS_SCREENSHOT_CHROME_PATH';
-// The DejaVu Sans/Serif fallbacks come from fonts-dejavu-core. Its
-// fonts-dejavu-mono dependency is not a captured family: the terminal and every
-// font-mono surface use the bundled JetBrains Mono, so only the package that
-// supplies a rendered family is part of the host record.
-export const CAPTURE_FONT_PACKAGES = Object.freeze(['fonts-dejavu-core']);
 
 const OS_RELEASE_FILE = '/etc/os-release';
 const defaultFs = Object.freeze({ writeFileSync, renameSync, rmSync });
@@ -87,10 +81,6 @@ async function defaultComputeExecutablePath({ version, cacheDir }) {
     if (fallback === null) throw error;
     return fallback;
   }
-}
-
-function defaultExec(file, args) {
-  return spawnSync(file, args, { encoding: 'utf8' });
 }
 
 function defaultPuppeteerVersion() {
@@ -262,36 +252,21 @@ function readOsRelease({ readFile }) {
   return `${id}-${version}`;
 }
 
-function readFontPackages({ exec }) {
-  const format = '${Package} ${Version}\\n';
-  let result;
-  try {
-    result = exec('dpkg-query', ['-W', `-f=${format}`, ...CAPTURE_FONT_PACKAGES]);
-  } catch {
-    return [];
-  }
-  if (!result || result.error || result.status !== 0) return [];
-  return String(result.stdout ?? '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '');
-}
-
 /**
  * Read the host details that are recorded for reproduction but never matched:
- * the distro release, the pinned font package versions, and the Puppeteer
- * version that resolves the cache layout. Every read degrades to null/[] so a
- * non-Debian host still captures.
+ * the distro release and the Puppeteer version that resolves the cache layout.
+ * Every read degrades to null so a host without `/etc/os-release` still
+ * captures. There are no required host font packages: the SPA bundles every
+ * face a capture paints, so `fontPackages` stays an empty list for the record
+ * schema.
  */
 export function readHostExtras({
-  platform = process.platform,
   readFile = readFileSync,
-  exec = defaultExec,
   resolvePuppeteerVersion = defaultPuppeteerVersion,
 } = {}) {
   return {
     osRelease: readOsRelease({ readFile }),
-    fontPackages: platform === 'linux' ? readFontPackages({ exec }) : [],
+    fontPackages: [],
     puppeteerVersion: resolvePuppeteerVersion(),
   };
 }

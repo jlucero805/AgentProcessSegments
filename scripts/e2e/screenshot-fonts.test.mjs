@@ -9,6 +9,7 @@ import {
 
 const INTER = 'Inter';
 const MONO = 'JetBrains Mono';
+const SYMBOLS = 'Noto Sans Symbols 2';
 
 /** A FontFaceSet stand-in with the iteration, status, and check() the reader uses. */
 function fakeFonts({ status = 'loaded', faces = [], check = true, onCheck } = {}) {
@@ -28,28 +29,19 @@ function face(status, { family = INTER, style = 'normal', weight = '100 900' } =
   return { family, style, weight, status };
 }
 
+/** One loaded state per declared face of `family`, from the capture contract. */
 function readyFamily(family) {
-  return family === INTER
-    ? {
-        status: 'loaded',
-        faces: [
-          face('loaded', { family: INTER, style: 'normal', weight: '100 900' }),
-          face('loaded', { family: INTER, style: 'italic', weight: '100 900' }),
-        ],
-        check: true,
-      }
-    : {
-        status: 'loaded',
-        faces: [
-          face('loaded', { family: MONO, style: 'normal', weight: '400' }),
-          face('loaded', { family: MONO, style: 'normal', weight: '700' }),
-        ],
-        check: true,
-      };
+  const declared = CAPTURE_FONT_FACES.find((candidate) => candidate.family === family);
+  if (!declared) throw new Error(`no declared capture family ${family}`);
+  return {
+    status: 'loaded',
+    faces: declared.faces.map((entry) => face('loaded', { family, style: entry.style, weight: entry.weight })),
+    check: true,
+  };
 }
 
 function readyStates() {
-  return { [INTER]: readyFamily(INTER), [MONO]: readyFamily(MONO) };
+  return Object.fromEntries(CAPTURE_FONT_FACES.map((family) => [family.family, readyFamily(family.family)]));
 }
 
 /**
@@ -156,7 +148,7 @@ test('the reader matches a quoted family name and ignores other families', () =>
   assert.equal(state.faces[0].family, '"Inter"');
 });
 
-test('the wait explicitly loads every declared face, then proves both families ready', async () => {
+test('the wait explicitly loads every declared face, then proves every family ready', async () => {
   const page = fakePage(readyStates());
 
   const states = await waitForCaptureFonts(page, {
@@ -170,7 +162,7 @@ test('the wait explicitly loads every declared face, then proves both families r
   );
   assert.deepEqual(
     states.map((state) => state.family),
-    [INTER, MONO],
+    CAPTURE_FONT_FACES.map((family) => family.family),
   );
 });
 
@@ -245,6 +237,29 @@ test('the wait reports a face that errored, which is what a missing font decodes
     (error) => {
       assert.match(error.message, /normal 700 error/);
       assert.match(error.message, /\/fonts\/JetBrainsMono-Bold\.woff2/);
+      return true;
+    },
+  );
+});
+
+test('the wait fails when a symbol face never loads, naming the family and source', async () => {
+  const time = clock();
+  const states = readyStates();
+  states[SYMBOLS] = { ...readyFamily(SYMBOLS), faces: [] };
+  const page = fakePage(states);
+
+  await assert.rejects(
+    () =>
+      waitForCaptureFonts(page, {
+        pollMs: 10,
+        timeoutMs: 30,
+        now: time.now,
+        sleep: time.sleep,
+      }),
+    (error) => {
+      assert.match(error.message, /Noto Sans Symbols 2:/);
+      assert.match(error.message, /missing faces: normal 400/);
+      assert.match(error.message, /\/fonts\/NotoSansSymbols2-Subset\.woff2/);
       return true;
     },
   );

@@ -787,11 +787,11 @@ built and vended by the brain; real-CLI verification is still pending.
   `scripts/screenshot-byte-stability.mjs` check with a different `TMPDIR` per run, and
   then runs `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs the
   persistent-daemon proof and rewrites `docs/screenshots/terminal.png` during the run;
-  no capture is added to the normal push/PR CI job. The UI fonts are not installed by the
-  job: the SPA serves Inter and JetBrains Mono from its own build
-  (`src/web/public/fonts/`), so the only font package the smoke installs is
-  `fonts-dejavu-core` for the DejaVu Sans/Serif glyph fallbacks recorded as a last-resort
-  fallback; no captured family uses DejaVu Sans Mono.
+  no capture is added to the normal push/PR CI job. The job installs no font package: the
+  SPA serves Inter, JetBrains Mono, and the two Noto symbol subsets from its own build
+  (`src/web/public/fonts/`), and `scripts/e2e/symbol-glyphs.mjs` plus
+  `scripts/e2e/font-coverage.json` prove a bundled face covers every non-ASCII glyph the
+  product and Help paint.
 
 ## Deviations from the spec
 

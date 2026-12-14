@@ -7,10 +7,11 @@ export const MERMAID_CLASS = 'language-mermaid';
 
 /**
  * Mermaid draws diagram labels with its own theme stack. Mirror the app's
- * computed stack so Help diagrams use the bundled Inter instead of a host font
+ * computed stack so Help diagrams use the bundled faces instead of a host font
  * fallback; a source guard keeps this in step with `:root` in styles.css.
  */
-export const MERMAID_FONT_FAMILY = "'Inter', system-ui, -apple-system, sans-serif";
+export const MERMAID_FONT_FAMILY =
+  "'Inter', 'Noto Sans Symbols 2', 'Noto Sans Math', system-ui, -apple-system, sans-serif";
 
 let pending: Promise<MermaidApi> | null = null;
 

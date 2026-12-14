@@ -85,7 +85,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,6 +119,7 @@ import {
   SCREENSHOT_BROWSER_PINS,
 } from './e2e/env.mjs';
 import { fixtureId } from './e2e/fixture-id.mjs';
+import { freePort } from './e2e/free-port.mjs';
 import { installPinnedDate, PINNED_NOW } from './e2e/pinned-clock.mjs';
 import { parseScreenshotArgs, resolvePuppeteer } from './e2e/puppeteer.mjs';
 import {
@@ -558,18 +558,6 @@ function forceCleanup() {
 // Installed before capture() can spawn the brain or browser, so Ctrl-C during
 // startup still routes through the one cleanup path.
 const signalCleanup = createSignalCleanup({ cleanup, force: forceCleanup });
-
-async function freePort() {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      probe.close(() => resolve(port));
-    });
-  });
-}
 
 function settle(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

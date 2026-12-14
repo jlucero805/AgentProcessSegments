@@ -735,7 +735,8 @@ built and vended by the brain; real-CLI verification is still pending.
   `scripts/**/*.test.mjs` and guards the builders, their call sites, the screenshot
   script's missing-Puppeteer policy, its bundled-font wait, its paint freeze before each
   capture, its stale
-  screenshot artifact sweep, its pinned visible fixture root, its capture lock and
+  screenshot artifact sweep, its pinned visible fixture root, its fixture-root
+  free-space precondition, its capture lock and
   bounded stale-lock recovery, its environment report and
   staged-vs-committed hash/`--check-unchanged` mode, its verified Chrome archive install
   helper, its two-run byte-stability driver (each run under a different `TMPDIR`), its

@@ -6,7 +6,8 @@
 // deliberately not a project dependency:
 //   npm run build
 //   npm install --no-save puppeteer
-//   npx puppeteer browsers install chrome@<the version in capture-environment.json>
+//   node scripts/e2e/install-capture-chrome.mjs          # installs the recorded build, hash-checked
+//   node scripts/e2e/install-capture-chrome.mjs --verify # proves the archive on a warm cache
 //   node scripts/screenshots.mjs [--allow-missing-puppeteer] [--check-unchanged]
 //                                [--output-dir=<absolute path outside the repo>]
 //                                [--accept-environment-change

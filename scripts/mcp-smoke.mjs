@@ -2,29 +2,17 @@
 // End-to-end proof: real brain process, real stdio MCP server, real tool calls.
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { buildMcpSmokeClientPins, buildMcpSmokePins, buildPinnedEnv } from './e2e/env.mjs';
+import { freePort } from './e2e/free-port.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const work = mkdtempSync(path.join(os.tmpdir(), 'sbox-mcp-'));
 const home = path.join(work, 'home');
 mkdirSync(home, { recursive: true });
-
-async function freePort() {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.on('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      const port = typeof address === 'object' && address !== null ? address.port : 0;
-      probe.close(() => resolve(port));
-    });
-  });
-}
 
 const port = await freePort();
 const brainUrl = `http://127.0.0.1:${port}`;

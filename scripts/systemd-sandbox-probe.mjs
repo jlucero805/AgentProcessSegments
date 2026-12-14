@@ -27,7 +27,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -38,6 +37,7 @@ import {
   probeLayout,
   probePinProblems,
 } from './e2e/env.mjs';
+import { freePort } from './e2e/free-port.mjs';
 import {
   effectiveDirectiveValue,
   HARDENING_REQUIRED,
@@ -370,18 +370,6 @@ function resolveBinary(name, explicit) {
     if (isExecutable(candidate)) return candidate;
   }
   return null;
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      probe.close(() => resolve(port));
-    });
-  });
 }
 
 function sleep(ms) {

@@ -27,11 +27,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { identifiesAsClaude } from './e2e/claude-bin.mjs';
 import { buildClaudeSmokePins, buildPinnedEnv, resolveClaudeBin } from './e2e/env.mjs';
+import { freePort } from './e2e/free-port.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -62,18 +62,6 @@ if (!claude) {
     'claude not found (pass --claude-bin <path>, set CLAUDE_MOCK_SMOKE_BIN, or put claude on PATH); skipping Claude mock smoke',
   );
   process.exit(0);
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address !== null ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
 }
 
 function sleep(ms) {

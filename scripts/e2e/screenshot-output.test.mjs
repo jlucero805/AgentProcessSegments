@@ -4,8 +4,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -42,6 +44,31 @@ function fixture(t) {
   return { root, shotsDir };
 }
 
+function captureFixture(t) {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'aps-screenshot-output-guard-'));
+  const repo = path.join(base, 'repo');
+  const shotsDir = path.join(repo, 'docs', 'screenshots');
+  const outside = path.join(base, 'outside');
+  mkdirSync(shotsDir, { recursive: true });
+  mkdirSync(outside);
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  return { base, repo, shotsDir, outside };
+}
+
+function assertSymlinkEscapeRejected(call, { outputDir, target }) {
+  assert.throws(
+    call,
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /--output-dir must be outside the repository/);
+      assert.ok(error.message.includes(outputDir), error.message);
+      assert.ok(error.message.includes(target), error.message);
+      return true;
+    },
+    outputDir,
+  );
+}
+
 function targetsFor(shotsDir, names) {
   return names.map((name) => ({
     name,
@@ -50,39 +77,125 @@ function targetsFor(shotsDir, names) {
   }));
 }
 
-test('verification output dirs are absolute and outside the repository', () => {
-  const root = '/repo';
+test('verification output dirs are absolute and outside the repository', (t) => {
+  const { base, repo, outside } = captureFixture(t);
+  const realBase = realpathSync(base);
+  const realOutside = realpathSync(outside);
+  const existing = path.join(outside, 'existing');
+  mkdirSync(existing);
 
   assert.equal(
-    resolveCaptureOutputDir({ root, outputDir: '/tmp/aps-screenshot-verification' }),
-    '/tmp/aps-screenshot-verification',
+    resolveCaptureOutputDir({ root: repo, outputDir: existing }),
+    path.join(realOutside, 'existing'),
   );
   assert.equal(
-    resolveCaptureOutputDir({ root, outputDir: '/tmp/aps/../aps-screenshot-verification' }),
-    '/tmp/aps-screenshot-verification',
+    resolveCaptureOutputDir({ root: repo, outputDir: path.join(outside, 'missing') }),
+    path.join(realOutside, 'missing'),
   );
   assert.equal(
-    resolveCaptureOutputDir({ root, outputDir: '/repo-sibling/verification' }),
-    '/repo-sibling/verification',
+    resolveCaptureOutputDir({
+      root: repo,
+      outputDir: `${outside}${path.sep}nested${path.sep}..${path.sep}missing`,
+    }),
+    path.join(realOutside, 'missing'),
+  );
+  assert.equal(
+    resolveCaptureOutputDir({
+      root: repo,
+      outputDir: path.join(base, 'repo-sibling', 'verification'),
+    }),
+    path.join(realBase, 'repo-sibling', 'verification'),
   );
 
-  for (const outputDir of [
-    'tmp/verification',
-    'docs/screenshots/run',
-    '/repo',
-    '/repo/docs/screenshots',
-    '/repo/docs/screenshots/run',
-    '/repo/../repo/docs/screenshots',
-  ]) {
+  for (const outputDir of ['tmp/verification', 'docs/screenshots/run']) {
     assert.throws(
-      () => resolveCaptureOutputDir({ root, outputDir }),
-      /absolute path|outside the repository/,
+      () => resolveCaptureOutputDir({ root: repo, outputDir }),
+      { message: 'screenshots: --output-dir must be an absolute path' },
       outputDir,
     );
   }
 
-  assert.throws(() => resolveCaptureOutputDir({ root, outputDir: '' }), /outputDir/);
-  assert.throws(() => resolveCaptureOutputDir({ root, outputDir: 42 }), /outputDir/);
+  for (const outputDir of [
+    repo,
+    path.join(repo, 'docs', 'screenshots'),
+    path.join(repo, 'docs', 'screenshots', 'run'),
+    `${repo}${path.sep}..${path.sep}${path.basename(repo)}${path.sep}docs${path.sep}screenshots`,
+    path.join(repo, '..capture'),
+  ]) {
+    assert.throws(
+      () => resolveCaptureOutputDir({ root: repo, outputDir }),
+      {
+        message:
+          'screenshots: --output-dir must be outside the repository so it cannot rewrite the committed images',
+      },
+      outputDir,
+    );
+  }
+
+  assert.throws(() => resolveCaptureOutputDir({ root: repo, outputDir: '' }), /outputDir/);
+  assert.throws(() => resolveCaptureOutputDir({ root: repo, outputDir: 42 }), /outputDir/);
+});
+
+test('symlink output paths cannot resolve into the repository', (t) => {
+  const { repo, shotsDir, outside } = captureFixture(t);
+  const realShots = realpathSync(shotsDir);
+  const link = path.join(outside, 'run');
+  symlinkSync(shotsDir, link);
+
+  assertSymlinkEscapeRejected(
+    () => resolveCaptureOutputDir({ root: repo, outputDir: link }),
+    { outputDir: link, target: realShots },
+  );
+
+  const child = path.join(link, 'nested');
+  assertSymlinkEscapeRejected(
+    () => resolveCaptureOutputDir({ root: repo, outputDir: child }),
+    { outputDir: child, target: path.join(realShots, 'nested') },
+  );
+  assert.equal(existsSync(path.join(shotsDir, 'nested')), false);
+});
+
+test('a repository root reached through a symlink is still canonicalized', (t) => {
+  const { base, repo, shotsDir } = captureFixture(t);
+  const rootLink = path.join(base, 'repo-link');
+  symlinkSync(repo, rootLink);
+  const outputDir = path.join(repo, 'docs', 'screenshots');
+
+  assertSymlinkEscapeRejected(
+    () => resolveCaptureOutputDir({ root: rootLink, outputDir }),
+    { outputDir, target: realpathSync(shotsDir) },
+  );
+});
+
+test('an outside symlink to another outside directory is resolved', (t) => {
+  const { repo, outside } = captureFixture(t);
+  const target = path.join(outside, 'target');
+  mkdirSync(target);
+  const link = path.join(outside, 'link');
+  symlinkSync(target, link);
+  const realTarget = realpathSync(target);
+
+  assert.equal(resolveCaptureOutputDir({ root: repo, outputDir: link }), realTarget);
+  assert.equal(
+    resolveCaptureOutputDir({ root: repo, outputDir: path.join(link, 'new') }),
+    path.join(realTarget, 'new'),
+  );
+});
+
+test('a dangling output symlink fails closed', (t) => {
+  const { repo, shotsDir, outside } = captureFixture(t);
+  const link = path.join(outside, 'dangling');
+  symlinkSync(path.join(shotsDir, 'missing'), link);
+
+  assert.throws(
+    () => resolveCaptureOutputDir({ root: repo, outputDir: link }),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /--output-dir cannot be resolved at/);
+      assert.ok(error.message.includes(link), error.message);
+      return true;
+    },
+  );
 });
 
 test('a valid staged set replaces every committed image', (t) => {

@@ -15,9 +15,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
 } from 'node:fs';
@@ -43,11 +45,56 @@ export function pngSize(file) {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
+function isInsideOrEqual(base, target) {
+  const relative = path.relative(base, target);
+  return (
+    relative === '' ||
+    (relative !== '..' &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative))
+  );
+}
+
+function findExistingAncestor(target) {
+  let ancestor = target;
+  const suffix = [];
+  for (;;) {
+    try {
+      lstatSync(ancestor);
+      return { ancestor, suffix };
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) throw error;
+      suffix.unshift(path.basename(ancestor));
+      ancestor = parent;
+    }
+  }
+}
+
+function resolveCanonicalPath(target, label) {
+  const { ancestor, suffix } = findExistingAncestor(target);
+  let canonicalAncestor;
+  try {
+    canonicalAncestor = realpathSync(ancestor);
+  } catch (error) {
+    throw new Error(
+      `screenshots: ${label} cannot be resolved at ${ancestor}: ${error.message}`,
+      { cause: error },
+    );
+  }
+  return path.join(canonicalAncestor, ...suffix);
+}
+
 /**
  * Validate a verification-only capture directory. It must be absolute and
  * outside the repository, so `--output-dir` can never overwrite a committed PNG
- * or leave capture artifacts in the checkout. The path is normalized before the
- * containment check so `docs/screenshots/../..` cannot slip through.
+ * or leave capture artifacts in the checkout. Paths are normalized and resolved
+ * to canonical real paths before the containment check, so `..` and symlinks
+ * cannot slip through. A missing tail is appended to the deepest existing
+ * ancestor; an existing dangling or unresolvable symlink fails closed. The
+ * canonical output path is returned so staging and publishing use the checked
+ * location instead of traversing a symlink.
  */
 export function resolveCaptureOutputDir({ root, outputDir }) {
   if (typeof root !== 'string' || root === '') {
@@ -62,15 +109,20 @@ export function resolveCaptureOutputDir({ root, outputDir }) {
 
   const resolvedRoot = path.resolve(root);
   const resolved = path.resolve(outputDir);
-  const relative = path.relative(resolvedRoot, resolved);
-  const insideRepository =
-    relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-  if (insideRepository) {
+  if (isInsideOrEqual(resolvedRoot, resolved)) {
     throw new Error(
       'screenshots: --output-dir must be outside the repository so it cannot rewrite the committed images',
     );
   }
-  return resolved;
+
+  const canonicalRoot = resolveCanonicalPath(resolvedRoot, 'repository root');
+  const canonicalOutput = resolveCanonicalPath(resolved, '--output-dir');
+  if (isInsideOrEqual(canonicalRoot, canonicalOutput)) {
+    throw new Error(
+      `screenshots: --output-dir ${resolved} resolves to ${canonicalOutput}, inside the repository; --output-dir must be outside the repository so it cannot rewrite the committed images`,
+    );
+  }
+  return canonicalOutput;
 }
 
 /** Assert the staged copy of one screenshot has the expected pixel dimensions. */

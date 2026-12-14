@@ -370,6 +370,8 @@ export interface RequestTerminalStatus {
   humanHeld: boolean;
   session: TerminalSessionInfo | null;
   agentStatus: 'idle' | 'working';
+  /** The request branch; absent on an older server that predates the field. */
+  branch?: string | null;
   unavailableReason?: 'disabled' | 'daemon-unavailable';
 }
 

@@ -178,6 +178,20 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     })();
   }, [load, refreshToken]);
 
+  // The first terminal ensure can store the request branch after this drawer
+  // loaded its row. Patch only that field: reloading would restore `form` and
+  // silently discard edits the operator has not saved yet.
+  const applyTerminalBranch = useCallback(
+    (next: string | null) => {
+      setRequest((current) =>
+        current && current.id === id && current.branch !== next
+          ? { ...current, branch: next }
+          : current,
+      );
+    },
+    [id],
+  );
+
   const loadUsage = useCallback(async () => {
     const generation = nextGeneration(usageGeneration.current, id);
     try {
@@ -769,6 +783,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
               modelLabel={form?.model ?? ''}
               effortLabel={form?.effort ?? ''}
               branch={request.branch}
+              onBranch={applyTerminalBranch}
               onError={onError}
               transcript={transcript}
               fallback={

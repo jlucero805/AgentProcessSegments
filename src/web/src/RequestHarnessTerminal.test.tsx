@@ -108,7 +108,11 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | unde
   return calls;
 }
 
-function renderPane(fallback?: ReactNode, branch?: string | null) {
+function renderPane(
+  fallback?: ReactNode,
+  branch?: string | null,
+  onBranch?: (branch: string | null) => void,
+) {
   return render(
     <RequestHarnessTerminal
       requestId="req-1"
@@ -116,6 +120,7 @@ function renderPane(fallback?: ReactNode, branch?: string | null) {
       modelLabel="model-a"
       effortLabel=""
       branch={branch}
+      onBranch={onBranch}
       onError={() => {}}
       fallback={fallback}
     />,
@@ -232,6 +237,123 @@ describe('RequestHarnessTerminal', () => {
       expect(context).not.toHaveAttribute('title');
       expect(context).not.toHaveTextContent('/tmp/request');
     }
+  });
+
+  it('reports the branch a first ensure stored through onBranch', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const calls = stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+      if (url.endsWith('/harness-terminal')) {
+        return jsonResponse({
+          available: true,
+          owner: 'human',
+          humanHeld: false,
+          session: session(),
+          agentStatus: 'idle',
+          branch: 'aps/req-1',
+        });
+      }
+      return undefined;
+    });
+    const onBranch = vi.fn();
+
+    renderPane(undefined, null, onBranch);
+
+    await waitFor(() => expect(onBranch).toHaveBeenCalledWith('aps/req-1'));
+    expect(
+      calls.filter((call) => call.url.endsWith('/harness-terminal/ensure')),
+    ).toHaveLength(1);
+  });
+
+  it('leaves the last known branch alone when the post-ensure status read fails', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+      if (url.endsWith('/harness-terminal')) {
+        return jsonResponse({ error: 'boom', message: 'status failed' }, 500);
+      }
+      return undefined;
+    });
+    const onBranch = vi.fn();
+    const onError = vi.fn();
+
+    render(
+      <RequestHarnessTerminal
+        requestId="req-1"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch="aps/known"
+        onBranch={onBranch}
+        onError={onError}
+        fallback={<div data-testid="fallback-chat">chat</div>}
+      />,
+    );
+
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    expect(onBranch).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByTestId('request-terminal-context')).toHaveTextContent('aps/known');
+  });
+
+  it('ignores a status read that belongs to a previous request', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let ensured = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/harness-terminal/ensure')) {
+          ensured += 1;
+          return ensureResponse(ensured === 1 ? 'harness-1' : 'harness-2');
+        }
+        if (url.endsWith('/harness-terminal')) {
+          if (ensured === 1) {
+            await gate;
+            return jsonResponse({
+              available: true,
+              owner: 'human',
+              humanHeld: false,
+              session: session('harness-1'),
+              agentStatus: 'idle',
+              branch: 'aps/old',
+            });
+          }
+          return jsonResponse({
+            available: true,
+            owner: 'human',
+            humanHeld: false,
+            session: session('harness-2'),
+            agentStatus: 'idle',
+            branch: 'aps/new',
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+    const onBranch = vi.fn();
+
+    const { rerender } = renderPane(undefined, null, onBranch);
+    rerender(
+      <RequestHarnessTerminal
+        requestId="req-2"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        onBranch={onBranch}
+        onError={() => {}}
+      />,
+    );
+
+    await waitFor(() => expect(onBranch).toHaveBeenCalledWith('aps/new'));
+    await act(async () => {
+      release();
+    });
+    expect(onBranch).not.toHaveBeenCalledWith('aps/old');
   });
 
   it('shows reconnecting instead of the branch while the socket retries', async () => {

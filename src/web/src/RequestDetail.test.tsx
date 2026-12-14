@@ -67,6 +67,8 @@ function installFetch(
     terminalBranch?: string | null;
     /** Gate the status read so a case can edit the form before it lands. */
     terminalStatusGate?: Promise<void>;
+    /** Extra per-call gates for the row read, consumed in order. */
+    requestGates?: Promise<void>[];
   } = {},
 ) {
   const patched: Record<string, unknown>[] = [];
@@ -78,6 +80,8 @@ function installFetch(
       urls.push(url);
       if (url === '/api/requests/req-1' && (init?.method ?? 'GET') === 'GET') {
         if (requestGate) await requestGate;
+        const gate = options.requestGates?.shift();
+        if (gate) await gate;
         return jsonResponse(request);
       }
       if (url === '/api/requests/req-1' && init?.method === 'PATCH') {
@@ -288,6 +292,67 @@ describe('RequestDetail harness override', () => {
       { timeout: ASYNC_TIMEOUT_MS },
     );
     expect(screen.getByLabelText('Title')).toHaveValue('Edited title');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps the branch when a row read that started before the ensure lands afterwards', async () => {
+    let releaseStale!: () => void;
+    const staleGate = new Promise<void>((resolve) => {
+      releaseStale = resolve;
+    });
+    const { urls } = installFetch(
+      makeRequest({
+        id: 'req-1',
+        cellId: cell.id,
+        model: 'claude-opus-5-5',
+        branch: null,
+      }),
+      cell,
+      undefined,
+      { terminalBranch: 'aps/req-1', requestGates: [Promise.resolve(), staleGate] },
+    );
+
+    const view = render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    let pane = await screen.findByTestId('request-harness-terminal');
+    await waitFor(
+      () =>
+        expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent(
+          'aps/req-1',
+        ),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+
+    // A fresh callback identity re-runs `load`; this second row read still carries
+    // the pre-worktree snapshot (branch: null) and is released afterwards.
+    view.rerender(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+    await waitFor(
+      () => expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(2),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+
+    await act(async () => {
+      releaseStale();
+    });
+    await act(async () => {});
+
+    pane = screen.getByTestId('request-harness-terminal');
+    // The stale snapshot carries `branch: null`; the drawer must keep the branch
+    // the status read already reported. The pill reads the same row.
+    expect(screen.getAllByText('aps/req-1').some((node) => !pane.contains(node))).toBe(true);
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('shows an inherited OpenCode cell harness and disables effort', async () => {
@@ -960,7 +1025,10 @@ describe('RequestDetail card switching', () => {
       live.close();
       await Promise.resolve();
     });
-    expect(urls).toHaveLength(before);
+    // The newly shown card's own startup traffic (model discovery, the pane's
+    // ensure, its status read) may still be in flight; what this case forbids is
+    // the finished req-1 stream resyncing req-1 after the drawer moved on.
+    expect(urls.slice(before).filter((url) => url.includes('/req-1'))).toEqual([]);
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('opens a clean drawer when the shell switches requests', async () => {

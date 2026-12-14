@@ -178,9 +178,10 @@ the same session. The header identifies the checkout by the request branch; a re
 no branch yet shows no location. The first ensure is what creates a fresh request's
 worktree, so the header follows the branch that ensure stores: the terminal status read
 the pane already makes after an ensure reports it, and the drawer applies it without
-reloading the request or discarding unsaved edits. The cell-master and KB chats still use
-the structured Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript
-renderer and does not attach to a PTY.
+reloading the request or discarding unsaved edits. A request read that was already in
+flight when the ensure stored the branch cannot clear it again. The cell-master and KB
+chats still use the structured Chat/Terminal/Agent log renderer; their Terminal mode
+remains a transcript renderer and does not attach to a PTY.
 
 The pane's **Transcript** toggle shows the read-only structured transcript of the same
 conversation, so it also omits the master-working and unavailable banners, the closed

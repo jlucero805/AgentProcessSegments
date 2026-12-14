@@ -132,6 +132,19 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const loadGeneration = useRef(new Map<string, number>());
   const usageGeneration = useRef(new Map<string, number>());
 
+  // A first harness-terminal ensure creates the worktree on the server, so the
+  // row this drawer cached can lose that branch twice: it was read before the
+  // worktree existed, and a load already in flight resolves with the same null
+  // snapshot afterwards. Remember every branch a status response reported and
+  // fill it back in whenever a row lands without one. Keyed by request id so a
+  // card switch cannot borrow another row's branch.
+  const learnedBranch = useRef(new Map<string, string>());
+  const withLearnedBranch = useCallback((row: Request): Request => {
+    if (row.branch?.trim()) return row;
+    const learned = learnedBranch.current.get(row.id);
+    return learned ? { ...row, branch: learned } : row;
+  }, []);
+
   // Model discovery and its harness hint have no request id of their own, so a
   // switch starts that state clean instead of letting the previous card's
   // adapter survive the repaint.
@@ -160,7 +173,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
         api.getSkills(id).catch(() => []),
       ]);
       if (!isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) return;
-      setRequest(found);
+      setRequest(withLearnedBranch(found));
       setForm(formFromRequest(found));
       setDigest(found.digest ?? '');
       setTranscript(clarify.transcript);
@@ -170,7 +183,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
         onError(describeError(error));
       }
     }
-  }, [id, onError]);
+  }, [id, onError, withLearnedBranch]);
 
   useEffect(() => {
     void (async () => {
@@ -180,12 +193,17 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
 
   // The first terminal ensure can store the request branch after this drawer
   // loaded its row. Patch only that field: reloading would restore `form` and
-  // silently discard edits the operator has not saved yet.
+  // silently discard edits the operator has not saved yet. Remember the value
+  // as well, so a row read that started before the worktree existed cannot
+  // clear the branch again when it lands afterwards.
   const applyTerminalBranch = useCallback(
     (next: string | null) => {
+      const value = next?.trim() ?? '';
+      if (!value) return;
+      learnedBranch.current.set(id, value);
       setRequest((current) =>
-        current && current.id === id && current.branch !== next
-          ? { ...current, branch: next }
+        current && current.id === id && current.branch !== value
+          ? { ...current, branch: value }
           : current,
       );
     },

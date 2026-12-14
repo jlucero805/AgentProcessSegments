@@ -5095,10 +5095,13 @@ already receives — the read after a successful ensure, the busy poll, the exit
 classification, and takeover/hand-back — through an `onBranch` callback held in a ref so
 its identity cannot re-run the ensure effect. `RequestDetail` applies it with an
 id-guarded patch of `request.branch` only, which updates both the pane header and the
-metadata pill while `form`, `digest`, and the transcript are left alone. A response that
-omits the field (an older server) is ignored, so the last known branch stands. The header
-still renders null, empty, or whitespace-only branches as no location and never falls
-back to `session.cwd`.
+metadata pill while `form`, `digest`, and the transcript are left alone. The drawer also
+remembers the last non-empty branch per request id and fills it back into a row that lands
+without one, so a full-row read that was already in flight when the ensure stored the
+branch cannot clear the label again. A response that omits the field (an older server), or
+that carries no branch, is ignored, so the last known branch stands. The header still
+renders null, empty, or whitespace-only branches as no location and never falls back to
+`session.cwd`.
 
 **Alternatives.** Reloading the request after ensure was rejected because it discards
 in-progress edits and refetches clarify, commands, and skills for one label. Widening

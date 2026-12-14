@@ -132,6 +132,19 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const loadGeneration = useRef(new Map<string, number>());
   const usageGeneration = useRef(new Map<string, number>());
 
+  // A first harness-terminal ensure creates the worktree on the server, so the
+  // row this drawer cached can lose that branch twice: it was read before the
+  // worktree existed, and a load already in flight resolves with the same null
+  // snapshot afterwards. Remember every branch a status response reported and
+  // fill it back in whenever a row lands without one. Keyed by request id so a
+  // card switch cannot borrow another row's branch.
+  const learnedBranch = useRef(new Map<string, string>());
+  const withLearnedBranch = useCallback((row: Request): Request => {
+    if (row.branch?.trim()) return row;
+    const learned = learnedBranch.current.get(row.id);
+    return learned ? { ...row, branch: learned } : row;
+  }, []);
+
   // Model discovery and its harness hint have no request id of their own, so a
   // switch starts that state clean instead of letting the previous card's
   // adapter survive the repaint.
@@ -160,7 +173,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
         api.getSkills(id).catch(() => []),
       ]);
       if (!isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) return;
-      setRequest(found);
+      setRequest(withLearnedBranch(found));
       setForm(formFromRequest(found));
       setDigest(found.digest ?? '');
       setTranscript(clarify.transcript);
@@ -170,7 +183,24 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
         onError(describeError(error));
       }
     }
-  }, [id, onError]);
+  }, [id, onError, withLearnedBranch]);
+
+  // The terminal pane reports the branch every status response carries. Patch
+  // only that field: reloading the row would also rebuild the form and discard
+  // whatever the operator has typed but not saved.
+  const rememberBranch = useCallback(
+    (branch: string | null) => {
+      const value = branch?.trim() ?? '';
+      if (!value) return;
+      learnedBranch.current.set(id, value);
+      setRequest((current) =>
+        current && current.id === id && current.branch !== value
+          ? { ...current, branch: value }
+          : current,
+      );
+    },
+    [id],
+  );
 
   useEffect(() => {
     void (async () => {
@@ -769,6 +799,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
               modelLabel={form?.model ?? ''}
               effortLabel={form?.effort ?? ''}
               branch={request.branch}
+              onBranch={rememberBranch}
               onError={onError}
               transcript={transcript}
               fallback={

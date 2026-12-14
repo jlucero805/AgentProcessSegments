@@ -55,10 +55,12 @@ function session(overrides: Partial<TerminalSessionInfo> = {}): TerminalSessionI
 
 function setup(options: { live?: boolean; sessions?: TerminalSessionInfo[] } = {}) {
   const current = request();
+  let requireCalls = 0;
   const repo = {
     get: (id: string) => (id === current.id ? current : null),
     require: (id: string) => {
       if (id !== current.id) throw new Error('not found');
+      requireCalls += 1;
       return current;
     },
   } as unknown as RequestRepository;
@@ -115,9 +117,16 @@ function setup(options: { live?: boolean; sessions?: TerminalSessionInfo[] } = {
     terminal,
     idleMs: 60_000,
   });
-  return { service, engine, terminal, prepareInteractive, sessions, current };
+  return {
+    service,
+    engine,
+    terminal,
+    prepareInteractive,
+    sessions,
+    current,
+    requireCalls: () => requireCalls,
+  };
 }
-
 describe('HarnessTerminalService', () => {
   it('ensures a harness terminal from the server-resolved launch and marks the session started', async () => {
     const { service, terminal, prepareInteractive, engine } = setup();
@@ -215,6 +224,24 @@ describe('HarnessTerminalService', () => {
 
     current.agentStatus = 'working';
     expect((await service.status('req-1')).agentStatus).toBe('working');
+  });
+
+  it('reports the stored request branch without a second repository read', async () => {
+    const { service, current, requireCalls } = setup();
+
+    const before = await service.status('req-1');
+    expect(before.branch).toBeNull();
+    expect(requireCalls()).toBe(1);
+
+    // `Engine.prepareInteractive` stores the worktree branch on the row while
+    // the ensure runs; the status read that follows is how the drawer learns it.
+    current.branch = 'aps/req-1';
+    const after = await service.status('req-1');
+    expect(after.branch).toBe('aps/req-1');
+    expect(requireCalls()).toBe(2);
+
+    service.handBack('req-1');
+    expect((await service.status('req-1')).branch).toBe('aps/req-1');
   });
 
   it('takes over, holds the lock against the master, and clears on hand-back', async () => {

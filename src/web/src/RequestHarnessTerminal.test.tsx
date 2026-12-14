@@ -95,6 +95,18 @@ function ensureResponse(id = 'harness-1'): Response {
   return jsonResponse({ session: session(id), created: true, sessions: [session(id)] });
 }
 
+function statusResponse(overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({
+    available: true,
+    owner: 'human',
+    humanHeld: false,
+    session: session(),
+    agentStatus: 'idle',
+    branch: null,
+    ...overrides,
+  });
+}
+
 function stubFetch(handler: (url: string, init?: RequestInit) => Response | undefined) {
   const calls: Array<{ url: string; method: string }> = [];
   vi.stubGlobal(
@@ -108,18 +120,28 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | unde
   return calls;
 }
 
-function renderPane(fallback?: ReactNode, branch?: string | null) {
+function renderPaneWith(props: {
+  branch?: string | null;
+  onBranch?: (branch: string | null) => void;
+  onError?: (message: string) => void;
+  fallback?: ReactNode;
+}) {
   return render(
     <RequestHarnessTerminal
       requestId="req-1"
       harnessLabel="OpenCode"
       modelLabel="model-a"
       effortLabel=""
-      branch={branch}
-      onError={() => {}}
-      fallback={fallback}
+      branch={props.branch}
+      onBranch={props.onBranch}
+      onError={props.onError ?? (() => {})}
+      fallback={props.fallback}
     />,
   );
+}
+
+function renderPane(fallback?: ReactNode, branch?: string | null) {
+  return renderPaneWith({ branch, fallback });
 }
 
 function renderTranscriptPane(
@@ -232,6 +254,139 @@ describe('RequestHarnessTerminal', () => {
       expect(context).not.toHaveAttribute('title');
       expect(context).not.toHaveTextContent('/tmp/request');
     }
+  });
+
+  it('reports the branch the first ensure stored without re-ensuring', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let ensures = 0;
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) {
+        ensures += 1;
+        return ensureResponse();
+      }
+      if (url.endsWith('/harness-terminal')) return statusResponse({ branch: 'aps/req-1' });
+      return undefined;
+    });
+
+    const onBranch = vi.fn();
+    renderPaneWith({ branch: null, onBranch });
+
+    await waitFor(() => expect(onBranch).toHaveBeenCalledWith('aps/req-1'));
+    expect(ensures).toBe(1);
+  });
+
+  it('leaves the branch alone when the status request fails', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const onBranch = vi.fn();
+    const onError = vi.fn();
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+      if (url.endsWith('/harness-terminal')) {
+        return jsonResponse({ error: 'terminal_status_failed' }, 500);
+      }
+      return undefined;
+    });
+
+    renderPaneWith({ branch: null, onBranch, onError });
+
+    expect(
+      await screen.findByRole('button', { name: 'Close request terminal' }),
+    ).toBeInTheDocument();
+    expect(onBranch).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reports the branch from takeover and the busy poll', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let ensures = 0;
+    let polled: string | null = 'aps/idle';
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) {
+        ensures += 1;
+        return ensures === 1
+          ? jsonResponse({ error: 'session_busy', message: 'The master is working.' }, 409)
+          : ensureResponse();
+      }
+      if (url.endsWith('/harness-terminal/takeover')) {
+        return statusResponse({
+          owner: 'master',
+          agentStatus: 'working',
+          humanHeld: true,
+          branch: 'aps/taken',
+        });
+      }
+      if (url.endsWith('/harness-terminal')) {
+        return statusResponse({ owner: 'none', humanHeld: true, branch: polled });
+      }
+      return undefined;
+    });
+
+    const onBranch = vi.fn();
+    renderPaneWith({ branch: null, onBranch });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(onBranch).toHaveBeenCalledWith('aps/taken');
+
+    polled = 'aps/polled';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(onBranch).toHaveBeenCalledWith('aps/polled');
+  });
+
+  it('reports the branch when the operator hands the terminal back', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+      if (url.endsWith('/harness-terminal/handback')) {
+        return statusResponse({ owner: 'human', humanHeld: false, branch: 'aps/handed' });
+      }
+      if (url.endsWith('/harness-terminal')) {
+        return statusResponse({ owner: 'human', humanHeld: true, branch: null });
+      }
+      return undefined;
+    });
+
+    const onBranch = vi.fn();
+    renderPaneWith({ branch: null, onBranch });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Hand to master' }));
+    await waitFor(() => expect(onBranch).toHaveBeenCalledWith('aps/handed'));
+  });
+
+  it('reports the branch when an exit is classified', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let statuses = 0;
+    stubFetch((url) => {
+      if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+      if (url.endsWith('/harness-terminal')) {
+        statuses += 1;
+        // The post-ensure read lands before the worktree branch is stored; the
+        // exit read is the one that carries it.
+        return statusResponse({ branch: statuses === 1 ? null : 'aps/req-exit' });
+      }
+      return undefined;
+    });
+
+    const onBranch = vi.fn();
+    renderPaneWith({ branch: null, onBranch });
+
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0]!;
+    act(() => socket.message({ t: 'ready', session: session() }));
+    act(() => socket.message({ t: 'exit', code: 0 }));
+
+    await waitFor(() => expect(onBranch).toHaveBeenCalledWith('aps/req-exit'));
   });
 
   it('shows reconnecting instead of the branch while the socket retries', async () => {

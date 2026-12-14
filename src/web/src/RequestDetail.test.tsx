@@ -60,7 +60,14 @@ function installFetch(
   }),
   activeCell = cell,
   requestGate?: Promise<void>,
-  options: { models?: 'ok' | 'fail' | 'empty'; usage?: UsageResponse } = {},
+  options: {
+    models?: 'ok' | 'fail' | 'empty';
+    usage?: UsageResponse;
+    /** Branch the harness-terminal status reports, once a worktree exists. */
+    terminalBranch?: string | null;
+    /** Extra per-call gates for the row GET, consumed in order. */
+    requestGates?: Promise<void>[];
+  } = {},
 ) {
   const patched: Record<string, unknown>[] = [];
   const urls: string[] = [];
@@ -71,6 +78,8 @@ function installFetch(
       urls.push(url);
       if (url === '/api/requests/req-1' && (init?.method ?? 'GET') === 'GET') {
         if (requestGate) await requestGate;
+        const gate = options.requestGates?.shift();
+        if (gate) await gate;
         return jsonResponse(request);
       }
       if (url === '/api/requests/req-1' && init?.method === 'PATCH') {
@@ -95,6 +104,19 @@ function installFetch(
           kind: 'harness',
         };
         return jsonResponse({ session, created: true, sessions: [session] });
+      }
+      if (
+        url === '/api/requests/req-1/harness-terminal' &&
+        (init?.method ?? 'GET') === 'GET'
+      ) {
+        return jsonResponse({
+          available: true,
+          owner: 'human',
+          humanHeld: false,
+          session: null,
+          agentStatus: 'idle',
+          branch: options.terminalBranch ?? null,
+        });
       }
       if (url === '/api/requests/req-1/seen') return jsonResponse(request);
       if (url.startsWith('/api/usage')) {
@@ -183,6 +205,118 @@ describe('RequestDetail harness override', () => {
       { timeout: ASYNC_TIMEOUT_MS },
     );
     expect(context).toHaveAttribute('title', 'aps/req-1');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('shows the branch the first ensure stored without reloading the request', async () => {
+    const { urls } = installFetch(
+      makeRequest({ id: 'req-1', cellId: cell.id, model: 'claude-opus-5-5', branch: null }),
+      cell,
+      undefined,
+      { terminalBranch: 'aps/req-1' },
+    );
+
+    render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    const pane = await screen.findByTestId('request-harness-terminal');
+    const context = within(pane).getByTestId('request-terminal-context');
+    await waitFor(
+      () => expect(context).toHaveTextContent('aps/req-1'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    // The metadata pill reads the same row, so one status response updates both.
+    const shown = screen.getAllByText('aps/req-1');
+    expect(shown).toHaveLength(2);
+    expect(shown.some((node) => !pane.contains(node))).toBe(true);
+    // Only the row's first load ran: the branch came from the terminal status.
+    expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(1);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps an unsaved edit when the branch arrives from the first ensure', async () => {
+    installFetch(
+      makeRequest({ id: 'req-1', cellId: cell.id, model: 'claude-opus-5-5', branch: null }),
+      cell,
+      undefined,
+      { terminalBranch: 'aps/req-1' },
+    );
+
+    render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    const title = await screen.findByLabelText('Title', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.change(title, { target: { value: 'Typed before ensure finished' } });
+
+    const pane = await screen.findByTestId('request-harness-terminal');
+    await waitFor(
+      () => expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-1'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(screen.getByLabelText('Title')).toHaveValue('Typed before ensure finished');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps the branch when a row load that started earlier lands after it', async () => {
+    let releaseStale!: () => void;
+    const staleGate = new Promise<void>((resolve) => {
+      releaseStale = resolve;
+    });
+    const { urls } = installFetch(
+      makeRequest({ id: 'req-1', cellId: cell.id, model: 'claude-opus-5-5', branch: null }),
+      cell,
+      undefined,
+      { terminalBranch: 'aps/req-1', requestGates: [Promise.resolve(), staleGate] },
+    );
+
+    const view = render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    let pane = await screen.findByTestId('request-harness-terminal');
+    await waitFor(
+      () => expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-1'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+
+    // A fresh callback identity re-runs `load`: this second row read still carries
+    // the pre-worktree snapshot (branch: null) and is released afterwards.
+    view.rerender(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+    await waitFor(
+      () => expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(2),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+
+    await act(async () => {
+      releaseStale();
+    });
+    await act(async () => {});
+
+    pane = screen.getByTestId('request-harness-terminal');
+    // The stale snapshot carries `branch: null`; the drawer must not adopt it.
+    // The pill reads the same row, so it proves the merged value won.
+    expect(screen.getAllByText('aps/req-1').some((node) => !pane.contains(node))).toBe(true);
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('shows an inherited OpenCode cell harness and disables effort', async () => {
@@ -519,6 +653,8 @@ function installSwitchingFetch(options: {
   gateRequests?: string[];
   gateUsage?: string[];
   gateClarify?: string[];
+  terminalBranch?: Record<string, string | null>;
+  gateTerminal?: string[];
   workflow?: (url: string) => Response | undefined;
 }) {
   const pending: PendingFetch[] = [];
@@ -577,8 +713,20 @@ function installSwitchingFetch(options: {
         };
         return jsonResponse({ session, created: true, sessions: [session] });
       }
-      const seen = /^\/api\/requests\/([^/?]+)\/seen$/.exec(url);
-      if (seen) return jsonResponse(options.rows[seen[1]!]);
+      const terminal = /^\/api\/requests\/([^/?]+)\/harness-terminal$/.exec(url);
+      if (terminal) {
+        const requestId = terminal[1]!;
+        if (options.gateTerminal?.includes(requestId)) return hold(url);
+        return jsonResponse({
+          available: true,
+          owner: 'human',
+          humanHeld: false,
+          session: null,
+          agentStatus: 'idle',
+          branch: options.terminalBranch?.[requestId] ?? null,
+        });
+      }
+      const seen = /^\/api\/requests\/([^/?]+)\/seen$/.exec(url);      if (seen) return jsonResponse(options.rows[seen[1]!]);
       if (url.startsWith('/api/usage')) {
         const requestId = new URL(url, 'http://aps.test').searchParams.get('requestId') ?? '';
         if (options.gateUsage?.includes(requestId)) return hold(url);
@@ -661,6 +809,44 @@ describe('RequestDetail card switching', () => {
     const usage = makeUsageResponse();
     return { ...usage, totals: { ...usage.totals, turns } };
   }
+
+  it('never shows one request branch on another request', async () => {
+    const { pending } = installSwitchingFetch({
+      rows: {
+        'req-1': { ...first, branch: null },
+        'req-2': { ...second, branch: null },
+      },
+      gateTerminal: ['req-1'],
+      terminalBranch: { 'req-2': 'aps/req-2' },
+    });
+    const view = render(drawer('req-1'));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    view.rerender(drawer('req-2'));
+
+    let pane = await screen.findByTestId('request-harness-terminal');
+    await waitFor(
+      () =>
+        expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-2'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+
+    // The status read for the card the drawer already left arrives late.
+    await act(async () => {
+      pending.splice(0)[0]!.respond({
+        available: true,
+        owner: 'human',
+        humanHeld: false,
+        session: null,
+        agentStatus: 'idle',
+        branch: 'aps/req-1',
+      });
+    });
+
+    pane = screen.getByTestId('request-harness-terminal');
+    expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-2');
+    expect(screen.queryByText('aps/req-1')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('ignores a slower request response from the card the drawer already left', async () => {
     const onError = vi.fn();

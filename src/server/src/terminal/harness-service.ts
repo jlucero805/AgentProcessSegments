@@ -30,6 +30,12 @@ export interface HarnessTerminalStatus {
   humanHeld: boolean;
   session: TerminalSessionInfo | null;
   agentStatus: AgentStatus;
+  /**
+   * The branch stored on the request row, or null before a worktree exists.
+   * The first `ensure` creates the worktree, so this is how the drawer learns
+   * the branch it could not read from its cached row.
+   */
+  branch: string | null;
   unavailableReason?: 'disabled' | 'daemon-unavailable';
 }
 
@@ -167,6 +173,7 @@ export class HarnessTerminalService {
       humanHeld: this.isHeld(id),
       session,
       agentStatus: request.agentStatus,
+      branch: request.branch ?? null,
       ...(status.unavailableReason ? { unavailableReason: status.unavailableReason } : {}),
     };
   }

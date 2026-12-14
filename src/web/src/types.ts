@@ -370,6 +370,7 @@ export interface RequestTerminalStatus {
   humanHeld: boolean;
   session: TerminalSessionInfo | null;
   agentStatus: 'idle' | 'working';
+  branch?: string | null;
   unavailableReason?: 'disabled' | 'daemon-unavailable';
 }
 

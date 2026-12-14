@@ -5249,6 +5249,7 @@ describe('request harness terminal routes', () => {
       owner: 'human' as const,
       session,
       agentStatus: 'idle' as const,
+      branch: 'aps/req',
     }));
     const close = vi.fn(async () => true);
     const service = { ensure, status, close } as unknown as HarnessTerminalService;
@@ -5275,7 +5276,7 @@ describe('request harness terminal routes', () => {
 
     const state = await call('GET', `/api/requests/${request.id}/harness-terminal`);
     expect(state.status).toBe(200);
-    expect(state.json()).toMatchObject({ owner: 'human', agentStatus: 'idle' });
+    expect(state.json()).toMatchObject({ owner: 'human', agentStatus: 'idle', branch: 'aps/req' });
 
     ensure.mockRejectedValueOnce(new SessionBusyError('master is working'));
     const busy = await call('POST', `/api/requests/${request.id}/harness-terminal/ensure`);

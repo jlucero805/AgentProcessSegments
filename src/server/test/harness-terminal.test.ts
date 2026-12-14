@@ -63,17 +63,21 @@ function setup(options: { live?: boolean; sessions?: TerminalSessionInfo[] } = {
     },
   } as unknown as RequestRepository;
 
-  const prepareInteractive = vi.fn(async () => ({
-    command: {
-      cmd: 'opencode',
-      args: ['--standalone', '--session', 'ses_1'],
-      env: { OPENCODE_CONFIG_DIR: '/tmp/config' },
-      cwd: '/tmp/req',
-    },
-    harnessId: 'opencode' as const,
-    sessionId: 'ses_1',
-    fingerprint: 'fp-1',
-  }));
+  const prepareInteractive = vi.fn(async () => {
+    // Production stores the worktree's branch on the request here.
+    current.branch = 'aps/req-1';
+    return {
+      command: {
+        cmd: 'opencode',
+        args: ['--standalone', '--session', 'ses_1'],
+        env: { OPENCODE_CONFIG_DIR: '/tmp/config' },
+        cwd: '/tmp/req',
+      },
+      harnessId: 'opencode' as const,
+      sessionId: 'ses_1',
+      fingerprint: 'fp-1',
+    };
+  });
   const engine = {
     prepareInteractive,
     hasLive: vi.fn(() => options.live ?? false),
@@ -115,7 +119,7 @@ function setup(options: { live?: boolean; sessions?: TerminalSessionInfo[] } = {
     terminal,
     idleMs: 60_000,
   });
-  return { service, engine, terminal, prepareInteractive, sessions, current };
+  return { service, engine, terminal, repo, prepareInteractive, sessions, current };
 }
 
 describe('HarnessTerminalService', () => {
@@ -142,6 +146,27 @@ describe('HarnessTerminalService', () => {
       }),
     );
     expect(engine.markSessionStarted).toHaveBeenCalledWith('req-1');
+  });
+
+  it('reports the branch the first ensure stored, with one repository read per status call', async () => {
+    const { service, repo } = setup();
+    const require = vi.spyOn(repo, 'require');
+
+    expect((await service.status('req-1')).branch).toBeNull();
+
+    await service.ensure('req-1');
+    require.mockClear();
+
+    expect((await service.status('req-1')).branch).toBe('aps/req-1');
+    expect(require).toHaveBeenCalledTimes(1);
+    expect(require).toHaveBeenCalledWith('req-1');
+  });
+
+  it('reports a legacy or custom branch verbatim', async () => {
+    const { service, current } = setup();
+    current.branch = 'sbox/legacy-id';
+
+    expect((await service.status('req-1')).branch).toBe('sbox/legacy-id');
   });
 
   it('refuses an ensure while a structured turn owns the conversation', async () => {

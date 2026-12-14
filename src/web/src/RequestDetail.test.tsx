@@ -60,7 +60,14 @@ function installFetch(
   }),
   activeCell = cell,
   requestGate?: Promise<void>,
-  options: { models?: 'ok' | 'fail' | 'empty'; usage?: UsageResponse } = {},
+  options: {
+    models?: 'ok' | 'fail' | 'empty';
+    usage?: UsageResponse;
+    /** Branch the harness-terminal status read reports, as after a first ensure. */
+    terminalBranch?: string | null;
+    /** Gate the status read so a case can edit the form before it lands. */
+    terminalStatusGate?: Promise<void>;
+  } = {},
 ) {
   const patched: Record<string, unknown>[] = [];
   const urls: string[] = [];
@@ -95,6 +102,23 @@ function installFetch(
           kind: 'harness',
         };
         return jsonResponse({ session, created: true, sessions: [session] });
+      }
+      if (
+        url === '/api/requests/req-1/harness-terminal' &&
+        (init?.method ?? 'GET') === 'GET'
+      ) {
+        if (options.terminalStatusGate) await options.terminalStatusGate;
+        return jsonResponse({
+          available: true,
+          owner: 'human',
+          humanHeld: false,
+          session: null,
+          agentStatus: 'idle',
+          branch:
+            options.terminalBranch === undefined
+              ? request.branch
+              : options.terminalBranch,
+        });
       }
       if (url === '/api/requests/req-1/seen') return jsonResponse(request);
       if (url.startsWith('/api/usage')) {
@@ -183,6 +207,87 @@ describe('RequestDetail harness override', () => {
       { timeout: ASYNC_TIMEOUT_MS },
     );
     expect(context).toHaveAttribute('title', 'aps/req-1');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('fills in the branch the first terminal ensure stored without reloading the request', async () => {
+    const { urls } = installFetch(
+      makeRequest({
+        id: 'req-1',
+        cellId: cell.id,
+        model: 'claude-opus-5-5',
+        branch: null,
+      }),
+      cell,
+      undefined,
+      { terminalBranch: 'aps/req-1' },
+    );
+
+    render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    const pane = await screen.findByTestId('request-harness-terminal');
+    const context = within(pane).getByTestId('request-terminal-context');
+    await waitFor(
+      () => expect(context).toHaveTextContent('aps/req-1'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    // The metadata pill and the pane header read one row, so both update.
+    expect(screen.getAllByText('aps/req-1')).toHaveLength(2);
+    expect(urls.filter((url) => url === '/api/requests/req-1')).toHaveLength(1);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps an unsaved edit when the first ensure supplies the branch', async () => {
+    let release!: () => void;
+    const terminalStatusGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    installFetch(
+      makeRequest({
+        id: 'req-1',
+        cellId: cell.id,
+        model: 'claude-opus-5-5',
+        branch: null,
+      }),
+      cell,
+      undefined,
+      { terminalBranch: 'aps/req-1', terminalStatusGate },
+    );
+
+    render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    const title = await screen.findByLabelText('Title', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    fireEvent.change(title, { target: { value: 'Edited title' } });
+    expect(title).toHaveValue('Edited title');
+    expect(screen.queryByText('aps/req-1')).not.toBeInTheDocument();
+
+    await act(async () => {
+      release();
+    });
+
+    const pane = screen.getByTestId('request-harness-terminal');
+    await waitFor(
+      () =>
+        expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent(
+          'aps/req-1',
+        ),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(screen.getByLabelText('Title')).toHaveValue('Edited title');
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('shows an inherited OpenCode cell harness and disables effort', async () => {

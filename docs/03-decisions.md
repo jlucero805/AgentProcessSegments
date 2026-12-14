@@ -4912,6 +4912,12 @@ request, so the header can stay blank until a reload. The header no longer tells
 operator where the checkout lives; the request metadata pill and the terminal API still
 expose the path when needed.
 
+**Superseded (D187).** The deferred status field was added: `HarnessTerminalStatus`
+carries `branch`, and the drawer applies the value the pane's post-ensure status read
+reports, so a first ensure fills the label without a reload. The remaining "blank until a
+reload" cost now applies only when that status read fails. Everything else above stands:
+the header still shows the stored branch and never the worktree path.
+
 ## D184. The clean-host smoke proves the pinned Chrome archive checksum during install
 
 **Context.** D177 recorded the Chrome for Testing revision and linux64 archive SHA-256 in
@@ -5031,3 +5037,37 @@ future symbol outside the pinned ranges will fall back to the host, so the captu
 fails and the range or face must be extended deliberately. This change requires a full
 11-image recapture in one `--accept-environment-change` run; the Chrome build, viewport,
 locale, flags, and archive pin do not move.
+
+## D187. The harness-terminal status carries the request branch
+
+**Context.** D183 made the request terminal header show `requests.branch` and deliberately
+deferred returning that value from the harness-terminal API, because the drawer already
+held the row. Its cost was real: the first ensure is what creates a fresh request's
+worktree and stores `aps/<id>`, and the drawer only reloads on mount or after its own
+actions, so a new request showed no location until it was remounted. Reloading the row was
+not an option: `RequestDetail`'s loader also rebuilds the editable form, which would
+revert unsaved title, body, or model edits.
+
+**Decision.** `HarnessTerminalStatus` carries `branch` (the request's stored branch or
+null), filled from the row `status()` already reads, so no extra repository read and no
+new endpoint. `RequestHarnessTerminal` reports the value from every status response it
+already receives — the read after a successful ensure, the busy poll, the exit
+classification, and takeover/hand-back — through an `onBranch` callback held in a ref so
+its identity cannot re-run the ensure effect. `RequestDetail` applies it with an
+id-guarded patch of `request.branch` only, which updates both the pane header and the
+metadata pill while `form`, `digest`, and the transcript are left alone. A response that
+omits the field (an older server) is ignored, so the last known branch stands. The header
+still renders null, empty, or whitespace-only branches as no location and never falls
+back to `session.cwd`.
+
+**Alternatives.** Reloading the request after ensure was rejected because it discards
+in-progress edits and refetches clarify, commands, and skills for one label. Widening
+`TerminalEnsureResult` was rejected because it is the terminal backend's shape, shared
+with the desktop panel's ensure. A separate branch endpoint or a client-side poll was
+rejected because the pane already reads status at exactly the moment the branch appears.
+Synthesizing `aps/<id>` in the SPA stays rejected under D183.
+
+**Cost.** The status response gains one field, and the post-ensure read (already issued
+for the human hold) now also updates the drawer. If that read fails, the label still waits
+for a reload, and the drawer still does not learn about a branch created by a master
+headless turn while it sits open; that path has no status read and is tracked separately.

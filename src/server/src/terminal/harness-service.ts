@@ -30,6 +30,8 @@ export interface HarnessTerminalStatus {
   humanHeld: boolean;
   session: TerminalSessionInfo | null;
   agentStatus: AgentStatus;
+  /** The request branch a first ensure may have stored; null when there is none. */
+  branch: string | null;
   unavailableReason?: 'disabled' | 'daemon-unavailable';
 }
 
@@ -167,6 +169,7 @@ export class HarnessTerminalService {
       humanHeld: this.isHeld(id),
       session,
       agentStatus: request.agentStatus,
+      branch: request.branch,
       ...(status.unavailableReason ? { unavailableReason: status.unavailableReason } : {}),
     };
   }

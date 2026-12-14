@@ -175,9 +175,12 @@ model/effort, plugins, and saved harness session id the structured turn path use
 supports typing, approvals, slash commands, scrollback replay, resize/focus ownership,
 and reattach across reloads. Closing it keeps the harness conversation; reopening resumes
 the same session. The header identifies the checkout by the request branch; a request with
-no branch yet shows no location. The cell-master and KB chats still use the structured
-Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript renderer and
-does not attach to a PTY.
+no branch yet shows no location. The first ensure is what creates a fresh request's
+worktree, so the header follows the branch that ensure stores: the terminal status read
+the pane already makes after an ensure reports it, and the drawer applies it without
+reloading the request or discarding unsaved edits. The cell-master and KB chats still use
+the structured Chat/Terminal/Agent log renderer; their Terminal mode remains a transcript
+renderer and does not attach to a PTY.
 
 The pane's **Transcript** toggle shows the read-only structured transcript of the same
 conversation, so it also omits the master-working and unavailable banners, the closed

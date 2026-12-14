@@ -7,7 +7,7 @@ import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
 import { recordTerminalSize } from './terminalMetrics';
 import { createTerminal } from './terminalOptions';
 import { TranscriptList } from './TranscriptList';
-import type { TerminalSessionInfo, TranscriptMsg } from './types';
+import type { RequestTerminalStatus, TerminalSessionInfo, TranscriptMsg } from './types';
 import { Button, cn } from './ui';
 
 const MISSING_SESSION_ERROR = 'terminal session not found';
@@ -238,6 +238,8 @@ export interface RequestHarnessTerminalProps {
   effortLabel: string;
   /** Request branch for the header label; absent until a worktree branch exists. */
   branch?: string | null;
+  /** Reports the branch a status read learned, e.g. after the first ensure. */
+  onBranch?: (branch: string | null) => void;
   onError: (message: string) => void;
   /** Read-only structured transcript for diagnosis; never used as the chat. */
   transcript?: TranscriptMsg[];
@@ -256,6 +258,7 @@ export function RequestHarnessTerminal({
   modelLabel,
   effortLabel,
   branch,
+  onBranch,
   onError,
   transcript,
   fallback,
@@ -272,12 +275,35 @@ export function RequestHarnessTerminal({
   const mounted = useRef(true);
   const recovery = useRef(false);
   const closing = useRef(false);
+  // A status read can outlive the request it was for. Both refs update after a
+  // commit, and the id ref is declared first so a stale read can never report
+  // one request's branch through another request's callback.
+  const requestIdRef = useRef(requestId);
+  // Reported through a ref: a caller's inline callback must never restart the
+  // ensure effect, which is what owns the PTY and the harness session.
+  const onBranchRef = useRef(onBranch);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
+  }, []);
+
+  useEffect(() => {
+    requestIdRef.current = requestId;
+  }, [requestId]);
+
+  useEffect(() => {
+    onBranchRef.current = onBranch;
+  }, [onBranch]);
+
+  // One place applies a status read. The branch may be the one a first ensure
+  // just stored, and an older server omits it, so keep the last known value.
+  const applyStatus = useCallback((id: string, status: RequestTerminalStatus) => {
+    if (!mounted.current || id !== requestIdRef.current) return;
+    setHeld(status.humanHeld);
+    if (status.branch !== undefined) onBranchRef.current?.(status.branch);
   }, []);
 
   const ensure = useCallback(async () => {
@@ -294,9 +320,7 @@ export function RequestHarnessTerminal({
       setPhase(result.session.alive ? 'ready' : 'exited');
       void api
         .getRequestTerminal(requestId)
-        .then((status) => {
-          if (mounted.current) setHeld(status.humanHeld);
-        })
+        .then((status) => applyStatus(requestId, status))
         .catch(() => {});
     } catch (error) {
       if (!mounted.current) return;
@@ -314,7 +338,7 @@ export function RequestHarnessTerminal({
       setMessage(describeError(error));
       onError(describeError(error));
     }
-  }, [onError, requestId]);
+  }, [applyStatus, onError, requestId]);
 
   useEffect(() => {
     void (async () => {
@@ -331,6 +355,7 @@ export function RequestHarnessTerminal({
         try {
           const status = await api.getRequestTerminal(requestId);
           if (!mounted.current) return;
+          applyStatus(requestId, status);
           if (status.owner !== 'master' && status.agentStatus !== 'working') {
             void ensure();
           }
@@ -340,7 +365,7 @@ export function RequestHarnessTerminal({
       })();
     }, BUSY_POLL_MS);
     return () => clearInterval(timer);
-  }, [ensure, phase, requestId]);
+  }, [applyStatus, ensure, phase, requestId]);
 
   const recoverMissing = useCallback(() => {
     if (recovery.current) {
@@ -364,6 +389,7 @@ export function RequestHarnessTerminal({
       try {
         const status = await api.getRequestTerminal(requestId);
         if (!mounted.current) return;
+        applyStatus(requestId, status);
         if (status.owner === 'master' || status.agentStatus === 'working') {
           setPhase('busy');
           setMessage('The master is running this request.');
@@ -374,7 +400,7 @@ export function RequestHarnessTerminal({
       }
       if (mounted.current) setPhase('exited');
     })();
-  }, [requestId]);
+  }, [applyStatus, requestId]);
   const onConnection = useCallback((next: Connection) => {
     setConnection(next);
   }, []);
@@ -396,7 +422,7 @@ export function RequestHarnessTerminal({
     try {
       const status = await api.takeOverRequestTerminal(requestId);
       if (mounted.current) {
-        setHeld(status.humanHeld);
+        applyStatus(requestId, status);
         setMessage('Stopping the master and handing you control…');
       }
     } catch (error) {
@@ -410,7 +436,7 @@ export function RequestHarnessTerminal({
     try {
       const status = await api.handBackRequestTerminal(requestId);
       if (mounted.current) {
-        setHeld(status.humanHeld);
+        applyStatus(requestId, status);
         setMessage('Handed back to the master.');
       }
     } catch (error) {

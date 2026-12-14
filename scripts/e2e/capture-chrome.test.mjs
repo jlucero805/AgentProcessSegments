@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { formatAcceptEnvironmentCommand } from './capture-environment.mjs';
 import {
   CHROME_PATH_ENV,
   DEFAULT_ENVIRONMENT_FILE,
@@ -57,14 +58,19 @@ test('a missing, unreadable, or invalid record reports its own reason', () => {
   assert.match(invalid.error.message, /schemaVersion/);
 });
 
-test('the record failure descriptions name the restore and the opt-in', () => {
-  const missing = describeApprovedEnvironmentFailure({ reason: 'missing' }).join('\n');
+test('the record failure descriptions name the restore and the full bootstrap command', () => {
+  const missingLines = describeApprovedEnvironmentFailure({ reason: 'missing' });
+  const missing = missingLines.join('\n');
   assert.match(missing, /scripts\/e2e\/capture-environment\.json is missing/);
   assert.match(missing, /git checkout -- scripts\/e2e\/capture-environment\.json/);
   assert.match(
     missing,
     /^ {4}node scripts\/screenshots\.mjs --accept-environment-change --chrome-archive-revision=<digits> --chrome-archive-sha256=<64 lowercase hex>$/m,
   );
+  assert.match(missing, /recaptures every image/);
+  assert.match(missing, /archive revision and checksum/);
+  const hint = missingLines.find((line) => line.includes('--accept-environment-change'));
+  assert.equal(hint, `    ${formatAcceptEnvironmentCommand({ archiveFlags: true })}`);
 
   const invalid = describeApprovedEnvironmentFailure({
     reason: 'invalid',

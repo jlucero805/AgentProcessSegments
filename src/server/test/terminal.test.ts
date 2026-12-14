@@ -1,7 +1,11 @@
 import { tmpDir } from './tmp.js';
 import { describe, expect, it, vi } from 'vitest';
 import { InProcessTerminal } from '../src/terminal/in-process.js';
-import { SessionStore, TerminalError } from '../src/terminal/store.js';
+import {
+  SessionStore,
+  TerminalError,
+  type SessionAttachment,
+} from '../src/terminal/store.js';
 import type {
   TerminalEvent,
   TerminalHarnessSpec,
@@ -149,35 +153,42 @@ describe('SessionStore', () => {
         fingerprint: 'config-input',
       },
     };
+    let attachment: SessionAttachment | null = null;
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
     try {
-      const first = store.ensureHarness(spec);
-      expect(first.session.lastInputAt).toBe(0);
+      try {
+        const first = store.ensureHarness(spec);
+        expect(first.session.lastInputAt).toBe(0);
 
-      clock.mockReturnValue(2_000);
-      const attachment = store.attach(first.session.id, () => {});
-      expect(attachment?.session.lastActivityAt).toBe(2_000);
-      expect(attachment?.session.lastInputAt).toBe(0);
+        clock.mockReturnValue(2_000);
+        attachment = store.attach(first.session.id, () => {});
+        expect(attachment?.session.lastActivityAt).toBe(2_000);
+        expect(attachment?.session.lastInputAt).toBe(0);
 
-      attachment?.resize(100, 30);
-      attachment?.focus(100, 30);
-      expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(0);
+        attachment?.resize(100, 30);
+        attachment?.focus(100, 30);
+        expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(0);
 
-      clock.mockReturnValue(3_000);
-      store.write(first.session.id, '');
-      expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(3_000);
+        clock.mockReturnValue(3_000);
+        store.write(first.session.id, '');
+        expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(3_000);
 
-      clock.mockReturnValue(4_000);
-      const again = store.ensureHarness(spec);
-      expect(again.created).toBe(false);
-      // Re-ensure never invents input; the last real keystroke still owns the lease.
-      expect(again.session.lastInputAt).toBe(3_000);
+        clock.mockReturnValue(4_000);
+        const again = store.ensureHarness(spec);
+        expect(again.created).toBe(false);
+        // Re-ensure never invents input; the last real keystroke still owns the lease.
+        expect(again.session.lastInputAt).toBe(3_000);
+      } finally {
+        // stopHarness bounds its wait with Date.now(); restore the real clock first.
+        clock.mockRestore();
+      }
       attachment?.detach();
       await store.stopHarness(spec.key);
     } finally {
-      clock.mockRestore();
+      attachment?.detach();
+      store.closeAll();
     }
-  });
+  }, 30_000);
 
   it('reuses one harness session per request and keeps it out of the shell pool', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));

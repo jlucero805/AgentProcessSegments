@@ -196,8 +196,8 @@ test('screenshots capture removes the pinned fixture root on every exit', () => 
   );
   assert.match(
     source,
-    /function removeDemoRoot\(\) \{\s*removeTree\(demoRoot\);/,
-    'removeDemoRoot must remove the pinned fixture root',
+    /function removeDemoRoot\(\) \{\s*if \(!fixtureLock\) return;\s*removeTree\(demoRoot\);/,
+    'removeDemoRoot must only remove the root this run owns',
   );
   assert.ok(
     (source.match(/removeDemoRoot\(\)/g) ?? []).length >= 2,
@@ -935,7 +935,7 @@ test('the visible screenshot fixture paths are pinned and independent of TMPDIR'
 
   assert.match(
     source,
-    /import \{ SCREENSHOT_FIXTURE_PATHS \} from '\.\/e2e\/screenshot-fixtures\.mjs';/,
+    /import \{ SCREENSHOT_FIXTURE_LOCK, SCREENSHOT_FIXTURE_PATHS \} from '\.\/e2e\/screenshot-fixtures\.mjs';/,
     'the capture must import the pinned fixture paths',
   );
   assert.match(
@@ -950,4 +950,52 @@ test('the visible screenshot fixture paths are pinned and independent of TMPDIR'
   );
   assert.match(source, /mkdirSync\(terminalCwd, \{ recursive: true \}\);/);
   assert.match(source, /mkdirSync\(pluginsDir, \{ recursive: true \}\);/);
+});
+
+test('the capture lock is acquired before the shared fixture root is removed', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(
+    source,
+    /import \{\s*acquireScreenshotLock,\s*formatLockHeldLines,\s*releaseScreenshotLock,\s*\} from '\.\/e2e\/screenshot-lock\.mjs';/,
+    'the capture must import the lock policy',
+  );
+  assert.match(source, /lockPath: SCREENSHOT_FIXTURE_LOCK,/);
+  assert.doesNotMatch(
+    source,
+    /\/tmp\/aps-screenshots-demo\.lock/,
+    'the lock path must come from the pinned fixture module',
+  );
+  assert.doesNotMatch(source, /unlinkSync\(/, 'only the lock module may remove a lock file');
+
+  const captureStart = source.indexOf('async function capture()');
+  const acquireIndex = source.indexOf('acquireScreenshotLock({');
+  const removalIndex = source.indexOf('rmSync(demoRoot');
+  assert.ok(captureStart >= 0, 'the script must define capture()');
+  assert.ok(acquireIndex >= 0, 'the capture must acquire the fixture lock');
+  assert.ok(removalIndex >= 0, 'the capture must remove the shared fixture root');
+  assert.ok(acquireIndex > captureStart, 'the lock must be acquired inside capture()');
+  assert.ok(acquireIndex < removalIndex, 'the lock must be acquired before rmSync(demoRoot)');
+  assert.equal(
+    (source.match(/acquireScreenshotLock\(/g) ?? []).length,
+    1,
+    'only capture() may acquire the lock',
+  );
+
+  const refusalIndex = source.indexOf('for (const line of formatLockHeldLines(acquired))');
+  assert.ok(refusalIndex > acquireIndex, 'a held lock must print its holder');
+  assert.ok(refusalIndex < removalIndex, 'a held lock must refuse before the fixture root changes');
+  assert.match(source, /return \{ refused: true \};/);
+
+  const cleanupBlock = source.match(/const steps = \[([\s\S]*?)\n {2}\];/);
+  assert.ok(cleanupBlock, 'cleanup() must list its steps');
+  const stageStep = cleanupBlock[1].indexOf("['staging dir', removeStage]");
+  const lockStep = cleanupBlock[1].indexOf("['fixture lock', releaseFixtureLock]");
+  assert.ok(stageStep >= 0 && lockStep >= 0, 'cleanup must remove staging and release the lock');
+  assert.ok(lockStep > stageStep, 'the lock must outlive every teardown step that reads the root');
+
+  assert.match(source, /if \(current\) releaseScreenshotLock\(current\);/);
+  const forcedBlock = source.match(/function forceCleanup\(\) \{([\s\S]*?)\n\}/);
+  assert.ok(forcedBlock, 'the script must define forceCleanup()');
+  assert.match(forcedBlock[1], /releaseFixtureLock\(\);/, 'the forced path must release the lock');
 });

@@ -4854,11 +4854,12 @@ and change unrelated cleanup behavior.
 **Cost.** The visible root is shared, as it already was under the default `TMPDIR=/tmp`. Every
 exit removes it best-effort — a successful run, a failed run, a `SIGINT`/`SIGTERM` interrupt,
 and the forced second signal — and the removal before staging repairs a hard kill, so a
-capture that stops running cannot leave a seeded repository behind. `scripts/clean-test-tmp.mjs`
-also reaps a leftover by exact name when the OS temp dir is the root's parent. A platform
-other than the approved linux-x64 baseline still needs a deliberate
-`--accept-environment-change` recapture, and changing the literal root remains a two-image
-recapture rather than a routine refresh.
+capture that stops running cannot leave a seeded repository behind. Since D189 the capture
+also serializes that shared root with a sibling lock, so overlapping runs fail fast instead
+of deleting each other's fixtures. `scripts/clean-test-tmp.mjs` also reaps a leftover by
+exact name when the OS temp dir is the root's parent. A platform other than the approved
+linux-x64 baseline still needs a deliberate `--accept-environment-change` recapture, and
+changing the literal root remains a two-image recapture rather than a routine refresh.
 
 ## D182. The capture pins only the DejaVu package that supplies a rendered family
 
@@ -5127,3 +5128,41 @@ Synthesizing `aps/<id>` in the SPA stays rejected under D183.
 for the human hold) now also updates the drawer. If that read fails, the label still waits
 for a reload, and the drawer still does not learn about a branch created by a master
 headless turn while it sits open; that path has no status read and is tracked separately.
+
+## D189. The capture serializes its shared visible fixture root with a sibling lock
+
+**Context.** D181 pinned the visible fixture root to `/tmp/aps-screenshots-demo`, so every
+capture on a host removes and reseeds the same `plugins/` and `repo/` tree. Nothing
+recorded ownership: a normal refresh, `--check-unchanged`, `--output-dir`, a second
+invocation of `scripts/screenshot-byte-stability.mjs`, or another shell could start while a
+capture was rendering, delete its fixtures, and leave the first run failing
+nondeterministically or publishing an image missing the fixture text.
+
+**Decision.** `scripts/screenshots.mjs` acquires `/tmp/aps-screenshots-demo.lock` as the
+first statement of `capture()`, before it removes the root. `scripts/e2e/screenshot-lock.mjs`
+owns the policy: `writeFileSync(..., { flag: 'wx' })` for exclusive creation, a JSON
+payload naming the tool, pid, host, and start time, and a held-lock exit that prints the
+path and holder and returns through the existing `{ refused: true }` path. A lock is stale
+only when it is past `LOCK_MAX_AGE_MS` (15 minutes, three times the five-minute capture
+deadline), or when its pid on the same host is gone; a foreign host cannot have its pid
+probed, so it relies on the age bound. An empty or partial payload is live for
+`LOCK_WRITE_GRACE_MS` (10 seconds) while its writer finishes. Recovery logs one line,
+removes the stale file, and retries the exclusive create once; a lost race is reported
+instead of retried. Release is synchronous, idempotent, and only unlinks a lock whose pid
+and start time still match the acquiring run; `cleanup()` releases it after the browser,
+server, daemon, demo-root, and staging teardown, and `forceCleanup()` releases it on the
+forced signal path. A run that refuses the lock never acquires it, so its own cleanup
+leaves the holder's fixture root in place.
+
+**Alternatives.** A per-run `mkdtempSync` root was rejected because D181 needs the visible
+path in the Skills and Terminal pixels. Waiting for the lock and starting when it clears
+was rejected because a silent queue hides a long or wedged run; failing fast names the
+holder in one line. A lock inside the root was rejected because the capture deletes the
+root itself, and an agent-wide lock directory was rejected because no other script shares
+this policy. Distributing the lock across hosts was rejected because the capture is a
+same-host operation.
+
+**Cost.** Two captures on one host no longer overlap; the second exits non-zero and CI must
+serialize screenshot jobs instead of relying on retries. A shared `/tmp` across hosts can
+block for up to 15 minutes after a foreign hard kill, and a pid reused inside that window
+is recovered by the same age bound rather than by liveness.

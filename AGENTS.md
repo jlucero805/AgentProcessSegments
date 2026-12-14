@@ -159,6 +159,7 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # screenshot paint freeze and bundled-font wait, stale
                                # screenshot artifacts, pinned visible fixture root,
                                # temp-dir reaper argument/name matchers,
+                               # capture lock policy and its stale recovery,
                                # screenshot environment/hash-report and --check-unchanged guards,
                                # verified Chrome archive install helper,
                                # two-run screenshot byte-stability guard,
@@ -189,9 +190,11 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # mismatched manifest) and optional Puppeteer
                                # (--allow-missing-puppeteer skips deliberately)
                                # starts its own brain and terminal daemon;
-                               # stages every capture, validates, then replaces
+                               # stages every capture, validates, then replaces;
+                               # holds /tmp/aps-screenshots-demo.lock, so a second
+                               # run exits non-zero naming the holder
                                # SIGINT/SIGTERM close the browser, brain, daemon,
-                               # and temp dir
+                               # temp dir, and release the lock
 node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without
                                # writing; exits non-zero on Chrome/font drift
 node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs with
@@ -552,8 +555,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   and bundled fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The visible Skills and Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
   `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
-  database/data/config tree and cannot change committed image bytes. The capture removes
-  that root best-effort on every exit, including the forced second signal, and the removal
+  database/data/config tree and cannot change committed image bytes. The capture holds the
+  sibling lock `/tmp/aps-screenshots-demo.lock` while it runs, so a second capture on the
+  host exits non-zero naming the holder instead of deleting the live run's fixtures; a
+  lock left by a killed run is recovered once it is older than `LOCK_MAX_AGE_MS`
+  (15 minutes), with a visible `recovering stale lock` line. The capture also removes that
+  root best-effort on every exit, including the forced second signal, and the removal
   before staging repairs a hard kill; `scripts/clean-test-tmp.mjs` reaps a leftover root by
   exact name when the OS temp dir is its parent.
   The interactive capture pins the same exact build and font set in that record

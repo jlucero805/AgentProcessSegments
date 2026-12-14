@@ -131,9 +131,14 @@ server or terminal service needs to be running first; it never attaches to the h
 The daemon keeps the terminal capture on the default persistent backend. The Skills and
 Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
 `scripts/e2e/screenshot-fixtures.mjs`, so `TMPDIR` chooses only the hidden
-database/data/config tree and cannot change committed bytes. The capture removes that
-root on every exit — a successful run, a failed run, and a `SIGINT`/`SIGTERM` interrupt —
-and the removal before each run repairs a hard kill. Before it
+database/data/config tree and cannot change committed bytes. One capture runs per host:
+it holds the sibling lock `/tmp/aps-screenshots-demo.lock`, so a second run (including
+`--check-unchanged`, `--output-dir`, or a capture spawned by
+`scripts/screenshot-byte-stability.mjs`) exits non-zero naming the holder instead of
+deleting the live run's fixtures. A lock left by a killed run is recovered once it is past
+the lock's bounded age, with a visible `recovering stale lock` line. The capture removes
+that root on every exit — a successful run, a failed run, and a `SIGINT`/`SIGTERM`
+interrupt — and the removal before each run repairs a hard kill. Before it
 removes or stages the demo board, it checks that the pinned environment requires the
 daemon backend and keeps the socket inside the throwaway data dir, so a host service or
 an inherited setting cannot silently satisfy the capture. Before every shot it blurs the
@@ -1216,7 +1221,8 @@ only to skip a host without the browser; the skip is loud and is not a pass.
 
 `npm run test:e2e-env` guards the pins, the report/check helpers, and the two-run driver.
 Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the
-spawned brain and daemon, and removes the temp board and the pinned visible fixture root. The
+spawned brain and daemon, removes the temp board and the pinned visible fixture root, and
+releases the capture lock. The
 `deploy/screenshot-smoke-workflow.yml` source template runs the same capture through
 `scripts/screenshot-smoke.sh` on a clean host once published, after the two-run
 byte-stability check; see [Screens](#screens).

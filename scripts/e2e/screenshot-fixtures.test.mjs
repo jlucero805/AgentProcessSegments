@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  SCREENSHOT_FIXTURE_LOCK,
   SCREENSHOT_FIXTURE_PATHS,
   SCREENSHOT_FIXTURE_ROOT,
 } from './screenshot-fixtures.mjs';
@@ -31,6 +32,18 @@ test('the visible screenshot fixture root is a literal outside the checkout', ()
   assert.equal(Object.isFrozen(SCREENSHOT_FIXTURE_PATHS), true);
 });
 
+test('the capture lock is a sibling of the pinned fixture root', () => {
+  assert.equal(SCREENSHOT_FIXTURE_LOCK, '/tmp/aps-screenshots-demo.lock');
+  assert.equal(path.isAbsolute(SCREENSHOT_FIXTURE_LOCK), true);
+  assert.equal(path.dirname(SCREENSHOT_FIXTURE_LOCK), path.dirname(SCREENSHOT_FIXTURE_ROOT));
+  assert.equal(
+    path.relative(SCREENSHOT_FIXTURE_ROOT, SCREENSHOT_FIXTURE_LOCK),
+    '../aps-screenshots-demo.lock',
+    'the lock must not live inside the root the capture deletes',
+  );
+  assert.equal(SCREENSHOT_FIXTURE_LOCK.startsWith(`${SCREENSHOT_FIXTURE_ROOT}/`), false);
+});
+
 test('the visible screenshot fixture paths do not inherit TMPDIR', () => {
   const original = process.env.TMPDIR;
   try {
@@ -45,6 +58,11 @@ test('the visible screenshot fixture paths do not inherit TMPDIR', () => {
           terminalCwd: '/tmp/aps-screenshots-demo/repo',
         },
         `fixture paths changed under TMPDIR=${value ?? '(unset)'}`,
+      );
+      assert.equal(
+        SCREENSHOT_FIXTURE_LOCK,
+        '/tmp/aps-screenshots-demo.lock',
+        `lock path changed under TMPDIR=${value ?? '(unset)'}`,
       );
     }
   } finally {

@@ -49,6 +49,11 @@
 // .staging-* directories older than an hour. The age gate keeps a live run's
 // artifacts out of the sweep.
 //
+// Every capture on a host shares the pinned visible fixture root, so the script
+// takes an exclusive lock beside it (scripts/e2e/screenshot-lock.mjs). A second
+// run exits before removing or staging anything and names the holder; a lock
+// left by a killed run is recovered after a bounded age.
+//
 // Everything runs against a throwaway database, data dir, and config. The
 // script starts its own brain and terminal daemon on that temp socket, so no
 // pre-running app or terminal service is needed; both children and the capture
@@ -112,7 +117,12 @@ import {
 import { fixtureId } from './e2e/fixture-id.mjs';
 import { installPinnedDate, PINNED_NOW } from './e2e/pinned-clock.mjs';
 import { parseScreenshotArgs, resolvePuppeteer } from './e2e/puppeteer.mjs';
-import { SCREENSHOT_FIXTURE_PATHS } from './e2e/screenshot-fixtures.mjs';
+import { SCREENSHOT_FIXTURE_LOCK, SCREENSHOT_FIXTURE_PATHS } from './e2e/screenshot-fixtures.mjs';
+import {
+  acquireScreenshotLock,
+  formatLockHeldLines,
+  releaseScreenshotLock,
+} from './e2e/screenshot-lock.mjs';
 import {
   assertPngSize,
   commitScreenshots,
@@ -341,6 +351,7 @@ let server = null;
 let daemon = null;
 let browser = null;
 let stage = null;
+let fixtureLock = null;
 let helpCaptureHeight = 0;
 const serverLogs = [];
 const daemonLogs = [];
@@ -433,8 +444,11 @@ function removeTemp() {
 }
 
 // The pinned visible fixture root is shared and not mkdtemp output, so it needs
-// its own step instead of riding along with the hidden temp tree.
+// its own step instead of riding along with the hidden temp tree. Only the run
+// that holds the capture lock may remove it: a refused run found the root
+// already owned by another capture and must leave that capture's fixtures alone.
 function removeDemoRoot() {
+  if (!fixtureLock) return;
   removeTree(demoRoot);
 }
 
@@ -448,6 +462,16 @@ function removeStage() {
   }
 }
 
+// Every capture on a host shares the pinned fixture root, so the lock is
+// released only after the browser, server, daemon, demo root, and staging are
+// gone: they can still read plugins/ and repo/ during teardown.
+// releaseScreenshotLock never throws and only unlinks a lock this run owns.
+function releaseFixtureLock() {
+  const current = fixtureLock;
+  fixtureLock = null;
+  if (current) releaseScreenshotLock(current);
+}
+
 async function cleanup() {
   const steps = [
     ['browser', closeBrowser],
@@ -456,6 +480,7 @@ async function cleanup() {
     ['demo root', removeDemoRoot],
     ['temp dir', removeTemp],
     ['staging dir', removeStage],
+    ['fixture lock', releaseFixtureLock],
   ];
   for (const [label, step] of steps) {
     try {
@@ -510,6 +535,12 @@ function forceCleanup() {
     removeStage();
   } catch {
     stage = null;
+    // Best effort on the forced path; the coordinator exits anyway.
+  }
+  try {
+    releaseFixtureLock();
+  } catch {
+    fixtureLock = null;
     // Best effort on the forced path; the coordinator exits anyway.
   }
 }
@@ -1878,6 +1909,20 @@ async function probePlatformFonts(page, context) {
 }
 
 async function capture() {
+  // The visible fixture root is shared by every capture on this host, so claim
+  // it before the first side effect. A live holder means this run must not
+  // delete or stage anything; the existing refused path skips publishing.
+  const acquired = acquireScreenshotLock({
+    lockPath: SCREENSHOT_FIXTURE_LOCK,
+    log: (message) => console.error(message),
+  });
+  if (!acquired.ok) {
+    for (const line of formatLockHeldLines(acquired)) console.error(line);
+    process.exitCode = 1;
+    return { refused: true };
+  }
+  fixtureLock = acquired.lock;
+
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const pins = screenshotPins(port);

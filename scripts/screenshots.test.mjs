@@ -935,7 +935,7 @@ test('the visible screenshot fixture paths are pinned and independent of TMPDIR'
 
   assert.match(
     source,
-    /import \{ SCREENSHOT_FIXTURE_LOCK, SCREENSHOT_FIXTURE_PATHS \} from '\.\/e2e\/screenshot-fixtures\.mjs';/,
+    /import \{[^}]*SCREENSHOT_FIXTURE_PATHS[^}]*\} from '\.\/e2e\/screenshot-fixtures\.mjs';/,
     'the capture must import the pinned fixture paths',
   );
   assert.match(
@@ -998,4 +998,33 @@ test('the capture lock is acquired before the shared fixture root is removed', (
   const forcedBlock = source.match(/function forceCleanup\(\) \{([\s\S]*?)\n\}/);
   assert.ok(forcedBlock, 'the script must define forceCleanup()');
   assert.match(forcedBlock[1], /releaseFixtureLock\(\);/, 'the forced path must release the lock');
+});
+
+test('the capture checks fixture root space before the lock and the removal', () => {
+  const source = readFileSync(script, 'utf8');
+  const captureStart = source.indexOf('async function capture()');
+  const read = source.indexOf('const fixtureSpace = readFixtureRootSpace(demoRoot);');
+  const describe = source.indexOf(
+    'describeFixtureRootSpace({ root: demoRoot, space: fixtureSpace })',
+  );
+  const acquire = source.indexOf('acquireScreenshotLock({');
+  const destructive = source.indexOf('rmSync(demoRoot');
+
+  assert.ok(read > captureStart, 'the space check must open capture()');
+  assert.ok(describe > read, 'the refusal lines must follow the space read');
+  assert.ok(acquire > describe, 'the space check must precede the shared-root lock');
+  assert.ok(destructive > acquire, 'the space check must precede rmSync(demoRoot)');
+  assert.equal(
+    (source.match(/readFixtureRootSpace\(/g) ?? []).length,
+    1,
+    'only capture() may read the fixture root space',
+  );
+  assert.equal(
+    (source.match(/rmSync\(demoRoot/g) ?? []).length,
+    1,
+    'the destructive removal must stay single',
+  );
+  const refusal = source.slice(read, acquire);
+  assert.match(refusal, /process\.exitCode = 1;/);
+  assert.match(refusal, /return \{ refused: true \};/);
 });

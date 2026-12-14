@@ -122,7 +122,7 @@ Regenerate them against the built SPA with the optional Puppeteer tool:
 ```bash
 npm run build
 npm install --no-save puppeteer
-npx puppeteer browsers install chrome@159.0.8154.59
+node scripts/e2e/install-capture-chrome.mjs
 node scripts/screenshots.mjs
 ```
 
@@ -131,9 +131,10 @@ server or terminal service needs to be running first; it never attaches to the h
 The daemon keeps the terminal capture on the default persistent backend. The Skills and
 Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
 `scripts/e2e/screenshot-fixtures.mjs`, so `TMPDIR` chooses only the hidden
-database/data/config tree and cannot change committed bytes. One capture runs per host:
-it holds the sibling lock `/tmp/aps-screenshots-demo.lock`, so a second run (including
-`--check-unchanged`, `--output-dir`, or a capture spawned by
+database/data/config tree and cannot change committed bytes. That root lives on `/tmp`, so
+the capture host needs free space there even when `TMPDIR` points at another disk. One
+capture runs per host: it holds the sibling lock `/tmp/aps-screenshots-demo.lock`, so a
+second run (including `--check-unchanged`, `--output-dir`, or a capture spawned by
 `scripts/screenshot-byte-stability.mjs`) exits non-zero naming the holder instead of
 deleting the live run's fixtures. A lock left by a killed run is recovered once it is past
 the lock's bounded age, with a visible `recovering stale lock` line. The capture removes

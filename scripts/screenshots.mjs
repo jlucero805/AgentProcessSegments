@@ -61,8 +61,10 @@
 // credentials, and locale cannot change the staged images. The visible Skills
 // and Terminal fixture root comes from scripts/e2e/screenshot-fixtures.mjs and
 // is independent of TMPDIR: only the hidden throwaway database/data/config tree
-// may follow the host temp dir. That pinned root is removed on every exit, and
-// the removal before each run repairs a hard kill. Before every shot
+// may follow the host temp dir. That pinned root lives on /tmp, so the capture
+// host needs free space there even when TMPDIR points at another disk. It is
+// removed on every exit, and the removal before each run repairs a hard kill.
+// Before every shot
 // the capture blurs the active element, clears the selection, and disables
 // carets, animations, and transitions, so interactive paint state cannot leak
 // into the committed PNGs. No agent turn starts: the master timer is longer

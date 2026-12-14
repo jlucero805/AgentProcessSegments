@@ -87,6 +87,21 @@ test('rejects a probe without a usable address instead of resolving 0', async (t
   assert.equal(closed, addresses.length, 'the probe must close on the invalid-address path');
 });
 
+test('rejects a close failure after reading the port', async (t) => {
+  const closeError = new Error('close failed');
+  t.mock.method(net, 'createServer', () => {
+    const probe = new EventEmitter();
+    probe.listen = (_port, _host, callback) => {
+      queueMicrotask(callback);
+    };
+    probe.address = () => ({ port: 4321 });
+    probe.close = (callback) => callback(closeError);
+    return probe;
+  });
+
+  await assert.rejects(freePort(), (error) => error === closeError);
+});
+
 test('binds port 0 on loopback by default', async (t) => {
   const createServer = net.createServer;
   const calls = [];

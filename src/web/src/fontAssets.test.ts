@@ -65,8 +65,8 @@ const WOFF2_FILES: ReadonlyArray<readonly [string, number]> = [
   ['InterVariable-Italic.woff2', 100_000],
   ['JetBrainsMono-Regular.woff2', 80_000],
   ['JetBrainsMono-Bold.woff2', 80_000],
-  ['NotoSansSymbols2-Regular.woff2', 300_000],
-  ['NotoSansMath-Regular.woff2', 200_000],
+  ['NotoSansSymbols2-Regular.woff2', 2_000],
+  ['NotoSansMath-Regular.woff2', 2_000],
 ];
 
 const OFL_LICENSES: ReadonlyArray<readonly [string, string]> = [
@@ -120,7 +120,7 @@ describe('bundled UI fonts', () => {
     }
   });
 
-  it('declares the symbol faces with bounded ranges for captured glyphs', () => {
+  it('declares the symbol subsets with exact ranges for captured glyphs', () => {
     const symbols = faceWith('Noto Sans Symbols 2', 'normal', '400');
     const math = faceWith('Noto Sans Math', 'normal', '400');
     expect(symbols).toBeDefined();
@@ -135,13 +135,26 @@ describe('bundled UI fonts', () => {
       expect(overlapsBasicLatin(block)).toBe(false);
     }
 
-    // The ranges must cover the glyphs the captured UI uses, not every symbol
-    // the upstream fonts happen to ship.
+    // The committed faces are exact subsets, not the full upstream fonts: the
+    // ranges must list only the glyphs the captured UI uses, so a later glyph
+    // still falls back to the host and surfaces in the fingerprint.
+    expect(unicodeRanges(symbols!)).toEqual([
+      [0x23f8, 0x23f8],
+      [0x2630, 0x2630],
+      [0x270e, 0x270e],
+    ]);
+    expect(unicodeRanges(math!)).toEqual([
+      [0x21b3, 0x21b3],
+      [0x2921, 0x2922],
+    ]);
     for (const codePoint of [0x2630, 0x270e, 0x23f8]) {
       expect(covers(symbols!, codePoint)).toBe(true);
     }
-    for (const codePoint of [0x2921, 0x2922, 0x21b3, 0x21ba]) {
+    for (const codePoint of [0x2921, 0x2922, 0x21b3]) {
       expect(covers(math!, codePoint)).toBe(true);
+    }
+    for (const file of ['NotoSansSymbols2-Regular.woff2', 'NotoSansMath-Regular.woff2']) {
+      expect(readFileSync(path.join(fontsDir, file)).byteLength).toBeLessThan(20_000);
     }
   });
 

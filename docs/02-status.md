@@ -789,8 +789,9 @@ built and vended by the brain; real-CLI verification is still pending.
   that font-free host before `scripts/screenshot-smoke.sh`. The smoke fails unless the
   capture logs the persistent-daemon proof and rewrites `docs/screenshots/terminal.png`
   during the run; no capture is added to the normal push/PR CI job. The UI fonts are not
-  installed by the job: the SPA serves Inter, JetBrains Mono, Noto Sans Symbols 2, and
-  Noto Sans Math from its own build (`src/web/public/fonts/`). The capture record's
+  installed by the job: the SPA serves Inter, JetBrains Mono, and the exact Noto Sans
+  Symbols 2 and Noto Sans Math subsets from its own build (`src/web/public/fonts/`). The
+  capture record's
   `informational.fontPackages` is empty, so the smoke installs no font package; the shell
   smoke also refuses a host that still has a DejaVu family.
 

@@ -5031,3 +5031,43 @@ future symbol outside the pinned ranges will fall back to the host, so the captu
 fails and the range or face must be extended deliberately. This change requires a full
 11-image recapture in one `--accept-environment-change` run; the Chrome build, viewport,
 locale, flags, and archive pin do not move.
+
+**Superseded in part by D187.** The same two Noto faces are now committed as exact subsets
+with narrower ranges (about 6 KB total), while the family names, stacks, licenses, record,
+and committed images stay as decided here.
+
+## D187. The bundled symbol faces are exact subsets, not the full Noto fonts
+
+**Context.** D186 removed the host font dependency by committing the full Noto Sans
+Symbols 2 and Noto Sans Math woff2 files (about 650 KB together) with broad ranges. The
+captured UI needs only six code points: `☰` (U+2630), `✎` (U+270E), and `⏸` (U+23F8)
+from Symbols 2, and `↳` (U+21B3), `⤡`/`⤢` (U+2921/U+2922) from Math. Everything else in
+those ranges is unrendered, and a broad range would silently paint a future glyph from the
+bundled face instead of surfacing a new host dependency.
+
+**Decision.** `src/web/public/fonts/` keeps the same two OFL faces and file names, but each
+is now a fontTools subset of the D186 source containing only those code points.
+`styles.css` narrows the `unicode-range` values to `U+23F8, U+2630, U+270E` and
+`U+21B3, U+2921-2922`; the family names, every stack, `CAPTURE_FONT_FACES`, the Mermaid
+face wait, and the record are unchanged. `fontAssets.test.ts` pins the exact range literals
+and a 20 KB size ceiling, and the capture gate's Math sample drops U+21BA because Inter
+covers it.
+
+The subsets were generated once from the committed woff2 sources with
+`pyftsubset --flavor=woff2 --layout-features='' --no-recommended-glyphs`, retaining
+outlines, advances, and hinting. A pinned-Chrome canvas comparison at 12, 14, 18, and 28 px
+found zero differing bytes for all six glyphs, and `--check-unchanged` proves the four
+committed images did not move, so no recapture or record change is needed. The OFL text
+declares no Reserved Font Name, so the family names stay unchanged.
+
+**Alternatives.** Keeping the full faces was rejected because the build pays about 650 KB
+for six glyphs and the broad ranges hide future drift. Bundling DejaVu subsets was
+rejected for D186's license reason. Dropping `☰`/`⏸` was rejected because the exact subset
+covers them for 2.8 KB and the mobile menu and paused transcript are real UI states.
+Adding a font parser to the test suite was rejected; the exact range literals and the size
+ceiling are the guard.
+
+**Cost.** Regenerating a subset needs fontTools offline; there is no build-time dependency.
+A future symbol in these faces must be added to the subset and the range deliberately, or
+it falls back to the host and the probe reports it. The record, family union, and images
+are unchanged.

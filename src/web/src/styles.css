@@ -40,18 +40,20 @@
   src: url('/fonts/JetBrainsMono-Bold.woff2') format('woff2');
 }
 
-/* Noto Sans Symbols 2 (SIL OFL 1.1) and Noto Sans Math (SIL OFL 1.1) cover the
-   symbols Inter and JetBrains Mono do not: menu/edit/pause glyphs, the drawer
-   maximize arrows, and the arrow block. Keep each unicode-range off Basic Latin
-   and put both faces after the primary face in every stack, so normal text
-   layout never resolves to a symbol face. */
+/* Noto Sans Symbols 2 and Noto Sans Math (SIL OFL 1.1) are committed as tiny
+   subsets containing only the symbols Inter and JetBrains Mono do not cover:
+   the menu/edit/pause glyphs, the drawer maximize arrows, and the tool-result
+   arrow. Each unicode-range lists exactly those code points (never Basic Latin),
+   and both faces sit after the primary face in every stack, so normal text
+   layout never resolves to a symbol face and an unexpected glyph still surfaces
+   as a host fallback. */
 @font-face {
   font-family: 'Noto Sans Symbols 2';
   font-style: normal;
   font-weight: 400;
   font-display: block;
   src: url('/fonts/NotoSansSymbols2-Regular.woff2') format('woff2');
-  unicode-range: U+2300-23FF, U+25A0-27BF;
+  unicode-range: U+23F8, U+2630, U+270E;
 }
 
 @font-face {
@@ -60,7 +62,7 @@
   font-weight: 400;
   font-display: block;
   src: url('/fonts/NotoSansMath-Regular.woff2') format('woff2');
-  unicode-range: U+2190-21FF, U+2900-297F;
+  unicode-range: U+21B3, U+2921-2922;
 }
 
 @tailwind base;

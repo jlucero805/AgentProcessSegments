@@ -184,9 +184,10 @@ and its SHA-256
 `informational.chromeArchive`, the SPA's bundled font families in `fonts`, an empty
 `informational.fontPackages` list, and the host details used to reproduce the baseline.
 The SPA serves `Inter Variable` and `JetBrains Mono` from its own build for normal and
-monospace text, plus `Noto Sans Symbols 2` and `Noto Sans Math` for the symbols those
-faces lack. The `fonts` list is the exact union of every family Chromium used for visible
-text on any captured route; every entry must be one of those bundled faces, with no
+monospace text, plus the exact `Noto Sans Symbols 2` and `Noto Sans Math` subsets for the
+symbols those faces lack. The `fonts` list is the exact union of every family Chromium
+used for visible text on any captured route; every entry must be one of those bundled
+faces, with no
 host fallback such as `DejaVu Sans` or `DejaVu Serif`. The empty package list is
 deliberate: the capture requires no host font package. Install that build with
 `node scripts/e2e/install-capture-chrome.mjs` to verify the recorded archive while
@@ -1154,8 +1155,8 @@ image timestamps). The spawned brain, its terminal daemon, and the capture brows
 get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*`
 settings, credentials, `LANG`, and `TZ` cannot change the staged board.
 UI text is deterministic because the SPA ships its own fonts: Inter (roman and italic),
-JetBrains Mono (regular and bold), and the regular Noto Sans Symbols 2 and Noto Sans Math
-fallbacks are committed under `src/web/public/fonts/` (SIL OFL 1.1, licenses beside the
+JetBrains Mono (regular and bold), and the exact Noto Sans Symbols 2 and Noto Sans Math
+subsets are committed under `src/web/public/fonts/` (SIL OFL 1.1, licenses beside the
 files), declared with `@font-face` in `src/web/src/styles.css`, and drawn from the app
 origin with no CDN and no `local()` source. The symbol faces carry narrow `unicode-range`
 values that exclude Basic Latin, so they supply only the captured symbols and never win

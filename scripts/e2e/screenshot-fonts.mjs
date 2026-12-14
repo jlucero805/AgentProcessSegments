@@ -1,6 +1,6 @@
 // Bundled-font readiness for the committed screenshots.
 //
-// The SPA ships Inter and JetBrains Mono plus the Noto symbol faces from
+// The SPA ships Inter and JetBrains Mono plus the Noto symbol subsets from
 // src/web/public/fonts and declares every face with `font-display: block`, so
 // page text resolves to a committed asset instead of a host font package.
 // `font-display: block` still hides text while the face loads (and gives up
@@ -48,7 +48,7 @@ export const CAPTURE_FONT_FACES = Object.freeze([
   {
     family: 'Noto Sans Math',
     sources: Object.freeze(['/fonts/NotoSansMath-Regular.woff2']),
-    text: '⤢↳↺',
+    text: '⤢⤡↳',
     faces: Object.freeze([
       { style: 'normal', weight: '400', query: '400 16px "Noto Sans Math"' },
     ]),

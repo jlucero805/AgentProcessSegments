@@ -336,7 +336,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   drawer formats clock text in the browser, so an inherited `LANG`/`TZ` would otherwise
   change the committed image. UI text no longer depends on the host: the SPA ships Inter
   (roman and italic), JetBrains Mono (regular and bold), and the Noto Sans Symbols 2 and
-  Noto Sans Math regular fallbacks from `src/web/public/fonts/` (SIL OFL 1.1, their
+  Noto Sans Math exact subsets from `src/web/public/fonts/` (SIL OFL 1.1, their
   licenses beside the faces), `@font-face` in `src/web/src/styles.css` declares them with
   `font-display: block`, the symbol faces carry Basic-Latin-free `unicode-range` values,
   `index.html` preloads the Inter roman and JetBrains Mono regular faces, and

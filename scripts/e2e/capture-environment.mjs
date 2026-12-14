@@ -23,6 +23,9 @@ export const CAPTURE_ENVIRONMENT_FILE_LABEL = 'scripts/e2e/capture-environment.j
 // The pinned record is the only place the archive checksum lives, so the
 // verified install path reads it instead of repeating the hash on a command line.
 export const CHROME_VERIFIED_INSTALL_COMMAND = 'node scripts/e2e/install-capture-chrome.mjs';
+// A warm Puppeteer cache makes install() return before it reads the archive, so
+// the opt-in proof downloads into a throwaway cache and re-hashes the bytes.
+export const CHROME_WARM_CACHE_VERIFY_COMMAND = `${CHROME_VERIFIED_INSTALL_COMMAND} --verify`;
 
 // The placeholders an operator fills in when adopting a new Chrome build. Both
 // checks share one copy so the archive-requirement block and the suggested
@@ -542,6 +545,7 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
     }
     lines.push(`  pinned archive sha256: ${archive.sha256.trim()}`);
     lines.push(`  install with the recorded archive verified: ${CHROME_VERIFIED_INSTALL_COMMAND}`);
+    lines.push(`  re-check the archive on a warm cache: ${CHROME_WARM_CACHE_VERIFY_COMMAND}`);
     lines.push('  verify the download: sha256sum <archive>');
   }
   const fontPackages = approved?.informational?.fontPackages ?? [];

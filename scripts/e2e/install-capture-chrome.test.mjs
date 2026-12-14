@@ -14,6 +14,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadApprovedEnvironment } from './capture-chrome.mjs';
+import { CHROME_WARM_CACHE_VERIFY_COMMAND } from './capture-environment.mjs';
 import {
   VERIFY_FLAG,
   installCaptureChrome,
@@ -134,20 +135,22 @@ test('a fresh install passes the recorded hash to @puppeteer/browsers', async ()
   assert.equal(result.exitCode, 0);
   assert.equal(result.reused, false);
   assert.equal(result.executablePath, target.executablePath);
-  assert.match(result.lines.join('\n'), /verified and installed Chrome for Testing/);
+  const text = result.lines.join('\n');
+  assert.match(text, /verified and installed Chrome for Testing/);
+  assert.doesNotMatch(text, /re-check the recorded archive on this warm cache/);
 });
 
 test('a cached browser is reported as reused, not freshly verified', async () => {
   const target = targetFor();
   let calls = 0;
+  let options;
 
   const result = await installCaptureChrome({
     target,
     exists: (file) => file === target.executablePath,
-    install: async (options) => {
+    install: async (received) => {
       calls += 1;
-      assert.equal(options.cacheDir, CACHE_DIR);
-      assert.equal('unpack' in options, false, 'the default install never forces a re-download');
+      options = received;
       return { executablePath: target.executablePath };
     },
   });
@@ -155,9 +158,16 @@ test('a cached browser is reported as reused, not freshly verified', async () =>
   assert.equal(calls, 1);
   assert.equal(result.ok, true);
   assert.equal(result.reused, true);
+  assert.equal(options.cacheDir, CACHE_DIR);
+  assert.equal('unpack' in options, false, 'the default install never forces a re-download');
   const text = result.lines.join('\n');
   assert.match(text, /reused Chrome for Testing/);
   assert.match(text, /was not re-verified/);
+  assert.ok(
+    result.lines.includes(
+      `  re-check the recorded archive on this warm cache: ${CHROME_WARM_CACHE_VERIFY_COMMAND}`,
+    ),
+  );
   assert.doesNotMatch(text, /verified and installed/);
 });
 

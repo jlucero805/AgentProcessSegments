@@ -3,7 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { formatAcceptEnvironmentCommand } from './capture-environment.mjs';
+import {
+  CHROME_WARM_CACHE_VERIFY_COMMAND,
+  formatAcceptEnvironmentCommand,
+} from './capture-environment.mjs';
 import {
   CHROME_PATH_ENV,
   DEFAULT_ENVIRONMENT_FILE,
@@ -205,8 +208,30 @@ test('a record archive wins over a non-linux host', () => {
     text,
     /install with the recorded archive verified: node scripts\/e2e\/install-capture-chrome\.mjs/,
   );
+  assert.ok(
+    text
+      .split('\n')
+      .includes(`  re-check the archive on a warm cache: ${CHROME_WARM_CACHE_VERIFY_COMMAND}`),
+  );
   assert.match(text, /verify the download: sha256sum <archive>/);
   assert.doesNotMatch(text, /mac-arm64/);
+});
+
+test('a record without an archive hash omits the warm-cache hint', () => {
+  const record = {
+    chromeVersion: PINNED,
+    platform: 'linux',
+    arch: 'x64',
+    informational: {},
+  };
+
+  const text = describeChromeResolutionFailure(
+    { ok: false, reason: 'not-installed', version: PINNED },
+    { record, hostPlatform: 'linux', hostArch: 'x64' },
+  ).join('\n');
+
+  assert.doesNotMatch(text, /re-check the archive on a warm cache/);
+  assert.doesNotMatch(text, /install-capture-chrome\.mjs/);
 });
 
 test('an unresolvable cache and a versionless request stay distinct', async () => {

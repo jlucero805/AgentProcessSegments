@@ -382,6 +382,7 @@ test('the README documents the capture environment and check mode', () => {
   assert.match(readme, /--accept-environment-change/);
   assert.match(readme, /capture-environment\.json/);
   assert.match(readme, /install-capture-chrome\.mjs/);
+  assert.match(readme, /node scripts\/e2e\/install-capture-chrome\.mjs --verify/);
   assert.doesNotMatch(
     readme,
     /apt-get install[^\n]*fonts-dejavu/,

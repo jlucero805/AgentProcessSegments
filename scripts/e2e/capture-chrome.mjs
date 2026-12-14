@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   CAPTURE_ENVIRONMENT_FILE_LABEL,
   CHROME_VERIFIED_INSTALL_COMMAND,
+  CHROME_WARM_CACHE_VERIFY_COMMAND,
   chromeDownloadUrl,
   chromeInstallCommand,
   formatAcceptEnvironmentCommand,
@@ -243,6 +244,7 @@ export function describeChromeResolutionFailure(
     if (isNonEmptyString(archive.sha256)) {
       lines.push(`  pinned archive sha256: ${archive.sha256.trim()}`);
       lines.push(`  install with the recorded archive verified: ${CHROME_VERIFIED_INSTALL_COMMAND}`);
+      lines.push(`  re-check the archive on a warm cache: ${CHROME_WARM_CACHE_VERIFY_COMMAND}`);
     }
     lines.push('  verify the download: sha256sum <archive>');
   }

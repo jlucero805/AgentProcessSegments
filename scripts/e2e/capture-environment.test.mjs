@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   CAPTURE_BROWSER_ARGS,
   CHROME_VERIFIED_INSTALL_COMMAND,
+  CHROME_WARM_CACHE_VERIFY_COMMAND,
   chromeDownloadUrl,
   chromeInstallCommand,
   compareCaptureFingerprints,
@@ -242,6 +243,11 @@ test('describeEnvironmentMismatches names the fields, the pin, and both delibera
     text,
     /install with the recorded archive verified: node scripts\/e2e\/install-capture-chrome\.mjs/,
   );
+  assert.ok(
+    text.split('\n').includes(
+      `  re-check the archive on a warm cache: ${CHROME_WARM_CACHE_VERIFY_COMMAND}`,
+    ),
+  );
   assert.match(text, /verify the download: sha256sum <archive>/);
   assert.match(text, /host font packages: none \(all captured glyphs are bundled\)/);
   assert.match(text, /APS_SCREENSHOT_CHROME_PATH/);
@@ -250,6 +256,20 @@ test('describeEnvironmentMismatches names the fields, the pin, and both delibera
     text,
     /^ {4}node scripts\/screenshots\.mjs --accept-environment-change --chrome-archive-revision=<digits> --chrome-archive-sha256=<64 lowercase hex>$/m,
   );
+});
+
+test('the warm-cache hint is omitted when the record has no archive hash', () => {
+  const noArchive = {
+    ...approvedRecord,
+    informational: { ...approvedRecord.informational, chromeArchive: undefined },
+  };
+  const text = describeEnvironmentMismatches({
+    approved: noArchive,
+    mismatches: [{ field: 'chrome version', expected: '159.0.8154.59', actual: '158.0.8127.91' }],
+  }).join('\n');
+
+  assert.doesNotMatch(text, /re-check the archive on a warm cache/);
+  assert.doesNotMatch(text, /install-capture-chrome\.mjs/);
 });
 
 function refusalFor(overrides) {
@@ -332,6 +352,10 @@ test('the install command and download URL follow the approved build', () => {
   assert.equal(
     CHROME_VERIFIED_INSTALL_COMMAND,
     'node scripts/e2e/install-capture-chrome.mjs',
+  );
+  assert.equal(
+    CHROME_WARM_CACHE_VERIFY_COMMAND,
+    `${CHROME_VERIFIED_INSTALL_COMMAND} --verify`,
   );
   assert.equal(chromeDownloadUrl(approvedRecord.chromeVersion, 'plan9', 'vax'), null);
 });

@@ -197,10 +197,11 @@ reuse instead of calling it a fresh proof. To prove the record on a warm cache, 
 `node scripts/e2e/install-capture-chrome.mjs --verify`: it downloads the archive into a
 fresh throwaway Puppeteer cache with `unpack: false`, re-checks the SHA-256, prints the
 expected and actual values on a mismatch, deletes the download, and never touches the real
-cache. `--verify` needs the network, so it is never part of `npm test`, lint, or the
-default install path. The clean-host smoke remains the fresh-install-plus-capture proof.
-The direct `npx puppeteer browsers install chrome@...` command installs the build without
-checking the record's hash. The run resolves the exact build
+cache. The reuse message and the capture refusal hints print that command when the record
+has an archive hash. `--verify` needs the network, so it is never part of `npm test`, lint,
+or the default install path. The clean-host smoke remains the fresh-install-plus-capture
+proof. The direct `npx puppeteer browsers install chrome@...` command installs the build
+without checking the record's hash. The run resolves the exact build
 from the Puppeteer cache, or from `APS_SCREENSHOT_CHROME_PATH` when you point it at an
 existing copy. If that build is missing or unresolvable, the refusal prints the record's
 archive URL, revision, and SHA-256; the host triple is used only for a bootstrap run that

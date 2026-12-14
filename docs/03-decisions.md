@@ -4962,11 +4962,13 @@ already in the Puppeteer cache, `install()` returns the existing executable befo
 the archive, so a warm local run is reported as a reuse, not a fresh proof. Proving the
 record on a warm cache needs the opt-in `--verify` mode, one extra archive download, and
 network access, so it never runs in `npm test`, lint, or the default install path. The
-clean-host smoke remains the fresh-install-plus-capture proof. A changed Chrome build still
-needs its own download and checksum in the record, and a checksum-only edit still does not
-force a recapture. The helper depends on `@puppeteer/browsers` exposing `expectedHash`; the
-pinned Puppeteer 26.0.0 resolves `@puppeteer/browsers` 3.3.1, and the record's
-informational Puppeteer 26.1.0 resolves 3.3.2, both of which support it.
+default reuse message and the capture refusal hints name that command when the record
+carries an archive hash. The clean-host smoke remains the fresh-install-plus-capture proof.
+A changed Chrome build still needs its own download and checksum in the record, and a
+checksum-only edit still does not force a recapture. The helper depends on
+`@puppeteer/browsers` exposing `expectedHash`; the pinned Puppeteer 26.0.0 resolves
+`@puppeteer/browsers` 3.3.1, and the record's informational Puppeteer 26.1.0 resolves
+3.3.2, both of which support it.
 
 ## D185. A board drop must start in this board
 

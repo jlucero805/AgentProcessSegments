@@ -382,7 +382,13 @@ test('the README documents the capture environment and check mode', () => {
   assert.match(readme, /--accept-environment-change/);
   assert.match(readme, /capture-environment\.json/);
   assert.match(readme, /install-capture-chrome\.mjs/);
-  assert.match(readme, /fonts-dejavu-core/);
+  assert.doesNotMatch(
+    readme,
+    /apt-get install[^\n]*fonts-dejavu/,
+    'the install command must not require a host font package',
+  );
+  assert.match(readme, /Noto Sans Symbols 2/);
+  assert.match(readme, /Noto Sans Math/);
   assert.ok(
     record.fonts.includes('Inter Variable'),
     'the record must name the bundled app family',
@@ -418,12 +424,18 @@ test('the committed environment record is the documented pin', () => {
   ]);
   assert.ok(record.fonts.length > 0, 'the record must pin at least one font family');
   assert.ok(
-    record.fonts.some((family) => family !== 'DejaVu Sans'),
-    'the record must name the bundled UI font, not only the host fallback',
+    record.fonts.includes('Inter Variable'),
+    'the record must name the bundled UI font',
   );
-  assert.ok(
-    record.informational.fontPackages.length > 0,
-    'the record must name the host font package behind the non-inter glyph fallbacks',
+  assert.equal(
+    record.fonts.some((family) => /dejavu/i.test(family)),
+    false,
+    'the record must not depend on a host DejaVu family',
+  );
+  assert.deepEqual(
+    record.informational.fontPackages,
+    [],
+    'no host font package is part of the capture contract',
   );
   assert.match(record.informational.chromeArchive.revision, /^\d+$/);
   assert.match(record.informational.chromeArchive.sha256, /^[0-9a-f]{64}$/);

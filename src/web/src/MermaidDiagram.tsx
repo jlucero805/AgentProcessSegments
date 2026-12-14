@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { loadMermaid } from './mermaid';
+import { loadMermaid, waitForDiagramFonts } from './mermaid';
 import { Spinner } from './ui';
 
 interface MermaidDiagramProps {
@@ -27,6 +27,8 @@ export function MermaidDiagram({ source }: MermaidDiagramProps) {
     void (async () => {
       try {
         const mermaid = await loadMermaid();
+        if (cancelled) return;
+        await waitForDiagramFonts();
         if (cancelled) return;
         const { svg } = await mermaid.render(renderId, source);
         if (!cancelled) setRendered({ source, state: { status: 'ready', svg } });

@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2183 vitest cases: 1415 server across 72 files (one environmental root-skip) and 768 web across 50 files, all green.
+- 2186 vitest cases: 1415 server across 72 files (one environmental root-skip) and 771 web across 50 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + web static guards + shell + actionlint
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1415 server + 768 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1415 server + 771 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -335,14 +335,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   browser (`SCREENSHOT_BROWSER_PINS`, `CAPTURE_BROWSER_ARGS`, `--lang=en-US`): the master
   drawer formats clock text in the browser, so an inherited `LANG`/`TZ` would otherwise
   change the committed image. UI text no longer depends on the host: the SPA ships Inter
-  (roman and italic) and JetBrains Mono (regular and bold) from
-  `src/web/public/fonts/` (SIL OFL 1.1, `OFL.txt` and `OFL-JetBrainsMono.txt` beside the
-  faces), `@font-face` in `src/web/src/styles.css` declares them with `font-display:
-  block`, `index.html` preloads the Inter roman and JetBrains Mono regular faces, and
-  `captureStableShot` explicitly loads and waits for every declared face of both families
-  through `scripts/e2e/screenshot-fonts.mjs` before every shot. `@font-face` never takes a
-  `local()` source or a third-party URL: a host-installed face or a CDN would put the
-  committed bytes back under someone else's control. The shared mono stack in
+  (roman and italic), JetBrains Mono (regular and bold), and the Noto Sans Symbols 2 and
+  Noto Sans Math regular fallbacks from `src/web/public/fonts/` (SIL OFL 1.1, their
+  licenses beside the faces), `@font-face` in `src/web/src/styles.css` declares them with
+  `font-display: block`, the symbol faces carry Basic-Latin-free `unicode-range` values,
+  `index.html` preloads the Inter roman and JetBrains Mono regular faces, and
+  `captureStableShot` explicitly loads and waits for every declared face of every bundled
+  family through `scripts/e2e/screenshot-fonts.mjs` before every shot. `@font-face` never
+  takes a `local()` source or a third-party URL: a host-installed face or a CDN would put
+  the committed bytes back under someone else's control. The shared mono stack in
   `src/web/src/fonts.ts` is first in Tailwind and both xterm surfaces, disables coding
   ligatures, and triggers a remeasure/re-fit after the two weights load. The terminal
   publishes its fitted `cols`/`rows`; the capture refuses a fit narrower than the staged
@@ -534,23 +535,23 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   A headless Chromium on this host needs the usual shared libraries (`libnss3`,
   `libnspr4`, `libatk*`, `libgbm1`, `libasound2`, …). The scheduled/opt-in
   `screenshot-smoke` workflow source installs the capture's pinned Chrome for Testing
-  build and the `fonts-dejavu-core` symbol fallback, then runs
-  `scripts/screenshot-byte-stability.mjs` (two
-  independent captures into throwaway directories, each under a different `TMPDIR`) before
+  build, removes any DejaVu package the runner supplies and fails if a DejaVu family
+  survives, then runs `scripts/screenshot-byte-stability.mjs` (two independent captures
+  into throwaway directories, each under a different `TMPDIR`), a
+  `scripts/screenshots.mjs --check-unchanged` pass, and finally
   `scripts/screenshot-smoke.sh` after it is published; the smoke refuses an active
-  `agent-process-segments-terminal.service` and requires the capture's persistent-daemon
-  proof plus a fresh `terminal.png`.
+  `agent-process-segments-terminal.service`, a host with a DejaVu family, and requires the
+  capture's persistent-daemon proof plus a fresh `terminal.png`.
   `scripts/screenshot-smoke.test.mjs` guards that wiring, and checks the installed build
-  and fonts against `scripts/e2e/capture-environment.json`, without a browser.
+  and bundled fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The visible Skills and Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
   `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
   database/data/config tree and cannot change committed image bytes.
   The interactive capture pins the same exact build and font set in that record
-  (`chrome@159.0.8154.59` with the bundled `Inter` and `JetBrains Mono` families the SPA
-  serves, plus any host fallback the captured routes report such as `DejaVu Sans`/
-  `DejaVu Serif`; `fonts-dejavu-core` is the host package behind those fallbacks, while
-  `fonts-dejavu-mono` is only its dependency and not a captured family), resolves it from
-  the Puppeteer cache or `APS_SCREENSHOT_CHROME_PATH`,
+  (`chrome@159.0.8154.59` with the bundled `Inter`, `JetBrains Mono`, `Noto Sans
+  Symbols 2`, and `Noto Sans Math` families the SPA serves, and an empty host font
+  package list), resolves it from the Puppeteer cache or
+  `APS_SCREENSHOT_CHROME_PATH`,
   and refuses to capture or publish when the Chrome build, OS family/arch, viewport,
   locale/timezone, exact font family union, or flags differ from the record;
   `--accept-environment-change` is the deliberate opt-in that republishes every image and
@@ -583,7 +584,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   every page into `docs/screenshots/.staging-*`,
   validates the staged PNG dimensions, and only then replaces the committed images with
   a synchronous rename/rollback transaction. Before every shot it loads and waits for
-  every declared Inter and JetBrains Mono face
+  every declared bundled face
   (`scripts/e2e/screenshot-fonts.mjs`), then blurs the active
   element, clears the selection, and disables carets, animations, and transitions through
   `scripts/e2e/screenshot-stability.mjs`; that helper's unit test runs without Puppeteer,
@@ -611,8 +612,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   label through `scripts/e2e/fixture-id.mjs` (`fixtureId()`), so wall-clock time and a
   fresh UUID cannot alter the committed images. Moving the pin, adding or renaming a
   `fixtureId()` label, or changing the locale/font/browser record in
-  `scripts/e2e/capture-environment.json` (bundled Inter and JetBrains Mono, a host
-  fallback, `--lang=en-US`, the Chrome for Testing build) changes
+  `scripts/e2e/capture-environment.json` (the bundled Inter, JetBrains Mono, Noto Sans
+  Symbols 2, and Noto Sans Math faces, no host font package, `--lang=en-US`, the Chrome
+  for Testing build) changes
   `docs/screenshots/*.png` on purpose. Capture the full set once, review it, and commit
   that single output; never land it as a routine refresh or let CI or a later run
   silently absorb the bytes. The visible Skills and Terminal root is a literal in

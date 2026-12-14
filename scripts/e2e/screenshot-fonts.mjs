@@ -1,13 +1,14 @@
 // Bundled-font readiness for the committed screenshots.
 //
-// The SPA ships Inter and JetBrains Mono from src/web/public/fonts and declares
-// every face with `font-display: block`, so page text resolves to a committed
-// asset instead of a host font package. `font-display: block` still hides text
-// while the face loads (and gives up after three seconds), so a capture taken
-// too early can rasterize the fallback stack, or nothing, and change the
-// committed bytes. Before every shot the capture explicitly loads the declared
-// weights/styles, waits for the document's fonts to settle, and requires every
-// declared face to report `loaded`.
+// The SPA ships Inter and JetBrains Mono plus the Noto symbol faces from
+// src/web/public/fonts and declares every face with `font-display: block`, so
+// page text resolves to a committed asset instead of a host font package.
+// `font-display: block` still hides text while the face loads (and gives up
+// after three seconds), so a capture taken too early can rasterize the fallback
+// stack, or nothing, and change the committed bytes. Before every shot the
+// capture explicitly loads the declared weights/styles, waits for the
+// document's fonts to settle, and requires every declared face to report
+// `loaded`.
 //
 // The face list is the gate, not `document.fonts.check()`: `check()` returns
 // true when no `@font-face` matches the family (an unavailable system font
@@ -34,6 +35,24 @@ export const CAPTURE_FONT_FACES = Object.freeze([
       { style: 'normal', weight: '700', query: '700 16px "JetBrains Mono"' },
     ]),
   },
+  {
+    // The unicode-range on these faces excludes the default space, so the gate
+    // must ask for a glyph the face declares; otherwise it never loads.
+    family: 'Noto Sans Symbols 2',
+    sources: Object.freeze(['/fonts/NotoSansSymbols2-Regular.woff2']),
+    text: '☰✎⏸',
+    faces: Object.freeze([
+      { style: 'normal', weight: '400', query: '400 16px "Noto Sans Symbols 2"' },
+    ]),
+  },
+  {
+    family: 'Noto Sans Math',
+    sources: Object.freeze(['/fonts/NotoSansMath-Regular.woff2']),
+    text: '⤢↳↺',
+    faces: Object.freeze([
+      { style: 'normal', weight: '400', query: '400 16px "Noto Sans Math"' },
+    ]),
+  },
 ]);
 
 export const CAPTURE_FONT_TIMEOUT_MS = 15_000;
@@ -57,8 +76,14 @@ function normalized(value) {
 export async function loadCaptureFonts(families, doc = globalThis.document) {
   const fonts = doc?.fonts;
   if (typeof fonts?.load !== 'function') return;
-  const queries = families.flatMap((family) => family.faces.map((face) => face.query));
-  await Promise.allSettled(queries.map((query) => Promise.resolve().then(() => fonts.load(query))));
+  const requests = families.flatMap((family) =>
+    family.faces.map((face) => ({ query: face.query, text: family.text })),
+  );
+  await Promise.allSettled(
+    requests.map(({ query, text }) =>
+      Promise.resolve().then(() => (text ? fonts.load(query, text) : fonts.load(query))),
+    ),
+  );
 }
 
 /**
@@ -68,7 +93,9 @@ export async function loadCaptureFonts(families, doc = globalThis.document) {
  * `page.evaluate`; it must not read module-scope bindings. `doc` is injectable
  * so the unit test can supply a fake FontFaceSet.
  */
-export function readCaptureFontState(family, doc = globalThis.document) {
+export function readCaptureFontState(spec, doc = globalThis.document) {
+  const family = typeof spec === 'string' ? spec : (spec?.family ?? '');
+  const text = typeof spec === 'string' ? undefined : spec?.text;
   const normalize = (value) =>
     String(value ?? '')
       .replace(/["']/g, '')
@@ -93,7 +120,8 @@ export function readCaptureFontState(family, doc = globalThis.document) {
   let check = null;
   if (typeof fonts?.check === 'function') {
     try {
-      check = fonts.check(`16px "${family}"`) === true;
+      const query = `16px "${family}"`;
+      check = (text ? fonts.check(query, text) : fonts.check(query)) === true;
     } catch {
       check = null;
     }
@@ -183,7 +211,9 @@ export async function waitForCaptureFonts(
   for (;;) {
     try {
       states = await Promise.all(
-        families.map((family) => page.evaluate(readCaptureFontState, family.family)),
+        families.map((family) =>
+          page.evaluate(readCaptureFontState, { family: family.family, text: family.text }),
+        ),
       );
     } catch (error) {
       throw new Error(

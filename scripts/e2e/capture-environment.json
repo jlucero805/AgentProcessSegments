@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "recordedAt": "2026-12-12",
+  "recordedAt": "2026-12-14",
   "chromeVersion": "159.0.8154.59",
   "platform": "linux",
   "arch": "x64",
@@ -12,10 +12,10 @@
   "locale": "en_US.UTF-8",
   "timezone": "UTC",
   "fonts": [
-    "DejaVu Sans",
-    "DejaVu Serif",
     "Inter Variable",
-    "JetBrains Mono"
+    "JetBrains Mono",
+    "Noto Sans Math",
+    "Noto Sans Symbols 2"
   ],
   "flags": [
     "--no-sandbox",
@@ -25,9 +25,7 @@
   ],
   "informational": {
     "osRelease": "ubuntu-26.04",
-    "fontPackages": [
-      "fonts-dejavu-core 2.37-8build1"
-    ],
+    "fontPackages": [],
     "puppeteerVersion": "26.1.0",
     "chromeArchive": {
       "revision": "1739869",

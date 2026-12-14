@@ -231,27 +231,22 @@ test('an invalid record fails before any file is written', (t) => {
   assert.equal(existsSync(file), false);
 });
 
-test('host extras record the distro, pinned font packages, and Puppeteer version', () => {
+test('host extras record the distro, no font packages, and the Puppeteer version', () => {
   const extras = readHostExtras({
     platform: 'linux',
     readFile: (file) => {
       assert.equal(file, '/etc/os-release');
       return OS_RELEASE;
     },
-    exec: (command, args) => {
-      assert.equal(command, 'dpkg-query');
-      assert.deepEqual(args.slice(-1), ['fonts-dejavu-core']);
-      return {
-        status: 0,
-        stdout: 'fonts-dejavu-core 2.37-8build1\n',
-      };
+    exec: () => {
+      throw new Error('dpkg-query must not run with an empty font package pin');
     },
     resolvePuppeteerVersion: () => '26.0.0',
   });
 
   assert.deepEqual(extras, {
     osRelease: 'ubuntu-26.04',
-    fontPackages: ['fonts-dejavu-core 2.37-8build1'],
+    fontPackages: [],
     puppeteerVersion: '26.0.0',
   });
   assert.equal(JSON.stringify(extras).includes(os.homedir()), false);
@@ -281,10 +276,11 @@ test('host extras degrade instead of failing the capture', () => {
   assert.deepEqual(mac, { osRelease: null, fontPackages: [], puppeteerVersion: null });
 });
 
-test('the record includes the font package set the capture prints', () => {
+test('the record includes no host font package', () => {
   const file = readFileSync(DEFAULT_ENVIRONMENT_FILE, 'utf8');
-  assert.match(file, /fonts-dejavu-core 2\.37-8build1/);
-  assert.doesNotMatch(file, /fonts-dejavu-mono 2\.37-8build1/);
+  const record = JSON.parse(file);
+  assert.deepEqual(record.informational.fontPackages, []);
+  assert.doesNotMatch(file, /fonts-dejavu/);
   assert.doesNotMatch(file, /\/root|\/Users|@/);
 });
 

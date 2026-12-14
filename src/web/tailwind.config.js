@@ -5,9 +5,18 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: [
+          'Inter',
+          "'Noto Sans Symbols 2'",
+          "'Noto Sans Math'",
+          'system-ui',
+          '-apple-system',
+          'sans-serif',
+        ],
         mono: [
           'JetBrains Mono',
+          "'Noto Sans Symbols 2'",
+          "'Noto Sans Math'",
           'ui-monospace',
           'SFMono-Regular',
           'Menlo',

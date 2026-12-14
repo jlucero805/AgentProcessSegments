@@ -635,7 +635,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2183 vitest cases (one environmental root-skip): 1415 server across 72 files and 768 web across 50 files.
+- 2186 vitest cases (one environmental root-skip): 1415 server across 72 files and 771 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -782,16 +782,17 @@ built and vended by the brain; real-CLI verification is still pending.
   `workflow_dispatch`, and on a pull request labeled `screenshot-smoke`. It installs a
   pinned Puppeteer and the recorded Chrome for Testing through
   `scripts/e2e/install-capture-chrome.mjs`, which verifies the archive SHA-256 and fails
-  on a mismatch. It refuses an active `agent-process-segments-terminal.service`, runs the
-  two-run
-  `scripts/screenshot-byte-stability.mjs` check with a different `TMPDIR` per run, and
-  then runs `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs the
-  persistent-daemon proof and rewrites `docs/screenshots/terminal.png` during the run;
-  no capture is added to the normal push/PR CI job. The UI fonts are not installed by the
-  job: the SPA serves Inter and JetBrains Mono from its own build
-  (`src/web/public/fonts/`), so the only font package the smoke installs is
-  `fonts-dejavu-core` for the DejaVu Sans/Serif glyph fallbacks recorded as a last-resort
-  fallback; no captured family uses DejaVu Sans Mono.
+  on a mismatch. It refuses an active `agent-process-segments-terminal.service`, removes
+  any DejaVu package the runner supplies and fails if `fc-list` still finds a DejaVu
+  family, runs the two-run `scripts/screenshot-byte-stability.mjs` check with a different
+  `TMPDIR` per run, then runs `node scripts/screenshots.mjs --check-unchanged` against
+  that font-free host before `scripts/screenshot-smoke.sh`. The smoke fails unless the
+  capture logs the persistent-daemon proof and rewrites `docs/screenshots/terminal.png`
+  during the run; no capture is added to the normal push/PR CI job. The UI fonts are not
+  installed by the job: the SPA serves Inter, JetBrains Mono, Noto Sans Symbols 2, and
+  Noto Sans Math from its own build (`src/web/public/fonts/`). The capture record's
+  `informational.fontPackages` is empty, so the smoke installs no font package; the shell
+  smoke also refuses a host that still has a DejaVu family.
 
 ## Deviations from the spec
 

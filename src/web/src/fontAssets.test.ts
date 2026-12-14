@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { MONO_FONT_STACK } from './fonts';
 import { MERMAID_FONT_FAMILY } from './mermaid';
 
 // The committed screenshots render text with the fonts this app ships, so these
@@ -19,6 +20,8 @@ const INTER_ROMAN_URL = '/fonts/InterVariable.woff2';
 const INTER_ITALIC_URL = '/fonts/InterVariable-Italic.woff2';
 const MONO_REGULAR_URL = '/fonts/JetBrainsMono-Regular.woff2';
 const MONO_BOLD_URL = '/fonts/JetBrainsMono-Bold.woff2';
+const SYMBOLS_URL = '/fonts/NotoSansSymbols2-Regular.woff2';
+const MATH_URL = '/fonts/NotoSansMath-Regular.woff2';
 
 /** The `@font-face` blocks in styles.css, in source order. */
 function fontFaces() {
@@ -37,32 +40,57 @@ function faceWith(family: string, style: string, weight: string) {
   );
 }
 
+type CodePointRange = readonly [start: number, end: number];
+
+/** The `unicode-range` entries of one `@font-face` block. */
+function unicodeRanges(block: string): CodePointRange[] {
+  const value = /unicode-range:\s*([^;]+);/.exec(block)?.[1];
+  if (!value) return [];
+  return value.split(',').map((entry) => {
+    const [start, end = start] = entry.trim().replace(/^U\+/i, '').split('-');
+    return [Number.parseInt(start, 16), Number.parseInt(end, 16)] as const;
+  });
+}
+
+function covers(block: string, codePoint: number): boolean {
+  return unicodeRanges(block).some(([start, end]) => start <= codePoint && codePoint <= end);
+}
+
+function overlapsBasicLatin(block: string): boolean {
+  return unicodeRanges(block).some(([start, end]) => start <= 0x7e && end >= 0x20);
+}
+
 const WOFF2_FILES: ReadonlyArray<readonly [string, number]> = [
   ['InterVariable.woff2', 100_000],
   ['InterVariable-Italic.woff2', 100_000],
   ['JetBrainsMono-Regular.woff2', 80_000],
   ['JetBrainsMono-Bold.woff2', 80_000],
+  ['NotoSansSymbols2-Regular.woff2', 300_000],
+  ['NotoSansMath-Regular.woff2', 200_000],
+];
+
+const OFL_LICENSES: ReadonlyArray<readonly [string, string]> = [
+  ['OFL.txt', 'Copyright (c) 2016 The Inter Project Authors'],
+  ['OFL-JetBrainsMono.txt', 'Copyright 2020 The JetBrains Mono Project Authors'],
+  ['OFL-NotoSansSymbols2.txt', 'Copyright 2022 The Noto Project Authors'],
+  ['OFL-NotoSansMath.txt', 'Copyright 2022 The Noto Project Authors'],
 ];
 
 describe('bundled UI fonts', () => {
-  it('ships every face as woff2 with both OFL licenses beside them', () => {
+  it('ships every face as woff2 with its OFL license beside it', () => {
     for (const [file, minimum] of WOFF2_FILES) {
       const buffer = readFileSync(path.join(fontsDir, file));
       expect(buffer.subarray(0, 4).toString('latin1')).toBe('wOF2');
       expect(buffer.byteLength).toBeGreaterThan(minimum);
     }
 
-    const interLicensePath = path.join(fontsDir, 'OFL.txt');
-    const interLicense = readFileSync(interLicensePath, 'utf8');
-    expect(interLicense).toContain('SIL OPEN FONT LICENSE Version 1.1');
-    expect(interLicense).toContain('Copyright (c) 2016 The Inter Project Authors');
-    expect(statSync(interLicensePath).size).toBeGreaterThan(1_000);
-
-    const monoLicensePath = path.join(fontsDir, 'OFL-JetBrainsMono.txt');
-    const monoLicense = readFileSync(monoLicensePath, 'utf8');
-    expect(monoLicense).toContain('SIL OPEN FONT LICENSE Version 1.1');
-    expect(monoLicense).toContain('Copyright 2020 The JetBrains Mono Project Authors');
-    expect(statSync(monoLicensePath).size).toBeGreaterThan(1_000);
+    for (const [file, copyright] of OFL_LICENSES) {
+      const licensePath = path.join(fontsDir, file);
+      const license = readFileSync(licensePath, 'utf8');
+      expect(license).toContain('SIL OPEN FONT LICENSE Version 1.1');
+      expect(license).toContain(copyright);
+      expect(statSync(licensePath).size).toBeGreaterThan(1_000);
+    }
   });
 
   it('declares the Inter faces from the app origin with a blocking display policy', () => {
@@ -92,6 +120,31 @@ describe('bundled UI fonts', () => {
     }
   });
 
+  it('declares the symbol faces with bounded ranges for captured glyphs', () => {
+    const symbols = faceWith('Noto Sans Symbols 2', 'normal', '400');
+    const math = faceWith('Noto Sans Math', 'normal', '400');
+    expect(symbols).toBeDefined();
+    expect(math).toBeDefined();
+    expect(facesFor('Noto Sans Symbols 2')).toHaveLength(1);
+    expect(facesFor('Noto Sans Math')).toHaveLength(1);
+    expect(symbols).toContain(`url('${SYMBOLS_URL}') format('woff2')`);
+    expect(math).toContain(`url('${MATH_URL}') format('woff2')`);
+
+    for (const block of [symbols!, math!]) {
+      expect(block).toContain('font-display: block;');
+      expect(overlapsBasicLatin(block)).toBe(false);
+    }
+
+    // The ranges must cover the glyphs the captured UI uses, not every symbol
+    // the upstream fonts happen to ship.
+    for (const codePoint of [0x2630, 0x270e, 0x23f8]) {
+      expect(covers(symbols!, codePoint)).toBe(true);
+    }
+    for (const codePoint of [0x2921, 0x2922, 0x21b3, 0x21ba]) {
+      expect(covers(math!, codePoint)).toBe(true);
+    }
+  });
+
   it('never lets a local or remote source win over a committed asset', () => {
     for (const block of fontFaces()) {
       expect(block).not.toMatch(/local\(/);
@@ -102,13 +155,16 @@ describe('bundled UI fonts', () => {
 
   it('keeps the sans stack and puts the bundled mono face first', () => {
     expect(stylesCss).toMatch(
-      /:root\s*\{\s*font-family:\s*Inter,\s*system-ui,\s*-apple-system,\s*sans-serif;/,
+      /:root\s*\{\s*font-family:\s*Inter,\s*'Noto Sans Symbols 2',\s*'Noto Sans Math',\s*system-ui,\s*-apple-system,\s*sans-serif;/,
     );
     expect(tailwindConfig).toMatch(
-      /sans:\s*\['Inter',\s*'system-ui',\s*'-apple-system',\s*'sans-serif'\]/,
+      /sans:\s*\[\s*'Inter',\s*"'Noto Sans Symbols 2'",\s*"'Noto Sans Math'",\s*'system-ui',\s*'-apple-system',\s*'sans-serif',?\s*\]/,
     );
     expect(tailwindConfig).toMatch(
-      /mono:\s*\[\s*'JetBrains Mono',\s*'ui-monospace',\s*'SFMono-Regular',\s*'Menlo',\s*'Consolas',\s*'monospace',?\s*\]/,
+      /mono:\s*\[\s*'JetBrains Mono',\s*"'Noto Sans Symbols 2'",\s*"'Noto Sans Math'",\s*'ui-monospace',\s*'SFMono-Regular',\s*'Menlo',\s*'Consolas',\s*'monospace',?\s*\]/,
+    );
+    expect(MONO_FONT_STACK).toBe(
+      "'JetBrains Mono', 'Noto Sans Symbols 2', 'Noto Sans Math', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
     );
     expect(stylesCss).toMatch(
       /\.font-mono,\s*code,\s*pre,\s*kbd,\s*samp\s*\{\s*font-variant-ligatures:\s*none;\s*font-feature-settings:\s*'calt' 0,\s*'liga' 0;/,
@@ -134,7 +190,12 @@ describe('bundled UI fonts', () => {
   });
 
   it('renders Mermaid labels with the app stack', () => {
-    expect(MERMAID_FONT_FAMILY).toBe("'Inter', system-ui, -apple-system, sans-serif");
-    expect(stylesCss).toContain(MERMAID_FONT_FAMILY.replace(/'/g, ''));
+    expect(MERMAID_FONT_FAMILY).toBe(
+      "'Inter', 'Noto Sans Symbols 2', 'Noto Sans Math', system-ui, -apple-system, sans-serif",
+    );
+    expect(stylesCss.replace(/'/g, '')).toContain(MERMAID_FONT_FAMILY.replace(/'/g, ''));
+    expect(stylesCss).toMatch(
+      /body\s*>\s*svg\s+text,\s*\[data-testid='help-article'\]\s+svg\s+text\s*\{[^}]*font-family:[^;]*Inter[^;]*Noto Sans Symbols 2[^;]*Noto Sans Math[^;]*sans-serif\s*!important;/,
+    );
   });
 });

@@ -4987,3 +4987,47 @@ path is the one that matters.
 must drag it in the board that renders it. A foreign drop no longer has its browser default
 suppressed, which is the intended behaviour change. The board keeps two drag types and one
 more gate per handler; there is no server, schema, or API change.
+
+## D186. The capture bundles both symbol faces and records no host font package
+
+**Context.** D179 bundled Inter and JetBrains Mono, D180 widened the environment
+fingerprint to every captured route, and D182 narrowed the host package pin to
+`fonts-dejavu-core` because no captured family used DejaVu Sans Mono. The remaining host
+dependency supplied `DejaVu Sans` and `DejaVu Serif` for symbols outside the bundled
+faces. The captured UI uses `☰` (U+2630), `✎` (U+270E), `⏸` (U+23F8), and `⤡`/`⤢`
+(U+2921/U+2922), none of which Inter or JetBrains Mono covers. Noto Sans Symbols 2 (OFL)
+covers the menu, edit, and pause glyphs but omits U+2921/U+2922; Noto Sans Math (OFL)
+covers those and the arrow block.
+
+**Decision.** `src/web/public/fonts/` commits the Noto Sans Symbols 2 and Noto Sans Math
+woff2 subsets with their OFL texts. `styles.css` declares both faces at weight 400 with
+`font-display: block`, app-origin URLs, and narrow `unicode-range` values that exclude
+Basic Latin (`U+2300-23FF, U+25A0-27BF` and `U+2190-21FF, U+2900-297F`). Every stack
+(`:root`, Tailwind sans/mono, `MONO_FONT_STACK`, and `MERMAID_FONT_FAMILY`) puts the
+primary face first and the symbol faces after it, so a symbol face can only supply a
+missing glyph. The capture gate loads both symbol faces with an explicit glyph sample
+because their `unicode-range` excludes the default space. Mermaid waits for the same
+faces before rendering because it measures a literal `sans-serif` alongside the configured
+family and picks the larger box; a `body > svg text` rule with `!important` pins both the
+temporary measurement text and the rendered labels to the bundled stack, so diagram
+geometry cannot follow the host's generic font. `CAPTURE_FONT_PACKAGES` is empty,
+`readFontPackages` does not run `dpkg-query` with no package names, and the record carries
+`"informational.fontPackages": []`. The clean-host workflow installs no font package,
+purges any DejaVu package, fails if `fc-list` still finds a DejaVu family, and runs a
+committed-byte `--check-unchanged` pass on that host; the shell smoke refuses a DejaVu
+host as well.
+
+**Alternatives.** Keeping `fonts-dejavu-core` was rejected because it preserves the host
+dependency D182 could not remove. A single Noto Sans Symbols 2 face was rejected because
+it lacks U+2921/U+2922, which the drawer and terminal maximize buttons render. Bundling
+DejaVu Sans was rejected because its Bitstream Vera/Arev license is not the OFL/Apache
+choice this work requires. Replacing the maximize glyphs with covered characters was
+rejected because it changes UI copy to work around a font gap. Adding a font parser
+dependency for a cmap coverage test was rejected; the bounded ranges plus the clean-host
+capture probe are the proof.
+
+**Cost.** The web build grows by roughly 650 KB of woff2 assets and two license files. A
+future symbol outside the pinned ranges will fall back to the host, so the capture probe
+fails and the range or face must be extended deliberately. This change requires a full
+11-image recapture in one `--accept-environment-change` run; the Chrome build, viewport,
+locale, flags, and archive pin do not move.

@@ -9,6 +9,8 @@ import {
 
 const INTER = 'Inter';
 const MONO = 'JetBrains Mono';
+const SYMBOLS = 'Noto Sans Symbols 2';
+const MATH = 'Noto Sans Math';
 
 /** A FontFaceSet stand-in with the iteration, status, and check() the reader uses. */
 function fakeFonts({ status = 'loaded', faces = [], check = true, onCheck } = {}) {
@@ -17,8 +19,8 @@ function fakeFonts({ status = 'loaded', faces = [], check = true, onCheck } = {}
     *[Symbol.iterator]() {
       yield* faces;
     },
-    check(query) {
-      if (typeof onCheck === 'function') onCheck(query);
+    check(query, text) {
+      if (typeof onCheck === 'function') onCheck(query, text);
       return check;
     },
   };
@@ -29,27 +31,40 @@ function face(status, { family = INTER, style = 'normal', weight = '100 900' } =
 }
 
 function readyFamily(family) {
-  return family === INTER
-    ? {
-        status: 'loaded',
-        faces: [
-          face('loaded', { family: INTER, style: 'normal', weight: '100 900' }),
-          face('loaded', { family: INTER, style: 'italic', weight: '100 900' }),
-        ],
-        check: true,
-      }
-    : {
-        status: 'loaded',
-        faces: [
-          face('loaded', { family: MONO, style: 'normal', weight: '400' }),
-          face('loaded', { family: MONO, style: 'normal', weight: '700' }),
-        ],
-        check: true,
-      };
+  if (family === INTER) {
+    return {
+      status: 'loaded',
+      faces: [
+        face('loaded', { family: INTER, style: 'normal', weight: '100 900' }),
+        face('loaded', { family: INTER, style: 'italic', weight: '100 900' }),
+      ],
+      check: true,
+    };
+  }
+  if (family === MONO) {
+    return {
+      status: 'loaded',
+      faces: [
+        face('loaded', { family: MONO, style: 'normal', weight: '400' }),
+        face('loaded', { family: MONO, style: 'normal', weight: '700' }),
+      ],
+      check: true,
+    };
+  }
+  return {
+    status: 'loaded',
+    faces: [face('loaded', { family, style: 'normal', weight: '400' })],
+    check: true,
+  };
 }
 
 function readyStates() {
-  return { [INTER]: readyFamily(INTER), [MONO]: readyFamily(MONO) };
+  return {
+    [INTER]: readyFamily(INTER),
+    [MONO]: readyFamily(MONO),
+    [SYMBOLS]: readyFamily(SYMBOLS),
+    [MATH]: readyFamily(MATH),
+  };
 }
 
 /**
@@ -63,14 +78,16 @@ function fakePage(states, { loadError, onLoad, onRead } = {}) {
     evaluations: 0,
     families: [],
     loads: [],
+    loadTexts: [],
     perFamily: new Map(),
     async evaluate(fn, arg) {
       if (fn === loadCaptureFonts) {
         const queries = [];
         const doc = {
           fonts: {
-            load(query) {
+            load(query, text) {
               queries.push(query);
+              page.loadTexts.push([query, text]);
               return loadError ? Promise.reject(loadError) : Promise.resolve([]);
             },
           },
@@ -82,7 +99,7 @@ function fakePage(states, { loadError, onLoad, onRead } = {}) {
       }
       if (fn === readCaptureFontState) {
         page.evaluations += 1;
-        const family = arg;
+        const family = typeof arg === 'string' ? arg : arg.family;
         page.families.push(family);
         const index = page.perFamily.get(family) ?? 0;
         page.perFamily.set(family, index + 1);
@@ -90,7 +107,7 @@ function fakePage(states, { loadError, onLoad, onRead } = {}) {
         if (!spec) throw new Error(`no fake font state for ${family}`);
         const chosen = Array.isArray(spec) ? spec[Math.min(index, spec.length - 1)] : spec;
         if (typeof onRead === 'function') onRead(fn, family);
-        return fn(family, { fonts: fakeFonts(chosen) });
+        return fn(arg, { fonts: fakeFonts(chosen) });
       }
       throw new Error('unexpected page.evaluate call');
     },
@@ -156,7 +173,23 @@ test('the reader matches a quoted family name and ignores other families', () =>
   assert.equal(state.faces[0].family, '"Inter"');
 });
 
-test('the wait explicitly loads every declared face, then proves both families ready', async () => {
+test('the reader uses a family sample for check() when the face has a unicode-range', () => {
+  const calls = [];
+  const state = readCaptureFontState(
+    { family: SYMBOLS, text: '☰' },
+    {
+      fonts: fakeFonts({
+        faces: [face('loaded', { family: SYMBOLS, weight: '400' })],
+        onCheck: (query, text) => calls.push({ query, text }),
+      }),
+    },
+  );
+
+  assert.equal(state.check, true);
+  assert.deepEqual(calls, [{ query: '16px "Noto Sans Symbols 2"', text: '☰' }]);
+});
+
+test('the wait explicitly loads every declared face, then proves every family ready', async () => {
   const page = fakePage(readyStates());
 
   const states = await waitForCaptureFonts(page, {
@@ -170,8 +203,17 @@ test('the wait explicitly loads every declared face, then proves both families r
   );
   assert.deepEqual(
     states.map((state) => state.family),
-    [INTER, MONO],
+    CAPTURE_FONT_FACES.map((family) => family.family),
   );
+
+  for (const family of CAPTURE_FONT_FACES.filter((entry) => entry.text)) {
+    assert.ok(
+      page.loadTexts.some(
+        ([query, text]) => query === family.faces[0].query && text === family.text,
+      ),
+      `${family.family} must load with a glyph sample`,
+    );
+  }
 });
 
 test('the wait polls through loading faces instead of accepting one loaded family', async () => {
@@ -217,6 +259,32 @@ test('the wait fails when a mono face never loads, naming the family and source'
       assert.match(error.message, /missing faces: normal 700/);
       assert.match(error.message, /\/fonts\/JetBrainsMono-Bold\.woff2/);
       assert.match(error.message, /npm run build/);
+      return true;
+    },
+  );
+});
+
+test('the wait fails when a symbol face never loads, naming the family and source', async () => {
+  const time = clock();
+  const states = readyStates();
+  states[SYMBOLS] = {
+    ...readyFamily(SYMBOLS),
+    faces: [],
+  };
+  const page = fakePage(states);
+
+  await assert.rejects(
+    () =>
+      waitForCaptureFonts(page, {
+        pollMs: 10,
+        timeoutMs: 30,
+        now: time.now,
+        sleep: time.sleep,
+      }),
+    (error) => {
+      assert.match(error.message, /Noto Sans Symbols 2:/);
+      assert.match(error.message, /missing faces: normal 400/);
+      assert.match(error.message, /\/fonts\/NotoSansSymbols2-Regular\.woff2/);
       return true;
     },
   );

@@ -46,7 +46,8 @@ function fakePage({ fontStates = readyFontStates() } = {}) {
       }
       if (args[0] === readCaptureFontState) {
         events.push({ type: 'font', args });
-        const family = args[1];
+        const spec = args[1];
+        const family = typeof spec === 'string' ? spec : spec.family;
         if (!fontStates[family]) throw new Error(`no fake font state for ${family}`);
         return fontStates[family];
       }
@@ -77,6 +78,18 @@ function readyFontStates() {
         { family: 'JetBrains Mono', style: 'normal', weight: '400', status: 'loaded' },
         { family: 'JetBrains Mono', style: 'normal', weight: '700', status: 'loaded' },
       ],
+      check: true,
+    },
+    'Noto Sans Symbols 2': {
+      family: 'Noto Sans Symbols 2',
+      status: 'loaded',
+      faces: [{ family: 'Noto Sans Symbols 2', style: 'normal', weight: '400', status: 'loaded' }],
+      check: true,
+    },
+    'Noto Sans Math': {
+      family: 'Noto Sans Math',
+      status: 'loaded',
+      faces: [{ family: 'Noto Sans Math', style: 'normal', weight: '400', status: 'loaded' }],
       check: true,
     },
   };
@@ -145,14 +158,14 @@ test('captureStableShot waits for the bundled font, stabilizes, then captures', 
 
   assert.deepEqual(
     page.events.map((event) => event.type),
-    ['load', 'font', 'font', 'evaluate', 'evaluate', 'screenshot'],
+    ['load', 'font', 'font', 'font', 'font', 'evaluate', 'evaluate', 'screenshot'],
   );
   assert.equal(page.events[0].args[0], loadCaptureFonts);
   assert.deepEqual(
-    page.events.slice(1, 3).map((event) => event.args[1]),
-    ['Inter', 'JetBrains Mono'],
+    page.events.slice(1, 5).map((event) => event.args[1].family),
+    ['Inter', 'JetBrains Mono', 'Noto Sans Symbols 2', 'Noto Sans Math'],
   );
-  assert.deepEqual(page.events[5].options, {
+  assert.deepEqual(page.events[7].options, {
     path: target,
     captureBeyondViewport: false,
   });

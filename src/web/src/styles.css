@@ -40,6 +40,29 @@
   src: url('/fonts/JetBrainsMono-Bold.woff2') format('woff2');
 }
 
+/* Noto Sans Symbols 2 (SIL OFL 1.1) and Noto Sans Math (SIL OFL 1.1) cover the
+   symbols Inter and JetBrains Mono do not: menu/edit/pause glyphs, the drawer
+   maximize arrows, and the arrow block. Keep each unicode-range off Basic Latin
+   and put both faces after the primary face in every stack, so normal text
+   layout never resolves to a symbol face. */
+@font-face {
+  font-family: 'Noto Sans Symbols 2';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('/fonts/NotoSansSymbols2-Regular.woff2') format('woff2');
+  unicode-range: U+2300-23FF, U+25A0-27BF;
+}
+
+@font-face {
+  font-family: 'Noto Sans Math';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('/fonts/NotoSansMath-Regular.woff2') format('woff2');
+  unicode-range: U+2190-21FF, U+2900-297F;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -49,7 +72,7 @@ html.dark {
 }
 
 :root {
-  font-family: Inter, system-ui, -apple-system, sans-serif;
+  font-family: Inter, 'Noto Sans Symbols 2', 'Noto Sans Math', system-ui, -apple-system, sans-serif;
 }
 
 /* JetBrains Mono ships coding ligatures. Keep one glyph per cell so `->`, `=>`,
@@ -64,6 +87,17 @@ samp {
   font-feature-settings:
     'calt' 0,
     'liga' 0;
+}
+
+/* Mermaid carries a hard-coded `font-family="sans-serif"` presentation
+   attribute on its sequence-number labels. It also measures each label against
+   a temporary `body > svg` text element and picks the larger box, so the host
+   `sans-serif` can change diagram geometry even when the rendered text uses the
+   bundled faces. `!important` overrides the inline font on both the measurement
+   element and the rendered labels, keeping Help layout host-independent. */
+body > svg text,
+[data-testid='help-article'] svg text {
+  font-family: Inter, 'Noto Sans Symbols 2', 'Noto Sans Math', system-ui, -apple-system, sans-serif !important;
 }
 
 * {

@@ -25,11 +25,10 @@ export const DEFAULT_ENVIRONMENT_FILE = fileURLToPath(
   new URL('./capture-environment.json', import.meta.url),
 );
 export const CHROME_PATH_ENV = 'APS_SCREENSHOT_CHROME_PATH';
-// The DejaVu Sans/Serif fallbacks come from fonts-dejavu-core. Its
-// fonts-dejavu-mono dependency is not a captured family: the terminal and every
-// font-mono surface use the bundled JetBrains Mono, so only the package that
-// supplies a rendered family is part of the host record.
-export const CAPTURE_FONT_PACKAGES = Object.freeze(['fonts-dejavu-core']);
+// Every captured glyph is served by a bundled face now, so the record must not
+// claim a host font package. Keep the export so the empty pin is explicit and
+// the fixed record schema still has one place to read it from.
+export const CAPTURE_FONT_PACKAGES = Object.freeze([]);
 
 const OS_RELEASE_FILE = '/etc/os-release';
 const defaultFs = Object.freeze({ writeFileSync, renameSync, rmSync });
@@ -263,6 +262,9 @@ function readOsRelease({ readFile }) {
 }
 
 function readFontPackages({ exec }) {
+  // `dpkg-query -W` with no package names lists every installed package, so a
+  // deliberately empty pin must short-circuit instead of querying.
+  if (CAPTURE_FONT_PACKAGES.length === 0) return [];
   const format = '${Package} ${Version}\\n';
   let result;
   try {
@@ -279,7 +281,7 @@ function readFontPackages({ exec }) {
 
 /**
  * Read the host details that are recorded for reproduction but never matched:
- * the distro release, the pinned font package versions, and the Puppeteer
+ * the distro release, the (empty) host font package list, and the Puppeteer
  * version that resolves the cache layout. Every read degrades to null/[] so a
  * non-Debian host still captures.
  */

@@ -24,9 +24,10 @@ jobs:
     # manual runs do not have a label, so they run unconditionally.
     if: github.event_name != 'pull_request' || github.event.label.name == 'screenshot-smoke'
     runs-on: ubuntu-latest
-    # Three captures (two stability checks plus the publishing smoke) plus the
-    # toolchain/build steps need more than the previous one-capture budget.
-    timeout-minutes: 45
+    # Four captures (two stability checks, the committed-byte check, and the
+    # publishing smoke) plus the toolchain/build steps need more than the
+    # previous one-capture budget.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -36,13 +37,25 @@ jobs:
           cache: npm
 
       # better-sqlite3 has no Node 24 prebuild, so it compiles from source.
-      # fonts-dejavu-core supplies the DejaVu Sans/Serif fallbacks for symbols
-      # outside the bundled Inter/JetBrains Mono faces; no captured family uses
-      # DejaVu Sans Mono, so the mono package is not a required capture package.
-      - name: Install build toolchain and capture fallback fonts
+      # fontconfig supplies fc-list for the DejaVu absence check below; it is
+      # not a font package and the capture installs no font package at all.
+      - name: Install build toolchain
         run: >-
           sudo apt-get update && sudo apt-get install -y make g++ python3
-          fonts-dejavu-core
+          fontconfig
+
+      # The SPA bundles every captured glyph. Remove whatever DejaVu package
+      # the runner image supplies and fail if a DejaVu family survives; a
+      # fallback here would hide a missing bundled face and make the committed
+      # bytes depend on the host again.
+      - name: Remove host DejaVu fallback fonts
+        run: |
+          sudo apt-get purge -y fonts-dejavu-core fonts-dejavu-mono fonts-dejavu-extra || true
+          if fc-list | grep -qi 'DejaVu'; then
+            echo 'DejaVu fonts are still installed:' >&2
+            fc-list | grep -i 'DejaVu' >&2
+            exit 1
+          fi
 
       - run: npm ci
 
@@ -71,6 +84,11 @@ jobs:
       # job.
       - name: Two-run screenshot byte stability
         run: node scripts/screenshot-byte-stability.mjs
+
+      # The plain check compares against the committed bytes instead of writing
+      # a new file, so a clean host proves the baseline is reproducible.
+      - name: Verify committed screenshots without host fonts
+        run: node scripts/screenshots.mjs --check-unchanged
 
       - name: Clean-host screenshot capture
         run: ./scripts/screenshot-smoke.sh

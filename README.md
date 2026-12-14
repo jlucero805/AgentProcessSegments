@@ -122,7 +122,6 @@ Regenerate them against the built SPA with the optional Puppeteer tool:
 ```bash
 npm run build
 npm install --no-save puppeteer
-sudo apt-get install -y fonts-dejavu-core   # Debian/Ubuntu symbol fallback
 npx puppeteer browsers install chrome@159.0.8154.59
 node scripts/screenshots.mjs
 ```
@@ -160,15 +159,17 @@ images untouched, and a failure during the replace restores the previous set.
 The clean-host proof runs from the `deploy/screenshot-smoke-workflow.yml` source template,
 published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
 `workflow`-scoped credential. It runs daily, on manual `workflow_dispatch`, and on a pull
-request labeled `screenshot-smoke`; installs a pinned Puppeteer, the Chrome for Testing
+request labeled `screenshot-smoke`; installs a pinned Puppeteer and the Chrome for Testing
 build through `scripts/e2e/install-capture-chrome.mjs` (which passes the recorded archive
-SHA-256 to `@puppeteer/browsers` and fails on a mismatch), and the `fonts-dejavu-core` host
-package recorded as the last-resort symbol fallback, all recorded in
-`scripts/e2e/capture-environment.json`; refuses
-an active `agent-process-segments-terminal.service`, proves the committed bytes reproduce
-twice in independent processes, then runs `scripts/screenshot-smoke.sh`. The smoke fails
-unless the capture logs its persistent-daemon proof and rewrites the terminal capture
-during the run. Reproduce it locally after the build and Puppeteer install above:
+SHA-256 to `@puppeteer/browsers` and fails on a mismatch). It installs no font package:
+the SPA bundles Inter, JetBrains Mono, Noto Sans Symbols 2, and Noto Sans Math, and the
+job removes any DejaVu package the runner supplies, fails if a DejaVu family survives,
+proves the committed bytes reproduce twice in independent processes, runs
+`scripts/screenshots.mjs --check-unchanged` against that font-free host, then runs
+`scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs its
+persistent-daemon proof and rewrites the terminal capture during the run, and it refuses
+a host that still has a DejaVu family. Reproduce it locally after the build and Puppeteer
+install above:
 
 ```bash
 ./scripts/screenshot-smoke.sh
@@ -180,15 +181,14 @@ the linux64 archive URL
 `https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip`,
 and its SHA-256
 `90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423` under
-`informational.chromeArchive`, the SPA's bundled `Inter Variable` family in `fonts`, the
-`fonts-dejavu-core` host package and version recorded as the last-resort symbol fallback
-under `informational.fontPackages`, and the host details used to reproduce the baseline.
-The SPA also serves JetBrains Mono from its own build for every monospace surface. The
-`fonts` list is the exact union of every family Chromium used for visible text on any
-captured route: the bundled `Inter Variable` and `JetBrains Mono`, plus deliberate host
-fallbacks such as `DejaVu Sans`/`DejaVu Serif` for glyphs the bundled faces lack.
-`fonts-dejavu-mono` is only a dependency of `fonts-dejavu-core` and is not a captured
-family, so it is not part of the package pin. Install that build with
+`informational.chromeArchive`, the SPA's bundled font families in `fonts`, an empty
+`informational.fontPackages` list, and the host details used to reproduce the baseline.
+The SPA serves `Inter Variable` and `JetBrains Mono` from its own build for normal and
+monospace text, plus `Noto Sans Symbols 2` and `Noto Sans Math` for the symbols those
+faces lack. The `fonts` list is the exact union of every family Chromium used for visible
+text on any captured route; every entry must be one of those bundled faces, with no
+host fallback such as `DejaVu Sans` or `DejaVu Serif`. The empty package list is
+deliberate: the capture requires no host font package. Install that build with
 `node scripts/e2e/install-capture-chrome.mjs` to verify the recorded archive while
 downloading; a mismatch fails with the expected and actual hashes. A warm Puppeteer cache
 reuses the installed browser without re-reading the archive, so the clean-host smoke is
@@ -907,7 +907,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2183 vitest cases: 1415 server cases across 72 files (state machine,
+`npm test` runs 2186 vitest cases: 1415 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -923,7 +923,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 768 web cases across 50 files (shared contract re-exports, NDJSON
+real socket) and 771 web cases across 50 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -1153,15 +1153,18 @@ refuses a missing, corrupt, or mismatched `src/web/dist/.build.json` or
 image timestamps). The spawned brain, its terminal daemon, and the capture browser all
 get a pinned environment from `scripts/e2e/env.mjs`, so inherited `APS_*`/`SBOX_*`
 settings, credentials, `LANG`, and `TZ` cannot change the staged board.
-UI text is deterministic because the SPA ships its own fonts: Inter (roman and italic)
-and JetBrains Mono (regular and bold) are committed under `src/web/public/fonts/` (SIL
-OFL 1.1, licenses beside the files), declared with `@font-face` in
-`src/web/src/styles.css`, and drawn from the app origin with no CDN and no `local()`
-source. `src/web/index.html` preloads the Inter roman and JetBrains Mono regular faces.
-Before every shot the capture explicitly loads every declared face of both families,
-waits for `document.fonts` to settle, and fails with the observed state instead of
-rasterizing the host fallback or the block window (`scripts/e2e/screenshot-fonts.mjs`);
-Mermaid diagram labels use the Inter stack. The mono stack lives in
+UI text is deterministic because the SPA ships its own fonts: Inter (roman and italic),
+JetBrains Mono (regular and bold), and the regular Noto Sans Symbols 2 and Noto Sans Math
+fallbacks are committed under `src/web/public/fonts/` (SIL OFL 1.1, licenses beside the
+files), declared with `@font-face` in `src/web/src/styles.css`, and drawn from the app
+origin with no CDN and no `local()` source. The symbol faces carry narrow `unicode-range`
+values that exclude Basic Latin, so they supply only the captured symbols and never win
+normal text layout. `src/web/index.html` preloads the Inter roman and JetBrains Mono
+regular faces. Before every shot the capture explicitly loads every declared face of
+every bundled family, waits for `document.fonts` to settle, and fails with the observed
+state instead of rasterizing the host fallback or the block window
+(`scripts/e2e/screenshot-fonts.mjs`); Mermaid diagram labels use the app stack. The mono
+stack lives in
 `src/web/src/fonts.ts`, disables JetBrains Mono coding ligatures, and both xterm surfaces
 remeasure and re-fit after the two mono weights load. The terminal exposes its fitted
 `cols`/`rows`; the capture logs them and refuses a terminal narrower than the staged
@@ -1176,13 +1179,11 @@ details, and reports each staged capture as unchanged, changed, or new against t
 committed file. The committed PNGs are a rendering baseline: a different Chrome major or
 OS can change bytes even with the clock pinned. Chrome, its archive, and the rendered font
 families are pinned in `scripts/e2e/capture-environment.json` (`chrome@159.0.8154.59`,
-with the record's archive URL/checksum, the bundled Inter and JetBrains Mono families in
-`fonts`, and deliberate host fallbacks such as `DejaVu Sans`/`DejaVu Serif`;
-`fonts-dejavu-core` is the host package behind those fallbacks, while
-`fonts-dejavu-mono` is not a captured family); the run refuses to capture or publish when
-the environment does not match that record, and names each differing value with the pinned
-install command, the verified archive install helper, archive URL/checksum, and font
-packages.
+with the record's archive URL/checksum, the bundled Inter, JetBrains Mono, Noto Sans
+Symbols 2, and Noto Sans Math families in `fonts`, and an empty host font package list);
+the run refuses to capture or publish when the environment does not match that record,
+and names each differing value with the pinned install command, the verified archive
+install helper, archive URL/checksum, and host font packages.
 Run `node scripts/screenshots.mjs --check-unchanged`
 before committing a refresh; it captures and validates without writing and exits non-zero
 on any difference. Treat a non-zero result as environment drift, not automatically a bug.

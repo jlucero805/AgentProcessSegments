@@ -68,6 +68,7 @@ test('screenshot smoke installs a pinned browser and builds before the capture',
     'node scripts/e2e/install-capture-chrome.mjs',
     'npm run build',
     'node scripts/screenshot-byte-stability.mjs',
+    'node scripts/screenshots.mjs --check-unchanged',
     './scripts/screenshot-smoke.sh',
   ];
   const positions = expectedOrder.map((needle) => job.indexOf(needle));
@@ -96,8 +97,8 @@ test('screenshot smoke proves two-run byte stability before the publishing captu
   const timeout = job.match(/^ {4}timeout-minutes: (\d+)$/m);
   assert.ok(timeout, 'the smoke must set a job timeout');
   assert.ok(
-    Number(timeout[1]) >= 45,
-    'three captures need at least a 45-minute job timeout',
+    Number(timeout[1]) >= 60,
+    'four captures need at least a 60-minute job timeout',
   );
 
   const build = job.indexOf('npm run build');
@@ -110,7 +111,7 @@ test('screenshot smoke proves two-run byte stability before the publishing captu
   );
 });
 
-test('screenshot smoke installs the capture record browser build and fonts', () => {
+test('screenshot smoke installs the capture record browser build and no host fonts', () => {
   const job = jobBlock('screenshot-smoke');
   const record = JSON.parse(read('scripts/e2e/capture-environment.json'));
   const helper = read('scripts/e2e/install-capture-chrome.mjs');
@@ -124,18 +125,30 @@ test('screenshot smoke installs the capture record browser build and fonts', () 
   assert.match(helper, /record\.chromeVersion/);
   assert.match(helper, /chromeArchive\?\.sha256/);
   assert.match(helper, /expectedHash/);
-  for (const entry of record.informational.fontPackages) {
-    const [packageName] = entry.split(' ');
-    assert.match(
-      job,
-      new RegExp(`\\b${packageName}\\b`),
-      `the smoke must install the recorded font package ${packageName}`,
-    );
-  }
+  assert.deepEqual(
+    record.informational.fontPackages,
+    [],
+    'the record must not require a host font package',
+  );
   assert.doesNotMatch(
     job,
-    /fonts-dejavu-mono/,
-    'no captured family uses DejaVu Sans Mono, so the smoke must not pin that package',
+    /apt-get install[^\n]*fonts-dejavu/,
+    'the smoke must not install a host font package',
+  );
+  assert.match(
+    job,
+    /apt-get (?:purge|remove)[^\n]*fonts-dejavu/,
+    'the smoke must remove any DejaVu package the runner supplies',
+  );
+  assert.match(
+    job,
+    /fc-list[^\n]*grep[^\n]*DejaVu/i,
+    'the smoke must fail when a DejaVu family survives the purge',
+  );
+  assert.match(
+    job,
+    /node scripts\/screenshots\.mjs --check-unchanged/,
+    'the clean host must prove the committed bytes',
   );
 });
 
@@ -145,6 +158,8 @@ test('the smoke fails on a dirty host and proves a fresh persistent terminal cap
   assert.match(smoke, /^set -euo pipefail$/m);
   assert.match(smoke, /systemctl --user is-active --quiet agent-process-segments-terminal\.service/);
   assert.match(smoke, /pgrep -f 'dist\/terminal\/daemon-main\\\.js'/);
+  assert.match(smoke, /fc-list/);
+  assert.match(smoke, /DejaVu/);
   assert.match(smoke, /node scripts\/screenshots\.mjs/);
   assert.match(smoke, /terminal screenshot: persistent daemon backend/);
   assert.match(smoke, /wrote docs\/screenshots\/terminal\.png/);

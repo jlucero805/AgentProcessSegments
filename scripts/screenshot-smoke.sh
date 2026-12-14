@@ -27,6 +27,19 @@ if command -v pgrep >/dev/null 2>&1; then
   fi
 fi
 
+# The capture bundles every glyph. A host DejaVu family could hide a missing
+# bundled face, so this proof only runs when fontconfig can show none remains.
+if command -v fc-list >/dev/null 2>&1; then
+  if fc-list | grep -qi 'DejaVu'; then
+    echo "screenshot smoke: DejaVu fonts are installed; remove them and rerun on a clean host" >&2
+    fc-list | grep -i 'DejaVu' >&2
+    exit 1
+  fi
+else
+  echo "screenshot smoke: fc-list is unavailable; cannot prove the host has no DejaVu fallback" >&2
+  exit 1
+fi
+
 marker=$(mktemp -t aps-screenshot-smoke-marker.XXXXXX)
 log=$(mktemp -t aps-screenshot-smoke-log.XXXXXX)
 cleanup() {

@@ -500,10 +500,11 @@ export function resolveChromeArchivePin({
 
 /**
  * Explain a fingerprint mismatch: every differing field with its expected and
- * actual value, then the pinned build, its archive URL and checksum, the
- * required fonts, and both deliberate paths (adopt the environment, or verify
- * without writing). The suggested accept command is runnable as printed: a
- * changed build, platform, or architecture also needs the two archive flags.
+ * actual value, then the pinned build, its archive URL and checksum, the host
+ * font packages (normally none), and both deliberate paths (adopt the
+ * environment, or verify without writing). The suggested accept command is
+ * runnable as printed: a changed build, platform, or architecture also needs
+ * the two archive flags.
  */
 export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
   const lines = [
@@ -533,8 +534,8 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
   }
   const fontPackages = approved?.informational?.fontPackages ?? [];
   lines.push(
-    `  required Linux fonts: ${
-      fontPackages.length > 0 ? fontPackages.join(', ') : 'not recorded'
+    `  host font packages: ${
+      fontPackages.length > 0 ? fontPackages.join(', ') : 'none (all captured glyphs are bundled)'
     }`,
   );
   lines.push('  or point at an existing pinned build: APS_SCREENSHOT_CHROME_PATH=/path/to/chrome');

@@ -71,6 +71,37 @@ describe('mermaid helpers', () => {
     );
   });
 
+  it('waits for the bundled diagram faces before measuring labels', async () => {
+    const { waitForDiagramFonts } = await import('./mermaid');
+    const loads: Array<{ font: string; text?: string }> = [];
+    let ready = false;
+
+    await waitForDiagramFonts({
+      fonts: {
+        load(font, text) {
+          loads.push({ font, text });
+          return Promise.resolve([]);
+        },
+        ready: Promise.resolve().then(() => {
+          ready = true;
+        }),
+      },
+    });
+
+    expect(loads).toEqual([
+      { font: '16px "Inter"', text: undefined },
+      { font: '16px "Noto Sans Symbols 2"', text: '☰' },
+      { font: '16px "Noto Sans Math"', text: '⤢' },
+    ]);
+    expect(ready).toBe(true);
+  });
+
+  it('tolerates a document without a FontFaceSet', async () => {
+    const { waitForDiagramFonts } = await import('./mermaid');
+    await expect(waitForDiagramFonts({})).resolves.toBeUndefined();
+    await expect(waitForDiagramFonts(undefined)).resolves.toBeUndefined();
+  });
+
   it('allows a retry after initialization fails', async () => {
     mermaidMock.initialize.mockImplementationOnce(() => {
       throw new Error('bad config');

@@ -4936,14 +4936,18 @@ id, and calls `install({ browser: 'chrome', buildId, platform, cacheDir, expecte
 The helper uses the same `PUPPETEER_CACHE_DIR` fallback as the capture, prints the resolved
 executable path, and fails with the underlying integrity error and the expected checksum on
 a mismatch. It refuses a record for another platform or architecture instead of installing
-a browser the capture cannot launch. `deploy/screenshot-smoke-workflow.yml` replaces the
+a browser the capture cannot launch. An opt-in `--verify` mode downloads the archive into a
+fresh throwaway cache directory with `unpack: false`, re-hashes the returned file, prints
+the verified digest, and removes the directory without touching the real cache. The
+directory must be fresh because `install({ unpack: false })` returns an existing archive
+path before hashing. `deploy/screenshot-smoke-workflow.yml` replaces the
 unverified `npx puppeteer browsers install` step with the helper and keeps the pinned
 Puppeteer install for the cache layout. `scripts/screenshots.test.mjs` still requires the
 README to name the recorded version, revision, checksum, URL, and verified helper, and
 `scripts/e2e/install-capture-chrome.test.mjs` proves the target resolution, the exact
-`expectedHash` call, the mismatch failure, and the unsupported/host-mismatch paths without
-a network or a browser. The environment refusal now names the helper alongside the plain
-install command and `sha256sum` fallback.
+`expectedHash` call, the mismatch failure, the opt-in verify path, and the
+unsupported/host-mismatch paths without a network or a browser. The environment refusal
+now names the helper alongside the plain install command and `sha256sum` fallback.
 
 **Alternatives.** Downloading the archive separately in the workflow and running
 `sha256sum` was rejected: `install({ expectedHash })` already performs the check on the
@@ -4953,14 +4957,18 @@ Puppeteer remains an optional proof dependency. Making the checksum part of the
 environment fingerprint was rejected because it would force an image recapture for
 metadata that does not change pixels.
 
-**Cost.** The check runs only when the browser is downloaded. If the build is already in
-the Puppeteer cache, `install()` returns the existing executable before reading the
-archive, so a warm local run is reported as a reuse, not a fresh proof; the clean-host
-smoke is the runtime proof. A changed Chrome build still needs its own download and
-checksum in the record, and a checksum-only edit still does not force a recapture. The
-helper depends on `@puppeteer/browsers` exposing `expectedHash`; the pinned Puppeteer
-26.0.0 resolves `@puppeteer/browsers` 3.3.1, and the record's informational Puppeteer
-26.1.0 resolves 3.3.2, both of which support it.
+**Cost.** The default check still runs only when the helper downloads. If the build is
+already in the Puppeteer cache, `install()` returns the existing executable before reading
+the archive, so a warm local run is reported as a reuse, not a fresh proof. Proving the
+record on a warm cache needs the opt-in `--verify` mode, one extra archive download, and
+network access, so it never runs in `npm test`, lint, or the default install path. The
+default reuse message and the capture refusal hints name that command when the record
+carries an archive hash. The clean-host smoke remains the fresh-install-plus-capture proof.
+A changed Chrome build still needs its own download and checksum in the record, and a
+checksum-only edit still does not force a recapture. The helper depends on
+`@puppeteer/browsers` exposing `expectedHash`; the pinned Puppeteer 26.0.0 resolves
+`@puppeteer/browsers` 3.3.1, and the record's informational Puppeteer 26.1.0 resolves
+3.3.2, both of which support it.
 
 ## D185. A board drop must start in this board
 

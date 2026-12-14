@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chromeDownloadUrl } from './capture-environment.mjs';
+import { CHROME_WARM_CACHE_VERIFY_COMMAND, chromeDownloadUrl } from './capture-environment.mjs';
 import {
   DEFAULT_ENVIRONMENT_FILE,
   defaultCacheDir,
@@ -167,6 +167,7 @@ export async function installCaptureChrome({
         `screenshots: reused Chrome for Testing ${target.buildId} from the Puppeteer cache at ${executablePath}`,
         '  the recorded archive sha256 was not re-verified on this run; ' +
           'the clean-host smoke proves the fresh download.',
+        `  re-check the recorded archive on this warm cache: ${CHROME_WARM_CACHE_VERIFY_COMMAND}`,
       ]
     : [
         `screenshots: verified and installed Chrome for Testing ${target.buildId} at ${executablePath}`,

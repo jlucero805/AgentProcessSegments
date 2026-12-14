@@ -363,6 +363,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   record. The verified helper reads `scripts/e2e/capture-environment.json` and passes the
   recorded archive SHA-256 to `@puppeteer/browsers`; a mismatch fails with the expected
   and actual hashes, while a warm cache is reported as a reuse rather than a fresh proof.
+  Its opt-in `--verify` mode downloads the archive into a fresh throwaway Puppeteer cache
+  with `unpack: false`, re-hashes it, removes it, and leaves the real cache untouched; it
+  needs the network, so it stays out of `npm test`, lint, and the clean-host workflow. The
+  reuse message and capture refusal hints name that command when the record carries an
+  archive hash.
   The suggested accept command is runnable as printed: a changed Chrome build, platform,
   or architecture also lists `--chrome-archive-revision` and `--chrome-archive-sha256`,
   and a same-build change keeps the plain command.

@@ -192,8 +192,15 @@ host fallback such as `DejaVu Sans` or `DejaVu Serif`. The empty package list is
 deliberate: the capture requires no host font package. Install that build with
 `node scripts/e2e/install-capture-chrome.mjs` to verify the recorded archive while
 downloading; a mismatch fails with the expected and actual hashes. A warm Puppeteer cache
-reuses the installed browser without re-reading the archive, so the clean-host smoke is
-the fresh-download proof. The direct `npx puppeteer browsers install chrome@...` command
+reuses the installed browser without re-reading the archive, and the helper reports that
+reuse instead of calling it a fresh proof. To prove the record on a warm cache, run
+`node scripts/e2e/install-capture-chrome.mjs --verify`: it downloads the archive into a
+fresh throwaway Puppeteer cache with `unpack: false`, re-checks the SHA-256, prints the
+expected and actual values on a mismatch, deletes the download, and never touches the real
+cache. The reuse message and the capture refusal hints print that command when the record
+has an archive hash. `--verify` needs the network, so it is never part of `npm test`, lint,
+or the default install path. The clean-host smoke remains the fresh-install-plus-capture
+proof. The direct `npx puppeteer browsers install chrome@...` command
 installs the build without checking the record's hash. The run resolves the exact build
 from the Puppeteer cache, or from `APS_SCREENSHOT_CHROME_PATH` when you point it at an
 existing copy. If that build is missing or unresolvable, the refusal prints the record's

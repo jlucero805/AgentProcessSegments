@@ -14,6 +14,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CAPTURE_ENVIRONMENT_FILE_LABEL,
+  CHROME_ARCHIVE_REVISION_FLAG,
+  CHROME_ARCHIVE_SHA256_FLAG,
   CHROME_VERIFIED_INSTALL_COMMAND,
   chromeDownloadUrl,
   chromeInstallCommand,
@@ -147,7 +149,9 @@ export function describeApprovedEnvironmentFailure(result) {
     return [
       `screenshots: ${CAPTURE_ENVIRONMENT_FILE_LABEL} is missing`,
       `  restore the committed record: git checkout -- ${CAPTURE_ENVIRONMENT_FILE_LABEL}`,
-      '  or, to adopt this host deliberately, rerun with --accept-environment-change',
+      '  or, to adopt this host deliberately, rerun with both archive flags:',
+      '    node scripts/screenshots.mjs --accept-environment-change ' +
+        `${CHROME_ARCHIVE_REVISION_FLAG} ${CHROME_ARCHIVE_SHA256_FLAG}`,
     ];
   }
   if (result.reason === 'invalid') {

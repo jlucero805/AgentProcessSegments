@@ -61,7 +61,10 @@ test('the record failure descriptions name the restore and the opt-in', () => {
   const missing = describeApprovedEnvironmentFailure({ reason: 'missing' }).join('\n');
   assert.match(missing, /scripts\/e2e\/capture-environment\.json is missing/);
   assert.match(missing, /git checkout -- scripts\/e2e\/capture-environment\.json/);
-  assert.match(missing, /--accept-environment-change/);
+  assert.match(
+    missing,
+    /^ {4}node scripts\/screenshots\.mjs --accept-environment-change --chrome-archive-revision=<digits> --chrome-archive-sha256=<64 lowercase hex>$/m,
+  );
 
   const invalid = describeApprovedEnvironmentFailure({
     reason: 'invalid',
@@ -70,6 +73,9 @@ test('the record failure descriptions name the restore and the opt-in', () => {
   assert.match(invalid, /is not a usable approved environment/);
   assert.match(invalid, /chromeVersion must match/);
   assert.match(invalid, /will not overwrite it/);
+  assert.doesNotMatch(invalid, /--chrome-archive-revision/);
+  assert.doesNotMatch(invalid, /--chrome-archive-sha256/);
+  assert.doesNotMatch(invalid, /node scripts\/screenshots\.mjs --accept-environment-change/);
 
   const unreadable = describeApprovedEnvironmentFailure({
     reason: 'unreadable',
@@ -77,6 +83,9 @@ test('the record failure descriptions name the restore and the opt-in', () => {
   }).join('\n');
   assert.match(unreadable, /EACCES/);
   assert.doesNotMatch(unreadable, /denied/);
+  assert.doesNotMatch(unreadable, /--chrome-archive-revision/);
+  assert.doesNotMatch(unreadable, /--chrome-archive-sha256/);
+  assert.doesNotMatch(unreadable, /node scripts\/screenshots\.mjs --accept-environment-change/);
 });
 
 test('an explicit APS_SCREENSHOT_CHROME_PATH wins over the cache', async () => {

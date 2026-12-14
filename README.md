@@ -131,7 +131,9 @@ server or terminal service needs to be running first; it never attaches to the h
 The daemon keeps the terminal capture on the default persistent backend. The Skills and
 Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
 `scripts/e2e/screenshot-fixtures.mjs`, so `TMPDIR` chooses only the hidden
-database/data/config tree and cannot change committed bytes. Before it
+database/data/config tree and cannot change committed bytes. The capture removes that
+root on every exit — a successful run, a failed run, and a `SIGINT`/`SIGTERM` interrupt —
+and the removal before each run repairs a hard kill. Before it
 removes or stages the demo board, it checks that the pinned environment requires the
 daemon backend and keeps the socket inside the throwaway data dir, so a host service or
 an inherited setting cannot silently satisfy the capture. Before every shot it blurs the
@@ -995,7 +997,8 @@ local copies.
 
 `npm test` also runs `npm run test:e2e-env`, a `node:test` guard auto-discovered from
 `scripts/**/*.test.mjs` for the proof scripts: the environments they hand to their
-children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the
+children, the missing-Puppeteer policy, the stale screenshot artifact sweep, the temp-dir
+reaper's argument and exact-name matchers, the
 screenshot and ui-smoke selector contract (exact test-id matchers, single-owner hooks,
 the harness-terminal thread with its pinned phase/view literals and fallback-only
 ClarifyChat),
@@ -1033,7 +1036,8 @@ directory, and web test fixtures live under one `aps-web-tests-*` root per test 
 both roots are removed when the file finishes, including after a failing assertion.
 A crashed or killed run can still leave a root behind; run
 `node scripts/clean-test-tmp.mjs` to preview stale `sbox-*`/`aps-*` temp dirs older than
-an hour, and add `--apply` to delete them.
+an hour, plus the pinned `/tmp/aps-screenshots-demo` screenshot fixture root, which is
+matched by exact name only, and add `--apply` to delete them.
 
 `npm run lint` runs ESLint 10 from one flat config (`eslint.config.mjs`) over the
 TypeScript sources, `scripts/**/*.mjs`, the root and web config files, and `.opencode`
@@ -1212,7 +1216,7 @@ only to skip a host without the browser; the skip is loud and is not a pass.
 
 `npm run test:e2e-env` guards the pins, the report/check helpers, and the two-run driver.
 Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the
-spawned brain and daemon, and removes the temp board. The
+spawned brain and daemon, and removes the temp board and the pinned visible fixture root. The
 `deploy/screenshot-smoke-workflow.yml` source template runs the same capture through
 `scripts/screenshot-smoke.sh` on a clean host once published, after the two-run
 byte-stability check; see [Screens](#screens).

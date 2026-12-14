@@ -158,6 +158,7 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # single-owner hooks, pinned thread phase/view),
                                # screenshot paint freeze and bundled-font wait, stale
                                # screenshot artifacts, pinned visible fixture root,
+                               # temp-dir reaper argument/name matchers,
                                # screenshot environment/hash-report and --check-unchanged guards,
                                # verified Chrome archive install helper,
                                # two-run screenshot byte-stability guard,
@@ -551,7 +552,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   and bundled fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The visible Skills and Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
   `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
-  database/data/config tree and cannot change committed image bytes.
+  database/data/config tree and cannot change committed image bytes. The capture removes
+  that root best-effort on every exit, including the forced second signal, and the removal
+  before staging repairs a hard kill; `scripts/clean-test-tmp.mjs` reaps a leftover root by
+  exact name when the OS temp dir is its parent.
   The interactive capture pins the same exact build and font set in that record
   (`chrome@159.0.8154.59` with the bundled `Inter`, `JetBrains Mono`, `Noto Sans
   Symbols 2`, and `Noto Sans Math` families the SPA serves, and an empty host font

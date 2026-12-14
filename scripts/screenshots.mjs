@@ -56,7 +56,8 @@
 // credentials, and locale cannot change the staged images. The visible Skills
 // and Terminal fixture root comes from scripts/e2e/screenshot-fixtures.mjs and
 // is independent of TMPDIR: only the hidden throwaway database/data/config tree
-// may follow the host temp dir. Before every shot
+// may follow the host temp dir. That pinned root is removed on every exit, and
+// the removal before each run repairs a hard kill. Before every shot
 // the capture blurs the active element, clears the selection, and disables
 // carets, animations, and transitions, so interactive paint state cannot leak
 // into the committed PNGs. No agent turn starts: the master timer is longer
@@ -423,8 +424,18 @@ async function stopDaemon() {
   }
 }
 
+function removeTree(dir) {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+}
+
 function removeTemp() {
-  rmSync(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  removeTree(temp);
+}
+
+// The pinned visible fixture root is shared and not mkdtemp output, so it needs
+// its own step instead of riding along with the hidden temp tree.
+function removeDemoRoot() {
+  removeTree(demoRoot);
 }
 
 function removeStage() {
@@ -442,6 +453,7 @@ async function cleanup() {
     ['browser', closeBrowser],
     ['server', stopServer],
     ['terminal daemon', stopDaemon],
+    ['demo root', removeDemoRoot],
     ['temp dir', removeTemp],
     ['staging dir', removeStage],
   ];
@@ -485,7 +497,12 @@ function forceCleanup() {
     daemon = null;
   }
   try {
-    rmSync(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    removeDemoRoot();
+  } catch {
+    // Best effort on the forced path; the coordinator exits anyway.
+  }
+  try {
+    removeTree(temp);
   } catch {
     // Best effort on the forced path; the coordinator exits anyway.
   }

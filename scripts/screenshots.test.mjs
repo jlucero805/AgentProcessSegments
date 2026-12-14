@@ -179,6 +179,32 @@ test('screenshots capture writes only staged paths, then validates and publishes
   );
 });
 
+test('screenshots capture removes the pinned fixture root on every exit', () => {
+  const source = readFileSync(script, 'utf8');
+  const daemonStep = source.indexOf("['terminal daemon', stopDaemon]");
+  const demoRootStep = source.indexOf("['demo root', removeDemoRoot]");
+
+  assert.ok(demoRootStep >= 0, 'cleanup must remove the pinned visible fixture root');
+  assert.ok(
+    daemonStep >= 0 && demoRootStep > daemonStep,
+    'the daemon must stop before its fixture root is removed',
+  );
+  assert.match(
+    source,
+    /function removeTree\(dir\) \{\s*rmSync\(dir, \{ recursive: true, force: true, maxRetries: 3, retryDelay: 100 \}\);/,
+    'removeTree must own the shared best-effort removal options',
+  );
+  assert.match(
+    source,
+    /function removeDemoRoot\(\) \{\s*removeTree\(demoRoot\);/,
+    'removeDemoRoot must remove the pinned fixture root',
+  );
+  assert.ok(
+    (source.match(/removeDemoRoot\(\)/g) ?? []).length >= 2,
+    'both cleanup paths must remove the pinned fixture root',
+  );
+});
+
 test('screenshots capture pins and reports its browser environment', () => {
   const source = readFileSync(script, 'utf8');
 

@@ -4833,7 +4833,9 @@ accidental recapture likely, and `--check-unchanged` failed on such a host.
 
 **Decision.** `scripts/e2e/screenshot-fixtures.mjs` owns the literal visible root
 `/tmp/aps-screenshots-demo` and its `plugins` and `repo` children. `scripts/screenshots.mjs`
-imports those paths instead of calling `os.tmpdir()` for anything visible. The hidden
+imports those paths instead of calling `os.tmpdir()` for anything visible, removes that root
+in its ordered cleanup and in the forced second-signal path, and keeps the removal before
+staging as the hard-kill repair. The hidden
 database, data, config, log, and XDG root still comes from
 `mkdtempSync(os.tmpdir(), 'aps-screenshots-')`, so `TMPDIR` may choose that throwaway
 location but cannot change a pixel. `scripts/e2e/screenshot-fixtures.test.mjs` and a source
@@ -4849,11 +4851,14 @@ because it would make the baseline depend on whichever host captured it. Moving 
 throwaway storage under `/tmp` was rejected because it would ignore a caller's temp space
 and change unrelated cleanup behavior.
 
-**Cost.** The visible root is shared, as it already was under the default `TMPDIR=/tmp`; a
-hard-killed capture can leave it behind and the next run removes it. A platform other than
-the approved linux-x64 baseline still needs a deliberate `--accept-environment-change`
-recapture, and changing the literal root remains a two-image recapture rather than a
-routine refresh.
+**Cost.** The visible root is shared, as it already was under the default `TMPDIR=/tmp`. Every
+exit removes it best-effort — a successful run, a failed run, a `SIGINT`/`SIGTERM` interrupt,
+and the forced second signal — and the removal before staging repairs a hard kill, so a
+capture that stops running cannot leave a seeded repository behind. `scripts/clean-test-tmp.mjs`
+also reaps a leftover by exact name when the OS temp dir is the root's parent. A platform
+other than the approved linux-x64 baseline still needs a deliberate
+`--accept-environment-change` recapture, and changing the literal root remains a two-image
+recapture rather than a routine refresh.
 
 ## D182. The capture pins only the DejaVu package that supplies a rendered family
 

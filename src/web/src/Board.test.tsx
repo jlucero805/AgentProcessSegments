@@ -289,6 +289,9 @@ describe('Board', () => {
     render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
     await screen.findByTestId('column-intake');
 
+    fireEvent.dragStart(screen.getByTestId('column-handle-review'), {
+      dataTransfer: fakeDataTransfer(),
+    });
     const transfer = fakeDataTransfer();
     transfer.setData('application/x-aps-column', 'bogus');
     fireEvent.drop(screen.getByTestId('column-intake'), { dataTransfer: transfer });
@@ -311,6 +314,9 @@ describe('Board', () => {
     const transfer = fakeDataTransfer();
     transfer.setData('application/x-aps-column', 'archive');
     transfer.setData('text/plain', 'a');
+    fireEvent.dragStart(screen.getByTestId('column-handle-merge'), {
+      dataTransfer: fakeDataTransfer(),
+    });
     fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: transfer });
 
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(false);
@@ -328,11 +334,82 @@ describe('Board', () => {
     const transfer = fakeDataTransfer();
     // Matches a real request id on purpose: the board must not trust external text.
     transfer.setData('text/plain', 'a');
-    fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: transfer });
+    const handled = fireEvent.drop(screen.getByTestId('column-review'), {
+      dataTransfer: transfer,
+    });
 
+    // The browser keeps its own drop behaviour for a drag that did not start here.
+    expect(handled).toBe(true);
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(false);
     expect(onError).not.toHaveBeenCalled();
     expect(screen.getByTestId('column-intake')).toHaveTextContent('Groom this');
+    window.localStorage.clear();
+  });
+
+  it('does not reuse a card drag that ended before the drop', async () => {
+    const fetchMock = installFetch([makeRequest({ id: 'a', title: 'Groom this' })]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    const card = (await screen.findByText('Groom this')).closest('button');
+    expect(card).not.toBeNull();
+
+    fireEvent.dragStart(card as HTMLElement, { dataTransfer: fakeDataTransfer() });
+    fireEvent.dragEnd(card as HTMLElement);
+    fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: fakeDataTransfer() });
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(false);
+    expect(screen.getByTestId('column-intake')).toHaveTextContent('Groom this');
+    window.localStorage.clear();
+  });
+
+  it('carries the card id on a private drag type instead of text/plain', async () => {
+    installFetch([makeRequest({ id: 'a', title: 'Groom this' })]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    const card = (await screen.findByText('Groom this')).closest('button');
+    expect(card).not.toBeNull();
+
+    const transfer = fakeDataTransfer();
+    fireEvent.dragStart(card as HTMLElement, { dataTransfer: transfer });
+
+    expect(transfer.getData('text/plain')).toBe('');
+    expect(transfer.getData('application/x-aps-request')).toBe('a');
+    window.localStorage.clear();
+  });
+
+  it('does not reorder lanes for a lane payload that no lane drag started', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    const seededOrder = ['review', 'intake', 'clarify', 'dispatch', 'merge', 'finalize'];
+    window.localStorage.setItem('aps-board-column-order:v1', JSON.stringify(seededOrder));
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+
+    const transfer = fakeDataTransfer();
+    transfer.setData('application/x-aps-column', 'review');
+    const handled = fireEvent.drop(screen.getByTestId('column-intake'), {
+      dataTransfer: transfer,
+    });
+
+    expect(handled).toBe(true);
+    expect(readOrder()).toEqual(seededOrder);
+    expect(window.localStorage.getItem('aps-board-column-order:v1')).toBe(
+      JSON.stringify(seededOrder),
+    );
+    window.localStorage.clear();
+  });
+
+  it('offers no drop affordance to a drag from outside the board', async () => {
+    installFetch([makeRequest({ id: 'a', title: 'Groom this' })]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByText('Groom this');
+    const lane = screen.getByTestId('column-review');
+
+    const handled = fireEvent.dragOver(lane, { dataTransfer: fakeDataTransfer() });
+
+    expect(handled).toBe(true);
+    expect(lane.className).not.toContain('border-zinc-700');
     window.localStorage.clear();
   });
 

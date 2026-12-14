@@ -82,15 +82,18 @@ The move is announced to screen readers. Only an unmodified Left or Right moves 
 either end the lane stays put, the announcement says it is already the first or last
 column, and the saved order does not change. The order is saved in this browser and
 restored the next time you open the board; if a saved order is unreadable, the default
-order is used. A lane drop counts only when it carries one of the six lane ids; anything
-else is ignored, so it cannot add a lane or move a request.
+order is used. A lane drop counts only when the drag started on a lane header and carries
+one of the six lane ids; anything else is ignored, so it cannot add a lane or move a
+request.
 
 Drag a card to move it directly to another lane. That is an operator override, not a
 workflow transition: it can skip or rewind steps, it starts no agent turn, and it is
 refused while the agent is working. **Requests** only accepts a card still in **Plan**.
+A card drop counts only when the drag started on a card in this board: text, files, links,
+and cards dragged in from another app or browser tab are ignored and keep the browser's
+normal drop behaviour.
 A header drag only reorders lanes and never moves a request; a card drag only moves that
-request and never reorders lanes. Only a card drag started on this board moves a request;
-text or a file dragged in from another app is ignored.
+request and never reorders lanes.
 
 ## 3. Create and groom a request
 

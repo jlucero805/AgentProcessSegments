@@ -317,9 +317,11 @@ built and vended by the brain; real-CLI verification is still pending.
   accepted in addition to `http(s)`, `git`, and `ssh` (D9).
 - SPA (`src/web`): Vite + React 18 + Tailwind v3, dark by default. Six board columns
   (Requests, Plan, Implement, Review, Merge, Finalize) with in-app card drag to any lane
-  (external drag data ignored) and header drag or Left/Right keyboard moves to reorder the
-  lanes (order kept per browser and validated against the six lane ids, unknown lane drags
-  ignored, announced through a live region), a cell bar with inline create/rename/delete, a
+  (external drag data ignored; a drop is honoured only when the drag started on this
+  board, so foreign text/file/link drags keep their default behaviour) and header drag or
+  Left/Right keyboard moves to reorder the lanes (order kept per browser and validated
+  against the six lane ids, unknown lane drags ignored, announced through a live region),
+  a cell bar with inline create/rename/delete, a
   create modal, a
   Finalize-column **Index all** control with a four-second two-click confirm, a
   right-side request drawer with editable fields and two-step confirms (mounted per
@@ -633,7 +635,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2179 vitest cases (one environmental root-skip): 1415 server across 72 files and 764 web across 50 files.
+- 2183 vitest cases (one environmental root-skip): 1415 server across 72 files and 768 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

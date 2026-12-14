@@ -4955,3 +4955,35 @@ checksum in the record, and a checksum-only edit still does not force a recaptur
 helper depends on `@puppeteer/browsers` exposing `expectedHash`; the pinned Puppeteer
 26.0.0 resolves `@puppeteer/browsers` 3.3.1, and the record's informational Puppeteer
 26.1.0 resolves 3.3.2, both of which support it.
+
+## D185. A board drop must start in this board
+
+**Context.** `Board.tsx` moved a request on any drop that carried a request id on
+`text/plain`: `dropRequest()` fell back to the payload when its own drag ref was empty. It
+also accepted a lane reorder from any drag carrying `application/x-aps-column`. Text copied
+out of a log or terminal, or a card dragged from another tab, could therefore move a
+request. An aborted drag could also leave the ref behind when its card unmounted mid-drag,
+so a later foreign drop reused it. Every lane called `preventDefault()` on `dragover` as
+well, so a foreign drag lost its browser behaviour and still showed a drop highlight.
+
+**Decision.** A drop changes the board only when this board saw the matching `dragstart`:
+the React drag ref authorizes a card move and the `draggingColumn` state authorizes a lane
+move. The payload is cargo, not proof. A card sets `application/x-aps-request` because
+Firefox cancels a drag whose `dragstart` sets no data, and the id is no longer written to
+`text/plain`, so dragging a card into an editor or terminal cannot paste a request id. The
+ref is cleared on drop, on `dragend`, and when a reload leaves the dragged card off the
+board. A foreign drag gets no `preventDefault`, no `dropEffect`, and no highlight, so the
+browser's own drop handling survives. Unknown lane ids stay ignored.
+
+**Alternatives.** Validating only the payload was rejected: a MIME type is forgeable by any
+same-origin script and is exactly what a foreign drag carries. Trusting `text/plain` but
+requiring the id to resolve was rejected because that is the current bug with extra steps.
+Gating on `event.dataTransfer.types` was rejected because `getData` is unreadable during
+`dragover`, and the React ref already expresses "started here" without a second signal.
+Adding an unmount cleanup was rejected because a ref dies with its component; the reload
+path is the one that matters.
+
+**Cost.** A card dragged from another tab or window no longer moves a request; the operator
+must drag it in the board that renders it. A foreign drop no longer has its browser default
+suppressed, which is the intended behaviour change. The board keeps two drag types and one
+more gate per handler; there is no server, schema, or API change.

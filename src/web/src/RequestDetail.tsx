@@ -51,6 +51,13 @@ interface RequestDetailProps {
   cellsFeed: CellsFeed;
 }
 
+/**
+ * How often an open drawer re-reads its request row while the request is not
+ * terminal. A master turn bumps `updatedAt` at both edges, so this is what
+ * turns a turn the browser did not start into a visible transcript.
+ */
+export const REQUEST_ROW_POLL_MS = 5_000;
+
 const STATE_TONES: Record<State, 'purple' | 'blue' | 'amber' | 'green' | 'red' | 'neutral'> = {
   clarify: 'purple',
   dispatch: 'blue',
@@ -96,6 +103,9 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const [supportsEffort, setSupportsEffort] = useState(true);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [transcript, setTranscript] = useState<TranscriptMsg[]>([]);
+  // The running turn's assistant text. Kept apart from `transcript` so a
+  // refresh cannot interleave with a half-written message.
+  const [liveText, setLiveText] = useState('');
   const [usage, setUsage] = useState<UsageResponse | null>(null);
   const [digest, setDigest] = useState('');
   const [pending, setPending] = useState<string | null>(null);
@@ -132,6 +142,32 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const loadGeneration = useRef(new Map<string, number>());
   const usageGeneration = useRef(new Map<string, number>());
 
+  // The row poll and the follow stream compare against the newest values
+  // without re-creating their timers, so mirror the pieces they read.
+  const shownRow = useRef<Request | null>(null);
+  useEffect(() => {
+    shownRow.current = request;
+  }, [request]);
+  const busyRef = useRef<string | null>(null);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+  const following = useRef<AbortController | null>(null);
+  const settling = useRef(false);
+  // The row a finished turn settled to, so the poll does not read the same
+  // thread twice after the stream already delivered its `done`.
+  const settledRow = useRef(0);
+  // The follow stream outlives the render that opened it, so keep the drawer's
+  // callbacks reachable without making them effect dependencies.
+  const onChangedRef = useRef(onChanged);
+  useEffect(() => {
+    onChangedRef.current = onChanged;
+  }, [onChanged]);
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
+
   // A first harness-terminal ensure creates the worktree on the server, so the
   // row this drawer cached can lose that branch twice: it was read before the
   // worktree existed, and a load already in flight resolves with the same null
@@ -155,6 +191,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setEfforts(EFFORT_LEVELS);
     setHarness(null);
     setSupportsEffort(true);
+    setLiveText('');
   }
 
   // A row fetched for another card must not render here, even for the tick
@@ -190,6 +227,124 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       await load();
     })();
   }, [load, refreshToken]);
+
+  // A turn the browser did not start owns the conversation too. Read the saved
+  // thread once it is over: the row poll calls this for a turn that began and
+  // ended between two ticks, and the follow stream calls it when the turn was
+  // already finished by the time we attached.
+  const settleTranscript = useCallback(async () => {
+    if (settling.current || shownId.current !== id) return;
+    settling.current = true;
+    try {
+      const clarify = await api.getClarify(id);
+      if (shownId.current !== id) return;
+      setTranscript(clarify.transcript);
+      setLiveText('');
+    } catch {
+      // Supplementary: the next load or turn replaces the thread anyway.
+    } finally {
+      settling.current = false;
+    }
+  }, [id]);
+
+  const liveTurn =
+    request !== null &&
+    request.id === id &&
+    !isTerminal(request.state) &&
+    request.agentStatus === 'working';
+
+  // Follow the running turn over the same NDJSON stream the composer uses. The
+  // server attaches to any live turn and replays it from the start, so a drawer
+  // opened mid-turn still sees the whole turn; its `done` carries the finished
+  // transcript. `{ active: false }` has no `t`, so it only ends the stream and
+  // the settle read below picks the thread up.
+  useEffect(() => {
+    if (!liveTurn || busy !== null) return;
+    const controller = new AbortController();
+    const token = streamToken.current;
+    following.current = controller;
+    let sawDone = false;
+    void api
+      .streamClarify(
+        id,
+        (event) => {
+          if (token !== streamToken.current || shownId.current !== id) return;
+          if (event.t === 'done') {
+            sawDone = true;
+            settledRow.current = event.request?.updatedAt ?? 0;
+            setLiveText('');
+            if (event.request) setRequest(withLearnedBranch(event.request));
+            setTranscript(event.transcript);
+            setUsageRefreshToken((value) => value + 1);
+            onChangedRef.current?.();
+            return;
+          }
+          if (event.t === 'text') setLiveText((current) => current + event.text);
+          else if (event.t === 'error') onErrorRef.current(event.message);
+        },
+        controller.signal,
+      )
+      .catch(() => {
+        // An aborted or broken follow stream is not a failure to report.
+      })
+      .finally(() => {
+        if (following.current === controller) following.current = null;
+        if (!sawDone && token === streamToken.current && shownId.current === id) {
+          void settleTranscript();
+        }
+      });
+    return () => {
+      controller.abort();
+      if (following.current === controller) following.current = null;
+    };
+  }, [liveTurn, busy, id, settleTranscript, withLearnedBranch]);
+
+  // Read the row while the drawer is open so a turn started elsewhere becomes
+  // visible here. Only the read-only presentation is patched: `load` owns the
+  // form and the digest, and reseeding them would discard unsaved edits.
+  const pollRow = useCallback(async () => {
+    if (busyRef.current !== null || document.hidden || shownId.current !== id) return;
+    const previous = shownRow.current;
+    if (!previous || previous.id !== id || isTerminal(previous.state)) return;
+    let next: Request;
+    try {
+      next = await api.getRequest(id);
+    } catch {
+      // Keep the last row; the next tick retries.
+      return;
+    }
+    if (shownId.current !== id || next.id !== id) return;
+    const current = shownRow.current;
+    if (!current || current.id !== id) return;
+    if (next.updatedAt <= current.updatedAt) return;
+    setRequest(withLearnedBranch(next));
+    // A turn that started and ended between two ticks leaves no stream behind,
+    // so settle its thread from the saved copy. A turn that is still running is
+    // handled by the follow effect above.
+    if (next.agentStatus === 'working' || next.updatedAt === settledRow.current) return;
+    settledRow.current = next.updatedAt;
+    setUsageRefreshToken((value) => value + 1);
+    void settleTranscript();
+  }, [id, settleTranscript, withLearnedBranch]);
+
+  const polling = request !== null && request.id === id && !isTerminal(request.state);
+
+  useEffect(() => {
+    if (!polling) return;
+    const timer = window.setInterval(() => {
+      void pollRow();
+    }, REQUEST_ROW_POLL_MS);
+    // A hidden tab does no work; coming back reads the row at once instead of
+    // waiting out the rest of the interval.
+    const onVisibility = () => {
+      if (!document.hidden) void pollRow();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [polling, pollRow]);
 
   // The first terminal ensure can store the request branch after this drawer
   // loaded its row. Patch only that field: reloading would restore `form` and
@@ -326,6 +481,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setBusy(key);
     setPending(null);
     setStreamText('');
+    setLiveText('');
     let sawDone = false;
     try {
       await streamNdjson(
@@ -804,6 +960,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
               onBranch={applyTerminalBranch}
               onError={onError}
               transcript={transcript}
+              liveText={liveText}
               fallback={
                 <ClarifyChat
                   requestId={id}
@@ -825,7 +982,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       ) : (
         <div className="space-y-2">
           <SectionTitle>Transcript</SectionTitle>
-          <TranscriptList transcript={transcript} />
+          <TranscriptList transcript={transcript} liveText={liveText} />
         </div>
       )}
 

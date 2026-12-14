@@ -377,6 +377,11 @@ built and vended by the brain; real-CLI verification is still pending.
   `APS_TERMINAL=0`, the pane shows Retry and falls back to the legacy request text chat.
   The cell-master and KB chats keep the Chat/Terminal/Agent log renderer switch, fullscreen,
   and height resize; their Terminal view is still a transcript renderer, not a PTY.
+  The drawer follows a turn it did not start: while the request row reports `working` it
+  streams the running turn into the pane's transcript view, and when the turn ends it
+  adopts the saved transcript, the row, and the usage card without a reload. A row poll
+  every 5 s drives that (immediate on return-to-visible, paused while hidden and for a
+  terminal request) and never reseeds the editable form, so unsaved edits survive.
 - One thread across segments: the drawer renders the same terminal for clarify, dispatch,
   review, and finalize (terminal states stay read-only), so the human can interject at
   any point in the workflow.
@@ -635,7 +640,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2194 vitest cases (one environmental root-skip): 1417 server across 72 files and 777 web across 50 files.
+- 2205 vitest cases (one environmental root-skip): 1417 server across 72 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

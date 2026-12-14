@@ -53,10 +53,11 @@
 // Every capture on a host shares the pinned visible fixture root, so the script
 // takes an exclusive lock beside it (scripts/e2e/screenshot-lock.mjs). A second
 // run exits before removing or staging anything and names the holder; a lock
-// left by a killed run is recovered after a bounded age. Before it takes that
-// lock the capture checks the root's filesystem has 256 MiB free, and refuses
-// with the pinned path, the requirement, and what is available; TMPDIR cannot
-// relocate the root.
+// left by a killed run is recovered after a bounded age. Before it sweeps
+// stale staging dirs, creates the hidden temp tree, or takes that lock, the
+// capture checks the root's filesystem has 256 MiB free, and refuses with the
+// pinned path, the requirement, and what is available; TMPDIR cannot relocate
+// the root.
 //
 // Everything runs against a throwaway database, data dir, and config. The
 // script starts its own brain and terminal daemon on that temp socket, so no
@@ -314,6 +315,17 @@ if (!existsSync(daemonPath)) {
 if (problems.length > 0) {
   console.error('screenshots: the built app is missing or stale; run `npm run build` first:');
   for (const problem of problems) console.error(`  ${problem}`);
+  process.exit(1);
+}
+
+// The pinned root lives on the host temp filesystem, so refuse before the
+// stale-staging sweep, the hidden temp tree, the shared-root lock, or any seed
+// when that filesystem cannot hold the capture. The check is read-only, so a
+// refusal cannot delete a pre-existing root or any other artifact.
+const fixtureSpace = readFixtureRootSpace(demoRoot);
+const spaceProblems = describeFixtureRootSpace({ root: demoRoot, space: fixtureSpace });
+if (spaceProblems.length > 0) {
+  for (const line of spaceProblems) console.error(line);
   process.exit(1);
 }
 
@@ -1890,17 +1902,6 @@ async function probePlatformFonts(page, context) {
 }
 
 async function capture() {
-  // The pinned root lives on the host temp filesystem, so refuse before the
-  // lock write, the removal, or any seed when it cannot hold the capture. The
-  // refusal runs before the lock, so it can never delete a pre-existing root.
-  const fixtureSpace = readFixtureRootSpace(demoRoot);
-  const spaceProblems = describeFixtureRootSpace({ root: demoRoot, space: fixtureSpace });
-  if (spaceProblems.length > 0) {
-    for (const line of spaceProblems) console.error(line);
-    process.exitCode = 1;
-    return { refused: true };
-  }
-
   // The visible fixture root is shared by every capture on this host, so claim
   // it before the first side effect. A live holder means this run must not
   // delete or stage anything; the existing refused path skips publishing.

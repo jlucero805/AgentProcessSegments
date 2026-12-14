@@ -557,16 +557,17 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   The visible Skills and Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
   `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
   database/data/config tree and cannot change committed image bytes. That root lives on
-  `/tmp`, so the capture host needs free space there even when `TMPDIR` points at another
-  disk. The capture refuses before it takes the lock when the filesystem holding that root
-  has less than 256 MiB (268435456 bytes) available, printing the probed filesystem and
-  both amounts; an unreadable probe refuses rather than skipping the check, and moving the
-  root is a recapture under `--accept-environment-change`. The capture holds the sibling
-  lock `/tmp/aps-screenshots-demo.lock` while it runs, so a second capture on the host
-  exits non-zero naming the holder instead of deleting the live run's fixtures; a lock left
-  by a killed run is recovered once it is older than `LOCK_MAX_AGE_MS` (15 minutes), with a
-  visible `recovering stale lock` line. The capture also removes that root best-effort on
-  every exit, including the forced second signal, and
+  `/tmp`, so the capture host needs 256 MiB (268435456 bytes) free there even when `TMPDIR`
+  points at another disk. Before it sweeps stale staging dirs, creates the hidden temp tree,
+  takes the sibling lock, or removes the root, it checks the root's filesystem with `statfs`
+  and refuses read-only when less than 256 MiB is available, printing the pinned root, the
+  probed filesystem, and both amounts; an unreadable probe refuses rather than skipping the
+  check, and moving the root is a recapture under `--accept-environment-change`. The capture
+  holds the sibling lock `/tmp/aps-screenshots-demo.lock` while it runs, so a second capture
+  on the host exits non-zero naming the holder instead of deleting the live run's fixtures;
+  a lock left by a killed run is recovered once it is older than
+  `LOCK_MAX_AGE_MS` (15 minutes), with a visible `recovering stale lock` line. The capture
+  also removes that root best-effort on every exit, including the forced second signal, and
   the removal before staging repairs a hard kill; `scripts/clean-test-tmp.mjs` reaps a
   leftover root by exact name when the OS temp dir is its parent.
   The interactive capture pins the same exact build and font set in that record

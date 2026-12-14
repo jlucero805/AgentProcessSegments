@@ -5166,3 +5166,42 @@ same-host operation.
 serialize screenshot jobs instead of relying on retries. A shared `/tmp` across hosts can
 block for up to 15 minutes after a foreign hard kill, and a pid reused inside that window
 is recovered by the same age bound rather than by liveness.
+
+## D190. The capture refuses before staging when the pinned fixture root has no space
+
+**Context.** D181 pinned the visible fixture root to `/tmp/aps-screenshots-demo`, so
+`TMPDIR` chooses only the hidden database/data/config tree. A host whose `/tmp` had 24 MiB
+free on a 7.9 GiB tmpfs removed the previous fixture tree and then died later with an
+`ENOSPC` from an unrelated seed or browser write, after the lock and the destructive
+removal; the failure named neither the pinned root nor the missing resource. That
+filesystem also holds the sibling lock, the hidden SQLite/WAL tree, and — under the default
+`TMPDIR=/tmp` — Puppeteer's throwaway browser profile.
+
+**Decision.** `scripts/e2e/screenshot-fixtures.mjs` owns
+`SCREENSHOT_FIXTURE_REQUIRED_BYTES = 256 MiB`, `readFixtureRootSpace()` (a `statfs` read
+that walks to the nearest existing ancestor on `ENOENT`/`ENOTDIR` and fails closed on any
+other error), and `describeFixtureRootSpace()`. `scripts/screenshots.mjs` runs the check at
+module scope after the build and Chrome refusals and before the stale-staging sweep, the
+hidden `mkdtempSync` tree, the shared-root lock, and `rmSync(demoRoot)`, then exits 1 with
+the pinned root, the probed filesystem, the required and available bytes, and the
+statement that `TMPDIR` cannot relocate the root. The refusal is read-only and never falls
+back to another root; tests inject `statfs`, and a source guard fails if the check is
+removed or moved after the sweep, temp tree, lock, or removal. 256 MiB is a precondition,
+not a reservation: a filesystem that fills after the check can still fail with `ENOSPC`,
+and a `TMPDIR` on another disk does not exempt the `/tmp` fixture root.
+
+**Alternatives.** A small floor sized only for the fixture tree's few kilobytes was
+rejected because the same filesystem carries the lock, the hidden tree, and the default
+browser profile, so it would let the observed host reach the same late failure. Moving the
+root under pressure was rejected because it recaptures every image and reintroduces the
+host-dependent pixels D181 removed. A write probe was rejected because it cannot state how
+much the seed needs and would create and delete state on a path that must stay read-only.
+Gating inodes as well as bytes was rejected: the 256 MiB floor already excludes the
+realistic exhaustion, and a filesystem with that much free space but no inodes requires a
+deliberately tiny `nr_inodes`.
+
+**Cost.** A host whose `TMPDIR` is on real disk still needs 256 MiB free on `/tmp` even
+though the visible tree itself is small, so a capture that would have fit can now refuse;
+`--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
+fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
+mount is not diagnosed.

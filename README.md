@@ -132,9 +132,14 @@ The daemon keeps the terminal capture on the default persistent backend. The Ski
 Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
 `scripts/e2e/screenshot-fixtures.mjs`, so `TMPDIR` chooses only the hidden
 database/data/config tree and cannot change committed bytes. That root lives on `/tmp`, so
-the capture host needs free space there even when `TMPDIR` points at another disk. One
-capture runs per host: it holds the sibling lock `/tmp/aps-screenshots-demo.lock`, so a
-second run (including `--check-unchanged`, `--output-dir`, or a capture spawned by
+the capture host needs 256 MiB free there even when `TMPDIR` points at another disk. Before
+it sweeps stale staging directories, creates the hidden temp tree, or takes the lock, it
+reads that filesystem with `statfs` and refuses when less than 256 MiB is free, printing
+the pinned root, the requirement, and what is available. It never relocates the root:
+`TMPDIR` cannot move it, and moving it would recapture every image under
+`--accept-environment-change`. One capture runs per host: it holds the sibling lock
+`/tmp/aps-screenshots-demo.lock`, so a second run (including `--check-unchanged`,
+`--output-dir`, or a capture spawned by
 `scripts/screenshot-byte-stability.mjs`) exits non-zero naming the holder instead of
 deleting the live run's fixtures. A lock left by a killed run is recovered once it is past
 the lock's bounded age, with a visible `recovering stale lock` line. The capture removes

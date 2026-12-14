@@ -556,10 +556,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   The visible Skills and Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
   `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
   database/data/config tree and cannot change committed image bytes. That root lives on
-  `/tmp`, so the capture host needs free space there even when `TMPDIR` points at another
-  disk. The capture holds the sibling lock `/tmp/aps-screenshots-demo.lock` while it runs,
-  so a second capture on the host exits non-zero naming the holder instead of deleting the
-  live run's fixtures; a lock left by a killed run is recovered once it is older than
+  `/tmp`, so the capture host needs 256 MiB free there even when `TMPDIR` points at another
+  disk: the capture checks the root's filesystem with `statfs` before it sweeps stale
+  staging dirs, creates the hidden temp tree, takes the sibling lock, or removes the root,
+  and refuses read-only with the pinned path, the requirement, and the available bytes.
+  `TMPDIR` cannot relocate the root, and moving it would recapture every image under
+  `--accept-environment-change`. The capture holds the sibling lock
+  `/tmp/aps-screenshots-demo.lock` while it runs, so a second capture on the host exits
+  non-zero naming the holder instead of deleting the live run's fixtures; a lock left by a
+  killed run is recovered once it is older than
   `LOCK_MAX_AGE_MS` (15 minutes), with a visible `recovering stale lock` line. The capture
   also removes that root best-effort on every exit, including the forced second signal, and
   the removal before staging repairs a hard kill; `scripts/clean-test-tmp.mjs` reaps a

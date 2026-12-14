@@ -38,6 +38,11 @@ const QUERIES: Record<Column, Record<string, string>> = {
 };
 
 const COLUMN_ORDER_KEY = 'aps-board-column-order:v1';
+// A drag must carry data or Firefox cancels it, but the payload can come from any app
+// and be forged by any script, so a drop is honoured only when this board also recorded
+// the matching `dragstart`. The types below are the cargo, not the proof.
+const COLUMN_DRAG_TYPE = 'application/x-aps-column';
+const CARD_DRAG_TYPE = 'application/x-aps-request';
 
 function isColumn(value: string): value is Column {
   return (COLUMNS as readonly string[]).includes(value);
@@ -126,6 +131,12 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
       const next = new Map<string, Request>();
       for (const list of lists) for (const request of list) next.set(request.id, request);
       setRequests(next);
+      // A reload can retire the card mid-drag (the working poll sees a lane change) and
+      // then no `dragend` arrives. Forget the drag so its id cannot outlive the card.
+      if (dragRef.current !== null && !next.has(dragRef.current.id)) {
+        dragRef.current = null;
+        setDragging(null);
+      }
     } catch (error) {
       onError(describeError(error));
     } finally {
@@ -266,21 +277,25 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
   }
 
   function drop(event: DragEvent<HTMLDivElement>, column: Column): void {
-    const movedColumn = event.dataTransfer.getData('application/x-aps-column');
-    if (movedColumn !== '') {
-      event.preventDefault();
-      event.stopPropagation();
-      setDraggingColumn(null);
-      setOver(null);
-      if (!isColumn(movedColumn)) return;
-      reorderColumn(movedColumn, column);
-      return;
+    // Only a drag this board started may change it. An external drag keeps the browser's
+    // own drop behaviour: no preventDefault, no lane highlight, no request moved.
+    if (draggingColumn !== null) {
+      const movedColumn = event.dataTransfer.getData(COLUMN_DRAG_TYPE);
+      if (movedColumn !== '') {
+        event.preventDefault();
+        event.stopPropagation();
+        setDraggingColumn(null);
+        setOver(null);
+        if (!isColumn(movedColumn)) return;
+        reorderColumn(movedColumn, column);
+        return;
+      }
     }
     dropRequest(event, column);
   }
 
   function startDrag(event: DragEvent<HTMLButtonElement>, request: Request) {
-    event.dataTransfer.setData('text/plain', request.id);
+    event.dataTransfer.setData(CARD_DRAG_TYPE, request.id);
     event.dataTransfer.effectAllowed = 'move';
     dragRef.current = { id: request.id };
     setDragging(request.id);
@@ -293,10 +308,14 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
   }
 
   function dropRequest(event: DragEvent<HTMLDivElement>, column: Column) {
+    // The ref, not the payload, decides: a foreign drag can carry a visible request id on
+    // `text/plain` or a forged custom type, and only a card drag sets this ref.
+    const id = dragRef.current?.id;
+    if (id === undefined) return;
     event.preventDefault();
-    const id = dragRef.current?.id ?? event.dataTransfer.getData('text/plain');
+    event.stopPropagation();
     endDrag();
-    if (id) void move(id, column);
+    void move(id, column);
   }
 
   if (loading) {
@@ -319,6 +338,8 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
             key={column}
             data-testid={`column-${column}`}
             onDragOver={(event) => {
+              // A foreign drag gets no drop affordance and keeps its default handling.
+              if (dragging === null && draggingColumn === null) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = 'move';
               setOver(column);

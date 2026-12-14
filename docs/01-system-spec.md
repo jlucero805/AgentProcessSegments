@@ -1260,9 +1260,12 @@ carried in the `done` event:
   press Left/Right to move that lane; a dropped lane takes the target column's position,
   so the last slot is reachable, the new position is announced, and the order persists in
   this browser, with an invalid saved order falling back to the default. A lane drop is
-  checked against the same six ids, so an unknown payload is ignored.
+  checked against the same six ids, so an unknown payload is ignored, and a drop is
+  honoured only when this board saw the matching drag start: a foreign payload is
+  ignored and keeps the browser's default drop handling.
   Dragging a card moves it directly to that lane, starts no turn, and is refused while
-  its agent is working.
+  its agent is working; a card id travels on the drag's private type and is never read
+  back from `text/plain`.
   `columnOf` and `STATE_LABELS` map state to label; `types.ts` mirrors the server state
   machine. The Finalize header has a small white **Index all** button. It is scoped to
   the current cell filter, requires a second

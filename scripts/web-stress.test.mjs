@@ -21,6 +21,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SCRUB_PREFIXES } from './e2e/env.mjs';
+import { waitFor } from './e2e/wait-for.mjs';
 import { parseArgs, USAGE, UsageError } from './web-stress/args.mjs';
 import { buildStressEnv } from './web-stress/env.mjs';
 import { checkHogs, HOG_MARKER, startHogs, stopHogs } from './web-stress/hogs.mjs';
@@ -630,16 +631,6 @@ async function waitForPidsGone(pids, timeoutMs = 3000) {
   return alive;
 }
 
-async function waitFor(get, check, timeoutMs = 10_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const value = check(get());
-    if (value !== undefined) return value;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error('timed out waiting for the entry output');
-}
-
 test(
   'the suite supervisor mirrors npm output and exit status',
   { skip: process.platform === 'win32' },
@@ -722,13 +713,15 @@ test(
     });
 
     const started = await waitFor(
-      () => ({
-        npm: readPid(npmPidFile),
-        grandchild: readPid(grandchildPidFile),
-        hogs: hogPids(stdout),
-      }),
-      (value) =>
-        value.npm && value.grandchild && value.hogs.length === 1 ? value : undefined,
+      () => {
+        const value = {
+          npm: readPid(npmPidFile),
+          grandchild: readPid(grandchildPidFile),
+          hogs: hogPids(stdout),
+        };
+        return value.npm && value.grandchild && value.hogs.length === 1 ? value : undefined;
+      },
+      { label: 'the entry output', timeout: 10_000, interval: 25 },
     );
     tracked.push(started.npm, started.grandchild, ...started.hogs);
 
@@ -1003,11 +996,11 @@ test(
     const closed = new Promise((resolve) => child.on('close', (code) => resolve(code)));
 
     const pids = await waitFor(
-      () => stdout,
-      (text) => {
-        const found = hogPids(text);
+      () => {
+        const found = hogPids(stdout);
         return found.length === 2 ? found : undefined;
       },
+      { label: 'the entry output', timeout: 10_000, interval: 25 },
     );
     child.kill('SIGINT');
     const status = await closed;

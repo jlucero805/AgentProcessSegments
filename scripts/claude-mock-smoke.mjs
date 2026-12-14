@@ -32,6 +32,7 @@ import path from 'node:path';
 import { identifiesAsClaude } from './e2e/claude-bin.mjs';
 import { buildClaudeSmokePins, buildPinnedEnv, resolveClaudeBin } from './e2e/env.mjs';
 import { freePort } from './e2e/free-port.mjs';
+import { waitFor } from './e2e/wait-for.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -62,10 +63,6 @@ if (!claude) {
     'claude not found (pass --claude-bin <path>, set CLAUDE_MOCK_SMOKE_BIN, or put claude on PATH); skipping Claude mock smoke',
   );
   process.exit(0);
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'sbox-claude-'));
@@ -274,15 +271,6 @@ function startBrain() {
   return child;
 }
 
-async function waitFor(predicate, label, timeoutMs = 60_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await predicate()) return;
-    await sleep(250);
-  }
-  throw new Error(`timed out waiting for ${label}\n${brainLog}`);
-}
-
 async function api(method, pathname, body) {
   const response = await fetch(`${brainUrl}${pathname}`, {
     method,
@@ -343,7 +331,12 @@ try {
         return false;
       }
     },
-    'brain health',
+    {
+      label: 'brain health',
+      timeout: 60_000,
+      interval: 250,
+      timeoutDetail: () => brainLog,
+    },
   );
 
   const request = await api('POST', '/api/requests', {
@@ -384,7 +377,12 @@ try {
         return false;
       }
     },
-    'brain health after restart',
+    {
+      label: 'brain health after restart',
+      timeout: 60_000,
+      interval: 250,
+      timeoutDetail: () => brainLog,
+    },
   );
 
   const second = await stream(`/api/requests/${requestId}/clarify/send`, { text: 'carry on' });

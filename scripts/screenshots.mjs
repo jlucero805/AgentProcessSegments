@@ -147,6 +147,7 @@ import { waitForCaptureFonts } from './e2e/screenshot-fonts.mjs';
 import { sweepStaleScreenshotSiblings } from './e2e/screenshot-siblings.mjs';
 import { captureStableShot } from './e2e/screenshot-stability.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
+import { waitFor } from './e2e/wait-for.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pinnedClockPreload = new URL('./e2e/pinned-clock-preload.mjs', import.meta.url).href;
@@ -561,22 +562,6 @@ const signalCleanup = createSignalCleanup({ cleanup, force: forceCleanup });
 
 function settle(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function waitFor(check, label, timeout = 20_000, failFast = null) {
-  const deadline = Date.now() + timeout;
-  let lastError;
-  while (Date.now() < deadline) {
-    const reason = failFast?.();
-    if (reason) throw new Error(reason);
-    try {
-      if (await check()) return;
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  throw new Error(`timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`);
 }
 
 function seed() {
@@ -1185,9 +1170,7 @@ async function waitForTerminal(base) {
       const status = await response.json();
       return status.available === true && status.persistent === true;
     },
-    'the terminal daemon',
-    20_000,
-    daemonExitReason,
+    { label: 'the terminal daemon', timeout: 20_000, failFast: daemonExitReason },
   );
 }
 
@@ -1212,7 +1195,7 @@ async function openRoute(page, url, label) {
           document.querySelector('[data-testid="brand-title"]')?.textContent?.trim() === title,
         BRAND_TITLE,
       ),
-    `the ${label} branding`,
+    { label: `the ${label} branding` },
   );
 }
 
@@ -1386,8 +1369,7 @@ async function waitForHelpDiagrams(page) {
   try {
     await waitFor(
       async () => helpDiagramsReady(await helpDiagramState(page)),
-      `the three ${HELP_SLUG} Mermaid diagrams`,
-      30_000,
+      { label: `the three ${HELP_SLUG} Mermaid diagrams`, timeout: 30_000 },
     );
   } catch (error) {
     const state = await helpDiagramState(page).catch(() => null);
@@ -1594,7 +1576,7 @@ async function prepareBoard(page, { base, seeded }) {
         ({ selector, count }) => document.querySelectorAll(selector).length === count,
         { selector: BOARD_COLUMN_SELECTOR, count: BOARD_COLUMN_LANES.length },
       ),
-    'the six board columns',
+    { label: 'the six board columns' },
   );
 
   for (const id of seeded.requestIds.values()) {
@@ -1605,7 +1587,7 @@ async function prepareBoard(page, { base, seeded }) {
   await waitFor(
     () =>
       page.evaluate(() => document.querySelectorAll('[data-testid="request-card"]').length === 12),
-    'the twelve staged cards',
+    { label: 'the twelve staged cards' },
   );
 
   await page.waitForSelector('[data-testid="sidebar"]', { timeout: 10_000 });
@@ -1679,7 +1661,7 @@ async function prepareRequest(page, { base, seeded }, { probe = false } = {}) {
         if (toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
         return toggle.getAttribute('aria-pressed') === 'true';
       }),
-    'the staged request transcript to open',
+    { label: 'the staged request transcript to open' },
   );
   await page.waitForSelector(
     '[data-testid="request-harness-terminal"][data-view="transcript"]',
@@ -1724,7 +1706,7 @@ async function prepareScorecards(page, { base }) {
       page.evaluate(
         () => document.querySelectorAll('[data-testid="scorecard-report"]').length >= 2,
       ),
-    'the staged scorecards',
+    { label: 'the staged scorecards' },
   );
 }
 
@@ -1734,7 +1716,7 @@ async function prepareKb(page, { base }) {
   await waitFor(
     () =>
       page.evaluate(() => document.querySelectorAll('[data-testid="kb-entry"]').length >= 3),
-    'the staged knowledge-base entries',
+    { label: 'the staged knowledge-base entries' },
   );
   await page.click('[data-testid="kb-entry"]');
   await page.waitForSelector('[data-testid="kb-article"]', { visible: true, timeout: 10_000 });
@@ -1746,7 +1728,7 @@ async function prepareSkills(page, { base }) {
   await waitFor(
     () =>
       page.evaluate(() => document.querySelectorAll('[data-testid="skill-plugin"]').length === 2),
-    'the two staged plugins',
+    { label: 'the two staged plugins' },
   );
 }
 
@@ -1798,7 +1780,7 @@ async function prepareTerminal(page, { base }) {
           document.querySelector('[data-testid="terminal-persistence"]')?.textContent?.trim() ??
           '',
       )) === TERMINAL_PERSISTENT_TEXT,
-    'the persistent terminal status line',
+    { label: 'the persistent terminal status line' },
   );
   let fittedTerminal = { cols: 0, rows: 0 };
   await waitFor(
@@ -1812,7 +1794,7 @@ async function prepareTerminal(page, { base }) {
       });
       return fittedTerminal.cols >= SCREENSHOT_TERMINAL_COLS && fittedTerminal.rows > 0;
     },
-    `the terminal to fit at least ${SCREENSHOT_TERMINAL_COLS} columns`,
+    { label: `the terminal to fit at least ${SCREENSHOT_TERMINAL_COLS} columns` },
   );
   console.log(
     `terminal screenshot: fitted ${fittedTerminal.cols}×${fittedTerminal.rows} cells`,
@@ -1952,13 +1934,16 @@ async function capture() {
   daemon = startDaemon(childEnv);
   server = startServer(childEnv);
 
-  await waitFor(async () => {
-    try {
-      return (await fetch(`${base}/health`)).ok;
-    } catch {
-      return false;
-    }
-  }, 'the brain to listen');
+  await waitFor(
+    async () => {
+      try {
+        return (await fetch(`${base}/health`)).ok;
+      } catch {
+        return false;
+      }
+    },
+    { label: 'the brain to listen' },
+  );
 
   // The brain dials the daemon's pinned socket, so the capture must not stage a
   // PTY until the daemon is actually answering. The probe is API-authenticated

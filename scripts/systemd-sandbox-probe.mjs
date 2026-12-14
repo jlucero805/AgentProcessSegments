@@ -38,6 +38,7 @@ import {
   probePinProblems,
 } from './e2e/env.mjs';
 import { freePort } from './e2e/free-port.mjs';
+import { waitFor } from './e2e/wait-for.mjs';
 import {
   effectiveDirectiveValue,
   HARDENING_REQUIRED,
@@ -370,27 +371,6 @@ function resolveBinary(name, explicit) {
     if (isExecutable(candidate)) return candidate;
   }
   return null;
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
-async function waitFor(check, label, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  let lastError;
-  while (Date.now() < deadline) {
-    try {
-      if (await check()) return;
-    } catch (error) {
-      lastError = error;
-    }
-    await sleep(200);
-  }
-  const suffix = lastError instanceof Error ? `: ${lastError.message}` : '';
-  throw new Error(`timed out waiting for ${label}${suffix}`);
 }
 
 function initializeRepo(dir, name) {
@@ -748,8 +728,7 @@ async function runTurn(context, harness) {
           const clarify = await apiCall(context, 'GET', `/api/requests/${request.id}/clarify`);
           return current.agentStatus === 'idle' && clarify.active === false;
         },
-        `${harness} turn`,
-        context.turnTimeoutMs,
+        { label: `${harness} turn`, timeout: context.turnTimeoutMs, interval: 200 },
       );
     } catch (error) {
       await apiCall(context, 'POST', `/api/requests/${request.id}/clarify/stop`).catch(() => {});
@@ -794,7 +773,11 @@ async function runWorktree(context, target) {
       text: 'Automated sandbox probe. Reply with exactly PROBE-OK.',
     });
     try {
-      await waitFor(() => existsSync(dir(request.id)), `${target} worktree`, context.turnTimeoutMs);
+      await waitFor(() => existsSync(dir(request.id)), {
+        label: `${target} worktree`,
+        timeout: context.turnTimeoutMs,
+        interval: 200,
+      });
     } catch {
       await apiCall(context, 'POST', `/api/requests/${request.id}/clarify/stop`).catch(() => {});
       return { status: 'FAIL', detail: `${target} worktree missing (scratch fallback)` };
@@ -824,9 +807,10 @@ async function runWorktree(context, target) {
     const droppedId = request.id;
     await apiCall(context, 'POST', `/api/requests/${droppedId}/drop`);
     request = null;
-    await waitFor(() => !existsSync(dir(droppedId)), `${target} worktree removal`, 15_000).catch(
-      () => {},
-    );
+    await waitFor(
+      () => !existsSync(dir(droppedId)),
+      { label: `${target} worktree removal`, timeout: 15_000, interval: 200 },
+    ).catch(() => {});
     if (existsSync(dir(droppedId))) {
       return { status: 'FAIL', detail: `${target} worktree was not removed` };
     }
@@ -1078,8 +1062,7 @@ async function runCandidate(options, candidate, index, contextBase) {
         const response = await fetch(`${base}/health`, { signal: AbortSignal.timeout(2_000) });
         return response.ok;
       },
-      'brain health',
-      options.timeoutMs,
+      { label: 'brain health', timeout: options.timeoutMs, interval: 200 },
     );
     let terminalFailed = false;
     for (const id of candidate.checks) {

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { buildE2eEnv, buildE2ePins } from './e2e/env.mjs';
 import { freePort } from './e2e/free-port.mjs';
+import { waitFor } from './e2e/wait-for.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const temp = mkdtempSync(path.join(os.tmpdir(), 'sbox-e2e-'));
@@ -27,20 +28,6 @@ let server = null;
 
 function log(message) {
   console.log(message);
-}
-
-async function waitFor(check, label, timeout = 30_000) {
-  const deadline = Date.now() + timeout;
-  let lastError;
-  while (Date.now() < deadline) {
-    try {
-      if (await check()) return;
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  throw new Error(`timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`);
 }
 
 function makeClient(base) {
@@ -115,10 +102,13 @@ async function main() {
   server.stdout.on('data', (chunk) => logs.push(chunk.toString()));
   server.stderr.on('data', (chunk) => logs.push(chunk.toString()));
 
-  await waitFor(async () => {
-    const response = await fetch(`${base}/health`);
-    return response.ok;
-  }, 'brain health');
+  await waitFor(
+    async () => {
+      const response = await fetch(`${base}/health`);
+      return response.ok;
+    },
+    { label: 'brain health', timeout: 30_000 },
+  );
 
   const global = await call('GET', '/api/process');
   const segments = global.segments.map((segment) => ({
@@ -151,11 +141,14 @@ async function main() {
   });
 
   await call('POST', `/api/requests/${request.id}/clarify/start?detach=1`);
-  await waitFor(async () => {
-    const current = await call('GET', `/api/requests/${request.id}`);
-    const clarify = await call('GET', `/api/requests/${request.id}/clarify`);
-    return current.agentStatus === 'idle' && current.clarifyStarted && !clarify.active;
-  }, 'clarify start');
+  await waitFor(
+    async () => {
+      const current = await call('GET', `/api/requests/${request.id}`);
+      const clarify = await call('GET', `/api/requests/${request.id}/clarify`);
+      return current.agentStatus === 'idle' && current.clarifyStarted && !clarify.active;
+    },
+    { label: 'clarify start', timeout: 30_000 },
+  );
   await call('POST', `/api/requests/${request.id}/clarify/send`, {
     text: 'Use the E2E path.',
   });
@@ -172,16 +165,19 @@ async function main() {
   assert.equal(cycle.prodded, 1, 'master prodded the dispatch request');
   assert.equal(cycle.dispatch, 1, 'master selected the dispatch request');
 
-  await waitFor(async () => {
-    const current = await call('GET', `/api/requests/${request.id}`);
-    const events = await call('GET', `/api/master/events?cellId=${encodeURIComponent(cell.id)}`);
-    const cellRequests = await call('GET', `/api/requests?cellId=${encodeURIComponent(cell.id)}`);
-    return (
-      current.state === 'review' &&
-      events.some((event) => event.action === 'followup') &&
-      cellRequests.some((item) => item.title === 'E2E follow-up')
-    );
-  }, 'master background settlement');
+  await waitFor(
+    async () => {
+      const current = await call('GET', `/api/requests/${request.id}`);
+      const events = await call('GET', `/api/master/events?cellId=${encodeURIComponent(cell.id)}`);
+      const cellRequests = await call('GET', `/api/requests?cellId=${encodeURIComponent(cell.id)}`);
+      return (
+        current.state === 'review' &&
+        events.some((event) => event.action === 'followup') &&
+        cellRequests.some((item) => item.title === 'E2E follow-up')
+      );
+    },
+    { label: 'master background settlement', timeout: 30_000 },
+  );
 
   const reviewed = await call('GET', `/api/requests/${request.id}`);
   assert.equal(reviewed.state, 'review');
@@ -229,10 +225,13 @@ async function main() {
   // Finalize is allowed, but the E2E suite never indexes into the KB.
   await call('POST', `/api/requests/${request.id}/transition`, { to: 'finalize' });
   await call('POST', `/api/requests/${request.id}/finalize?detach=1`);
-  await waitFor(async () => {
-    const current = await call('GET', `/api/requests/${request.id}`);
-    return current.agentStatus === 'idle';
-  }, 'finalize turn');
+  await waitFor(
+    async () => {
+      const current = await call('GET', `/api/requests/${request.id}`);
+      return current.agentStatus === 'idle';
+    },
+    { label: 'finalize turn', timeout: 30_000 },
+  );
   const kb = await call('GET', '/api/kb');
   assert.equal(kb.length, 0, 'E2E leaves the knowledge base empty');
 

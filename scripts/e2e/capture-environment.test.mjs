@@ -93,7 +93,7 @@ const approvedRecord = {
   flags: [...CAPTURE_BROWSER_ARGS],
   informational: {
     osRelease: 'ubuntu-26.04',
-    fontPackages: ['fonts-dejavu-core 2.37-8build1'],
+    fontPackages: [],
     puppeteerVersion: '26.0.0',
     chromeArchive: ARCHIVE,
   },
@@ -242,7 +242,7 @@ test('describeEnvironmentMismatches names the fields, the pin, and both delibera
     /install with the recorded archive verified: node scripts\/e2e\/install-capture-chrome\.mjs/,
   );
   assert.match(text, /verify the download: sha256sum <archive>/);
-  assert.match(text, /required Linux fonts: fonts-dejavu-core 2\.37-8build1/);
+  assert.match(text, /required Linux fonts: none \(the SPA bundles every captured face\)/);
   assert.match(text, /APS_SCREENSHOT_CHROME_PATH/);
   assert.match(text, /nothing was captured or published/);
   assert.match(
@@ -485,17 +485,17 @@ test('the committed record parses and round-trips byte-for-byte', () => {
   assert.equal(record.schemaVersion, 2);
   assert.equal(record.chromeVersion, '159.0.8154.59');
   assert.deepEqual(record.informational.chromeArchive, ARCHIVE);
-  // The probe reports every family used by any captured route: the bundled
-  // Inter and JetBrains Mono faces plus the host DejaVu fallbacks.
+  // The probe reports every family used by any captured route. All four are
+  // bundled by the SPA; no host font package is required.
   assert.deepEqual(record.fonts, [
-    'DejaVu Sans',
-    'DejaVu Serif',
     'Inter Variable',
     'JetBrains Mono',
+    'Noto Sans Math',
+    'Noto Sans Symbols 2',
   ]);
   assert.deepEqual(record.flags, [...CAPTURE_BROWSER_ARGS]);
   assert.match(record.informational.osRelease, /-26\.04$|^ubuntu-/);
-  assert.deepEqual(record.informational.fontPackages, ['fonts-dejavu-core 2.37-8build1']);
+  assert.deepEqual(record.informational.fontPackages, []);
   assert.equal(
     chromeDownloadUrl(record.chromeVersion, record.platform, record.arch),
     'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip',

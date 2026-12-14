@@ -65,7 +65,8 @@ export function MermaidDiagram({ source }: MermaidDiagramProps) {
 
   return (
     <div
-      className="mb-3 overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-3 [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
+      data-testid="mermaid-diagram"
+      className="mermaid-diagram mb-3 overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-3 [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
       // Mermaid returns an SVG string. Help docs are repo-controlled and rendered
       // with Mermaid's strict security level.
       dangerouslySetInnerHTML={{ __html: state.svg }}

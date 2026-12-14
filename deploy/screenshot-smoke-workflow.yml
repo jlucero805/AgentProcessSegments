@@ -36,13 +36,11 @@ jobs:
           cache: npm
 
       # better-sqlite3 has no Node 24 prebuild, so it compiles from source.
-      # fonts-dejavu-core supplies the DejaVu Sans/Serif fallbacks for symbols
-      # outside the bundled Inter/JetBrains Mono faces; no captured family uses
-      # DejaVu Sans Mono, so the mono package is not a required capture package.
-      - name: Install build toolchain and capture fallback fonts
+      # The SPA bundles every captured face (Inter, JetBrains Mono, and two
+      # symbol subsets), so this job installs no host font package.
+      - name: Install build toolchain
         run: >-
           sudo apt-get update && sudo apt-get install -y make g++ python3
-          fonts-dejavu-core
 
       - run: npm ci
 

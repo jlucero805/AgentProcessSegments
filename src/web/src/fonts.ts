@@ -5,12 +5,14 @@ import type { Terminal } from '@xterm/xterm';
  * The bundled monospace family. JetBrains Mono is committed under
  * `src/web/public/fonts/` and declared in `styles.css`; the public stack keeps
  * host families only as fallbacks for a missing asset or an uncovered glyph.
+ * Two bundled symbol faces sit ahead of the host fallbacks so icons and arrows
+ * (menu, rename, paused, maximize) never resolve from a host font package.
  */
 export const MONO_FONT_FAMILY = 'JetBrains Mono';
 
 /** Keep this in step with `tailwind.config.js`; `fontAssets.test.ts` pins both. */
 export const MONO_FONT_STACK =
-  "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  "'JetBrains Mono', 'Noto Sans Symbols 2', 'Noto Sans Math', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 export const MONO_FONT_SIZE = 12;
 export const MONO_LINE_HEIGHT = 1.2;

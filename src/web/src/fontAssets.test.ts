@@ -14,11 +14,14 @@ const fontsDir = path.join(webRoot, 'public', 'fonts');
 const stylesCss = readFileSync(path.join(webRoot, 'src', 'styles.css'), 'utf8');
 const indexHtml = readFileSync(path.join(webRoot, 'index.html'), 'utf8');
 const tailwindConfig = readFileSync(path.join(webRoot, 'tailwind.config.js'), 'utf8');
+const mermaidDiagramSource = readFileSync(path.join(webRoot, 'src', 'MermaidDiagram.tsx'), 'utf8');
 
 const INTER_ROMAN_URL = '/fonts/InterVariable.woff2';
 const INTER_ITALIC_URL = '/fonts/InterVariable-Italic.woff2';
 const MONO_REGULAR_URL = '/fonts/JetBrainsMono-Regular.woff2';
 const MONO_BOLD_URL = '/fonts/JetBrainsMono-Bold.woff2';
+const SYMBOLS_URL = '/fonts/NotoSansSymbols2-Subset.woff2';
+const MATH_URL = '/fonts/NotoSansMath-Subset.woff2';
 
 /** The `@font-face` blocks in styles.css, in source order. */
 function fontFaces() {
@@ -42,6 +45,8 @@ const WOFF2_FILES: ReadonlyArray<readonly [string, number]> = [
   ['InterVariable-Italic.woff2', 100_000],
   ['JetBrainsMono-Regular.woff2', 80_000],
   ['JetBrainsMono-Bold.woff2', 80_000],
+  ['NotoSansSymbols2-Subset.woff2', 2_000],
+  ['NotoSansMath-Subset.woff2', 2_000],
 ];
 
 describe('bundled UI fonts', () => {
@@ -63,6 +68,17 @@ describe('bundled UI fonts', () => {
     expect(monoLicense).toContain('SIL OPEN FONT LICENSE Version 1.1');
     expect(monoLicense).toContain('Copyright 2020 The JetBrains Mono Project Authors');
     expect(statSync(monoLicensePath).size).toBeGreaterThan(1_000);
+
+    for (const [file, copyright] of [
+      ['OFL-NotoSansSymbols2.txt', 'Copyright 2022 The Noto Project Authors'],
+      ['OFL-NotoSansMath.txt', 'Copyright 2022 The Noto Project Authors'],
+    ] as const) {
+      const licensePath = path.join(fontsDir, file);
+      const license = readFileSync(licensePath, 'utf8');
+      expect(license).toContain('SIL OPEN FONT LICENSE Version 1.1');
+      expect(license).toContain(copyright);
+      expect(statSync(licensePath).size).toBeGreaterThan(1_000);
+    }
   });
 
   it('declares the Inter faces from the app origin with a blocking display policy', () => {
@@ -92,6 +108,21 @@ describe('bundled UI fonts', () => {
     }
   });
 
+  it('declares the two bundled symbol faces for glyphs the primary faces lack', () => {
+    const symbols = faceWith('Noto Sans Symbols 2', 'normal', '400');
+    const math = faceWith('Noto Sans Math', 'normal', '400');
+    expect(symbols).toBeDefined();
+    expect(math).toBeDefined();
+    expect(symbols).toContain(`url('${SYMBOLS_URL}') format('woff2')`);
+    expect(math).toContain(`url('${MATH_URL}') format('woff2')`);
+    expect(facesFor('Noto Sans Symbols 2')).toHaveLength(1);
+    expect(facesFor('Noto Sans Math')).toHaveLength(1);
+
+    for (const block of [symbols, math]) {
+      expect(block).toContain('font-display: block;');
+    }
+  });
+
   it('never lets a local or remote source win over a committed asset', () => {
     for (const block of fontFaces()) {
       expect(block).not.toMatch(/local\(/);
@@ -100,15 +131,15 @@ describe('bundled UI fonts', () => {
     }
   });
 
-  it('keeps the sans stack and puts the bundled mono face first', () => {
+  it('keeps the sans stack and puts the bundled faces first', () => {
     expect(stylesCss).toMatch(
-      /:root\s*\{\s*font-family:\s*Inter,\s*system-ui,\s*-apple-system,\s*sans-serif;/,
+      /:root\s*\{\s*font-family:\s*Inter,\s*'Noto Sans Symbols 2',\s*'Noto Sans Math',\s*system-ui,\s*-apple-system,\s*sans-serif;/,
     );
     expect(tailwindConfig).toMatch(
-      /sans:\s*\['Inter',\s*'system-ui',\s*'-apple-system',\s*'sans-serif'\]/,
+      /sans:\s*\[\s*'Inter',\s*'"Noto Sans Symbols 2"',\s*'"Noto Sans Math"',\s*'system-ui',\s*'-apple-system',\s*'sans-serif',?\s*\]/,
     );
     expect(tailwindConfig).toMatch(
-      /mono:\s*\[\s*'JetBrains Mono',\s*'ui-monospace',\s*'SFMono-Regular',\s*'Menlo',\s*'Consolas',\s*'monospace',?\s*\]/,
+      /mono:\s*\[\s*'JetBrains Mono',\s*'"Noto Sans Symbols 2"',\s*'"Noto Sans Math"',\s*'ui-monospace',\s*'SFMono-Regular',\s*'Menlo',\s*'Consolas',\s*'monospace',?\s*\]/,
     );
     expect(stylesCss).toMatch(
       /\.font-mono,\s*code,\s*pre,\s*kbd,\s*samp\s*\{\s*font-variant-ligatures:\s*none;\s*font-feature-settings:\s*'calt' 0,\s*'liga' 0;/,
@@ -134,7 +165,18 @@ describe('bundled UI fonts', () => {
   });
 
   it('renders Mermaid labels with the app stack', () => {
-    expect(MERMAID_FONT_FAMILY).toBe("'Inter', system-ui, -apple-system, sans-serif");
-    expect(stylesCss).toContain(MERMAID_FONT_FAMILY.replace(/'/g, ''));
+    expect(MERMAID_FONT_FAMILY).toBe(
+      "'Inter', 'Noto Sans Symbols 2', 'Noto Sans Math', system-ui, -apple-system, sans-serif",
+    );
+    expect(stylesCss.replace(/'/g, '')).toContain(MERMAID_FONT_FAMILY.replace(/'/g, ''));
+  });
+
+  it('overrides Mermaid SVG presentation attributes that name a host font', () => {
+    // Sequence-number labels carry `font-family="sans-serif"`, which the
+    // capture would otherwise rasterize from the host's DejaVu Sans.
+    expect(mermaidDiagramSource).toContain('mermaid-diagram');
+    expect(stylesCss).toMatch(
+      /\.mermaid-diagram svg text,\s*\.mermaid-diagram svg tspan\s*\{[^}]*font-family:\s*Inter,\s*'Noto Sans Symbols 2',\s*'Noto Sans Math',\s*system-ui/,
+    );
   });
 });

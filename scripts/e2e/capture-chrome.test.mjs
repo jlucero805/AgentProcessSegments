@@ -231,27 +231,18 @@ test('an invalid record fails before any file is written', (t) => {
   assert.equal(existsSync(file), false);
 });
 
-test('host extras record the distro, pinned font packages, and Puppeteer version', () => {
+test('host extras record the distro, no font packages, and the Puppeteer version', () => {
   const extras = readHostExtras({
-    platform: 'linux',
     readFile: (file) => {
       assert.equal(file, '/etc/os-release');
       return OS_RELEASE;
-    },
-    exec: (command, args) => {
-      assert.equal(command, 'dpkg-query');
-      assert.deepEqual(args.slice(-1), ['fonts-dejavu-core']);
-      return {
-        status: 0,
-        stdout: 'fonts-dejavu-core 2.37-8build1\n',
-      };
     },
     resolvePuppeteerVersion: () => '26.0.0',
   });
 
   assert.deepEqual(extras, {
     osRelease: 'ubuntu-26.04',
-    fontPackages: ['fonts-dejavu-core 2.37-8build1'],
+    fontPackages: [],
     puppeteerVersion: '26.0.0',
   });
   assert.equal(JSON.stringify(extras).includes(os.homedir()), false);
@@ -259,32 +250,25 @@ test('host extras record the distro, pinned font packages, and Puppeteer version
 
 test('host extras degrade instead of failing the capture', () => {
   const extras = readHostExtras({
-    platform: 'linux',
     readFile: () => {
       throw Object.assign(new Error('no os-release'), { code: 'ENOENT' });
     },
-    exec: () => ({ status: 1, stdout: '', stderr: 'no dpkg' }),
     resolvePuppeteerVersion: () => null,
   });
   assert.deepEqual(extras, { osRelease: null, fontPackages: [], puppeteerVersion: null });
 
   const mac = readHostExtras({
-    platform: 'darwin',
     readFile: () => {
       throw new Error('not linux');
-    },
-    exec: () => {
-      throw new Error('dpkg-query must not run on darwin');
     },
     resolvePuppeteerVersion: () => null,
   });
   assert.deepEqual(mac, { osRelease: null, fontPackages: [], puppeteerVersion: null });
 });
 
-test('the record includes the font package set the capture prints', () => {
+test('the record requires no host font package', () => {
   const file = readFileSync(DEFAULT_ENVIRONMENT_FILE, 'utf8');
-  assert.match(file, /fonts-dejavu-core 2\.37-8build1/);
-  assert.doesNotMatch(file, /fonts-dejavu-mono 2\.37-8build1/);
+  assert.doesNotMatch(file, /fonts-dejavu/);
   assert.doesNotMatch(file, /\/root|\/Users|@/);
 });
 

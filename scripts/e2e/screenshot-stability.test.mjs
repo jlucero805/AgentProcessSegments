@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadCaptureFonts, readCaptureFontState } from './screenshot-fonts.mjs';
+import { CAPTURE_FONT_FACES, loadCaptureFonts, readCaptureFontState } from './screenshot-fonts.mjs';
 import {
   CAPTURE_STABILITY_CSS,
   captureStableShot,
@@ -60,26 +60,22 @@ function fakePage({ fontStates = readyFontStates() } = {}) {
 }
 
 function readyFontStates() {
-  return {
-    Inter: {
-      family: 'Inter',
-      status: 'loaded',
-      faces: [
-        { family: 'Inter', style: 'normal', weight: '100 900', status: 'loaded' },
-        { family: 'Inter', style: 'italic', weight: '100 900', status: 'loaded' },
-      ],
-      check: true,
-    },
-    'JetBrains Mono': {
-      family: 'JetBrains Mono',
-      status: 'loaded',
-      faces: [
-        { family: 'JetBrains Mono', style: 'normal', weight: '400', status: 'loaded' },
-        { family: 'JetBrains Mono', style: 'normal', weight: '700', status: 'loaded' },
-      ],
-      check: true,
-    },
-  };
+  return Object.fromEntries(
+    CAPTURE_FONT_FACES.map((family) => [
+      family.family,
+      {
+        family: family.family,
+        status: 'loaded',
+        faces: family.faces.map((face) => ({
+          family: family.family,
+          style: face.style,
+          weight: face.weight,
+          status: 'loaded',
+        })),
+        check: true,
+      },
+    ]),
+  );
 }
 
 test('the stability CSS hides carets and freezes animation, transition, and scroll paint', () => {
@@ -143,16 +139,17 @@ test('captureStableShot waits for the bundled font, stabilizes, then captures', 
 
   await captureStableShot(page, target);
 
+  const familyCount = CAPTURE_FONT_FACES.length;
   assert.deepEqual(
     page.events.map((event) => event.type),
-    ['load', 'font', 'font', 'evaluate', 'evaluate', 'screenshot'],
+    ['load', ...Array(familyCount).fill('font'), 'evaluate', 'evaluate', 'screenshot'],
   );
   assert.equal(page.events[0].args[0], loadCaptureFonts);
   assert.deepEqual(
-    page.events.slice(1, 3).map((event) => event.args[1]),
-    ['Inter', 'JetBrains Mono'],
+    page.events.slice(1, 1 + familyCount).map((event) => event.args[1]),
+    CAPTURE_FONT_FACES.map((family) => family.family),
   );
-  assert.deepEqual(page.events[5].options, {
+  assert.deepEqual(page.events.at(-1).options, {
     path: target,
     captureBeyondViewport: false,
   });

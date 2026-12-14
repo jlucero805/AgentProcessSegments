@@ -40,6 +40,29 @@
   src: url('/fonts/JetBrainsMono-Bold.woff2') format('woff2');
 }
 
+/* Two small symbol faces cover the glyphs Inter and JetBrains Mono lack, so a
+   captured route never falls back to a host font package. Noto Sans Symbols 2
+   supplies the UI icons (menu, rename, paused, tool, warning, error); it has no
+   U+2921/U+2922, so the maximize/restore arrows come from Noto Sans Math. Both
+   are committed subsets (SIL OFL 1.1) with the same app-origin, no-local()
+   policy as Inter and JetBrains Mono. `font-display: block` hides an icon
+   briefly instead of painting a host fallback. */
+@font-face {
+  font-family: 'Noto Sans Symbols 2';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('/fonts/NotoSansSymbols2-Subset.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Noto Sans Math';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('/fonts/NotoSansMath-Subset.woff2') format('woff2');
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -49,7 +72,7 @@ html.dark {
 }
 
 :root {
-  font-family: Inter, system-ui, -apple-system, sans-serif;
+  font-family: Inter, 'Noto Sans Symbols 2', 'Noto Sans Math', system-ui, -apple-system, sans-serif;
 }
 
 /* JetBrains Mono ships coding ligatures. Keep one glyph per cell so `->`, `=>`,
@@ -64,6 +87,15 @@ samp {
   font-feature-settings:
     'calt' 0,
     'liga' 0;
+}
+
+/* Mermaid writes `font-family="sans-serif"` as an SVG presentation attribute on
+   some labels (sequence numbers). An author rule outranks the attribute, so
+   diagram text stays on the bundled stack instead of falling back to a host
+   font the capture would then have to pin. */
+.mermaid-diagram svg text,
+.mermaid-diagram svg tspan {
+  font-family: Inter, 'Noto Sans Symbols 2', 'Noto Sans Math', system-ui, -apple-system, sans-serif;
 }
 
 * {

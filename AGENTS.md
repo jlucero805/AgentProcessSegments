@@ -334,19 +334,22 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   silently changes what a proof proves. The screenshot tool also pins its capture
   browser (`SCREENSHOT_BROWSER_PINS`, `CAPTURE_BROWSER_ARGS`, `--lang=en-US`): the master
   drawer formats clock text in the browser, so an inherited `LANG`/`TZ` would otherwise
-  change the committed image. UI text no longer depends on the host: the SPA ships Inter
+  change the committed image. UI text does not depend on the host: the SPA ships Inter
   (roman and italic) and JetBrains Mono (regular and bold) from
-  `src/web/public/fonts/` (SIL OFL 1.1, `OFL.txt` and `OFL-JetBrainsMono.txt` beside the
-  faces), `@font-face` in `src/web/src/styles.css` declares them with `font-display:
-  block`, `index.html` preloads the Inter roman and JetBrains Mono regular faces, and
-  `captureStableShot` explicitly loads and waits for every declared face of both families
-  through `scripts/e2e/screenshot-fonts.mjs` before every shot. `@font-face` never takes a
-  `local()` source or a third-party URL: a host-installed face or a CDN would put the
-  committed bytes back under someone else's control. The shared mono stack in
-  `src/web/src/fonts.ts` is first in Tailwind and both xterm surfaces, disables coding
-  ligatures, and triggers a remeasure/re-fit after the two weights load. The terminal
-  publishes its fitted `cols`/`rows`; the capture refuses a fit narrower than the staged
-  120-column PTY. `src/web/public` is a web build input
+  `src/web/public/fonts/` (SIL OFL 1.1, licenses beside the faces), plus two small OFL
+  subsets, `NotoSansSymbols2-Subset.woff2` and `NotoSansMath-Subset.woff2`, for the icons
+  and arrows the primary faces lack. `@font-face` in `src/web/src/styles.css` declares
+  all four families with `font-display: block`, `index.html` preloads the Inter roman and
+  JetBrains Mono regular faces, and `captureStableShot` explicitly loads and waits for
+  every declared face through `scripts/e2e/screenshot-fonts.mjs` before every shot.
+  `@font-face` never takes a `local()` source or a third-party URL: a host-installed face
+  or a CDN would put the committed bytes back under someone else's control. The shared
+  mono stack in `src/web/src/fonts.ts` is first in Tailwind and both xterm surfaces,
+  disables coding ligatures, and triggers a remeasure/re-fit after the two weights load.
+  `scripts/e2e/symbol-glyphs.mjs` pins the non-ASCII glyphs the product and Help paint,
+  and `scripts/e2e/font-coverage.json` proves a bundled face covers each one; the
+  terminal publishes its fitted `cols`/`rows`, and the capture refuses a fit narrower than
+  the staged 120-column PTY. `src/web/public` is a web build input
   (`scripts/e2e/build-freshness.mjs`), so replacing a font makes the built SPA stale.
   Before the first shot it visits every captured route and probes every visible text
   owner for the platform fonts Chromium used, then prints the exact Chrome build,
@@ -533,7 +536,7 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   A headless Chromium on this host needs the usual shared libraries (`libnss3`,
   `libnspr4`, `libatk*`, `libgbm1`, `libasound2`, …). The scheduled/opt-in
   `screenshot-smoke` workflow source installs the capture's pinned Chrome for Testing
-  build and the `fonts-dejavu-core` symbol fallback, then runs
+  build and no host font package (the SPA bundles every captured face), then runs
   `scripts/screenshot-byte-stability.mjs` (two
   independent captures into throwaway directories, each under a different `TMPDIR`) before
   `scripts/screenshot-smoke.sh` after it is published; the smoke refuses an active
@@ -545,10 +548,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
   database/data/config tree and cannot change committed image bytes.
   The interactive capture pins the same exact build and font set in that record
-  (`chrome@159.0.8154.59` with the bundled `Inter` and `JetBrains Mono` families the SPA
-  serves, plus any host fallback the captured routes report such as `DejaVu Sans`/
-  `DejaVu Serif`; `fonts-dejavu-core` is the host package behind those fallbacks, while
-  `fonts-dejavu-mono` is only its dependency and not a captured family), resolves it from
+  (`chrome@159.0.8154.59` with the bundled `Inter Variable`, `JetBrains Mono`,
+  `Noto Sans Symbols 2`, and `Noto Sans Math` families the SPA serves, and an empty
+  `informational.fontPackages` because no host font is required), resolves it from
   the Puppeteer cache or `APS_SCREENSHOT_CHROME_PATH`,
   and refuses to capture or publish when the Chrome build, OS family/arch, viewport,
   locale/timezone, exact font family union, or flags differ from the record;

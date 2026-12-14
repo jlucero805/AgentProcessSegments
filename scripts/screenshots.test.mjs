@@ -382,7 +382,6 @@ test('the README documents the capture environment and check mode', () => {
   assert.match(readme, /--accept-environment-change/);
   assert.match(readme, /capture-environment\.json/);
   assert.match(readme, /install-capture-chrome\.mjs/);
-  assert.match(readme, /fonts-dejavu-core/);
   assert.ok(
     record.fonts.includes('Inter Variable'),
     'the record must name the bundled app family',
@@ -422,8 +421,13 @@ test('the committed environment record is the documented pin', () => {
     'the record must name the bundled UI font, not only the host fallback',
   );
   assert.ok(
-    record.informational.fontPackages.length > 0,
-    'the record must name the host font package behind the non-inter glyph fallbacks',
+    record.fonts.every((family) => !/^DejaVu/.test(family)),
+    'every recorded family must be bundled by the SPA, not a host package',
+  );
+  assert.deepEqual(
+    record.informational.fontPackages,
+    [],
+    'the capture requires no host font package',
   );
   assert.match(record.informational.chromeArchive.revision, /^\d+$/);
   assert.match(record.informational.chromeArchive.sha256, /^[0-9a-f]{64}$/);

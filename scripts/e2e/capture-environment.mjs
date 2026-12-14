@@ -534,7 +534,7 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
   const fontPackages = approved?.informational?.fontPackages ?? [];
   lines.push(
     `  required Linux fonts: ${
-      fontPackages.length > 0 ? fontPackages.join(', ') : 'not recorded'
+      fontPackages.length > 0 ? fontPackages.join(', ') : 'none (the SPA bundles every captured face)'
     }`,
   );
   lines.push('  or point at an existing pinned build: APS_SCREENSHOT_CHROME_PATH=/path/to/chrome');

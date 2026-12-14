@@ -4886,6 +4886,9 @@ symbol face in this change was rejected as a separate, larger recapture.
 that actually supplies a painted family rather than every package installed. A future
 fully host-independent capture still needs the symbol-fallback follow-up.
 
+**Closed by D185.** Two bundled OFL subsets now cover the remaining glyphs, and the record
+requires no host font package.
+
 ## D183. The request terminal header shows the request branch, not its worktree path
 
 **Context.** D168 made the request drawer's Thread a native harness terminal. Its header
@@ -4955,3 +4958,64 @@ checksum in the record, and a checksum-only edit still does not force a recaptur
 helper depends on `@puppeteer/browsers` exposing `expectedHash`; the pinned Puppeteer
 26.0.0 resolves `@puppeteer/browsers` 3.3.1, and the record's informational Puppeteer
 26.1.0 resolves 3.3.2, both of which support it.
+
+## D185. The capture bundles the symbol glyphs instead of installing a host font
+
+**Context.** D176 bundled Inter and D179 bundled JetBrains Mono, but the captured UI still
+painted some glyphs those faces lack. The environment probe named `DejaVu Sans` and
+`DejaVu Serif`, both supplied by the host `fonts-dejavu-core` package. Checking the
+committed cmaps made the split exact: Inter already covers the typography, arrows, and math
+operators (`· × ÷ – — … → ↳ ↺ ≈ ≥ ’ “ ” − §`), JetBrains Mono covers `▸` and the rest of the
+mono glyphs, and the missing set is `☰` (menu), `✎` (rename), `⏸` (paused), `▸` (tool), `✗`
+(error), `⚠` (warning), and `⤡`/`⤢` (restore/maximize). Noto Sans Symbols 2 covers the first
+six but has no `U+2921`/`U+2922`; those two are exactly the glyphs that came from DejaVu
+Serif, and Noto Sans Math covers them. `⏸` is absent from DejaVu as well, so it was a latent
+uncovered glyph that no committed capture happened to paint.
+
+**Decision.** Two small SIL OFL 1.1 subsets are committed under `src/web/public/fonts/`
+with their upstream license texts: `NotoSansSymbols2-Subset.woff2` (U+2630, U+270E, U+23F8,
+U+25B8, U+2717, U+26A0) and `NotoSansMath-Subset.woff2` (U+2921, U+2922). They are produced
+offline from the Google Fonts repository (`notosanssymbols2` at
+`sha256 7d5fb73b7ca67a6798101741f5d280a3d016a56a197afcd4199dbb57b4b82a21`, `notosansmath` at
+`sha256 3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d`) with
+`pyftsubset <face>.ttf --unicodes=… --flavor=woff2`; fonttools is a maintainer tool, never a
+repository dependency. `styles.css` declares both faces with `font-display: block`, one
+app-origin `url('/fonts/…')`, and no `local()` or CDN source. The sans stack
+(`:root`, Tailwind `sans`, and Mermaid) puts them after Inter; the mono stack
+(`fonts.ts`, Tailwind `mono`, both xterm surfaces) puts them after JetBrains Mono.
+`index.html` still preloads only the two regular primary faces: the subsets are small
+optional icon faces and the capture waits for every declared face explicitly, so an early
+paint cannot rasterize a fallback. `CAPTURE_FONT_FACES` now waits for all four families.
+`capture-chrome.mjs` drops `CAPTURE_FONT_PACKAGES` and its `dpkg-query` probe, the record
+carries an empty `informational.fontPackages`, and the clean-host workflow installs only the
+build toolchain. A new `symbol-glyphs.mjs` pins the non-ASCII glyph set painted by
+production UI plus served Help Markdown, `font-coverage.json` records the four bundled
+cmaps, and node:test guards fail on an unpinned glyph or an uncovered codepoint. Mermaid
+stamps `font-family="sans-serif"` on sequence-number labels, so `styles.css` overrides that
+presentation attribute for `.mermaid-diagram svg text`. The screenshots were recaptured once
+under `--accept-environment-change`.
+
+**Alternatives.** A single Noto Sans Symbols 2 face was rejected because it does not cover
+`U+2921/U+2922`, and dropping or substituting the maximize/restore icons would change the
+UI instead of its font dependency. Bundling DejaVu itself (a subset of the same faces) would
+have kept the bytes identical but keeps the older rasterization and makes the record keep
+naming a "host" family; the product would still own nothing but a copy. Replacing the icon
+glyphs with inline SVG is a larger UI change and belongs to its own request. A browser-side
+tofu probe was rejected as the primary gate: on a machine that still has DejaVu installed, a
+missing bundled glyph is filled in by the host, so the probe would pass; the committed cmap
+plus source guard runs everywhere and the capture's family-union probe remains the
+end-to-end check.
+
+**Cost.** The two subsets add about 7 KB to the repository and every `dist`, and the
+committed images change once for the symbols that moved from DejaVu to Noto; the app no
+longer needs any host font package to capture. Regenerating a subset is a manual,
+documented step, and adding a new icon requires updating `symbol-glyphs.mjs`, regenerating
+`font-coverage.json`, and extending a subset when no bundled face covers it.
+`font-coverage.json` is a generated dump: read each committed face with
+`fontTools.ttLib.TTFont(path).getBestCmap()`, merge the faces of a family, and serialize
+sorted inclusive ranges; it is committed so the guard runs without fonttools. Keep
+`Noto Sans Symbols 2` double-quoted inside the Tailwind `fontFamily` arrays
+(`'"Noto Sans Symbols 2"'`) and in `MONO_FONT_STACK`: emitted unquoted, the trailing `2` is
+not a valid CSS identifier and the browser drops the whole `font-family` declaration, which
+silently puts every mono surface back on a host font. `fontAssets.test.ts` pins the quoted
+form and `capture-environment.json` never records a DejaVu family.

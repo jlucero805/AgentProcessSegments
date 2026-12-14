@@ -13,7 +13,9 @@
 // true when no `@font-face` matches the family (an unavailable system font
 // counts as "already loaded"), so a renamed family or a dropped rule would pass
 // silently. `check()` is still reported in the failure message because it is the
-// cheapest way to show what the browser believed.
+// cheapest way to show what the browser believed. The two symbol subsets are
+// declared for the same reason as Inter and JetBrains Mono: a captured route
+// must not paint an icon from a host font package.
 export const CAPTURE_FONT_FACES = Object.freeze([
   {
     family: 'Inter',
@@ -33,6 +35,20 @@ export const CAPTURE_FONT_FACES = Object.freeze([
       { style: 'normal', weight: '400', query: '400 16px "JetBrains Mono"' },
       { style: 'normal', weight: '700', query: '700 16px "JetBrains Mono"' },
     ]),
+  },
+  {
+    // Only the glyphs Inter and JetBrains Mono lack. Noto Sans Symbols 2 has no
+    // U+2921/U+2922, so the maximize/restore arrows live in Noto Sans Math.
+    family: 'Noto Sans Symbols 2',
+    sources: Object.freeze(['/fonts/NotoSansSymbols2-Subset.woff2']),
+    faces: Object.freeze([
+      { style: 'normal', weight: '400', query: '400 16px "Noto Sans Symbols 2"' },
+    ]),
+  },
+  {
+    family: 'Noto Sans Math',
+    sources: Object.freeze(['/fonts/NotoSansMath-Subset.woff2']),
+    faces: Object.freeze([{ style: 'normal', weight: '400', query: '400 16px "Noto Sans Math"' }]),
   },
 ]);
 

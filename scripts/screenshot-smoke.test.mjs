@@ -110,7 +110,7 @@ test('screenshot smoke proves two-run byte stability before the publishing captu
   );
 });
 
-test('screenshot smoke installs the capture record browser build and fonts', () => {
+test('screenshot smoke installs the capture record browser build and no host fonts', () => {
   const job = jobBlock('screenshot-smoke');
   const record = JSON.parse(read('scripts/e2e/capture-environment.json'));
   const helper = read('scripts/e2e/install-capture-chrome.mjs');
@@ -124,18 +124,20 @@ test('screenshot smoke installs the capture record browser build and fonts', () 
   assert.match(helper, /record\.chromeVersion/);
   assert.match(helper, /chromeArchive\?\.sha256/);
   assert.match(helper, /expectedHash/);
-  for (const entry of record.informational.fontPackages) {
-    const [packageName] = entry.split(' ');
-    assert.match(
-      job,
-      new RegExp(`\\b${packageName}\\b`),
-      `the smoke must install the recorded font package ${packageName}`,
-    );
-  }
+  assert.deepEqual(
+    record.informational.fontPackages,
+    [],
+    'the SPA bundles every captured face, so no host font package is required',
+  );
   assert.doesNotMatch(
     job,
-    /fonts-dejavu-mono/,
-    'no captured family uses DejaVu Sans Mono, so the smoke must not pin that package',
+    /fonts-dejavu/,
+    'the smoke must not install a host font package when the SPA bundles the faces',
+  );
+  assert.match(
+    job,
+    /make g\+\+ python3/,
+    'the smoke still installs the native-module build toolchain',
   );
 });
 

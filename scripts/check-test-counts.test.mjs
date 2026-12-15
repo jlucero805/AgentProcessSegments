@@ -24,7 +24,9 @@ import { testTmpDir } from './test-tmp.mjs';
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const script = path.join(repoRoot, 'scripts/check-test-counts.mjs');
 
-const CURRENT = Object.freeze({
+// Arbitrary synthetic fixture totals; deliberately not synced with the live docs or the
+// real suites, so legitimate test-total changes never churn these expectations.
+const SAMPLE = Object.freeze({
   total: 2006,
   server: 1348,
   serverFiles: 68,
@@ -33,7 +35,7 @@ const CURRENT = Object.freeze({
 });
 
 /** The two quoted lines as the docs write them. */
-function docText(counts = CURRENT, comment = { server: counts.server, web: counts.web }) {
+function docText(counts = SAMPLE, comment = { server: counts.server, web: counts.web }) {
   return [
     `- ${counts.total} vitest cases: ${counts.server} server across ${counts.serverFiles} ` +
       `files and ${counts.web} web across ${counts.webFiles} files, all green.`,
@@ -42,7 +44,7 @@ function docText(counts = CURRENT, comment = { server: counts.server, web: count
 }
 
 /** AGENTS.md carries the npm test comment; the other two docs quote only the totals. */
-function docs(counts = CURRENT, comment) {
+function docs(counts = SAMPLE, comment) {
   return [
     parseDoc('AGENTS.md', docText(counts, comment)),
     parseDoc('README.md', docText(counts).split('\n')[0]),
@@ -50,7 +52,8 @@ function docs(counts = CURRENT, comment) {
   ];
 }
 
-const DISK = Object.freeze({ serverFiles: CURRENT.serverFiles, webFiles: CURRENT.webFiles });
+/** Fixture disk file counts matching the sample docs. */
+const DISK = Object.freeze({ serverFiles: SAMPLE.serverFiles, webFiles: SAMPLE.webFiles });
 
 const tempRoots = [];
 
@@ -107,8 +110,8 @@ function capture() {
 
 test('parses the five quoted numbers and the npm test comment', () => {
   const doc = parseDoc('AGENTS.md', docText());
-  assert.deepEqual(doc.counts, CURRENT);
-  assert.deepEqual(doc.command, { server: CURRENT.server, web: CURRENT.web });
+  assert.deepEqual(doc.counts, SAMPLE);
+  assert.deepEqual(doc.command, { server: SAMPLE.server, web: SAMPLE.web });
   assert.deepEqual(doc.missing, []);
 });
 
@@ -133,13 +136,13 @@ test('reports missing quoted numbers instead of guessing zero', () => {
   ]);
 });
 
-test('current docs add up, agree, and match the files on disk', () => {
+test('sample docs add up, agree, and match the files on disk', () => {
   assert.deepEqual(consistencyProblems(docs(), DISK), []);
 });
 
 test('flags one doc quoting a different web count', () => {
   const drifted = docs();
-  drifted[1] = parseDoc('README.md', docText({ ...CURRENT, web: 651 }).split('\n')[0]);
+  drifted[1] = parseDoc('README.md', docText({ ...SAMPLE, web: 651 }).split('\n')[0]);
   const problems = consistencyProblems(drifted, DISK);
   assert.ok(
     problems.includes('README.md says web=651, AGENTS.md says 658'),
@@ -148,7 +151,7 @@ test('flags one doc quoting a different web count', () => {
 });
 
 test('flags a total that does not add up', () => {
-  const problems = consistencyProblems([parseDoc('AGENTS.md', docText({ ...CURRENT, total: 2007 }))], DISK);
+  const problems = consistencyProblems([parseDoc('AGENTS.md', docText({ ...SAMPLE, total: 2007 }))], DISK);
   assert.ok(
     problems.includes('AGENTS.md total 2007 != 1348 + 658'),
     problems.join('\n'),
@@ -168,7 +171,7 @@ test('flags file counts that are not on disk', () => {
 });
 
 test('flags a stale npm test comment and a missing one', () => {
-  const stale = consistencyProblems(docs(CURRENT, { server: 1347, web: 658 }), DISK);
+  const stale = consistencyProblems(docs(SAMPLE, { server: 1347, web: 658 }), DISK);
   assert.ok(
     stale.includes('AGENTS.md npm test comment says 1347 server + 658 web; totals say 1348 + 658'),
     stale.join('\n'),
@@ -181,8 +184,8 @@ test('flags a stale npm test comment and a missing one', () => {
   assert.ok(missing.includes('AGENTS.md is missing: npm test comment'), missing.join('\n'));
 });
 
-test('compares every quoted number against a real run', () => {
-  const measured = { ...CURRENT, total: 2007, server: 1349 };
+test('compares every sample number against a measured run', () => {
+  const measured = { ...SAMPLE, total: 2007, server: 1349 };
   const problems = measuredProblems(docs(), measured);
   assert.deepEqual(problems, [
     'AGENTS.md: total vitest cases documented 2006, measured 2007',
@@ -195,26 +198,26 @@ test('compares every quoted number against a real run', () => {
   ]);
 });
 
-test('a real run that matches the docs has no problems', () => {
-  assert.deepEqual(measuredProblems(docs(), CURRENT), []);
+test('a matching measurement against the sample docs has no problems', () => {
+  assert.deepEqual(measuredProblems(docs(), SAMPLE), []);
 });
 
 test('rewrites the numbers and comment without touching the prose', () => {
   const text = `${docText()}\nKeep this sentence exactly as it is.\n`;
   const next = applyCounts(parseDoc('AGENTS.md', text), {
-    ...CURRENT,
+    ...SAMPLE,
     total: 2007,
     server: 1349,
     web: 659,
   });
 
-  assert.equal(next, `${docText({ ...CURRENT, total: 2007, server: 1349, web: 659 })}\nKeep this sentence exactly as it is.\n`);
+  assert.equal(next, `${docText({ ...SAMPLE, total: 2007, server: 1349, web: 659 })}\nKeep this sentence exactly as it is.\n`);
   assert.match(next, /Keep this sentence exactly as it is\./);
 });
 
-test('rewriting the current numbers is a no-op', () => {
+test('rewriting the sample numbers is a no-op', () => {
   const doc = parseDoc('AGENTS.md', docText());
-  assert.equal(applyCounts(doc, CURRENT), doc.text);
+  assert.equal(applyCounts(doc, SAMPLE), doc.text);
 });
 
 test('bootstrapDocs rewrites only the file counts and reports changed docs', () => {
@@ -225,9 +228,9 @@ test('bootstrapDocs rewrites only the file counts and reports changed docs', () 
     ['AGENTS.md', 'README.md', 'docs/02-status.md'],
   );
   for (const doc of next) {
-    assert.equal(doc.counts.server, CURRENT.server);
-    assert.equal(doc.counts.web, CURRENT.web);
-    assert.equal(doc.counts.total, CURRENT.total);
+    assert.equal(doc.counts.server, SAMPLE.server);
+    assert.equal(doc.counts.web, SAMPLE.web);
+    assert.equal(doc.counts.total, SAMPLE.total);
     assert.equal(doc.counts.serverFiles, 69);
     assert.equal(doc.counts.webFiles, 43);
   }

@@ -271,10 +271,45 @@ test('the font preflight covers every committed capture route', () => {
   );
 });
 
+test('screenshots capture refuses a failed font probe before comparing or capturing', () => {
+  const source = readFileSync(script, 'utf8');
+  assert.match(source, /platformFontRefusal\(fingerprint\.fonts\)/);
+
+  const fingerprintIndex = source.indexOf('const fingerprint = createCaptureFingerprint(environment)');
+  const fontRefusalIndex = source.indexOf('platformFontRefusal(fingerprint.fonts)');
+  const compareIndex = source.indexOf('compareCaptureFingerprints(approvedRecord, fingerprint)');
+  const refusalIndex = source.indexOf('return { refused: true }', fontRefusalIndex);
+  const firstShotIndex = source.indexOf('captureStableShot(page,');
+  const commitIndex = source.indexOf('commitScreenshots({');
+  assert.ok(fingerprintIndex >= 0, 'the capture must build an environment fingerprint');
+  assert.ok(fontRefusalIndex > fingerprintIndex, 'the font refusal must follow the fingerprint');
+  assert.ok(compareIndex > fontRefusalIndex, 'the font refusal must precede the record comparison');
+  assert.ok(refusalIndex > fontRefusalIndex, 'the font refusal must return a refusal result');
+  assert.ok(refusalIndex < compareIndex, 'a failed font probe must stop before comparing');
+  assert.ok(
+    refusalIndex < firstShotIndex,
+    'a failed font probe must stop before the first shot is captured',
+  );
+  assert.ok(refusalIndex < commitIndex, 'a failed font probe must never publish');
+
+  const mismatchIndex = source.indexOf('const mismatches', fingerprintIndex);
+  assert.ok(mismatchIndex > fontRefusalIndex, 'the font guard must precede the mismatch check');
+  const fontGuard = source.slice(fingerprintIndex, mismatchIndex);
+  assert.doesNotMatch(
+    fontGuard,
+    /guard\.acceptEnvironmentChange/,
+    'the font refusal must not depend on --accept-environment-change',
+  );
+  assert.doesNotMatch(
+    fontGuard,
+    /approvedRecord/,
+    'the font refusal must not depend on an approved record',
+  );
+});
+
 test('screenshots capture refuses an unapproved environment before the first shot', () => {
   const source = readFileSync(script, 'utf8');
 
-  assert.match(source, /createCaptureFingerprint\(environment\)/);
   assert.match(source, /compareCaptureFingerprints\(approvedRecord, fingerprint\)/);
   assert.match(source, /describeEnvironmentMismatches\(/);
   assert.match(source, /guard\.acceptEnvironmentChange/);
@@ -285,7 +320,6 @@ test('screenshots capture refuses an unapproved environment before the first sho
   const refusalIndex = source.indexOf('return { refused: true }', compareIndex);
   const firstShotIndex = source.indexOf('captureStableShot(page,');
   const commitIndex = source.indexOf('commitScreenshots({');
-  assert.match(source, /fingerprint\.fonts === null/, 'an unavailable probe must refuse');
   assert.ok(compareIndex > 0, 'the capture must compare the fingerprint');
   assert.ok(refusalIndex > compareIndex, 'a mismatch must refuse after the comparison');
   assert.ok(

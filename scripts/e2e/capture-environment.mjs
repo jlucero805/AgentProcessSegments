@@ -565,9 +565,28 @@ export function describeEnvironmentMismatches({ approved, mismatches } = {}) {
 }
 
 /**
+ * Refuse a capture whose platform-font probe failed. A missing font list cannot
+ * be checked against the approved record or serialized into a new one, so the
+ * decision depends only on the font value and never on whether a record exists
+ * or `--accept-environment-change` is set.
+ */
+export function platformFontRefusal(fonts) {
+  if (Array.isArray(fonts) && fonts.length > 0) return { refused: false, lines: [] };
+  return {
+    refused: true,
+    lines: [
+      'screenshots: the platform-font probe failed, so this environment cannot be recorded;',
+      '  fix the font probe (or install the pinned fonts) and rerun.',
+      '  nothing was captured or published.',
+    ],
+  };
+}
+
+/**
  * Format one stable block describing the browser that is about to write the
- * committed images. `platformFonts` is null when the CDP probe failed; that is
- * reported as "unavailable" instead of failing the capture.
+ * committed images. `platformFonts` is null when the CDP probe failed; it is
+ * reported as "unavailable" here, and platformFontRefusal() stops the capture
+ * before any shot.
  */
 export function formatCaptureEnvironment({
   chromeVersion,

@@ -27,8 +27,10 @@
 // first shot, and compares them with the record. A different Chrome build, OS
 // family/arch, viewport, locale/timezone, font family, or flag set
 // refuses the run before anything is captured and names every differing field,
-// including the pinned archive URL and checksum. --accept-environment-change is
-// the deliberate opt-in: it captures and republishes every image and then
+// including the pinned archive URL and checksum. A failed platform-font probe
+// refuses unconditionally, even when no record exists.
+// --accept-environment-change is the deliberate opt-in: it captures and
+// republishes every image and then
 // rewrites the record, in that order. A changed Chrome build, platform, or
 // architecture must also pass --chrome-archive-revision and
 // --chrome-archive-sha256 so the record never inherits a stale checksum.
@@ -102,6 +104,7 @@ import {
   describeEnvironmentMismatches,
   formatCaptureEnvironment,
   mergePlatformFonts,
+  platformFontRefusal,
   resolveChromeArchivePin,
 } from './e2e/capture-environment.mjs';
 import {
@@ -2014,11 +2017,9 @@ async function capture() {
   const environment = await readCaptureEnvironment(page, platformFonts);
   const fingerprint = createCaptureFingerprint(environment);
   console.log(formatCaptureEnvironment(environment));
-  if (guard.acceptEnvironmentChange && fingerprint.fonts === null) {
-    console.error(
-      'screenshots: the platform-font probe failed, so this environment cannot be recorded;',
-    );
-    console.error('  fix the font probe (or install the pinned fonts) and rerun.');
+  const fontRefusal = platformFontRefusal(fingerprint.fonts);
+  if (fontRefusal.refused) {
+    for (const line of fontRefusal.lines) console.error(line);
     process.exitCode = 1;
     return { refused: true };
   }

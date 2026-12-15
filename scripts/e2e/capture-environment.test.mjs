@@ -15,6 +15,7 @@ import {
   formatCaptureEnvironment,
   mergePlatformFonts,
   parseCaptureEnvironmentRecord,
+  platformFontRefusal,
   resolveChromeArchivePin,
   serializeCaptureEnvironmentRecord,
 } from './capture-environment.mjs';
@@ -51,7 +52,7 @@ test('formatCaptureEnvironment prints the exact browser, platform, and font cont
   assert.equal(text.match(/DejaVu Sans/g)?.length, 2, 'the font list is deduplicated');
 });
 
-test('formatCaptureEnvironment reports unavailable fonts without failing', () => {
+test('formatCaptureEnvironment reports unavailable fonts as unavailable', () => {
   const text = formatCaptureEnvironment({
     chromeVersion: 'HeadlessChrome/158.0.8127.91',
     platform: 'linux',
@@ -64,6 +65,17 @@ test('formatCaptureEnvironment reports unavailable fonts without failing', () =>
   });
 
   assert.match(text, /^ {2}platform fonts: unavailable$/m);
+});
+
+test('platformFontRefusal refuses an unavailable probe and explains nothing was published', () => {
+  const refusal = platformFontRefusal(null);
+
+  assert.equal(refusal.refused, true);
+  const text = refusal.lines.join('\n');
+  assert.match(text, /platform-font probe failed/);
+  assert.match(text, /fix the font probe \(or install the pinned fonts\)/);
+  assert.match(text, /nothing was captured or published/);
+  assert.deepEqual(platformFontRefusal(['DejaVu Sans']), { refused: false, lines: [] });
 });
 
 test('formatCaptureEnvironment tolerates missing fields', () => {

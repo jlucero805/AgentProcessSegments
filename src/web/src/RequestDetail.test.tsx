@@ -983,6 +983,85 @@ describe('RequestDetail card switching', () => {
     expect(screen.queryByText('first card output')).not.toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
+  it('shows the failure and retries a card whose row fails to load', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-2'],
+    });
+    const view = render(drawer('req-1', onError));
+    expect(await screen.findByDisplayValue('First request')).toBeInTheDocument();
+
+    view.rerender(drawer('req-2', onError));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.fail();
+    });
+
+    const error = screen.getByTestId('request-load-error');
+    expect(within(error).getByText('Could not load this request')).toBeInTheDocument();
+    expect(within(error).getByText('/api/requests/req-2 failed')).toBeInTheDocument();
+    expect(within(error).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading request...')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('svg.animate-spin')).toHaveLength(0);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith('/api/requests/req-2 failed');
+
+    fireEvent.click(within(error).getByRole('button', { name: 'Retry' }));
+    expect(screen.getByText('Loading request...')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-load-error')).not.toBeInTheDocument();
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    await act(async () => {
+      pending[1]!.respond(second);
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.queryByTestId('request-load-error')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading request...')).not.toBeInTheDocument();
+    expect(onError).toHaveBeenCalledTimes(1);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('clears the load error when the operator selects another card', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-2'],
+    });
+    const view = render(drawer('req-1', onError));
+    expect(await screen.findByDisplayValue('First request')).toBeInTheDocument();
+
+    view.rerender(drawer('req-2', onError));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.fail();
+    });
+    expect(screen.getByTestId('request-load-error')).toBeInTheDocument();
+
+    view.rerender(drawer('req-1', onError));
+    expect(screen.queryByTestId('request-load-error')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('First request');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a superseded row load that fails after the new card loads', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-1'],
+    });
+    const view = render(drawer('req-1', onError));
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    view.rerender(drawer('req-2', onError));
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
+
+    await act(async () => {
+      pending[0]!.fail();
+    });
+    expect(screen.queryByTestId('request-load-error')).not.toBeInTheDocument();
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
   it('ignores a workflow stream and its done payload after the drawer moved on', async () => {
     const live = controllableNdjson();
     const onError = vi.fn();

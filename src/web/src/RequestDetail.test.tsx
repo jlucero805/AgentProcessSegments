@@ -873,6 +873,44 @@ describe('RequestDetail card switching', () => {
     expect(onError).not.toHaveBeenCalled();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
+  it("reports the current request's own load failure through onError", async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-1'],
+    });
+    render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.fail();
+    });
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith('/api/requests/req-1 failed');
+    expect(screen.getByText('Loading request...')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-title')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('drops a superseded request failure without calling onError', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-1'],
+    });
+    const view = render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    view.rerender(drawer('req-2', onError));
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
+
+    await act(async () => {
+      pending[0]!.fail();
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
   it('keeps the newest response when the operator switches away and back', async () => {
     const { pending } = installSwitchingFetch({
       rows: { 'req-1': first, 'req-2': second },
@@ -981,6 +1019,38 @@ describe('RequestDetail card switching', () => {
     expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
     expect(screen.getByText('second card output')).toBeInTheDocument();
     expect(screen.queryByText('first card output')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a late clarify transcript from the card the drawer already left', async () => {
+    const doneFirst = { ...first, state: 'done' as const };
+    const doneSecond = { ...second, state: 'done' as const };
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': doneFirst, 'req-2': doneSecond },
+      transcripts: {
+        'req-1': [{ role: 'agent', kind: 'text', text: 'first card output', ts: 1 }],
+        'req-2': [{ role: 'agent', kind: 'text', text: 'second card output', ts: 2 }],
+      },
+      gateClarify: ['req-1'],
+    });
+    const view = render(drawer('req-1'));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]!.url).toContain('/api/requests/req-1/clarify');
+    expect(screen.getByText('Loading request...')).toBeInTheDocument();
+
+    view.rerender(drawer('req-2'));
+    expect(await screen.findByText('second card output')).toBeInTheDocument();
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+
+    await act(async () => {
+      pending[0]!.respond({
+        started: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'first card output', ts: 1 }],
+      });
+    });
+    expect(screen.getByText('second card output')).toBeInTheDocument();
+    expect(screen.queryByText('first card output')).not.toBeInTheDocument();
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('ignores a workflow stream and its done payload after the drawer moved on', async () => {

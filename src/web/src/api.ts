@@ -287,8 +287,8 @@ export const api = {
       }),
     );
   },
-  getKb(q?: string, limit?: number): Promise<KbEntry[]> {
-    return request(withQuery('/api/kb', { q, limit }));
+  getKb(q?: string, limit?: number, signal?: AbortSignal): Promise<KbEntry[]> {
+    return request(withQuery('/api/kb', { q, limit }), { signal });
   },
   storeKb(input: { requestId: string; title: string; content: string }): Promise<KbEntry> {
     return request('/api/kb', { method: 'POST', body: JSON.stringify(input) });

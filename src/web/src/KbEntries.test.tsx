@@ -6,6 +6,7 @@ import type { KbEntry } from './types';
 
 interface DeferredKbRequest {
   url: string;
+  signal: AbortSignal | undefined;
   respond: (entries: KbEntry[]) => void;
   fail: (error?: Error) => void;
 }
@@ -19,12 +20,17 @@ function installDeferredKb() {
   const pending: DeferredKbRequest[] = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn((input: RequestInfo | URL): Promise<Response> => {
+    vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input);
       if (url.startsWith('/api/kb')) {
         return new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal ?? undefined;
+          const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+          if (signal?.aborted) abort();
+          else signal?.addEventListener('abort', abort, { once: true });
           pending.push({
             url,
+            signal,
             respond: (entries) => resolve(jsonResponse(entries)),
             fail: (error = new Error('kb request failed')) => reject(error),
           });
@@ -205,6 +211,70 @@ describe('KbEntries search ordering', () => {
     await act(async () => {
       pending.shift()!.fail();
     });
+
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('aborts the previous search when the next query settles the debounce', async () => {
+    vi.useFakeTimers();
+    const { pending } = installDeferredKb();
+    const { onError } = await renderKb();
+
+    await settle(pending.shift()!, [makeEntry({ id: 'initial', title: 'Initial entry' })]);
+    searchFor('a');
+    await advance(250);
+    const stale = pending.shift()!;
+    expect(stale.signal).toBeDefined();
+    expect(stale.signal!.aborted).toBe(false);
+
+    searchFor('ab');
+    await advance(250);
+    expect(stale.signal!.aborted).toBe(true);
+    const newest = pending.shift()!;
+    expect(newest.signal).toBeDefined();
+    expect(newest.signal!.aborted).toBe(false);
+
+    // The aborted request rejects with AbortError: stay quiet and keep the
+    // last good entries while the newest search is still in flight.
+    await act(async () => {});
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByText('Initial entry')).toBeInTheDocument();
+
+    await settle(newest, [makeEntry({ id: 'ab', title: 'AB entry' })]);
+    expect(screen.getByText('AB entry')).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first-load spinner when a superseded initial search aborts', async () => {
+    vi.useFakeTimers();
+    const { pending } = installDeferredKb();
+    const { onError } = await renderKb();
+    const initial = pending.shift()!;
+    expect(initial.signal).toBeDefined();
+
+    searchFor('a');
+    await advance(250);
+    expect(initial.signal!.aborted).toBe(true);
+    await act(async () => {});
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByText('Loading entries...')).toBeInTheDocument();
+    await settle(pending.shift()!, [makeEntry({ id: 'a', title: 'A entry' })]);
+    expect(screen.queryByText('Loading entries...')).not.toBeInTheDocument();
+    expect(screen.getByText('A entry')).toBeInTheDocument();
+  });
+
+  it('aborts the active search on unmount without reporting an error', async () => {
+    vi.useFakeTimers();
+    const { pending } = installDeferredKb();
+    const { onError, unmount } = await renderKb();
+    const active = pending.shift()!;
+    expect(active.signal).toBeDefined();
+    expect(active.signal!.aborted).toBe(false);
+
+    unmount();
+    expect(active.signal!.aborted).toBe(true);
+    await act(async () => {});
 
     expect(onError).not.toHaveBeenCalled();
   });

@@ -693,6 +693,12 @@ function installSwitchingFetch(options: {
   gateRequests?: string[];
   gateUsage?: string[];
   gateClarify?: string[];
+  /** Gate a mutation by `<METHOD> <path>`, for example `PATCH /api/requests/req-1`. */
+  gateMutations?: string[];
+  /** Serve `active: true` from `/clarify` so the fallback chat streams on mount. */
+  activeClarify?: string[];
+  /** Answer the harness terminal ensure with 503 so the fallback chat renders. */
+  terminalUnavailable?: boolean;
   workflow?: (url: string) => Response | undefined;
   /** Serve a GET (for example the clarify NDJSON stream) instead of JSON. */
   stream?: (url: string) => Response | undefined;
@@ -720,6 +726,8 @@ function installSwitchingFetch(options: {
         const streamed = options.workflow(url);
         if (streamed) return streamed;
       }
+      const mutation = `${method} ${url}`;
+      if (method !== 'GET' && options.gateMutations?.includes(mutation)) return hold(mutation);
 
       const row = /^\/api\/requests\/([^/?]+)$/.exec(url);
       if (row) {
@@ -736,13 +744,18 @@ function installSwitchingFetch(options: {
       if (clarify) {
         const requestId = clarify[1]!;
         if (options.gateClarify?.includes(requestId)) return hold(url);
+        const active = options.activeClarify?.includes(requestId) ?? false;
         return jsonResponse({
-          started: false,
+          started: active,
+          active,
           transcript: options.transcripts?.[requestId] ?? [],
         });
       }
       const ensure = /^\/api\/requests\/([^/?]+)\/harness-terminal\/ensure$/.exec(url);
       if (ensure) {
+        if (options.terminalUnavailable) {
+          return jsonResponse({ error: 'unavailable', message: 'terminal unavailable' }, 503);
+        }
         const session = {
           id: `${ensure[1]}-harness`,
           pid: 1,
@@ -1068,6 +1081,353 @@ describe('RequestDetail card switching', () => {
     view.rerender(keyedDrawer('req-1'));
     expect(await screen.findByDisplayValue('First request')).toBeInTheDocument();
     expect(urls.filter((url) => url === '/api/requests/req-1').length).toBeGreaterThanOrEqual(2);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a save that resolves after the drawer moved to another request', async () => {
+    const onError = vi.fn();
+    const onChanged = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateMutations: ['PATCH /api/requests/req-1'],
+    });
+    const view = render(drawer('req-1', onError, onChanged));
+
+    const title = await screen.findByDisplayValue('First request', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    fireEvent.change(title, { target: { value: 'First edit' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]!.url).toBe('PATCH /api/requests/req-1');
+
+    view.rerender(drawer('req-2', onError, onChanged));
+    expect(
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      pending[0]!.respond({ ...first, title: 'First saved', state: 'review' });
+    });
+
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.getByDisplayValue('Second request')).toBeInTheDocument();
+    expect(screen.queryByText('First saved')).not.toBeInTheDocument();
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a save failure from the card the drawer already left', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateMutations: ['PATCH /api/requests/req-1'],
+    });
+    const view = render(drawer('req-1', onError));
+
+    await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+
+    view.rerender(drawer('req-2', onError));
+    expect(
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      pending[0]!.fail();
+    });
+
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a transition that resolves after the drawer moved to another request', async () => {
+    const onError = vi.fn();
+    const onChanged = vi.fn();
+    const dispatching = { ...first, state: 'dispatch' as const };
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': dispatching, 'req-2': second },
+      gateMutations: ['POST /api/requests/req-1/transition'],
+    });
+    const view = render(drawer('req-1', onError, onChanged));
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Send to review' }, { timeout: ASYNC_TIMEOUT_MS }),
+    );
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]!.url).toBe('POST /api/requests/req-1/transition');
+
+    view.rerender(drawer('req-2', onError, onChanged));
+    expect(
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      pending[0]!.respond({ ...dispatching, state: 'review', title: 'First moved' });
+    });
+
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.getByDisplayValue('Second request')).toBeInTheDocument();
+    expect(screen.queryByText('First moved')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeEnabled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a drop that resolves after the drawer moved to another request', async () => {
+    const onError = vi.fn();
+    const onChanged = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateMutations: ['POST /api/requests/req-1/drop'],
+    });
+    const view = render(drawer('req-1', onError, onChanged));
+
+    await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Drop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+
+    view.rerender(drawer('req-2', onError, onChanged));
+    expect(
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      pending[0]!.respond({ ...first, state: 'dropped', title: 'First dropped' });
+    });
+
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.queryByText('First dropped')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeEnabled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores an index-and-finalize that resolves after the drawer moved to another request', async () => {
+    const onError = vi.fn();
+    const onChanged = vi.fn();
+    const finalizingFirst = { ...first, state: 'finalize' as const, title: 'First finalize' };
+    const finalizingSecond = { ...second, state: 'finalize' as const, title: 'Second finalize' };
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': finalizingFirst, 'req-2': finalizingSecond },
+      gateMutations: ['POST /api/requests/req-1/index'],
+    });
+    const view = render(drawer('req-1', onError, onChanged));
+
+    await screen.findByDisplayValue('First finalize', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Index and finalize' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm index?' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+
+    view.rerender(drawer('req-2', onError, onChanged));
+    expect(
+      await screen.findByDisplayValue('Second finalize', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      pending[0]!.respond({ ...finalizingFirst, state: 'done', title: 'First closed' });
+    });
+
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second finalize');
+    expect(screen.queryByText('First closed')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Index and finalize' })).toBeEnabled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('still reports a current request mutation failure', async () => {
+    const onError = vi.fn();
+    const dispatching = { ...first, state: 'dispatch' as const };
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': dispatching },
+      gateMutations: ['POST /api/requests/req-1/transition'],
+    });
+    render(drawer('req-1', onError));
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Send to review' }, { timeout: ASYNC_TIMEOUT_MS }),
+    );
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+
+    await act(async () => {
+      pending[0]!.fail();
+    });
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Send to review' })).toBeEnabled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('clears an armed confirm and saved flag on an unkeyed request switch', async () => {
+    installSwitchingFetch({ rows: { 'req-1': first, 'req-2': second } });
+    const view = render(drawer('req-1'));
+
+    await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Saved', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Drop' }));
+    expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument();
+
+    view.rerender(drawer('req-2'));
+    expect(
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm?' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeEnabled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('does not let an old action clear the new request busy state', async () => {
+    const onError = vi.fn();
+    const onChanged = vi.fn();
+    const dispatchingSecond = { ...second, state: 'dispatch' as const };
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': dispatchingSecond },
+      gateMutations: [
+        'PATCH /api/requests/req-1',
+        'POST /api/requests/req-2/transition',
+      ],
+    });
+    const view = render(drawer('req-1', onError, onChanged));
+
+    await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+
+    view.rerender(drawer('req-2', onError, onChanged));
+    expect(
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to review' }));
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeDisabled();
+
+    await act(async () => {
+      pending[0]!.respond({ ...first, title: 'First saved' });
+    });
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeDisabled();
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+
+    await act(async () => {
+      pending[1]!.respond({ ...dispatchingSecond, state: 'review', title: 'Second moved' });
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second moved');
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeEnabled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('clears stream text when an unkeyed drawer switches requests mid-stream', async () => {
+    const live = controllableNdjson();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      workflow: (url) => (url === '/api/requests/req-1/dispatch' ? live.response : undefined),
+    });
+    const view = render(drawer('req-1'));
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Dispatch' }, { timeout: ASYNC_TIMEOUT_MS }),
+    );
+    await act(async () => {
+      live.push({ t: 'text', text: 'before the switch' });
+      await Promise.resolve();
+    });
+    expect(await screen.findByText('before the switch', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    expect(pending).toHaveLength(0);
+
+    view.rerender(drawer('req-2'));
+    expect(
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('before the switch')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeEnabled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores ClarifyChat callbacks from the card the drawer already left', async () => {
+    const live = controllableNdjson();
+    const onError = vi.fn();
+    const { urls } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      activeClarify: ['req-1'],
+      terminalUnavailable: true,
+      stream: (url) =>
+        url === '/api/requests/req-1/clarify/stream' ? live.response : undefined,
+    });
+    const view = render(drawer('req-1', onError));
+
+    await waitFor(
+      () => expect(urls).toContain('/api/requests/req-1/clarify/stream'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    view.rerender(drawer('req-2', onError));
+    expect(
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    const usageReads = () =>
+      urls.filter((url) => url.startsWith('/api/usage') && url.includes('req-2')).length;
+    const before = usageReads();
+
+    await act(async () => {
+      live.push({
+        t: 'done',
+        request: { ...first, title: 'First via chat' },
+        transcript: [{ role: 'agent', kind: 'text', text: 'first chat output', ts: 1 }],
+      });
+      live.close();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.queryByText('First via chat')).not.toBeInTheDocument();
+    expect(screen.queryByText('first chat output')).not.toBeInTheDocument();
+    expect(usageReads()).toBe(before);
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('applies current ClarifyChat request and usage callbacks', async () => {
+    const live = controllableNdjson();
+    const { urls } = installSwitchingFetch({
+      rows: { 'req-1': first },
+      activeClarify: ['req-1'],
+      terminalUnavailable: true,
+      stream: (url) =>
+        url === '/api/requests/req-1/clarify/stream' ? live.response : undefined,
+    });
+    render(drawer('req-1'));
+
+    await waitFor(
+      () => expect(urls).toContain('/api/requests/req-1/clarify/stream'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    const usageReads = () =>
+      urls.filter((url) => url.startsWith('/api/usage') && url.includes('req-1')).length;
+    const before = usageReads();
+
+    await act(async () => {
+      live.push({
+        t: 'done',
+        request: { ...first, title: 'First via chat' },
+        transcript: [{ role: 'agent', kind: 'text', text: 'current chat output', ts: 1 }],
+      });
+      live.close();
+      await Promise.resolve();
+    });
+
+    await waitFor(
+      () => expect(screen.getByTestId('request-title')).toHaveTextContent('First via chat'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(
+      await screen.findByText('current chat output', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(usageReads()).toBeGreaterThan(before), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });
 

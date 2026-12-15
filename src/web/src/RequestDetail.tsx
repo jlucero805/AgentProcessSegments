@@ -192,6 +192,10 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setHarness(null);
     setSupportsEffort(true);
     setLiveText('');
+    setPending(null);
+    setBusy(null);
+    setStreamText('');
+    setSaved(false);
   }
 
   // A row fetched for another card must not render here, even for the tick
@@ -460,24 +464,28 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
 
   async function save() {
     if (!form || stale) return;
+    const token = streamToken.current;
+    const current = () => shownId.current === id && token === streamToken.current;
     setBusy('save');
     try {
       const saveForm = missingFormCell ? { ...form, cellId: '' } : form;
       const updated = await api.patchRequest(id, patchFromForm(saveForm, digest));
-      setRequest(updated);
-      setForm(formFromRequest(updated));
-      setSaved(true);
+      if (current()) {
+        setRequest(updated);
+        setForm(formFromRequest(updated));
+        setSaved(true);
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (current()) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (current()) setBusy(null);
     }
   }
 
   async function runStream(path: string, key: string) {
     const token = streamToken.current;
-    const superseded = () => token !== streamToken.current;
+    const superseded = () => shownId.current !== id || token !== streamToken.current;
     setBusy(key);
     setPending(null);
     setStreamText('');
@@ -530,47 +538,59 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   }
 
   async function transitionTo(to: State) {
+    const token = streamToken.current;
+    const current = () => shownId.current === id && token === streamToken.current;
     setBusy(`to:${to}`);
     setPending(null);
     try {
       const updated = await api.transition(id, to);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      if (current()) {
+        setRequest(updated);
+        setForm(formFromRequest(updated));
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (current()) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (current()) setBusy(null);
     }
   }
 
   async function dropRequest() {
+    const token = streamToken.current;
+    const current = () => shownId.current === id && token === streamToken.current;
     setBusy('drop');
     setPending(null);
     try {
       const updated = await api.drop(id);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      if (current()) {
+        setRequest(updated);
+        setForm(formFromRequest(updated));
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (current()) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (current()) setBusy(null);
     }
   }
 
   async function indexAndFinalize() {
+    const token = streamToken.current;
+    const current = () => shownId.current === id && token === streamToken.current;
     setBusy('index');
     setPending(null);
     try {
       const updated = await api.indexAndFinalize(id, digest.trim() === '' ? null : digest, true);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      if (current()) {
+        setRequest(updated);
+        setForm(formFromRequest(updated));
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (current()) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (current()) setBusy(null);
     }
   }
 
@@ -969,10 +989,14 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                   onError={onError}
                   layoutControls
                   onRequest={(updated) => {
+                    if (shownId.current !== id || updated.id !== id) return;
                     setRequest(updated);
                     setForm(formFromRequest(updated));
                   }}
-                  onDone={() => setUsageRefreshToken((value) => value + 1)}
+                  onDone={() => {
+                    if (shownId.current !== id) return;
+                    setUsageRefreshToken((value) => value + 1);
+                  }}
                   placeholder="Message this thread…"
                 />
               }

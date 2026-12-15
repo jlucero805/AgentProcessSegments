@@ -720,7 +720,7 @@ function describeOffender(offender: TimeoutOffender): string {
 
 const GUARD_MESSAGE =
   'every test in the four integration files, and every test that spawns a process or ' +
-  'builds the app directly or through a local wrapper, must pass an explicit per-test timeout';
+  'builds the app (directly or through a helper or wrapper), must pass an explicit per-test timeout';
 
 describe('server test timeout source guard', () => {
   it('requires a bound on every test in the four integration files', () => {

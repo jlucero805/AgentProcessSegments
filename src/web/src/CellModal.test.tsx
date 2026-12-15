@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { CellModal } from './CellModal';
 import { jsonResponse, makeProcessResponse } from './test/fixtures';
+import { waitForUi } from './test/waitFor';
 import type { CellDetail } from './types';
 
 // The modal debounces its draft sync by 300 ms and its own save can reject or
@@ -224,7 +225,15 @@ describe('CellModal', () => {
     fireEvent.change(screen.getByPlaceholderText('e.g. Work repo'), {
       target: { value: 'Open cell' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Create cell' }));
+    const create = await waitForUi(
+      () => {
+        const button = screen.getByRole('button', { name: 'Create cell' });
+        expect(button).toBeEnabled();
+        return button;
+      },
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    fireEvent.click(create);
     await waitFor(() => expect(created).toBeDefined(), { timeout: ASYNC_TIMEOUT_MS });
     expect(created?.harness).toBe('opencode');
   }, CELL_MODAL_TEST_TIMEOUT_MS);

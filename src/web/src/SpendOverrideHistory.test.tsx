@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SpendOverrideHistory } from './SpendOverrideHistory';
 import { jsonResponse } from './test/fixtures';
+import { waitForUi } from './test/waitFor';
 import type {
   SpendCapOverrideHistoryItem,
   SpendCapOverrideHistoryResponse,
@@ -74,6 +75,28 @@ function renderHistory(
   );
 }
 
+function enabledSelect(label: string): Promise<HTMLElement> {
+  return waitForUi(
+    () => {
+      const select = screen.getByLabelText(label);
+      expect(select).toBeEnabled();
+      return select;
+    },
+    { timeout: ASYNC_TIMEOUT_MS },
+  );
+}
+
+function enabledButton(name: string): Promise<HTMLElement> {
+  return waitForUi(
+    () => {
+      const button = screen.getByRole('button', { name });
+      expect(button).toBeEnabled();
+      return button;
+    },
+    { timeout: ASYNC_TIMEOUT_MS },
+  );
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -125,7 +148,7 @@ describe('SpendOverrideHistory', () => {
     renderHistory();
     await screen.findByRole('table', { name: 'Spend cap override history' }, { timeout: ASYNC_TIMEOUT_MS });
 
-    fireEvent.change(screen.getByLabelText('Override scope filter'), {
+    fireEvent.change(await enabledSelect('Override scope filter'), {
       target: { value: 'c1' },
     });
     await waitFor(() => {
@@ -135,7 +158,7 @@ describe('SpendOverrideHistory', () => {
       expect(last.searchParams.get('offset')).toBe('0');
     }, { timeout: ASYNC_TIMEOUT_MS });
 
-    fireEvent.change(screen.getByLabelText('Override state filter'), {
+    fireEvent.change(await enabledSelect('Override state filter'), {
       target: { value: 'revoked' },
     });
     await waitFor(() => {
@@ -159,14 +182,14 @@ describe('SpendOverrideHistory', () => {
       expect(last.searchParams.get('offset')).toBe('10');
     }, { timeout: ASYNC_TIMEOUT_MS });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Newer override history' }));
+    fireEvent.click(await enabledButton('Newer override history'));
     await waitFor(() => {
       const last = new URL(urls[urls.length - 1]!, 'http://localhost');
       expect(last.searchParams.get('offset')).toBe('0');
     }, { timeout: ASYNC_TIMEOUT_MS });
 
     const beforeRefresh = urls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh override history' }));
+    fireEvent.click(await enabledButton('Refresh override history'));
     await waitFor(() => expect(urls.length).toBeGreaterThan(beforeRefresh), { timeout: ASYNC_TIMEOUT_MS });
   }, SPEND_OVERRIDE_HISTORY_TEST_TIMEOUT_MS);
 
@@ -174,7 +197,7 @@ describe('SpendOverrideHistory', () => {
     const urls = install(() => jsonResponse(response([item()], 23)));
     const { rerender } = renderHistory();
     await screen.findByRole('table', { name: 'Spend cap override history' }, { timeout: ASYNC_TIMEOUT_MS });
-    fireEvent.click(screen.getByRole('button', { name: 'Older override history' }));
+    fireEvent.click(await enabledButton('Older override history'));
     await waitFor(() => {
       const last = new URL(urls[urls.length - 1]!, 'http://localhost');
       expect(last.searchParams.get('offset')).toBe('10');
@@ -206,7 +229,7 @@ describe('SpendOverrideHistory', () => {
 
     fail = true;
     const before = urls.length;
-    fireEvent.change(screen.getByLabelText('Override state filter'), {
+    fireEvent.change(await enabledSelect('Override state filter'), {
       target: { value: 'expired' },
     });
     await waitFor(() => expect(onError).toHaveBeenCalledWith('history unavailable'));
@@ -219,7 +242,7 @@ describe('SpendOverrideHistory', () => {
     renderHistory();
     expect(await screen.findByText('No override history yet.')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Override state filter'), {
+    fireEvent.change(await enabledSelect('Override state filter'), {
       target: { value: 'active' },
     });
     expect(await screen.findByText('No overrides match these filters.')).toBeInTheDocument();

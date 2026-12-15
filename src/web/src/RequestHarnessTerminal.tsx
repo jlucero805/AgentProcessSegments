@@ -3,6 +3,13 @@ import type { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, describeError } from './api';
 import { remeasureTerminal, waitForMonoFont } from './fonts';
+import {
+  decodeTerminalFrame,
+  isFocusedWindow,
+  MISSING_SESSION_ERROR,
+  shouldResetBuffer,
+  terminalWsUrl,
+} from './terminalAttach';
 import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
 import { recordTerminalSize } from './terminalMetrics';
 import { createTerminal } from './terminalOptions';
@@ -10,21 +17,10 @@ import { TranscriptList } from './TranscriptList';
 import type { RequestTerminalStatus, TerminalSessionInfo, TranscriptMsg } from './types';
 import { Button, cn } from './ui';
 
-const MISSING_SESSION_ERROR = 'terminal session not found';
 const BUSY_POLL_MS = 2_000;
 
 type Phase = 'loading' | 'ready' | 'busy' | 'unavailable' | 'error' | 'closed' | 'exited';
 type Connection = 'connecting' | 'connected' | 'reconnecting' | 'closed';
-
-function wsUrl(sessionId: string, cols: number, rows: number): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const query = new URLSearchParams({ sessionId, cols: String(cols), rows: String(rows) });
-  return `${protocol}//${window.location.host}/ws/terminal?${query.toString()}`;
-}
-
-function isFocusedWindow(): boolean {
-  return document.visibilityState === 'visible' && document.hasFocus();
-}
 
 interface TerminalSurfaceProps {
   sessionId: string;
@@ -138,7 +134,9 @@ function TerminalSurface({
         return;
       }
       callbacks.current.onConnection(attempts === 0 ? 'connecting' : 'reconnecting');
-      const socket = new WebSocket(wsUrl(sessionId, term.cols, term.rows));
+      const socket = new WebSocket(
+        terminalWsUrl(sessionId, { cols: term.cols, rows: term.rows }),
+      );
       socketRef.current = socket;
       let hasOutput = false;
 
@@ -149,46 +147,41 @@ function TerminalSurface({
       socket.onmessage = (event) => {
         if (disposed) return;
         try {
-          const message = JSON.parse(String(event.data)) as {
-            t?: string;
-            data?: string;
-            message?: string;
-            code?: number;
-          };
-          if (message.t === 'data' && typeof message.data === 'string') {
-            term.write(message.data);
+          const frame = decodeTerminalFrame(event.data);
+          if (frame.t === 'data') {
+            term.write(frame.data);
             hasOutput = true;
-          } else if (message.t === 'buffer' && typeof message.data === 'string') {
-            if (hasOutput) term.reset();
-            term.write(message.data);
+          } else if (frame.t === 'buffer') {
+            if (shouldResetBuffer(hasOutput)) term.reset();
+            term.write(frame.data);
             hasOutput = true;
-          } else if (message.t === 'ready') {
+          } else if (frame.t === 'ready') {
             attempts = 0;
             callbacks.current.onConnection('connected');
             claim();
-          } else if (message.t === 'error') {
-            const text = message.message ?? 'terminal error';
+          } else if (frame.t === 'error') {
+            const text = frame.message ?? 'terminal error';
             if (text === MISSING_SESSION_ERROR && !missingRef.current) {
               missingRef.current = true;
               callbacks.current.onMissing();
               return;
             }
             callbacks.current.onError(text);
-          } else if (message.t === 'exit') {
+          } else if (frame.t === 'exit') {
             intentional = true;
             // Stop resize/focus frames synchronously; the disabled prop only
             // catches up on the next render, and a late font remeasure must not
             // poke a session that has already gone away.
             disabledRef.current = true;
             term.write(
-              `\r\n\x1b[90m[harness exited${message.code == null ? '' : `: ${message.code}`}]\x1b[0m\r\n`,
+              `\r\n\x1b[90m[harness exited${frame.code == null ? '' : `: ${frame.code}`}]\x1b[0m\r\n`,
             );
-            callbacks.current.onExit(message.code ?? null);
-          } else if (message.t === 'closed') {
+            callbacks.current.onExit(frame.code);
+          } else if (frame.t === 'closed') {
             intentional = true;
             disabledRef.current = true;
             term.write('\r\n\x1b[90m[terminal closed]\x1b[0m\r\n');
-            callbacks.current.onExit(message.code ?? null);
+            callbacks.current.onExit(frame.code);
           }
         } catch {
           // Ignore malformed frames.

@@ -6,6 +6,13 @@ import { remeasureTerminal, waitForMonoFont } from './fonts';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { usePanelSize } from './panelSize';
 import {
+  decodeTerminalFrame,
+  isFocusedWindow,
+  MISSING_SESSION_ERROR,
+  shouldResetBuffer,
+  terminalWsUrl,
+} from './terminalAttach';
+import {
   reconnectDelay,
   shouldAutoReconnect,
   TERMINAL_INPUT_TOO_LARGE_CODE,
@@ -33,9 +40,6 @@ interface TerminalPanelProps {
 
 type Connection = 'connecting' | 'connected' | 'closed' | 'error' | 'reconnecting';
 
-/** The daemon's error frame for an id that no longer exists. */
-const MISSING_SESSION_ERROR = 'terminal session not found';
-
 /** Cross-tab signal: other tabs re-fetch the session list when this value changes. */
 export const TERMINAL_SESSIONS_SYNC_KEY = 'aps-terminal-sessions:v1';
 
@@ -51,25 +55,6 @@ function announceTerminalSessionsChanged(): void {
   } catch {
     // Without storage the panel still updates from its own socket and actions.
   }
-}
-
-function wsUrl(sessionId: string, cols: number, rows: number, includeSize: boolean): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const query = new URLSearchParams({ sessionId });
-  if (includeSize) {
-    query.set('cols', String(cols));
-    query.set('rows', String(rows));
-  }
-  return `${protocol}//${window.location.host}/ws/terminal?${query.toString()}`;
-}
-
-/**
- * A tab is the resize authority only when it is both shown and receiving keyboard
- * focus. Visibility alone is not enough: a tab in an unfocused browser window is
- * still `visible`, and must not claim the shared PTY size from the active window.
- */
-function isFocusedWindow(): boolean {
-  return document.visibilityState === 'visible' && document.hasFocus();
 }
 
 function shortCwd(cwd: string): string {
@@ -496,7 +481,12 @@ export function TerminalPanel({
 
     setConnection(reconnectAttempts.current > 0 ? 'reconnecting' : 'connecting');
 
-    const socket = new WebSocket(wsUrl(activeId, term.cols, term.rows, isFocusedWindow()));
+    const socket = new WebSocket(
+      terminalWsUrl(
+        activeId,
+        isFocusedWindow() ? { cols: term.cols, rows: term.rows } : undefined,
+      ),
+    );
     socketRef.current = socket;
 
     async function probeAndReconnect(): Promise<void> {
@@ -565,39 +555,34 @@ export function TerminalPanel({
     socket.onmessage = (event) => {
       if (disposed) return;
       try {
-        const message = JSON.parse(String(event.data)) as {
-          t?: string;
-          data?: string;
-          message?: string;
-          code?: number;
-          session?: TerminalSessionInfo;
-        };
-        if (message.t === 'data' && typeof message.data === 'string') {
-          term.write(message.data);
+        const frame = decodeTerminalFrame(event.data);
+        if (frame.t === 'data') {
+          term.write(frame.data);
           hasOutput.current = true;
-        } else if (message.t === 'buffer' && typeof message.data === 'string') {
+        } else if (frame.t === 'buffer') {
           // The daemon replays its whole bounded buffer, not a delta. Clear the
           // old view first so a reattach does not duplicate the surviving output.
-          if (hasOutput.current) term.reset();
-          term.write(message.data);
+          if (shouldResetBuffer(hasOutput.current)) term.reset();
+          term.write(frame.data);
           hasOutput.current = true;
-        } else if (message.t === 'ready' && message.session) {
+        } else if (frame.t === 'ready' && frame.session) {
+          const session = frame.session;
           reconnectAttempts.current = 0;
           setConnection('connected');
           // The server has attached and registered its message handler; claim the
           // PTY size now so the focused window takes over from a background owner.
           claimRef.current?.();
           setSessions((current) => {
-            const next = current.some((item) => item.id === message.session?.id)
-              ? current.map((item) => (item.id === message.session?.id ? message.session! : item))
-              : [...current, message.session!];
+            const next = current.some((item) => item.id === session.id)
+              ? current.map((item) => (item.id === session.id ? session : item))
+              : [...current, session];
             sessionsRef.current = next;
             return next;
           });
           // Settle alive/attached from the server after a successful attach.
           void refreshSessions();
-        } else if (message.t === 'error') {
-          const errorMessage = message.message ?? 'terminal error';
+        } else if (frame.t === 'error') {
+          const errorMessage = frame.message ?? 'terminal error';
           if (
             errorMessage === MISSING_SESSION_ERROR &&
             !recoveryAttempted.current &&
@@ -615,12 +600,12 @@ export function TerminalPanel({
           // Do not paint yet: a 1013 attach failure is retryable, and painting on
           // every failed attempt would fill the scrollback with red noise.
           lastError = errorMessage;
-        } else if (message.t === 'exit') {
+        } else if (frame.t === 'exit') {
           intentional = true;
           term.write(
-            `\r\n\x1b[90m[shell exited${message.code == null ? '' : `: ${message.code}`}]\x1b[0m\r\n`,
+            `\r\n\x1b[90m[shell exited${frame.code == null ? '' : `: ${frame.code}`}]\x1b[0m\r\n`,
           );
-        } else if (message.t === 'closed') {
+        } else if (frame.t === 'closed') {
           intentional = true;
           term.write('\r\n\x1b[90m[terminal closed]\x1b[0m\r\n');
         }

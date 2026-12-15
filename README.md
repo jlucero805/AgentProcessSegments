@@ -1049,6 +1049,9 @@ config's capped default.
 
 Server test fixtures live under one `sbox-tests-*` root per test file in the OS temp
 directory, and web test fixtures live under one `aps-web-tests-*` root per test file.
+For each server test file, `test/setup.ts` points `TMPDIR` at that file's root before
+test modules load, so a stray `os.tmpdir()` or `mkdtemp` call lands inside the root and
+is removed with it; the inherited `TMPDIR` is restored after the file.
 If `TMPDIR` resolves inside the repository checkout, either helper relocates its root
 to an external writable fallback or fails with one actionable error naming `TMPDIR`
 and the checkout, never creating fixtures inside the repository. Both roots are removed

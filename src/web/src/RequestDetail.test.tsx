@@ -669,15 +669,15 @@ describe('RequestDetail usage cache card', () => {
 
 interface PendingFetch {
   url: string;
-  respond: (body: unknown) => void;
+  respond: (body: unknown, status?: number) => void;
   fail: () => void;
 }
 
 function deferredFetch(url: string): { pending: PendingFetch; promise: Promise<Response> } {
-  let settle!: { respond: (body: unknown) => void; fail: () => void };
+  let settle!: { respond: (body: unknown, status?: number) => void; fail: () => void };
   const promise = new Promise<Response>((resolve, reject) => {
     settle = {
-      respond: (body) => resolve(jsonResponse(body)),
+      respond: (body, status = 200) => resolve(jsonResponse(body, status)),
       fail: () => reject(new Error(`${url} failed`)),
     };
   });
@@ -841,6 +841,132 @@ describe('RequestDetail card switching', () => {
     const usage = makeUsageResponse();
     return { ...usage, totals: { ...usage.totals, turns } };
   }
+
+  it('shows the failure and retries a row that failed to load', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first },
+      gateRequests: ['req-1'],
+    });
+    render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.fail();
+    });
+
+    const error = screen.getByTestId('request-load-error');
+    expect(within(error).getByText('Could not load this request')).toBeInTheDocument();
+    expect(within(error).getByText('/api/requests/req-1 failed')).toBeInTheDocument();
+    expect(within(error).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading request...')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('svg.animate-spin')).toHaveLength(0);
+    expect(onError).not.toHaveBeenCalled();
+
+    fireEvent.click(within(error).getByRole('button', { name: 'Retry' }));
+    expect(screen.getByText('Loading request...')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-load-error')).not.toBeInTheDocument();
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    await act(async () => {
+      pending[1]!.respond(first);
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('First request');
+    expect(screen.queryByTestId('request-load-error')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading request...')).not.toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('shows the not-found copy for a deleted request', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first },
+      gateRequests: ['req-1'],
+    });
+    render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.respond({ error: 'not_found', message: 'request req-1 not found' }, 404);
+    });
+
+    const error = screen.getByTestId('request-load-error');
+    expect(within(error).getByText('This request no longer exists')).toBeInTheDocument();
+    expect(
+      within(error).getByText('It was deleted, or the link is out of date.'),
+    ).toBeInTheDocument();
+    expect(within(error).queryByText('Could not load this request')).not.toBeInTheDocument();
+    expect(within(error).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('updates the inline message when a retry fails again', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first },
+      gateRequests: ['req-1'],
+    });
+    render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.fail();
+    });
+    expect(screen.getByTestId('request-load-error')).toHaveTextContent('/api/requests/req-1 failed');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => {
+      pending[1]!.respond({ error: 'upstream_down', message: 'second failure' }, 502);
+    });
+
+    const error = screen.getByTestId('request-load-error');
+    expect(within(error).getByText('Could not load this request')).toBeInTheDocument();
+    expect(within(error).getByText('second failure')).toBeInTheDocument();
+    expect(within(error).queryByText('/api/requests/req-1 failed')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('request-load-error')).toHaveLength(1);
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('clears the load error when the operator selects another card', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-1'],
+    });
+    const view = render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.fail();
+    });
+    expect(screen.getByTestId('request-load-error')).toBeInTheDocument();
+
+    view.rerender(drawer('req-2', onError));
+    expect(screen.queryByTestId('request-load-error')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('ignores a superseded row failure after the new card loads', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateRequests: ['req-1'],
+    });
+    const view = render(drawer('req-1', onError));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    view.rerender(drawer('req-2', onError));
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
+
+    await act(async () => {
+      pending[0]!.fail();
+    });
+    expect(screen.queryByTestId('request-load-error')).not.toBeInTheDocument();
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('ignores a slower request response from the card the drawer already left', async () => {
     const onError = vi.fn();

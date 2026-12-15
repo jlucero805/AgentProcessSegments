@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { api, describeError, streamNdjson } from './api';
+import { ApiError, api, describeError, streamNdjson } from './api';
 import { ClarifyChat } from './ClarifyChat';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { RequestHarnessTerminal } from './RequestHarnessTerminal';
@@ -118,6 +118,16 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   // effects below call them instead of every action handler.
   const [refreshToken, setRefreshToken] = useState(0);
   const [usageRefreshToken, setUsageRefreshToken] = useState(0);
+  // The row load is the only required read, so its outcome is the drawer's
+  // own state. Scope it to the id it belongs to so a switch never carries the
+  // previous card's failure across.
+  const [loadState, setLoadState] = useState<{
+    id: string;
+    phase: 'loading' | 'ready' | 'error';
+    kind?: 'not-found' | 'error';
+    message?: string;
+  }>({ id, phase: 'loading' });
+  const [loadStateId, setLoadStateId] = useState(id);
   // A workflow stream outlives the click that started it. Bump the token when
   // the drawer moves to another request or unmounts so its events go inert.
   const streamToken = useRef(0);
@@ -181,6 +191,11 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     return learned ? { ...row, branch: learned } : row;
   }, []);
 
+  if (loadStateId !== id) {
+    setLoadStateId(id);
+    setLoadState({ id, phase: 'loading' });
+  }
+
   // Model discovery and its harness hint have no request id of their own, so a
   // switch starts that state clean instead of letting the previous card's
   // adapter survive the repaint.
@@ -215,12 +230,23 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       setDigest(found.digest ?? '');
       setTranscript(clarify.transcript);
       setCommands(mergeSlashCommands(commandList, skillList));
+      setLoadState({ id, phase: 'ready' });
     } catch (error) {
       if (isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) {
-        onError(describeError(error));
+        setLoadState({
+          id,
+          phase: 'error',
+          kind: error instanceof ApiError && error.status === 404 ? 'not-found' : 'error',
+          message: describeError(error),
+        });
       }
     }
-  }, [id, onError, withLearnedBranch]);
+  }, [id, withLearnedBranch]);
+
+  const retryLoad = useCallback(() => {
+    setLoadState({ id, phase: 'loading' });
+    setRefreshToken((value) => value + 1);
+  }, [id]);
 
   useEffect(() => {
     void (async () => {
@@ -639,6 +665,11 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     }
   }
 
+  const shownLoad = loadState.id === id ? loadState : null;
+  const loadFailed = shownLoad?.phase === 'error';
+  const loadingRequest = shownLoad?.phase === 'loading';
+  const notFound = loadFailed && shownLoad?.kind === 'not-found';
+
   return (
     <aside
       data-testid="request-detail"
@@ -660,7 +691,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
         />
       ) : null}
       <header className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
-        {request && !stale ? (
+        {request && !stale && !loadingRequest ? (
           <>
             <Badge tone={STATE_TONES[request.state]}>{STATE_LABELS[request.state]}</Badge>
             <span
@@ -673,9 +704,9 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
               {request.agentStatus}
             </span>
           </>
-        ) : (
+        ) : loadingRequest ? (
           <Spinner />
-        )}
+        ) : null}
         <IconButton
           label={maximized ? 'Restore drawer' : 'Maximize drawer'}
           onClick={() => setMaximized((value) => !value)}
@@ -688,7 +719,22 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {!request || !form || stale ? (
+        {loadFailed ? (
+          <div
+            data-testid="request-load-error"
+            className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-800 p-8 text-center"
+          >
+            <p className="text-sm text-zinc-400">
+              {notFound ? 'This request no longer exists' : 'Could not load this request'}
+            </p>
+            <p className="text-xs text-zinc-600">
+              {notFound ? 'It was deleted, or the link is out of date.' : shownLoad?.message}
+            </p>
+            <Button variant="secondary" size="sm" onClick={retryLoad}>
+              Retry
+            </Button>
+          </div>
+        ) : loadingRequest || !request || !form || stale ? (
           <div className="flex h-40 items-center justify-center gap-2 text-sm text-zinc-500">
             <Spinner /> Loading request...
           </div>

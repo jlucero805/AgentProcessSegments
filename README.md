@@ -932,7 +932,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2211 vitest cases: 1423 server cases across 72 files (state machine,
+`npm test` runs 2213 vitest cases: 1425 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -994,12 +994,18 @@ Process-spawning server tests also carry an explicit per-test timeout: every tes
 `cutover.test.ts`, `upgrade.test.ts`, `http.test.ts`, and `dev-preflight.test.ts`, plus
 any test that calls `makeApp`, `runProcess`, a child-process or `node-pty` spawn API, or
 a local wrapper that reaches one — including imported/re-exported functions, class
-constructors or methods on constructed instances, and helper aliases — must pass a third
-argument such as `30_000` or `TEST_TIMEOUT`. `src/server/test/test-timeout-guard.test.ts`
-rejects a missing bound and names the file and test. It resolves same-file
-test-registration aliases such as `const posixIt = it.skipIf(...)` and follows local
-`src/server` imports/re-exports and class wrappers transitively. It also treats a direct
-local `util.promisify(<spawn API>)` binding as spawning. Arbitrary higher-order passing
+constructors or methods on constructed instances, and helper aliases — must pass an
+explicit per-test timeout. Pass it as a third argument such as `30_000` or
+`TEST_TIMEOUT`, or as the `timeout` option in a second-argument options object such as
+`it('name', { timeout: 30_000 }, fn)`. A fourth numeric argument is ignored in the
+options form. `src/server/test/test-timeout-guard.test.ts` rejects a missing or
+non-positive bound and names the file and test. It resolves same-file test-registration
+aliases such as `const posixIt = it.skipIf(...)`, follows local `src/server`
+imports/re-exports and class wrappers transitively, recognizes inline options objects,
+and treats a direct local `util.promisify(<spawn API>)` binding as spawning. Options
+supplied through a spread without their own `timeout`, or through a nonliteral
+expression with an inline callback, do not prove a bound and are reported for governed
+tests rather than read as a three-argument registration. Arbitrary higher-order passing
 (such as callbacks, or promisifying through a computed/aliased expression), reflection,
 dynamic dispatch, computed method names, object-literal methods, third-party module
 internals, imported/modifier test aliases, and assignments after declaration remain out

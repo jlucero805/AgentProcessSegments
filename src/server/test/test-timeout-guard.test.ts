@@ -61,7 +61,10 @@ export interface TimeoutOffender {
  * aliases, and direct `util.promisify(<spawn API>)` bindings. A function that
  * constructs a class with spawn-capable methods is also treated as spawn-capable, so a
  * test using a daemon or store factory is covered. Test registrations resolve same-file
- * aliases such as `const posixIt = it.skipIf(...)`.
+ * aliases such as `const posixIt = it.skipIf(...)` and recognize inline options objects
+ * such as `it(name, { timeout }, fn)`. Spread-only options, or options-style calls with
+ * a nonliteral options expression and an inline callback, do not prove a timeout and are
+ * reported as unbounded rather than read as a three-argument registration.
  *
  * Arbitrary higher-order passing (callbacks passed to a helper or promisifying an API
  * through a computed/aliased expression), reflection/dynamic dispatch, computed method
@@ -542,6 +545,39 @@ function bodySpawns(
   return nodeReachesSpawn(unwrapped, analysis, false);
 }
 
+function isFunctionLiteral(expression: ts.Expression): boolean {
+  const unwrapped = unwrapExpression(expression);
+  return ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped);
+}
+
+/** Whether an object-literal property name is the static string `timeout`. */
+function isTimeoutPropertyName(name: ts.PropertyName): boolean {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text === 'timeout';
+  if (!ts.isComputedPropertyName(name)) return false;
+  const expression = unwrapExpression(name.expression);
+  return ts.isStringLiteralLike(expression) && expression.text === 'timeout';
+}
+
+/**
+ * The value of an own `timeout` property on an inline options object, if any.
+ * Spreads and accessors are not proof of a static bound; the last explicit
+ * property wins, matching JavaScript object-literal semantics.
+ */
+function optionsTimeout(options: ts.ObjectLiteralExpression): ts.Expression | undefined {
+  let timeout: ts.Expression | undefined;
+  for (const property of options.properties) {
+    if (ts.isPropertyAssignment(property) && isTimeoutPropertyName(property.name)) {
+      timeout = unwrapExpression(property.initializer);
+    } else if (
+      ts.isShorthandPropertyAssignment(property) &&
+      isTimeoutPropertyName(property.name)
+    ) {
+      timeout = property.name;
+    }
+  }
+  return timeout;
+}
+
 function buildRegistration(
   node: ts.CallExpression,
   name: string,
@@ -552,6 +588,25 @@ function buildRegistration(
     titleArg !== undefined && ts.isStringLiteralLike(titleArg)
       ? titleArg.text
       : (titleArg?.getText() ?? '<unknown>');
+  const second = args[1] === undefined ? undefined : unwrapExpression(args[1]);
+  const third = args[2] === undefined ? undefined : unwrapExpression(args[2]);
+
+  if (second !== undefined && ts.isObjectLiteralExpression(second)) {
+    return {
+      node,
+      name,
+      title,
+      callback: args[2],
+      timeout: optionsTimeout(second),
+    };
+  }
+
+  if (second !== undefined && third !== undefined && isFunctionLiteral(third)) {
+    // An options-style call whose options are not an inline literal. Do not read the
+    // callback as the timeout: without a provable inline timeout the test is unbounded.
+    return { node, name, title, callback: args[2], timeout: undefined };
+  }
+
   return {
     node,
     name,
@@ -714,13 +769,16 @@ function scanProgram(
 function describeOffender(offender: TimeoutOffender): string {
   return (
     `${offender.file}:${offender.line} "${offender.title}" (${offender.reason}); ` +
-    'add an explicit third it() argument such as 30_000 or TEST_TIMEOUT'
+    'add an explicit timeout such as 30_000 or TEST_TIMEOUT as the third it() argument ' +
+    'or as the timeout option in the second-argument options object'
   );
 }
 
 const GUARD_MESSAGE =
   'every test in the four integration files, and every test that spawns a process or ' +
-  'builds the app directly or through a local wrapper, must pass an explicit per-test timeout';
+  'builds the app directly or through a local wrapper, must pass an explicit per-test ' +
+  'timeout as the third argument or as the timeout option in the second-argument ' +
+  'options object';
 
 describe('server test timeout source guard', () => {
   it('requires a bound on every test in the four integration files', () => {
@@ -742,10 +800,12 @@ describe('server test timeout source guard', () => {
       'curried no bound',
     ]);
     expect(offenders.map(describeOffender)).toEqual([
-      'cutover.test.ts:2 "no bound" (integration file); add an explicit third it() ' +
-        'argument such as 30_000 or TEST_TIMEOUT',
-      'cutover.test.ts:5 "curried no bound" (integration file); add an explicit third ' +
-        'it() argument such as 30_000 or TEST_TIMEOUT',
+      'cutover.test.ts:2 "no bound" (integration file); add an explicit timeout such as ' +
+        '30_000 or TEST_TIMEOUT as the third it() argument or as the timeout option in the ' +
+        'second-argument options object',
+      'cutover.test.ts:5 "curried no bound" (integration file); add an explicit timeout ' +
+        'such as 30_000 or TEST_TIMEOUT as the third it() argument or as the timeout ' +
+        'option in the second-argument options object',
     ]);
   });
 
@@ -764,8 +824,9 @@ describe('server test timeout source guard', () => {
 
     expect(offenders.map((offender) => offender.title)).toEqual(['alias no bound']);
     expect(offenders.map(describeOffender)).toEqual([
-      'cutover.test.ts:4 "alias no bound" (integration file); add an explicit third ' +
-        'it() argument such as 30_000 or TEST_TIMEOUT',
+      'cutover.test.ts:4 "alias no bound" (integration file); add an explicit timeout ' +
+        'such as 30_000 or TEST_TIMEOUT as the third it() argument or as the timeout ' +
+        'option in the second-argument options object',
     ]);
   });
 
@@ -1115,6 +1176,84 @@ describe('server test timeout source guard', () => {
       'negative',
       'undefined',
     ]);
+  });
+
+  it('recognizes inline options-object registrations and their timeout property', () => {
+    const offenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { runProcess } from './run-process.js';",
+        "import { it } from 'vitest';",
+        'const baseOptions = { retry: 1 };',
+        'const timeout = TEST_TIMEOUT;',
+        "it('missing timeout', { skip: true }, () => { runProcess('node', ['-v']); });",
+        "it('literal timeout', { timeout: 30_000 }, () => { runProcess('node', ['-v']); });",
+        "it('constant timeout', { timeout: TEST_TIMEOUT, skip: true }, () => { runProcess('node', ['-v']); });",
+        "it('shorthand timeout', { timeout }, () => { runProcess('node', ['-v']); });",
+        "it('computed timeout', { ['timeout']: 30_000 }, () => { runProcess('node', ['-v']); });",
+        "it('spread with timeout', { ...baseOptions, timeout: 30_000 }, () => { runProcess('node', ['-v']); });",
+        "it('zero timeout', { timeout: 0 }, () => { runProcess('node', ['-v']); });",
+        "it('negative timeout', { timeout: -1 }, () => { runProcess('node', ['-v']); });",
+        "it('undefined timeout', { timeout: undefined }, () => { runProcess('node', ['-v']); });",
+        "it('fourth argument ignored', { skip: true }, () => { runProcess('node', ['-v']); }, 30_000);",
+        "it('spread only', { ...baseOptions }, () => { runProcess('node', ['-v']); });",
+        "it('non-spawning', { skip: true }, () => { expect(1).toBe(1); });",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'missing timeout',
+      'zero timeout',
+      'negative timeout',
+      'undefined timeout',
+      'fourth argument ignored',
+      'spread only',
+    ]);
+    expect(
+      offenders.every((offender) => offender.reason.includes('spawns a process')),
+    ).toBe(true);
+  });
+
+  it('treats nonliteral and integration options registrations conservatively', () => {
+    const fixtureOffenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { runProcess } from './run-process.js';",
+        "import { it } from 'vitest';",
+        'const options = { timeout: 30_000 };',
+        "it('nonliteral options', options, () => { runProcess('node', ['-v']); });",
+        "it('nonliteral options non-spawning', options, () => { expect(1).toBe(1); });",
+      ].join('\n'),
+    );
+
+    expect(fixtureOffenders.map((offender) => offender.title)).toEqual([
+      'nonliteral options',
+    ]);
+    expect(fixtureOffenders[0]?.reason).toContain('spawns a process');
+
+    const integrationOffenders = scanSource(
+      'cutover.test.ts',
+      [
+        "import { it } from 'vitest';",
+        'const options = { timeout: 30_000 };',
+        "it('inline no bound', { skip: true }, async () => {});",
+        "it('inline bound', { timeout: 30_000, skip: true }, async () => {});",
+        "it('fourth ignored', { skip: true }, async () => {}, 30_000);",
+        "it('nonliteral options', options, async () => {});",
+        "it.skipIf(process.platform === 'win32')('curried no bound', { skip: true }, async () => {});",
+        "it.skipIf(process.platform === 'win32')('curried bound', { timeout: 30_000 }, async () => {});",
+      ].join('\n'),
+    );
+
+    expect(integrationOffenders.map((offender) => offender.title)).toEqual([
+      'inline no bound',
+      'fourth ignored',
+      'nonliteral options',
+      'curried no bound',
+    ]);
+    expect(
+      integrationOffenders.every((offender) => offender.reason === 'integration file'),
+    ).toBe(true);
   });
 
   it('finds every unbounded integration or process-spawning test', () => {

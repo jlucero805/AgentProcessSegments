@@ -640,7 +640,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2210 vitest cases (one environmental root-skip): 1422 server across 72 files and 788 web across 50 files.
+- 2212 vitest cases (one environmental root-skip): 1424 server across 72 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -676,12 +676,19 @@ built and vended by the brain; real-CLI verification is still pending.
   files plus any test that calls `makeApp`, `runProcess`, a child-process or `node-pty`
   spawn API, or a local wrapper that reaches one — including imported/re-exported
   functions, class constructors or methods on constructed instances, and helper aliases
-  — must pass a third `it` argument. `test/test-timeout-guard.test.ts` enforces it and
-  names the file and test. It resolves same-file test-registration aliases such as
-  `const posixIt = it.skipIf(...)` and follows local `src/server` imports/re-exports and
-  class wrappers transitively; higher-order passing (such as `promisify(fn)`),
-  reflection/dynamic dispatch, object-literal methods, third-party module internals,
-  imported/modifier test aliases, and assignments after declaration remain out of reach.
+  — must pass an explicit per-test timeout. Pass it as a third `it` argument or as the
+  `timeout` option in a second-argument options object such as
+  `it('name', { timeout: 30_000 }, fn)`; a fourth numeric argument is ignored in the
+  options form. `test/test-timeout-guard.test.ts` enforces it and names the file and
+  test. It resolves same-file test-registration aliases such as
+  `const posixIt = it.skipIf(...)`, follows local `src/server` imports/re-exports and
+  class wrappers transitively, and recognizes inline options objects. Options supplied
+  through a spread without their own `timeout`, or through a nonliteral expression with
+  an inline callback, do not prove a bound and are reported for governed tests rather
+  than read as a three-argument registration. Higher-order passing (such as
+  `promisify(fn)`), reflection/dynamic dispatch, object-literal methods, third-party
+  module internals, imported/modifier test aliases, and assignments after declaration
+  remain out of reach.
   Permission assertions share one helper: `src/server/test/tmp.ts` owns `modeOf(target)`, and
   `src/server/test/tmp.test.ts` rejects local copies plus inline `.mode & 0o777` / `0x1ff` /
   `511` masks. `scripts/grant-github-scope.test.mjs` keeps its own local helper and guards it

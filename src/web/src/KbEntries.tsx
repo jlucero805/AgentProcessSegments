@@ -9,6 +9,14 @@ interface KbEntriesProps {
   onError: (message: string) => void;
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 /** Knowledge base: literal search over approved digests, plus a read-only KB chat. */
 export function KbEntries({ commands, onError }: KbEntriesProps) {
   const [entries, setEntries] = useState<KbEntry[]>([]);
@@ -18,20 +26,26 @@ export function KbEntries({ commands, onError }: KbEntriesProps) {
   const firstLoad = useRef(true);
   // Only the newest search may touch entries, the error toast, or the spinner.
   const loadGeneration = useRef(0);
+  const activeSearch = useRef<AbortController | null>(null);
 
   const load = useCallback(
     async (q: string) => {
       // Bump before the await: a superseded search must not apply its results,
       // surface its error, or clear the spinner the newest search still owns.
       const generation = ++loadGeneration.current;
+      activeSearch.current?.abort();
+      const controller = new AbortController();
+      activeSearch.current = controller;
       try {
-        const result = await api.getKb(q || undefined);
+        const result = await api.getKb(q || undefined, undefined, controller.signal);
         if (generation !== loadGeneration.current) return;
         setEntries(result);
       } catch (error) {
         if (generation !== loadGeneration.current) return;
+        if (controller.signal.aborted || isAbortError(error)) return;
         onError(describeError(error));
       } finally {
+        if (activeSearch.current === controller) activeSearch.current = null;
         if (generation === loadGeneration.current) setLoading(false);
       }
     },
@@ -46,8 +60,11 @@ export function KbEntries({ commands, onError }: KbEntriesProps) {
     return () => {
       window.clearTimeout(timer);
       // Any search still in flight belongs to the previous query or a dead
-      // component, so its result must never reach this one.
+      // component, so its result must never reach this one. Cancel it instead
+      // of leaving the request running after the operator has moved on.
       loadGeneration.current += 1;
+      activeSearch.current?.abort();
+      activeSearch.current = null;
     };
   }, [query, load]);
 

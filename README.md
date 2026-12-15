@@ -932,7 +932,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2211 vitest cases: 1423 server cases across 72 files (state machine,
+`npm test` runs 2214 vitest cases: 1423 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -948,7 +948,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 788 web cases across 50 files (shared contract re-exports, NDJSON
+real socket) and 791 web cases across 50 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -956,8 +956,8 @@ and SPA Help targets, the source link, board,
 create modal, composer, cell bar, cell creation, config/process and pricing editor,
 budget and alert-delivery cards including chat bot routing, delivery history, and
 spend-cap overrides, budget banner, master detail and scorecard, the usage page and
-formatters, the scorecards page, knowledge base search ordering, and the app shell with
-the drawer and chat mounted under jsdom).
+formatters, the scorecards page, knowledge base search cancellation and ordering, and
+the app shell with the drawer and chat mounted under jsdom).
 
 `npm run test:umask` is an optional targeted runner that re-runs the fixture and four
 permission-repair suites under `umask 0077` (`scripts/test-repair-umask.mjs`); it is not

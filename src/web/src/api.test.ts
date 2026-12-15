@@ -87,6 +87,25 @@ describe('api client', () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe('/api/requests?view=intake');
   });
 
+  it('forwards an abort signal to getKb and keeps no-signal calls working', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      jsonResponse([]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    await api.getKb('needle', 5, controller.signal);
+    controller.abort();
+    await api.getKb();
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/kb?q=needle&limit=5');
+    const signal = fetchMock.mock.calls[0]?.[1]?.signal;
+    expect(signal).toBe(controller.signal);
+    expect(signal?.aborted).toBe(true);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe('/api/kb');
+    expect(fetchMock.mock.calls[1]?.[1]?.signal).toBeUndefined();
+  });
+
   it('builds delivery history queries and posts resend to an encoded id', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       jsonResponse({ deliveries: [], total: 0, limit: 10, offset: 0 }),

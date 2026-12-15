@@ -6,6 +6,7 @@ import type { KbEntry } from './types';
 
 interface DeferredKbRequest {
   url: string;
+  signal: AbortSignal | undefined;
   respond: (entries: KbEntry[]) => void;
   fail: (error?: Error) => void;
 }
@@ -19,12 +20,13 @@ function installDeferredKb() {
   const pending: DeferredKbRequest[] = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn((input: RequestInfo | URL): Promise<Response> => {
+    vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input);
       if (url.startsWith('/api/kb')) {
         return new Promise<Response>((resolve, reject) => {
           pending.push({
             url,
+            signal: init?.signal ?? undefined,
             respond: (entries) => resolve(jsonResponse(entries)),
             fail: (error = new Error('kb request failed')) => reject(error),
           });
@@ -80,7 +82,7 @@ async function settle(request: DeferredKbRequest, entries: KbEntry[]) {
   });
 }
 
-describe('KbEntries search ordering', () => {
+describe('KbEntries search cancellation and ordering', () => {
   it('ignores a slower response from a query the operator already left', async () => {
     vi.useFakeTimers();
     const { pending } = installDeferredKb();
@@ -124,6 +126,62 @@ describe('KbEntries search ordering', () => {
 
     expect(onError).not.toHaveBeenCalled();
     expect(screen.getByText('AB entry')).toBeInTheDocument();
+  });
+
+  it('aborts the in-flight search as soon as the query changes', async () => {
+    vi.useFakeTimers();
+    const { pending } = installDeferredKb();
+    const { onError } = await renderKb();
+
+    await settle(pending.shift()!, [makeEntry({ id: 'initial', title: 'Initial entry' })]);
+    searchFor('a');
+    await advance(250);
+    const stale = pending.shift()!;
+    expect(stale.signal).toBeDefined();
+    expect(stale.signal!.aborted).toBe(false);
+
+    // The old request must be cancelled now, not only after the replacement's
+    // 250ms debounce has elapsed.
+    searchFor('ab');
+    expect(stale.signal!.aborted).toBe(true);
+    expect(pending).toHaveLength(0);
+    await act(async () => {
+      stale.fail(new DOMException('Aborted', 'AbortError'));
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByText('Initial entry')).toBeInTheDocument();
+
+    await advance(250);
+    const newest = pending.shift()!;
+    expect(newest.url).toContain('q=ab');
+    expect(newest.signal).toBeDefined();
+    expect(newest.signal!.aborted).toBe(false);
+    await settle(newest, [makeEntry({ id: 'ab', title: 'AB entry' })]);
+    expect(screen.getByText('AB entry')).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first-load spinner when a superseded search aborts', async () => {
+    vi.useFakeTimers();
+    const { pending } = installDeferredKb();
+    const { onError } = await renderKb();
+    const initial = pending.shift()!;
+    expect(initial.signal).toBeDefined();
+
+    searchFor('a');
+    expect(initial.signal!.aborted).toBe(true);
+    await act(async () => {
+      initial.fail(new DOMException('Aborted', 'AbortError'));
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByText('Loading entries...')).toBeInTheDocument();
+
+    await advance(250);
+    await settle(pending.shift()!, [makeEntry({ id: 'a', title: 'A entry' })]);
+    expect(screen.queryByText('Loading entries...')).not.toBeInTheDocument();
+    expect(screen.getByText('A entry')).toBeInTheDocument();
   });
 
   it('surfaces the newest query failure once and clears the spinner', async () => {
@@ -195,15 +253,18 @@ describe('KbEntries search ordering', () => {
     expect(screen.getByText('A entry')).toBeInTheDocument();
   });
 
-  it('does not report a search that fails after the page unmounts', async () => {
+  it('aborts the active search on unmount without reporting a failure', async () => {
     vi.useFakeTimers();
     const { pending } = installDeferredKb();
     const { onError, unmount } = await renderKb();
     expect(pending).toHaveLength(1);
+    const active = pending.shift()!;
+    expect(active.signal).toBeDefined();
 
     unmount();
+    expect(active.signal!.aborted).toBe(true);
     await act(async () => {
-      pending.shift()!.fail();
+      active.fail();
     });
 
     expect(onError).not.toHaveBeenCalled();

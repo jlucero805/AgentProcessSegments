@@ -9,6 +9,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { tempDirOffenders, walkSourceFiles } from '../../../scripts/temp-dir-guard.mjs';
 import { walkFiles } from '../src/util/files.js';
 import { runProcess } from './run-process.js';
 import { cleanupTmpDirs, createTmpRoot, tmpDir, tmpRoot } from './tmp.js';
@@ -16,6 +17,8 @@ import { cleanupTmpDirs, createTmpRoot, tmpDir, tmpRoot } from './tmp.js';
 const repo = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 const testDir = path.join(repo, 'src', 'server', 'test');
 const sweeper = path.join(repo, 'scripts', 'clean-test-tmp.mjs');
+const EXEMPT = new Set(['tmp.ts', 'tmp.test.ts']);
+const TEMP_DIR_MESSAGE = 'use tmpDir() from test/tmp.ts';
 
 function isWithin(parent: string, child: string): boolean {
   const relative = path.relative(parent, child);
@@ -41,94 +44,6 @@ async function runSweeper(
     signal,
   });
   return result.stdout;
-}
-
-const OS_MODULES = new Set(['os', 'node:os']);
-const TEMP_DIR_NEEDLES = ['mkdtemp', ['os', 'tmpdir('].join('.')];
-/** Building a require in an ESM test exists only to launder a banned module. */
-const REQUIRE_FACTORY_NEEDLES = ['createRequire'];
-/** `require('node:os').tmpdir` with a dot, optional dot, or literal bracket. */
-const CHAINED_OS_REQUIRE =
-  /(?<![.\w$])require\s*\(\s*['"](?:node:os|os)['"]\s*\)\s*(?:\?\.|\.)?\s*(?:tmpdir\b|\[\s*['"]tmpdir['"]\s*\])/;
-const IMPORT_FROM = /\bimport\b(?!\.)([^'"]*?)from\s*['"]([^'"]+)['"]/g;
-const REQUIRE_NAMESPACE =
-  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/g;
-const REQUIRE_DESTRUCTURE =
-  /\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/g;
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/** Local names bound to a whole `os` module. */
-function osBindings(source: string): string[] {
-  const bindings: string[] = [];
-
-  for (const match of source.matchAll(IMPORT_FROM)) {
-    if (!OS_MODULES.has(match[2] ?? '')) continue;
-    const clause = match[1] ?? '';
-    const defaultBinding = /^\s*(?:type\s+)?([A-Za-z_$][\w$]*)\s*(?:,|$)/.exec(clause)?.[1];
-    const namespaceBinding = /^\s*\*\s+as\s+([A-Za-z_$][\w$]*)\s*(?:,|$)/.exec(clause)?.[1];
-    if (defaultBinding !== undefined) bindings.push(defaultBinding);
-    if (namespaceBinding !== undefined) bindings.push(namespaceBinding);
-  }
-
-  for (const match of source.matchAll(REQUIRE_NAMESPACE)) {
-    if (OS_MODULES.has(match[2] ?? '')) bindings.push(match[1] ?? '');
-  }
-
-  return bindings.filter((binding) => binding !== '');
-}
-
-/** Reasons `file` may create a host temp dir instead of using `tmpDir()`. */
-function tempDirOffenders(file: string, source: string): string[] {
-  const offenders: string[] = [];
-  const add = (reason: string): void => {
-    offenders.push(`${file}: ${reason}; use tmpDir() from test/tmp.ts`);
-  };
-
-  for (const needle of TEMP_DIR_NEEDLES) {
-    if (source.includes(needle)) add(`contains "${needle}"`);
-  }
-
-  for (const needle of REQUIRE_FACTORY_NEEDLES) {
-    if (source.includes(needle)) add(`builds a require with ${needle}`);
-  }
-
-  if (CHAINED_OS_REQUIRE.test(source)) {
-    add('calls tmpdir inline from require("node:os")');
-  }
-
-  for (const match of source.matchAll(IMPORT_FROM)) {
-    if (!OS_MODULES.has(match[2] ?? '')) continue;
-    if (/\btmpdir\b/.test(match[1] ?? '')) add('imports tmpdir from node:os');
-  }
-
-  for (const match of source.matchAll(REQUIRE_DESTRUCTURE)) {
-    if (!OS_MODULES.has(match[2] ?? '')) continue;
-    if (/\btmpdir\b/.test(match[1] ?? '')) {
-      add('destructures tmpdir from require("node:os")');
-    }
-  }
-
-  for (const binding of osBindings(source)) {
-    const name = escapeRegExp(binding);
-    if (new RegExp(`\\b${name}\\s*(?:\\?\\.|\\.)\\s*tmpdir\\b`).test(source)) {
-      add(`${binding}.tmpdir is used`);
-    }
-    if (new RegExp(`\\b${name}\\s*\\[\\s*['"]tmpdir['"]\\s*\\]`).test(source)) {
-      add(`${binding}["tmpdir"] is used`);
-    }
-    if (
-      new RegExp(
-        `\\b(?:const|let|var)\\s*\\{[^}]*\\btmpdir\\b[^}]*\\}\\s*=\\s*${name}\\b`,
-      ).test(source)
-    ) {
-      add(`tmpdir is destructured from ${binding}`);
-    }
-  }
-
-  return offenders;
 }
 
 describe('test temp dirs', () => {
@@ -201,10 +116,13 @@ describe('test temp dirs', () => {
   it('keeps temp-dir creation out of individual test files', () => {
     const offenders: string[] = [];
 
-    for (const file of walkFiles(testDir)) {
-      if (!file.endsWith('.ts')) continue;
-      if (file === 'tmp.ts' || file === 'tmp.test.ts') continue;
-      offenders.push(...tempDirOffenders(file, readFileSync(path.join(testDir, file), 'utf8')));
+    for (const file of walkSourceFiles(testDir, ['.ts'])) {
+      if (EXEMPT.has(file)) continue;
+      offenders.push(
+        ...tempDirOffenders(file, readFileSync(path.join(testDir, file), 'utf8'), {
+          message: TEMP_DIR_MESSAGE,
+        }),
+      );
     }
 
     expect(
@@ -223,6 +141,8 @@ describe('test temp dirs', () => {
       "const { tmpdir: makeTemp } = require('node:os');",
       "const nodeOs = require('node:os');\nnodeOs.tmpdir();",
       "import { mkdtemp as makeTemp } from 'node:fs';",
+      "os.tmpdir();",
+      "mkdtempSync('somewhere');",
       "require('node:os').tmpdir();",
       "require('os').tmpdir();",
       "require('node:os')?.tmpdir();",
@@ -235,10 +155,13 @@ describe('test temp dirs', () => {
       "createRequire(import.meta.url)('node:os').tmpdir();",
     ];
     for (const source of rejected) {
-      const found = tempDirOffenders('probe.test.ts', source);
+      const found = tempDirOffenders('probe.test.ts', source, { message: TEMP_DIR_MESSAGE });
       expect(found.length, source).toBeGreaterThan(0);
       expect(
-        found.every((line) => line.startsWith('probe.test.ts:')),
+        found.every(
+          (line) =>
+            line.startsWith('probe.test.ts:') && line.endsWith(`; ${TEMP_DIR_MESSAGE}`),
+        ),
         source,
       ).toBe(true);
     }
@@ -252,7 +175,10 @@ describe('test temp dirs', () => {
       "const after = h.repo.require(requestId);",
     ];
     for (const source of allowed) {
-      expect(tempDirOffenders('probe.test.ts', source), source).toEqual([]);
+      expect(
+        tempDirOffenders('probe.test.ts', source, { message: TEMP_DIR_MESSAGE }),
+        source,
+      ).toEqual([]);
     }
   });
 

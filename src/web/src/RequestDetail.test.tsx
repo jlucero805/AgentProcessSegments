@@ -842,6 +842,14 @@ describe('RequestDetail card switching', () => {
     return { ...usage, totals: { ...usage.totals, turns } };
   }
 
+  function showTranscript() {
+    fireEvent.click(screen.getByTestId('request-transcript-toggle'));
+    expect(screen.getByTestId('request-harness-terminal')).toHaveAttribute(
+      'data-view',
+      'transcript',
+    );
+  }
+
   it('ignores a slower request response from the card the drawer already left', async () => {
     const onError = vi.fn();
     const { pending } = installSwitchingFetch({
@@ -898,6 +906,142 @@ describe('RequestDetail card switching', () => {
     });
     expect(screen.getByTestId('request-title')).toHaveTextContent('First request (fresh)');
     expect(screen.queryByText('First request (stale)')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('lets request B settle while request A clarify settle is pending', async () => {
+    const liveFirst = controllableNdjson();
+    const rows: Record<string, Request> = {
+      'req-1': { ...first, agentStatus: 'working', updatedAt: 2_000 },
+      'req-2': { ...second, agentStatus: 'working', updatedAt: 2_000 },
+    };
+    const { pending, urls } = installSwitchingFetch({
+      rows,
+      gateClarify: ['req-1', 'req-2'],
+      stream: (url) => {
+        if (url === '/api/requests/req-1/clarify/stream') return liveFirst.response;
+        if (url === '/api/requests/req-2/clarify/stream') return jsonResponse({ active: false });
+        return undefined;
+      },
+    });
+    const view = render(drawer('req-1'));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]!.url).toContain('/api/requests/req-1/clarify');
+    await act(async () => {
+      pending.shift()!.respond({ started: false, transcript: [] });
+    });
+    await screen.findByTestId('request-harness-terminal', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    await waitFor(() => expect(urls).toContain('/api/requests/req-1/clarify/stream'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    showTranscript();
+
+    await act(async () => {
+      liveFirst.close();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const staleFirst = pending.shift()!;
+    expect(staleFirst.url).toContain('/api/requests/req-1/clarify');
+
+    view.rerender(drawer('req-2'));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const loadSecond = pending.shift()!;
+    expect(loadSecond.url).toContain('/api/requests/req-2/clarify');
+    await act(async () => {
+      loadSecond.respond({ started: false, transcript: [] });
+    });
+    await screen.findByTestId('request-harness-terminal', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    showTranscript();
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    const settleSecond = pending.shift()!;
+    expect(settleSecond.url).toContain('/api/requests/req-2/clarify');
+
+    await act(async () => {
+      settleSecond.respond({
+        started: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'Second settled', ts: 2 }],
+      });
+    });
+    expect(
+      await screen.findByText('Second settled', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      staleFirst.respond({
+        started: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'First stale', ts: 1 }],
+      });
+    });
+    expect(screen.getByText('Second settled')).toBeInTheDocument();
+    expect(screen.queryByText('First stale')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps the fresh transcript when returning to a request while an old clarify settle is pending', async () => {
+    const liveFirst = controllableNdjson();
+    const workingFirst = { ...first, agentStatus: 'working' as const, updatedAt: 2_000 };
+    const rows: Record<string, Request> = {
+      'req-1': workingFirst,
+      'req-2': second,
+    };
+    const { pending, urls } = installSwitchingFetch({
+      rows,
+      gateClarify: ['req-1', 'req-2'],
+      stream: (url) =>
+        url === '/api/requests/req-1/clarify/stream' ? liveFirst.response : undefined,
+    });
+    const view = render(drawer('req-1'));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending.shift()!.respond({ started: false, transcript: [] });
+    });
+    await screen.findByTestId('request-harness-terminal', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    await waitFor(() => expect(urls).toContain('/api/requests/req-1/clarify/stream'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    showTranscript();
+
+    await act(async () => {
+      liveFirst.close();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const staleFirst = pending.shift()!;
+    expect(staleFirst.url).toContain('/api/requests/req-1/clarify');
+
+    view.rerender(drawer('req-2'));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending.shift()!.respond({ started: false, transcript: [] });
+    });
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
+
+    rows['req-1'] = { ...workingFirst, agentStatus: 'idle', updatedAt: 3_000 };
+    view.rerender(drawer('req-1'));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const freshLoad = pending.shift()!;
+    expect(freshLoad.url).toContain('/api/requests/req-1/clarify');
+    await act(async () => {
+      freshLoad.respond({
+        started: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'Fresh A output', ts: 3 }],
+      });
+    });
+    await screen.findByTestId('request-harness-terminal', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    showTranscript();
+    expect(
+      await screen.findByText('Fresh A output', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      staleFirst.respond({
+        started: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'Stale A output', ts: 1 }],
+      });
+    });
+    expect(screen.getByText('Fresh A output')).toBeInTheDocument();
+    expect(screen.queryByText('Stale A output')).not.toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('ignores a slower usage response from the card the drawer already left', async () => {

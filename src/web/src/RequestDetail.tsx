@@ -141,6 +141,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   }, [id]);
   const loadGeneration = useRef(new Map<string, number>());
   const usageGeneration = useRef(new Map<string, number>());
+  const settleGeneration = useRef(new Map<string, number>());
 
   // The row poll and the follow stream compare against the newest values
   // without re-creating their timers, so mirror the pieces they read.
@@ -153,7 +154,9 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     busyRef.current = busy;
   }, [busy]);
   const following = useRef<AbortController | null>(null);
-  const settling = useRef(false);
+  // Track settles per request id so one card's slow clarify read never blocks
+  // another card's settle.
+  const settling = useRef(new Set<string>());
   // The row a finished turn settled to, so the poll does not read the same
   // thread twice after the stream already delivered its `done`.
   const settledRow = useRef(0);
@@ -200,6 +203,11 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
 
   const load = useCallback(async () => {
     const generation = nextGeneration(loadGeneration.current, id);
+    // A fresh row and thread supersede any earlier settle for this card: its
+    // late clarify response must not overwrite the fresh transcript, and its
+    // in-flight marker must not block a later settle.
+    nextGeneration(settleGeneration.current, id);
+    settling.current.delete(id);
     try {
       // Read the row and its thread together so the new card can never paint
       // beside the previous card's transcript.
@@ -233,17 +241,19 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   // ended between two ticks, and the follow stream calls it when the turn was
   // already finished by the time we attached.
   const settleTranscript = useCallback(async () => {
-    if (settling.current || shownId.current !== id) return;
-    settling.current = true;
+    if (shownId.current !== id || settling.current.has(id)) return;
+    const generation = nextGeneration(settleGeneration.current, id);
+    settling.current.add(id);
     try {
       const clarify = await api.getClarify(id);
-      if (shownId.current !== id) return;
+      if (!isCurrentLoad(shownId.current, id, settleGeneration.current, generation)) return;
       setTranscript(clarify.transcript);
       setLiveText('');
     } catch {
       // Supplementary: the next load or turn replaces the thread anyway.
     } finally {
-      settling.current = false;
+      // An invalidated settle must not release the marker a newer settle owns.
+      if (settleGeneration.current.get(id) === generation) settling.current.delete(id);
     }
   }, [id]);
 

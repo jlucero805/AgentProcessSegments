@@ -251,7 +251,8 @@ export class RequestRepository {
     return updated;
   }
 
-  transition(id: string, to: State): Request {
+  /** Check a transition without writing, so multi-step callers can fail before side effects. */
+  assertTransition(id: string, to: State): Request {
     const request = this.require(id);
     if (!canTransition(request.state, to)) {
       throw new RequestError(
@@ -259,6 +260,11 @@ export class RequestRepository {
         `cannot move request from ${request.state} to ${to}`,
       );
     }
+    return request;
+  }
+
+  transition(id: string, to: State): Request {
+    this.assertTransition(id, to);
     this.write(id, [['state', to]]);
     const updated = this.require(id);
     const segment = segmentForState(updated.state, updated.clarifyStarted);

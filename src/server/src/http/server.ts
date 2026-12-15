@@ -670,8 +670,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     digest: string | null | undefined,
     index: boolean,
   ): Promise<Request> {
-    if (digest !== undefined) repo.edit(id, { digest });
-    const current = repo.require(id);
+    let current = repo.assertTransition(id, 'done');
+    if (digest !== undefined) current = repo.edit(id, { digest });
 
     if (index && current.kbDigest && current.digest && current.digest.trim() !== '') {
       kb.store({ requestId: id, title: current.title, content: current.digest });

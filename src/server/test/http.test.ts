@@ -4526,6 +4526,79 @@ describe('http api', () => {
     expect(h.kb.getByRequest(request.id)?.content).toBe('The decision we keep');
   }, TEST_TIMEOUT);
 
+  it('rejects indexing a non-finalize request without changing its digest or KB entry', async () => {
+    const { h } = await makeApp();
+    const request = h.repo.create({ title: 'Not ready' });
+    h.repo.transition(request.id, 'dispatch');
+    h.repo.transition(request.id, 'review');
+    h.repo.edit(request.id, { digest: 'Old digest' });
+    h.kb.store({ requestId: request.id, title: 'Old title', content: 'Old digest' });
+    h.db.prepare('UPDATE requests SET updated_at = ? WHERE id = ?').run(1, request.id);
+
+    const rejected = await call('POST', `/api/requests/${request.id}/index`, {
+      digest: 'New digest',
+      index: true,
+    });
+
+    expect(rejected.status).toBe(409);
+    expect(rejected.json().error).toBe('illegal_transition');
+    const unchanged = h.repo.require(request.id);
+    expect(unchanged.state).toBe('review');
+    expect(unchanged.digest).toBe('Old digest');
+    expect(unchanged.updatedAt).toBe(1);
+    expect(h.kb.getByRequest(request.id)).toMatchObject({
+      title: 'Old title',
+      content: 'Old digest',
+    });
+  }, TEST_TIMEOUT);
+
+  it('rejects indexing an already-done request without replacing its KB entry', async () => {
+    const { h } = await makeApp();
+    const request = h.repo.create({ title: 'Already done' });
+    h.repo.transition(request.id, 'dispatch');
+    h.repo.transition(request.id, 'review');
+    h.repo.transition(request.id, 'finalize');
+    h.repo.transition(request.id, 'done');
+    h.repo.edit(request.id, { digest: 'Old digest' });
+    h.kb.store({ requestId: request.id, title: 'Old title', content: 'Old digest' });
+    h.db.prepare('UPDATE requests SET updated_at = ? WHERE id = ?').run(1, request.id);
+
+    const rejected = await call('POST', `/api/requests/${request.id}/index`, {
+      digest: 'New digest',
+      index: true,
+    });
+
+    expect(rejected.status).toBe(409);
+    expect(rejected.json().error).toBe('illegal_transition');
+    const unchanged = h.repo.require(request.id);
+    expect(unchanged.state).toBe('done');
+    expect(unchanged.digest).toBe('Old digest');
+    expect(unchanged.updatedAt).toBe(1);
+    expect(h.kb.getByRequest(request.id)).toMatchObject({
+      title: 'Old title',
+      content: 'Old digest',
+    });
+  }, TEST_TIMEOUT);
+
+  it('rejects a digest-only index on a non-finalize request', async () => {
+    const { h } = await makeApp();
+    const request = h.repo.create({ title: 'Digest only' });
+    h.repo.edit(request.id, { digest: 'Old digest' });
+    h.db.prepare('UPDATE requests SET updated_at = ? WHERE id = ?').run(1, request.id);
+
+    const rejected = await call('POST', `/api/requests/${request.id}/index`, {
+      digest: 'New digest',
+    });
+
+    expect(rejected.status).toBe(409);
+    expect(rejected.json().error).toBe('illegal_transition');
+    const unchanged = h.repo.require(request.id);
+    expect(unchanged.state).toBe('clarify');
+    expect(unchanged.digest).toBe('Old digest');
+    expect(unchanged.updatedAt).toBe(1);
+    expect(h.kb.getByRequest(request.id)).toBeNull();
+  }, TEST_TIMEOUT);
+
   it('retires a legacy branch when indexing closes a request', async () => {
     const { h } = await makeApp();
     const repo = gitRepo();

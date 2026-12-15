@@ -885,8 +885,10 @@ object per line.
   PTY; `GET` reports `{available, owner, session, agentStatus}`, and `DELETE` closes it.
   A master-owned turn returns `409 session_busy`; a missing/disabled daemon returns
   `503 terminal_unavailable` and the client mounts the legacy text chat.
-- `POST /api/requests/:id/index {digest?, index?}` stores the digest to the KB when
-  `index && kbDigest`, then transitions `finalize → done`
+- `POST /api/requests/:id/index {digest?, index?}` transitions `finalize → done`,
+  saving a supplied digest and storing the effective digest to the KB when
+  `index && kbDigest` and that digest is non-blank. Other states return
+  `409 illegal_transition` without changing the digest or KB.
 - `POST /api/requests/index-all {cellId?}` is the Finalize column's bulk close. It
   considers only `finalize` requests in the optional cell (omitted means all cells),
   skips requests that are still working or expect a KB digest but have none, closes

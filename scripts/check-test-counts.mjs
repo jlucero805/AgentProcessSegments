@@ -276,7 +276,7 @@ function npmCommand() {
 }
 
 function runSuite(suite, tempDir, repoRoot = root) {
-  const resultsPath = path.join(tempDir, `${suite.label}-results.json`);
+  const resultsPath = path.join(tempDir, `${path.basename(suite.workspace)}-results.json`);
   const result = spawnSync(
     npmCommand(),
     [
@@ -290,11 +290,20 @@ function runSuite(suite, tempDir, repoRoot = root) {
     ],
     { cwd: repoRoot, stdio: 'inherit' },
   );
-  if (result.error) throw new Error(`${suite.label}: could not start npm (${result.error.message})`);
-  if (result.status !== 0) {
-    throw new Error(`${suite.label}: suite exited ${result.status ?? result.signal}`);
+  if (result.error) {
+    throw new Error(`${suite.workspace}: could not start npm (${result.error.message})`);
   }
-  return readResults(resultsPath).total;
+  if (result.status !== 0) {
+    throw new Error(`${suite.workspace}: suite exited ${result.status ?? result.signal}`);
+  }
+  try {
+    return readResults(resultsPath).total;
+  } catch (error) {
+    throw new Error(
+      `${suite.workspace}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
 }
 
 function measure(repoRoot = root) {

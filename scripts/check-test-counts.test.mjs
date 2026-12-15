@@ -5,10 +5,10 @@
 // suite, and subprocess cases keep the real CLI behavior honest.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   applyCounts,
   bootstrapDocs,
@@ -104,6 +104,68 @@ function capture() {
     text: () => chunks.join('\n'),
   };
 }
+
+/** Write a PATH `npm` shim whose per-workspace behavior is baked in. */
+function makeShim(binDir, behaviors) {
+  writeFileSync(
+    path.join(binDir, 'npm'),
+    `#!/usr/bin/env node
+const { writeFileSync } = require('node:fs');
+const behaviors = ${JSON.stringify(behaviors)};
+const args = process.argv.slice(2);
+const workspaceAt = args.indexOf('--workspace');
+const workspace = workspaceAt >= 0 ? args[workspaceAt + 1] : '';
+const behavior = behaviors[workspace] ?? {};
+const prefix = '--outputFile.json=';
+const reportArg = args.find((candidate) => candidate.startsWith(prefix));
+if (behavior.exitCode) process.exit(behavior.exitCode);
+if (behavior.rawReport !== undefined && reportArg) {
+  writeFileSync(reportArg.slice(prefix.length), behavior.rawReport);
+} else if (behavior.report !== undefined && reportArg) {
+  writeFileSync(reportArg.slice(prefix.length), JSON.stringify(behavior.report));
+}
+process.exit(0);
+`,
+  );
+  chmodSync(path.join(binDir, 'npm'), 0o755);
+}
+
+function shimBinDir(behaviors = {}) {
+  const dir = testTmpDir('aps-test-counts-shim-');
+  tempRoots.push(dir);
+  makeShim(dir, behaviors);
+  return dir;
+}
+
+function envWithPath(binDir) {
+  return {
+    ...process.env,
+    PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}`,
+  };
+}
+
+/** Run the real `main()` against a fixture while a PATH `npm` shim answers the suites. */
+function runFixtureMain(fixture, env = process.env) {
+  const scriptUrl = pathToFileURL(script).href;
+  const code = [
+    `import { main } from ${JSON.stringify(scriptUrl)};`,
+    `process.exitCode = main([], { repoRoot: ${JSON.stringify(fixture)} });`,
+  ].join('\n');
+  return spawnSync(process.execPath, ['--input-type=module', '--eval', code], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env,
+    timeout: 60_000,
+  });
+}
+
+const PASSING_SERVER_REPORT = Object.freeze({
+  numTotalTests: 10,
+  numPassedTests: 10,
+  numFailedTests: 0,
+  success: true,
+  testResults: [],
+});
 
 test('parses the five quoted numbers and the npm test comment', () => {
   const doc = parseDoc('AGENTS.md', docText());
@@ -407,6 +469,75 @@ test('a second --update is a no-op', () => {
   assert.match(stdout.text(), /docs already current/);
   assert.equal(stderr.text(), '');
 });
+
+test(
+  'a failing server suite names its workspace instead of the stress label',
+  { skip: process.platform === 'win32' },
+  () => {
+    const fixture = makeFixture({ disk: { serverFiles: 1, webFiles: 1 } });
+    const bin = shimBinDir({ 'src/server': { exitCode: 1 } });
+
+    const result = runFixtureMain(fixture, envWithPath(bin));
+
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /check-test-counts: src\/server: suite exited 1/);
+    assert.doesNotMatch(result.stderr, /server-stress|web-stress/);
+  },
+);
+
+test(
+  'a failing web suite names its workspace instead of the stress label',
+  { skip: process.platform === 'win32' },
+  () => {
+    const fixture = makeFixture({ disk: { serverFiles: 1, webFiles: 1 } });
+    const bin = shimBinDir({
+      'src/server': { report: PASSING_SERVER_REPORT },
+      'src/web': { exitCode: 1 },
+    });
+
+    const result = runFixtureMain(fixture, envWithPath(bin));
+
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /check-test-counts: src\/web: suite exited 1/);
+    assert.doesNotMatch(result.stderr, /server-stress|web-stress/);
+  },
+);
+
+test(
+  'missing and unparsable reports name the workspace and not the stress filename',
+  { skip: process.platform === 'win32' },
+  () => {
+    const fixture = makeFixture({ disk: { serverFiles: 1, webFiles: 1 } });
+
+    const missingBin = shimBinDir({ 'src/server': {} });
+    const missing = runFixtureMain(fixture, envWithPath(missingBin));
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /check-test-counts: src\/server: no results at /);
+    assert.doesNotMatch(missing.stderr, /server-stress|web-stress|-stress-/);
+
+    const corruptBin = shimBinDir({ 'src/server': { rawReport: '{not json' } });
+    const corrupt = runFixtureMain(fixture, envWithPath(corruptBin));
+    assert.equal(corrupt.status, 2);
+    assert.match(corrupt.stderr, /check-test-counts: src\/server: unparsable results at /);
+    assert.doesNotMatch(corrupt.stderr, /server-stress|web-stress|-stress-/);
+  },
+);
+
+test(
+  'a suite whose npm cannot start names the workspace',
+  { skip: process.platform === 'win32' },
+  () => {
+    const fixture = makeFixture({ disk: { serverFiles: 1, webFiles: 1 } });
+    const emptyBin = testTmpDir('aps-test-counts-empty-');
+    tempRoots.push(emptyBin);
+
+    const result = runFixtureMain(fixture, { ...process.env, PATH: emptyBin });
+
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /check-test-counts: src\/server: could not start npm \(/);
+    assert.doesNotMatch(result.stderr, /server-stress|web-stress/);
+  },
+);
 
 test('counts the same test files the docs quote', () => {
   const counts = fileCounts(repoRoot);

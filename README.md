@@ -965,11 +965,15 @@ part of `npm test` and skips on Windows, where those mode assertions do not run.
 
 Those totals are collected Vitest cases, so skipped cases still count toward them.
 When a case or test file is added or removed, refresh all five numbers with
-`npm run check:test-counts -- --update`. It first applies the test-file counts from disk
-to all three docs, so adding or removing a file does not trip the `doc-counts.test.ts`
-guard before the refresh can start; then it runs both suites with Vitest's JSON reporter
-and rewrites this file, `AGENTS.md`, `docs/02-status.md`, and the `npm test` comment.
-`npm run check:test-counts` re-runs the same comparison in CI, and
+`npm run check:test-counts -- --update`. It first reconciles all three docs so the
+strict guard can start: it takes `AGENTS.md`'s server and web case counts as canonical,
+derives their sum as the total, applies the test-file counts from disk, and brings the
+`AGENTS.md` `npm test` comment into line. README and `docs/02-status.md` adopt those
+values, so cross-doc drift or adding/removing a test file does not trip
+`doc-counts.test.ts` before the refresh can start. It then runs both suites with
+Vitest's JSON reporter and rewrites this file, `AGENTS.md`, `docs/02-status.md`, and the
+`npm test` comment from the measured totals. A missing quoted line still has to be added
+by hand first. `npm run check:test-counts` re-runs the same comparison in CI, and
 `src/server/test/doc-counts.test.ts` keeps the three files agreeing and the file counts
 matching disk during `npm test`.
 

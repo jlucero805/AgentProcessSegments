@@ -236,7 +236,38 @@ test('bootstrapDocs rewrites only the file counts and reports changed docs', () 
   assert.deepEqual(consistencyProblems(next, { serverFiles: 69, webFiles: 43 }), []);
 });
 
-test('--update bootstraps disk file counts before measuring, then writes measured totals', () => {
+test('bootstrapDocs normalizes case drift, derived total, comment, and files across docs', () => {
+  const drifted = [
+    parseDoc(
+      'AGENTS.md',
+      docText({ ...CURRENT, total: 2007 }, { server: 1347, web: 658 }),
+    ),
+    parseDoc(
+      'README.md',
+      docText({ ...CURRENT, server: 1349, web: 659, total: 2008 }).split('\n')[0],
+    ),
+    parseDoc(
+      'docs/02-status.md',
+      `${docText({ ...CURRENT, total: 2005 }).split('\n')[0]}\nKeep this prose.\n`,
+    ),
+  ];
+  const disk = { serverFiles: 69, webFiles: 43 };
+  const { docs: next, changed } = bootstrapDocs(drifted, disk);
+  const expected = { ...CURRENT, serverFiles: 69, webFiles: 43 };
+
+  assert.deepEqual(
+    changed.map((doc) => doc.file),
+    ['AGENTS.md', 'README.md', 'docs/02-status.md'],
+  );
+  for (const doc of next) {
+    assert.deepEqual(doc.counts, expected);
+  }
+  assert.deepEqual(next[0].command, { server: CURRENT.server, web: CURRENT.web });
+  assert.match(next[2].text, /Keep this prose\./);
+  assert.deepEqual(consistencyProblems(next, disk), []);
+});
+
+test('--update normalizes disk file counts before measuring, then writes measured totals', () => {
   const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
   const disk = { serverFiles: 2, webFiles: 2 };
   const measured = { total: 17, server: 11, serverFiles: 2, web: 6, webFiles: 2 };
@@ -275,7 +306,7 @@ test('--update bootstraps disk file counts before measuring, then writes measure
   assert.equal(sawBootstrap, true);
   assert.match(
     stdout.text(),
-    /bootstrapped file counts in AGENTS\.md, README\.md, docs\/02-status\.md/,
+    /normalized doc counts in AGENTS\.md, README\.md, docs\/02-status\.md/,
   );
   for (const file of DOCS) {
     const doc = parseDoc(file, readFileSync(path.join(fixture, file), 'utf8'));
@@ -328,7 +359,7 @@ test('--update lowers stale file counts when a test file was removed', () => {
   assert.equal(stderr.text(), '');
   assert.match(
     stdout.text(),
-    /bootstrapped file counts in AGENTS\.md, README\.md, docs\/02-status\.md/,
+    /normalized doc counts in AGENTS\.md, README\.md, docs\/02-status\.md/,
   );
   for (const file of DOCS) {
     const doc = parseDoc(file, readFileSync(path.join(fixture, file), 'utf8'));
@@ -340,6 +371,144 @@ test('--update lowers stale file counts when a test file was removed', () => {
     readFileSync(path.join(fixture, 'AGENTS.md'), 'utf8'),
   );
   assert.deepEqual(agents.command, { server: measured.server, web: measured.web });
+});
+
+test('--update heals cross-doc case drift and stale AGENTS fields before measuring', () => {
+  const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
+  const disk = { serverFiles: 2, webFiles: 2 };
+  const measured = { total: 18, server: 12, serverFiles: 2, web: 6, webFiles: 2 };
+  const fixture = makeFixture({
+    counts,
+    disk,
+    docTexts: {
+      'AGENTS.md': docText({ ...counts, total: 17 }, { server: 9, web: 5 }),
+      'README.md': docText({ ...counts, server: 11, web: 6, total: 17 }).split('\n')[0],
+      'docs/02-status.md': docText({ ...counts, total: 16 }).split('\n')[0],
+    },
+  });
+  const expected = { total: 15, server: 10, serverFiles: 2, web: 5, webFiles: 2 };
+  const stdout = capture();
+  const stderr = capture();
+  let sawNormalized = false;
+
+  const code = main(['--update'], {
+    repoRoot: fixture,
+    measure: () => {
+      sawNormalized = true;
+      const current = DOCS.map((file) =>
+        parseDoc(file, readFileSync(path.join(fixture, file), 'utf8')),
+      );
+      for (const doc of current) assert.deepEqual(doc.counts, expected);
+      assert.deepEqual(current[0].command, { server: 10, web: 5 });
+      assert.deepEqual(consistencyProblems(current, disk), []);
+      return measured;
+    },
+    stdout: stdout.write,
+    stderr: stderr.write,
+  });
+
+  assert.equal(code, 0, stderr.text());
+  assert.equal(sawNormalized, true);
+  assert.equal(stderr.text(), '');
+  assert.match(
+    stdout.text(),
+    /normalized doc counts in AGENTS\.md, README\.md, docs\/02-status\.md/,
+  );
+  for (const file of DOCS) {
+    const doc = parseDoc(file, readFileSync(path.join(fixture, file), 'utf8'));
+    assert.deepEqual(doc.counts, measured);
+  }
+  const agents = parseDoc(
+    'AGENTS.md',
+    readFileSync(path.join(fixture, 'AGENTS.md'), 'utf8'),
+  );
+  assert.deepEqual(agents.command, { server: measured.server, web: measured.web });
+});
+
+test('--update derives AGENTS total and comment from server and web before measuring', () => {
+  const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
+  const disk = { serverFiles: 1, webFiles: 1 };
+  const measured = { total: 16, server: 10, serverFiles: 1, web: 6, webFiles: 1 };
+  const fixture = makeFixture({
+    counts,
+    disk,
+    docTexts: {
+      'AGENTS.md': docText({ ...counts, total: 99 }, { server: 10, web: 4 }),
+      'README.md': docText(counts).split('\n')[0],
+      'docs/02-status.md': docText(counts).split('\n')[0],
+    },
+  });
+  const stdout = capture();
+  const stderr = capture();
+  let sawNormalized = false;
+
+  const code = main(['--update'], {
+    repoRoot: fixture,
+    measure: () => {
+      sawNormalized = true;
+      const current = DOCS.map((file) =>
+        parseDoc(file, readFileSync(path.join(fixture, file), 'utf8')),
+      );
+      for (const doc of current) assert.deepEqual(doc.counts, counts);
+      assert.deepEqual(current[0].command, { server: 10, web: 5 });
+      assert.deepEqual(consistencyProblems(current, disk), []);
+      return measured;
+    },
+    stdout: stdout.write,
+    stderr: stderr.write,
+  });
+
+  assert.equal(code, 0, stderr.text());
+  assert.equal(sawNormalized, true);
+  assert.equal(stderr.text(), '');
+  assert.match(stdout.text(), /normalized doc counts in AGENTS\.md\n/);
+  for (const file of DOCS) {
+    const doc = parseDoc(file, readFileSync(path.join(fixture, file), 'utf8'));
+    assert.deepEqual(doc.counts, measured);
+  }
+});
+
+test('--update keeps normalized docs and exits 2 when a suite fails', () => {
+  const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
+  const disk = { serverFiles: 2, webFiles: 2 };
+  const expected = { total: 15, server: 10, serverFiles: 2, web: 5, webFiles: 2 };
+  const fixture = makeFixture({
+    counts,
+    disk,
+    docTexts: {
+      'AGENTS.md': docText(counts),
+      'README.md': docText({ ...counts, server: 11, web: 6, total: 17 }).split('\n')[0],
+      'docs/02-status.md': docText(counts).split('\n')[0],
+    },
+  });
+  const stdout = capture();
+  const stderr = capture();
+
+  const code = main(['--update'], {
+    repoRoot: fixture,
+    measure: () => {
+      throw new Error('server: suite exited 1');
+    },
+    stdout: stdout.write,
+    stderr: stderr.write,
+  });
+
+  assert.equal(code, 2);
+  assert.match(stderr.text(), /check-test-counts: server: suite exited 1/);
+  assert.match(
+    stdout.text(),
+    /normalized doc counts in AGENTS\.md, README\.md, docs\/02-status\.md/,
+  );
+  assert.doesNotMatch(stdout.text(), /updated .* doc\(s\)/);
+  for (const file of DOCS) {
+    const doc = parseDoc(file, readFileSync(path.join(fixture, file), 'utf8'));
+    assert.deepEqual(doc.counts, expected);
+  }
+  const agents = parseDoc(
+    'AGENTS.md',
+    readFileSync(path.join(fixture, 'AGENTS.md'), 'utf8'),
+  );
+  assert.deepEqual(agents.command, { server: expected.server, web: expected.web });
 });
 
 test('--update refuses a missing quoted line before measuring or writing', () => {
@@ -405,7 +574,95 @@ test('a second --update is a no-op', () => {
   assert.equal(main(['--update'], { ...options, stdout: stdout.write, stderr: stderr.write }), 0);
   assert.deepEqual(writes, []);
   assert.match(stdout.text(), /docs already current/);
+  assert.doesNotMatch(stdout.text(), /normalized doc counts/);
   assert.equal(stderr.text(), '');
+});
+
+test('--docs-only and default mode leave cross-doc drift untouched', () => {
+  const counts = { total: 15, server: 10, serverFiles: 1, web: 5, webFiles: 1 };
+  const disk = { serverFiles: 1, webFiles: 1 };
+  const fixture = makeFixture({
+    counts,
+    disk,
+    docTexts: {
+      'AGENTS.md': docText(counts),
+      'README.md': docText({ ...counts, server: 11, web: 6, total: 17 }).split('\n')[0],
+      'docs/02-status.md': docText(counts).split('\n')[0],
+    },
+  });
+  const before = fixtureDocTexts(fixture);
+  let docsOnlyMeasured = false;
+  const docsOnlyOut = capture();
+  const docsOnlyErr = capture();
+
+  const docsOnlyCode = main(['--docs-only'], {
+    repoRoot: fixture,
+    measure: () => {
+      docsOnlyMeasured = true;
+      return counts;
+    },
+    stdout: docsOnlyOut.write,
+    stderr: docsOnlyErr.write,
+  });
+
+  assert.equal(docsOnlyCode, 1);
+  assert.equal(docsOnlyMeasured, false);
+  assert.match(
+    docsOnlyErr.text(),
+    /README\.md says server=11, AGENTS\.md says 10/,
+  );
+  assert.equal(docsOnlyOut.text(), '');
+  assert.deepEqual(fixtureDocTexts(fixture), before);
+
+  let defaultMeasured = false;
+  const defaultOut = capture();
+  const defaultErr = capture();
+  const defaultCode = main([], {
+    repoRoot: fixture,
+    measure: () => {
+      defaultMeasured = true;
+      return counts;
+    },
+    writeFile: () => {
+      throw new Error('default mode must not write');
+    },
+    stdout: defaultOut.write,
+    stderr: defaultErr.write,
+  });
+
+  assert.equal(defaultCode, 1);
+  assert.equal(defaultMeasured, true);
+  assert.match(
+    defaultErr.text(),
+    /README\.md: server cases documented 11, measured 10/,
+  );
+  assert.deepEqual(fixtureDocTexts(fixture), before);
+});
+
+test('--help exits 0 without reading docs, measuring, or writing', () => {
+  const stdout = capture();
+  const stderr = capture();
+  let measured = false;
+  let wrote = false;
+
+  const code = main(['--help'], {
+    repoRoot: path.join(repoRoot, 'does-not-exist'),
+    measure: () => {
+      measured = true;
+      return CURRENT;
+    },
+    writeFile: () => {
+      wrote = true;
+    },
+    stdout: stdout.write,
+    stderr: stderr.write,
+  });
+
+  assert.equal(code, 0);
+  assert.match(stdout.text(), /^Usage:/);
+  assert.equal(stderr.text(), '');
+  assert.equal(measured, false);
+  assert.equal(wrote, false);
 });
 
 test('counts the same test files the docs quote', () => {

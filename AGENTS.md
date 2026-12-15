@@ -139,7 +139,7 @@ npm test                       # 1423 server + 788 web, the umask 077 re-run, an
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
                                # pass -- --docs-only to check the docs without running
-                               # suites, or -- --update to apply disk file counts, run
+                               # suites, or -- --update to reconcile doc counts first, run
                                # the suites, and rewrite the five numbers and comment
 npm run check:web-timer-waits  # static guard: Testing Library waitFor/findBy* after
                                # vi.useFakeTimers in a web test; allowlist with a comment
@@ -1343,6 +1343,10 @@ by mutating the global file.
   that the three docs agree, add up, and match the test files on disk, while
   `npm run check:test-counts` re-runs both suites and compares the case counts in CI.
   Refresh all five numbers and the `npm test` comment with
-  `npm run check:test-counts -- --update` when the totals change; it applies the
-  test-file counts from disk before running the suites, so adding or removing a test
-  file does not block the refresh.
+  `npm run check:test-counts -- --update` when the totals change. Before running the
+  suites it reconciles all three docs: `AGENTS.md`'s server and web case counts are
+  canonical, their sum is the total, file counts come from disk, and the `npm test`
+  comment is brought into line. `README.md` and `docs/02-status.md` adopt those values,
+  so cross-doc drift or an added/removed test file does not block the refresh; the
+  measured suites remain the authority for the final rewrite. Missing quoted lines
+  still require a hand edit.

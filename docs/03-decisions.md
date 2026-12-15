@@ -4523,13 +4523,19 @@ exits 1 with one line per mismatch and 2 on a usage or tool failure. `--docs-onl
 the suites and checks only cross-doc agreement, the sum, disk file counts, and the
 comment; `scripts/check-test-counts.test.mjs` runs that mode inside `npm test` through
 the existing `scripts/**/*.test.mjs` discovery. `npm run check:test-counts -- --update`
-applies the test-file counts from disk to all three docs before running either suite, so
-a tree that added or removed a test file does not fail the strict disk-count guard before
-the refresh starts; it then runs both suites and rewrites all five numbers and the
-comment while preserving the surrounding prose, so a refresh is one command. A CI step
-after `npm test` runs the full check in both workflow files. The existing unit test keeps
-its five cross-doc assertions and remains the first line of defence during `npm test`;
-the new script owns the case counts.
+normalizes all three docs before running either suite: it treats `AGENTS.md`'s server
+and web case counts as canonical, derives their sum as the total, applies the test-file
+counts from disk, and rewrites the `npm test` comment with those case counts. README and
+`docs/02-status.md` adopt the same values, and the prepared docs are checked against the
+same consistency rules as `doc-counts.test.ts` before anything is written or measured.
+That keeps cross-doc case drift, a stale total or comment, and added/removed test files
+from failing the strict guard before the refresh starts. The script then runs both
+suites and rewrites all five numbers and the comment from the measured totals while
+preserving the surrounding prose, so the measured run remains the authority and a
+refresh is one command. Missing quoted lines still fail fast with the hand-edit
+guidance. A CI step after `npm test` runs the full check in both workflow files. The
+existing unit test keeps its five cross-doc assertions and remains the first line of
+defence during `npm test`; the new script owns the case counts.
 
 **Cost.** One script, one `node:test` guard, one package script, one CI step (about four
 extra minutes for a second real run), and documentation. No Vitest case is added, so the

@@ -3,16 +3,18 @@
 //
 //   npm run check:test-counts                # run both suites, compare, exit 1 on drift
 //   npm run check:test-counts -- --docs-only # cross-doc agreement and file counts only
-//   npm run check:test-counts -- --update    # apply disk file counts, run both
+//   npm run check:test-counts -- --update    # normalize doc counts, run both
 //                                            # suites, and rewrite the totals
 //
 // npm swallows bare flags, so npm invocations need the `--` separator; direct
 // `node scripts/check-test-counts.mjs --update` also works.
 //
-// `--update` writes the on-disk file counts to all three docs before starting either
-// suite. Otherwise a tree that added or removed a test file trips
-// `doc-counts.test.ts`'s disk-file-count guard first, and the refresh never runs. The
-// suites then supply the case counts; the guard itself stays strict.
+// `--update` makes all three docs internally consistent before starting either suite:
+// it takes AGENTS.md's server and web case counts, derives their total, applies the
+// on-disk file counts, and rewrites every doc and the AGENTS.md npm test comment to
+// match. Otherwise cross-doc drift or a stale file count trips `doc-counts.test.ts`
+// first, and the refresh never runs. The suites then supply the real totals; the guard
+// itself stays strict.
 //
 // `src/server/test/doc-counts.test.ts` cannot know case counts without running Vitest,
 // and `vitest list --json` undercounts because runtime-generated cases are not listed
@@ -50,9 +52,9 @@ const USAGE = `Usage: node scripts/check-test-counts.mjs [--docs-only | --update
                totals quoted in ${DOCS.join(', ')} and the AGENTS.md npm test comment
   --docs-only  check only that the three docs agree, add up, match the test files on
                disk, and keep the npm test comment in step; runs no tests
-  --update     write the on-disk file counts first, then run both suites and rewrite
-               the five quoted numbers and the npm test comment from the measured
-               totals
+  --update     make the three docs consistent first (AGENTS.md case counts, derived
+               total, and on-disk file counts), then run both suites and rewrite the
+               five quoted numbers and the npm test comment from the measured totals
   --help       print this message
 
 Exit codes: 0 current, 1 drift (one line per mismatch), 2 usage or tool failure.`;
@@ -235,16 +237,26 @@ export function applyCounts(doc, counts) {
 }
 
 /**
- * Replace the on-disk file counts in every doc that already quotes all five numbers.
- * The case counts and npm test comment stay untouched until the suites are measured.
- * Returns the rewritten docs and the ones whose text actually changed.
+ * Make every doc that quotes all five numbers internally consistent before a run.
+ * AGENTS.md supplies the canonical server/web case counts, their sum is the total,
+ * and disk supplies the file counts. The npm test comment is rewritten with the same
+ * values. Prepared docs are reparsed so their counts and comment match the new text.
+ * Returns the prepared docs and only the ones whose text actually changed.
  */
 export function bootstrapDocs(docs, disk) {
+  const base = docs[0];
+  if (base === undefined || base.missing.length > 0) return { docs, changed: [] };
+  const counts = {
+    total: base.counts.server + base.counts.web,
+    server: base.counts.server,
+    serverFiles: disk.serverFiles,
+    web: base.counts.web,
+    webFiles: disk.webFiles,
+  };
   const next = docs.map((doc) => {
     if (doc.missing.length > 0) return doc;
-    const counts = { ...doc.counts, ...disk };
     const text = applyCounts(doc, counts);
-    return text === doc.text ? doc : { ...doc, text, counts };
+    return text === doc.text ? doc : parseDoc(doc.file, text);
   });
   const changed = next.filter((doc, index) => doc.text !== docs[index].text);
   return { docs: next, changed };
@@ -421,14 +433,21 @@ export function main(
     const problems = validateDocs(docs);
     if (problems.length > 0) return reportUpdateProblems(problems, stderr);
 
-    const bootstrapped = bootstrapDocs(docs, disk);
-    for (const doc of bootstrapped.changed) {
+    const prepared = bootstrapDocs(docs, disk);
+    const remaining = consistencyProblems(prepared.docs, disk);
+    if (remaining.length > 0) {
+      for (const problem of remaining) {
+        stderr(`check-test-counts: cannot update: ${problem}`);
+      }
+      return 2;
+    }
+    for (const doc of prepared.changed) {
       writeFile(path.join(repoRoot, doc.file), doc.text);
     }
-    if (bootstrapped.changed.length > 0) {
+    if (prepared.changed.length > 0) {
       stdout(
-        `check-test-counts: bootstrapped file counts in ` +
-          `${bootstrapped.changed.map((doc) => doc.file).join(', ')}`,
+        `check-test-counts: normalized doc counts in ` +
+          `${prepared.changed.map((doc) => doc.file).join(', ')}`,
       );
     }
 
@@ -440,7 +459,7 @@ export function main(
       return 2;
     }
 
-    return update(bootstrapped.docs, measured, { repoRoot, stdout, stderr, writeFile });
+    return update(prepared.docs, measured, { repoRoot, stdout, stderr, writeFile });
   }
 
   let measured;

@@ -14,7 +14,7 @@ import type {
 
 // A PTY spends an unpredictable amount of time starting and exiting under load; waits are
 // bounded but generous so a slow host passes and a regression still fails inside the
-// default test timeout.
+// explicit per-case timeout.
 const WAIT_TIMEOUT_MS = 2000;
 
 let sizeMarker = 0;

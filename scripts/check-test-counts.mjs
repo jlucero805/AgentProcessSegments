@@ -275,10 +275,15 @@ function npmCommand() {
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
-function runSuite(suite, tempDir, repoRoot = root) {
+export function runSuite(
+  suite,
+  tempDir,
+  repoRoot = root,
+  { spawn = spawnSync, npm = npmCommand() } = {},
+) {
   const resultsPath = path.join(tempDir, `${suite.label}-results.json`);
-  const result = spawnSync(
-    npmCommand(),
+  const result = spawn(
+    npm,
     [
       'test',
       '--workspace',
@@ -290,9 +295,13 @@ function runSuite(suite, tempDir, repoRoot = root) {
     ],
     { cwd: repoRoot, stdio: 'inherit' },
   );
-  if (result.error) throw new Error(`${suite.label}: could not start npm (${result.error.message})`);
+  if (result.error) {
+    throw new Error(`${suite.workspace}: could not start npm (${result.error.message})`);
+  }
   if (result.status !== 0) {
-    throw new Error(`${suite.label}: suite exited ${result.status ?? result.signal}`);
+    throw new Error(
+      `${suite.workspace}: suite exited ${result.status ?? result.signal}`,
+    );
   }
   return readResults(resultsPath).total;
 }

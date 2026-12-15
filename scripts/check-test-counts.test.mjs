@@ -18,8 +18,10 @@ import {
   main,
   measuredProblems,
   parseDoc,
+  runSuite,
 } from './check-test-counts.mjs';
 import { testTmpDir } from './test-tmp.mjs';
+import { SUITES } from './web-stress/suites.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const script = path.join(repoRoot, 'scripts/check-test-counts.mjs');
@@ -406,6 +408,106 @@ test('a second --update is a no-op', () => {
   assert.deepEqual(writes, []);
   assert.match(stdout.text(), /docs already current/);
   assert.equal(stderr.text(), '');
+});
+
+test('runSuite reports the workspace when npm cannot start', () => {
+  const tempDir = testTmpDir('aps-test-counts-');
+  tempRoots.push(tempDir);
+
+  for (const suite of Object.values(SUITES)) {
+    assert.throws(
+      () =>
+        runSuite(suite, tempDir, repoRoot, {
+          npm: 'npm',
+          spawn: () => ({ error: new Error('spawn npm ENOENT') }),
+        }),
+      (error) => {
+        assert.equal(
+          error.message,
+          `${suite.workspace}: could not start npm (spawn npm ENOENT)`,
+        );
+        assert.doesNotMatch(error.message, /-stress/);
+        return true;
+      },
+    );
+  }
+});
+
+test('runSuite reports the workspace with exit statuses and signals', () => {
+  const tempDir = testTmpDir('aps-test-counts-');
+  tempRoots.push(tempDir);
+  const cases = [
+    [{ status: 1 }, 'suite exited 1'],
+    [{ status: null, signal: 'SIGTERM' }, 'suite exited SIGTERM'],
+  ];
+
+  for (const suite of Object.values(SUITES)) {
+    for (const [result, detail] of cases) {
+      assert.throws(
+        () =>
+          runSuite(suite, tempDir, repoRoot, {
+            npm: 'npm',
+            spawn: () => result,
+          }),
+        { message: `${suite.workspace}: ${detail}` },
+      );
+    }
+  }
+});
+
+test('runSuite keeps distinct result paths and reporter wiring', () => {
+  const tempDir = testTmpDir('aps-test-counts-');
+  tempRoots.push(tempDir);
+  const resultPaths = [];
+
+  for (const suite of Object.values(SUITES)) {
+    let seenArgs;
+    let seenOptions;
+    assert.throws(
+      () =>
+        runSuite(suite, tempDir, repoRoot, {
+          npm: 'npm',
+          spawn: (command, args, options) => {
+            assert.equal(command, 'npm');
+            seenArgs = args;
+            seenOptions = options;
+            return { status: 1 };
+          },
+        }),
+      { message: `${suite.workspace}: suite exited 1` },
+    );
+    assert.deepEqual(seenArgs.slice(0, 6), [
+      'test',
+      '--workspace',
+      suite.workspace,
+      '--',
+      '--reporter=default',
+      '--reporter=json',
+    ]);
+    assert.match(seenArgs[6], /^--outputFile\.json=/);
+    assert.deepEqual(seenOptions, { cwd: repoRoot, stdio: 'inherit' });
+    resultPaths.push(seenArgs[6]);
+  }
+
+  assert.equal(new Set(resultPaths).size, 2);
+});
+
+test('main reports suite failures with exit code 2 in both measure modes', () => {
+  for (const argv of [[], ['--update']]) {
+    const fixture = makeFixture({ disk: { serverFiles: 1, webFiles: 1 } });
+    const stderr = capture();
+    const code = main(argv, {
+      repoRoot: fixture,
+      measure: () => {
+        throw new Error(`${SUITES.server.workspace}: suite exited 1`);
+      },
+      stdout: capture().write,
+      stderr: stderr.write,
+    });
+
+    assert.equal(code, 2);
+    assert.equal(stderr.text(), 'check-test-counts: src/server: suite exited 1');
+  }
 });
 
 test('counts the same test files the docs quote', () => {

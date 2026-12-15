@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { walkFiles } from '../src/util/files.js';
+import { EXPECTED_LINT_SCRIPT } from './package-script-pins.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const packageJson = JSON.parse(
@@ -20,9 +21,7 @@ const tsconfigTest = JSON.parse(
 
 describe('zero-warning lint gate', () => {
   it('runs ESLint, ShellCheck, actionlint, systemd-analyze verify, and markdownlint', () => {
-    expect(packageJson.scripts?.['lint']).toBe(
-      'npm run --silent lint:js && npm run --silent check:web-timer-waits && npm run --silent check:web-terminal-add && npm run --silent check:web-wait-budgets && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
-    );
+    expect(packageJson.scripts?.['lint']).toBe(EXPECTED_LINT_SCRIPT);
     expect(packageJson.scripts?.['lint:js']).toBe('eslint . --max-warnings=0');
     expect(packageJson.scripts?.['lint:sh']).toBe(
       'for f in deploy/*.sh scripts/*.sh; do bash -n "$f" || exit 1; shellcheck --severity=warning "$f" || exit 1; done',

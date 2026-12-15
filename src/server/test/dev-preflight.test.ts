@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { EXPECTED_LINT_SCRIPT } from './package-script-pins.js';
 import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
 
@@ -285,9 +286,7 @@ describe('root dev dependency preflight', () => {
     expect(packageJson.scripts?.['test']).toBe(
       'npm test --workspace src/server && npm run test:server-umask && npm test --workspace src/web && npm run test:e2e-env',
     );
-    expect(packageJson.scripts?.['lint']).toBe(
-      'npm run --silent lint:js && npm run --silent check:web-timer-waits && npm run --silent check:web-terminal-add && npm run --silent check:web-wait-budgets && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
-    );
+    expect(packageJson.scripts?.['lint']).toBe(EXPECTED_LINT_SCRIPT);
     expect(packageJson.scripts?.['lint:unit']).toBe(
       'node scripts/verify-systemd-unit.mjs && node scripts/verify-systemd-unit.mjs --unit deploy/agent-process-segments-terminal.service',
     );

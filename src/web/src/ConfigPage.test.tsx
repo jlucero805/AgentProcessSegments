@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigPage as ConfigPageComponent } from './ConfigPage';
@@ -777,6 +777,60 @@ function installFetch(
   });
   vi.stubGlobal('fetch', fetchMock);
   return captured;
+}
+
+interface DeferredDeliveryRequest {
+  url: string;
+  respond: (view: DeliveryHistoryResponse) => void;
+  fail: (error?: Error) => void;
+}
+
+/**
+ * Hold every post-mount `/api/notifications/deliveries` GET until the test
+ * settles it, so two in-flight loads can be answered in any order. The initial
+ * mount load is answered immediately because ConfigPage renders nothing until
+ * its startup fetches settle.
+ */
+function installDeferredDeliveries(initial: DeliveryHistoryResponse = deliveryHistory) {
+  const captured = installFetch();
+  const base = globalThis.fetch as typeof fetch;
+  const pending: DeferredDeliveryRequest[] = [];
+  let initialLoad = true;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      if (
+        url.startsWith('/api/notifications/deliveries') &&
+        !url.startsWith('/api/notifications/deliveries/') &&
+        (init?.method ?? 'GET') === 'GET'
+      ) {
+        captured.deliveryQuery = url.includes('?') ? url.slice(url.indexOf('?')) : '';
+        if (initialLoad) {
+          initialLoad = false;
+          return Promise.resolve(jsonResponse(initial));
+        }
+        return new Promise<Response>((resolve, reject) => {
+          pending.push({
+            url,
+            respond: (view) => resolve(jsonResponse(view)),
+            fail: (error = new Error('delivery history request failed')) => reject(error),
+          });
+        });
+      }
+      return base(input, init);
+    }),
+  );
+  return { captured, pending };
+}
+
+async function settleDelivery(
+  request: DeferredDeliveryRequest,
+  view: DeliveryHistoryResponse,
+): Promise<void> {
+  await act(async () => {
+    request.respond(view);
+  });
 }
 
 /**
@@ -2481,6 +2535,166 @@ describe('ConfigPage', () => {
       () => expect(captured.deliveryQuery).toContain('offset=10'),
       { timeout: ASYNC_TIMEOUT_MS },
     );
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a slower delivery history response from an earlier filter', async () => {
+    const { pending } = installDeferredDeliveries({
+      deliveries: [deliveryRow],
+      total: 25,
+      limit: 10,
+      offset: 0,
+    });
+    render(<ConfigPage onError={() => {}} />);
+
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    expect(
+      await card.findByText(/Overall · warning 80%/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    const [stale, newest] = pending.splice(0);
+    expect(stale!.url).toContain('channel=email');
+    expect(newest!.url).toContain('status=failed');
+
+    await settleDelivery(newest!, {
+      deliveries: [summaryDeliveryRow],
+      total: 25,
+      limit: 10,
+      offset: 0,
+    });
+    expect(card.getByText('Scorecard failed: Acme')).toBeInTheDocument();
+    expect(card.getByText('Showing 1–1 of 25')).toBeInTheDocument();
+
+    await settleDelivery(stale!, {
+      deliveries: [eventDeliveryRow],
+      total: 25,
+      limit: 10,
+      offset: 10,
+    });
+    expect(card.getByText('Scorecard failed: Acme')).toBeInTheDocument();
+    expect(card.queryByText('Turn failed: Fix the parser')).not.toBeInTheDocument();
+    expect(card.getByText('Showing 1–1 of 25')).toBeInTheDocument();
+    expect(card.queryByText('Showing 11–11 of 25')).not.toBeInTheDocument();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('keeps delivery loading until the newest request settles', async () => {
+    const { pending } = installDeferredDeliveries({
+      deliveries: [deliveryRow],
+      total: 25,
+      limit: 10,
+      offset: 0,
+    });
+    render(<ConfigPage onError={() => {}} />);
+
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    expect(
+      await card.findByText(/Overall · warning 80%/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    const refresh = card.getByRole('button', { name: 'Refresh' });
+    expect(refresh).toBeEnabled();
+
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    const [stale, newest] = pending.splice(0);
+    expect(refresh).toBeDisabled();
+
+    // The superseded load lands first: it must not clear loading or flash rows.
+    await settleDelivery(stale!, {
+      deliveries: [eventDeliveryRow],
+      total: 25,
+      limit: 10,
+      offset: 0,
+    });
+    expect(refresh).toBeDisabled();
+    expect(card.getByText(/Overall · warning 80%/)).toBeInTheDocument();
+    expect(card.queryByText('Turn failed: Fix the parser')).not.toBeInTheDocument();
+
+    await settleDelivery(newest!, {
+      deliveries: [summaryDeliveryRow],
+      total: 25,
+      limit: 10,
+      offset: 0,
+    });
+    expect(refresh).toBeEnabled();
+    expect(card.getByText('Scorecard failed: Acme')).toBeInTheDocument();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a superseded delivery load failure but reports the newest failure', async () => {
+    const onError = vi.fn();
+    const { pending } = installDeferredDeliveries();
+    render(<ConfigPage onError={onError} />);
+
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    expect(
+      await card.findByText(/Overall · warning 80%/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    const [stale, newest] = pending.splice(0);
+    await settleDelivery(newest!, {
+      deliveries: [summaryDeliveryRow],
+      total: 1,
+      limit: 10,
+      offset: 0,
+    });
+    await act(async () => {
+      stale!.fail();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(card.getByText('Scorecard failed: Acme')).toBeInTheDocument();
+
+    fireEvent.change(card.getByLabelText(/^Type/), { target: { value: 'budget' } });
+    expect(pending).toHaveLength(1);
+    const failed = pending.shift()!;
+    await act(async () => {
+      failed.fail(new Error('delivery history boom'));
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith('delivery history boom');
+    expect(card.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('does not report a delivery load failure after unmount', async () => {
+    const onError = vi.fn();
+    const { pending } = installDeferredDeliveries();
+    const view = render(<ConfigPage onError={onError} />);
+
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    const inFlight = pending.shift()!;
+    expect(inFlight).toBeDefined();
+    view.unmount();
+    await act(async () => {
+      inFlight.fail();
+    });
+    expect(onError).not.toHaveBeenCalled();
   }, CONFIG_PAGE_TEST_TIMEOUT_MS);
 
   it('resends a failed delivery and refreshes the list', async () => {

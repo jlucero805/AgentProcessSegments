@@ -1,6 +1,11 @@
 import { afterAll } from 'vitest';
-import { cleanupTmpDirs } from './tmp.js';
+import { cleanupTmpDirs, installTmpDirBackstop } from './tmp.js';
 
-// Vitest runs after-hooks in reverse registration order, so a test file's own
-// teardown (close the app/db, kill PTYs) runs before its temp root is deleted.
-afterAll(cleanupTmpDirs);
+// Point TMPDIR at this file's root before test modules load so stray temp calls
+// stay inside it. Vitest runs after-hooks in reverse registration order, so a
+// test file's own teardown (close the app/db, kill PTYs) runs before this hook.
+const restoreTmpDir = installTmpDirBackstop();
+afterAll(() => {
+  restoreTmpDir();
+  cleanupTmpDirs();
+});

@@ -1,18 +1,26 @@
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { tempDirOffenders, walkSourceFiles } from '../../../scripts/temp-dir-guard.mjs';
 import { walkFiles } from '../src/util/files.js';
 import { runProcess } from './run-process.js';
-import { cleanupTmpDirs, createTmpRoot, tmpDir, tmpRoot } from './tmp.js';
+import {
+  cleanupTmpDirs,
+  createTmpRoot,
+  installTmpDirBackstop,
+  tmpDir,
+  tmpRoot,
+} from './tmp.js';
 
 const repo = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 const testDir = path.join(repo, 'src', 'server', 'test');
@@ -50,16 +58,22 @@ describe('test temp dirs', () => {
   it('creates fixtures under one per-file root', () => {
     const first = tmpDir('guard-first');
     const second = tmpDir('guard-first');
+    const setupRoot = tmpRoot();
+    const stray = mkdtempSync(path.join(os.tmpdir(), 'stray-'));
 
-    expect(path.dirname(first)).toBe(tmpRoot());
-    expect(path.dirname(second)).toBe(tmpRoot());
-    expect(path.basename(tmpRoot())).toMatch(/^sbox-tests-/);
+    expect(path.dirname(first)).toBe(setupRoot);
+    expect(path.dirname(second)).toBe(setupRoot);
+    expect(path.basename(setupRoot)).toMatch(/^sbox-tests-/);
     expect(first).not.toBe(second);
     expect(path.basename(first)).toMatch(/^guard-first-/);
     expect(existsSync(first)).toBe(true);
     expect(existsSync(second)).toBe(true);
-    expect(isOutsideRepo(tmpRoot())).toBe(true);
+    expect(os.tmpdir()).toBe(setupRoot);
+    expect(process.env.TMPDIR).toBe(setupRoot);
+    expect(path.dirname(stray)).toBe(setupRoot);
+    expect(isOutsideRepo(setupRoot)).toBe(true);
     expect(isOutsideRepo(first)).toBe(true);
+    expect(isOutsideRepo(stray)).toBe(true);
     expect(() => tmpDir('../escape')).toThrow(/prefix/);
     expect(() => tmpDir('nested/label')).toThrow(/prefix/);
 
@@ -98,19 +112,49 @@ describe('test temp dirs', () => {
     expect(message).toContain(realpathSync(fakeRepo));
     expect(message).toMatch(/outside the checkout/);
 
-    const priorTmpdir = process.env.TMPDIR;
+    cleanupTmpDirs();
+    expect(existsSync(setupRoot)).toBe(false);
+    expect(existsSync(stray)).toBe(false);
+    expect(process.env.TMPDIR).not.toBe(setupRoot);
+
+    process.env.TMPDIR = '';
+    const restoreEmpty = installTmpDirBackstop();
+    const emptyRoot = tmpRoot();
+    expect(emptyRoot).not.toBe(setupRoot);
+    expect(process.env.TMPDIR).toBe(emptyRoot);
+    expect(os.tmpdir()).toBe(emptyRoot);
+    restoreEmpty();
+    expect(process.env.TMPDIR).toBe('');
+    cleanupTmpDirs();
+
+    delete process.env.TMPDIR;
+    const restoreAbsent = installTmpDirBackstop();
+    const absentRoot = tmpRoot();
+    expect(process.env.TMPDIR).toBe(absentRoot);
+    expect(os.tmpdir()).toBe(absentRoot);
+    restoreAbsent();
+    expect(Object.hasOwn(process.env, 'TMPDIR')).toBe(false);
+    expect(process.env.TMPDIR).toBeUndefined();
+    cleanupTmpDirs();
+
+    process.env.TMPDIR = repo;
+    const restoreCheckoutTmpdir = installTmpDirBackstop();
     try {
-      cleanupTmpDirs();
-      process.env.TMPDIR = repo;
       const relocated = tmpDir('relocated');
       expect(isOutsideRepo(tmpRoot())).toBe(true);
       expect(isOutsideRepo(relocated)).toBe(true);
+      expect(os.tmpdir()).toBe(tmpRoot());
+      expect(process.env.TMPDIR).toBe(tmpRoot());
       expect(path.dirname(relocated)).toBe(tmpRoot());
     } finally {
-      cleanupTmpDirs();
-      if (priorTmpdir === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = priorTmpdir;
+      restoreCheckoutTmpdir();
     }
+    expect(process.env.TMPDIR).toBe(repo);
+    cleanupTmpDirs();
+
+    const recreated = tmpRoot();
+    expect(os.tmpdir()).toBe(recreated);
+    expect(process.env.TMPDIR).toBe(recreated);
   });
 
   it('keeps temp-dir creation out of individual test files', () => {

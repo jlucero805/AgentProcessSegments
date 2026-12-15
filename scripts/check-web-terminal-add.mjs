@@ -37,8 +37,17 @@
 // Exit codes: 0 clean, 1 violations, 2 usage or I/O error.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import {
+  formatLocation,
+  isInvokedAsScript,
+  isTestCall,
+  parseGuardArgs,
+  runGuardMain,
+} from './lib/guard-cli.mjs';
+
+export { UsageError } from './lib/guard-cli.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 
@@ -54,7 +63,6 @@ the button is disabled. Click through newTerminalButton(), wait for
 
 Exit codes: 0 = clean; 1 = violations; 2 = usage or I/O error.`;
 
-const TEST_NAMES = new Set(['it', 'test']);
 const ROLE_LOOKUPS = new Set(['getByRole', 'findByRole', 'queryByRole']);
 const CLICK_RECEIVERS = new Set(['fireEvent', 'userEvent']);
 const READY_HELPER = 'newTerminalButton';
@@ -64,49 +72,8 @@ const TOOLBAR_PREFIX = 'New terminal:';
 const ALLOW_MARKER = /\/\/\s*aps-allow-new-terminal-race:\s*\S/;
 const ALLOW_MARKER_LINE = /^\s*\/\/\s*aps-allow-new-terminal-race:\s*\S/;
 
-export class UsageError extends Error {}
-
-function failUsage(message) {
-  throw new UsageError(message);
-}
-
 export function parseArgs(argv) {
-  const options = { root: repoRoot, help: false };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === '--root') {
-      const value = argv[index + 1];
-      index += 1;
-      if (value === undefined || value === '') failUsage('--root needs a directory');
-      options.root = value;
-    } else if (arg.startsWith('--root=')) {
-      const value = arg.slice('--root='.length);
-      if (value === '') failUsage('--root needs a directory');
-      options.root = value;
-    } else if (arg === '--help' || arg === '-h') {
-      options.help = true;
-    } else if (arg.startsWith('-')) {
-      failUsage(`unknown option: ${arg}`);
-    } else {
-      failUsage(`unexpected argument: ${arg}`);
-    }
-  }
-
-  return options;
-}
-
-/** The leftmost identifier of a possibly chained expression (`it.each` -> `it`). */
-function rootName(expression) {
-  let current = expression;
-  while (
-    ts.isPropertyAccessExpression(current) ||
-    ts.isElementAccessExpression(current) ||
-    ts.isCallExpression(current)
-  ) {
-    current = current.expression;
-  }
-  return ts.isIdentifier(current) ? current.text : null;
+  return parseGuardArgs(argv, repoRoot);
 }
 
 function propertyName(expression) {
@@ -142,10 +109,6 @@ function unwrap(expression) {
     }
     return current;
   }
-}
-
-function isTestCall(node) {
-  return ts.isCallExpression(node) && TEST_NAMES.has(rootName(node.expression) ?? '');
 }
 
 function isReadinessCall(node) {
@@ -374,44 +337,20 @@ export function scanRepo(root = repoRoot) {
 }
 
 export function formatViolation(violation) {
-  return `${violation.file}:${violation.line}: ${violation.message}`;
+  return formatLocation(violation, violation.message);
 }
 
 export function main(argv) {
-  let options;
-  try {
-    options = parseArgs(argv);
-  } catch (error) {
-    if (error instanceof UsageError) {
-      console.error(`check-web-terminal-add: ${error.message}`);
-      console.error(USAGE);
-      return 2;
-    }
-    throw error;
-  }
-
-  if (options.help) {
-    console.log(USAGE);
-    return 0;
-  }
-
-  let violations;
-  try {
-    violations = scanRepo(path.resolve(options.root));
-  } catch (error) {
-    console.error(`check-web-terminal-add: ${error.message}`);
-    return 2;
-  }
-
-  if (violations.length === 0) return 0;
-
-  for (const violation of violations) console.error(formatViolation(violation));
-  return 1;
+  return runGuardMain({
+    name: 'check-web-terminal-add',
+    usage: USAGE,
+    parseArgs,
+    scanRepo,
+    formatViolation,
+    argv,
+  });
 }
 
-const invoked =
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
-if (invoked) {
+if (isInvokedAsScript(import.meta.url, process.argv[1])) {
   process.exitCode = main(process.argv.slice(2));
 }

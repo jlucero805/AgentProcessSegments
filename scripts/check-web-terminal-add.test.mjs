@@ -388,16 +388,12 @@ test('the current tree is clean and the npm/lint wiring is present', () => {
   assert.equal(published, template);
 });
 
-test('parseArgs and formatViolation expose the CLI contract', () => {
+test('the exported parseArgs keeps the repo-root default and UsageError', () => {
   assert.deepEqual(parseArgs([]), { root: repoRoot, help: false });
-  assert.deepEqual(parseArgs(['--root', '/tmp/example']), {
-    root: '/tmp/example',
-    help: false,
-  });
   assert.throws(() => parseArgs(['--nope']), UsageError);
-  assert.throws(() => parseArgs(['--root']), UsageError);
-  assert.throws(() => parseArgs(['extra']), UsageError);
+});
 
+test('formatViolation exposes the guard-specific message', () => {
   assert.equal(
     formatViolation({ file: target, line: 12, message: 'toolbar + clicked' }),
     'src/web/src/TerminalPanel.test.tsx:12: toolbar + clicked',

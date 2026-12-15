@@ -27,9 +27,13 @@
 // The scanner parses only `src/web/src/TerminalPanel.test.tsx` with TypeScript's
 // per-file `createSourceFile` API (no Program or typecheck), so comments,
 // strings, template literals, regex literals, and JSX text cannot produce false
-// matches. Lookups are resolved through `const`/`let` bindings in the same
-// `it`/`test` case; clicks on targets it cannot resolve are ignored, and waits
-// written outside the case (helper functions, hooks) are not readiness evidence.
+// matches. Lookups are resolved through inline role queries, `within(...)`
+// wrappers, destructured role helpers such as `const { findByRole } = screen`,
+// and `const`/`let` bindings in the same `it`/`test` case, including array
+// results resolved through indexing, `.at()`, or array destructuring. Clicks on
+// targets it cannot resolve (collection transforms, property aliases, or
+// module-level bindings) are ignored, and waits written outside the case
+// (helper functions, hooks) are not readiness evidence.
 //
 // Usage:
 //   node scripts/check-web-terminal-add.mjs [--root <dir>] [--help]
@@ -55,7 +59,15 @@ the button is disabled. Click through newTerminalButton(), wait for
 Exit codes: 0 = clean; 1 = violations; 2 = usage or I/O error.`;
 
 const TEST_NAMES = new Set(['it', 'test']);
-const ROLE_LOOKUPS = new Set(['getByRole', 'findByRole', 'queryByRole']);
+const ROLE_LOOKUPS = new Set([
+  'getByRole',
+  'findByRole',
+  'queryByRole',
+  'getAllByRole',
+  'findAllByRole',
+  'queryAllByRole',
+]);
+const ARRAY_ROLE_LOOKUPS = new Set(['getAllByRole', 'findAllByRole', 'queryAllByRole']);
 const CLICK_RECEIVERS = new Set(['fireEvent', 'userEvent']);
 const READY_HELPER = 'newTerminalButton';
 const LOADING_CLEARED = /Loading terminals[\s\S]*?not\.toBeInTheDocument/;
@@ -177,25 +189,47 @@ function roleNameOption(call) {
   return null;
 }
 
-/**
- * `getByRole`/`findByRole`/`queryByRole` with a toolbar-`+` accessible name
- * (`/^New terminal:/` or a literal beginning `New terminal:`), or null.
- */
-function toolbarLookup(expression) {
-  const value = unwrap(expression);
-  if (!ts.isCallExpression(value)) return null;
-  const name = propertyName(value.expression);
-  if (name === null || !ROLE_LOOKUPS.has(name)) return null;
-
-  const option = roleNameOption(value);
-  if (option === null) return null;
+/** Whether a role query targets the toolbar `+` accessible name. */
+function hasToolbarRoleName(call) {
+  const option = roleNameOption(call);
+  if (option === null) return false;
   if (ts.isRegularExpressionLiteral(option)) {
     // `RegularExpressionLiteral.text` keeps its slashes; tolerate both shapes
     // so the check does not depend on that detail.
-    return option.text.replace(/^\//, '').startsWith(`^${TOOLBAR_PREFIX}`) ? name : null;
+    return option.text.replace(/^\//, '').startsWith(`^${TOOLBAR_PREFIX}`);
   }
   if (ts.isStringLiteralLike(option)) {
-    return option.text.startsWith(TOOLBAR_PREFIX) ? name : null;
+    return option.text.startsWith(TOOLBAR_PREFIX);
+  }
+  return false;
+}
+
+function lookupKind(method) {
+  return ARRAY_ROLE_LOOKUPS.has(method) ? 'array' : 'raw';
+}
+
+/** Whether an expression is the `screen` object or a `within(...)` wrapper. */
+function isLookupProvider(expression) {
+  const value = unwrap(expression);
+  if (ts.isIdentifier(value)) return value.text === 'screen';
+  if (!ts.isCallExpression(value)) return false;
+  if (ts.isIdentifier(value.expression)) return value.expression.text === 'within';
+  return propertyName(value.expression) === 'within';
+}
+
+/** The array expression indexed by `x[0]` or `x.at(0)`, or null. */
+function elementSource(expression) {
+  const value = unwrap(expression);
+  if (ts.isElementAccessExpression(value)) {
+    const index = unwrap(value.argumentExpression);
+    return ts.isNumericLiteral(index) ? value.expression : null;
+  }
+  if (
+    ts.isCallExpression(value) &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.name.text === 'at'
+  ) {
+    return value.expression.expression;
   }
   return null;
 }
@@ -214,13 +248,6 @@ function clickTarget(node) {
     return node.arguments[0] ?? null;
   }
   return receiver;
-}
-
-function classifyTarget(expression) {
-  const lookup = toolbarLookup(expression);
-  if (lookup !== null) return { kind: 'raw', lookup };
-  if (isReadyHelperCall(expression)) return { kind: 'ready', lookup: null };
-  return null;
 }
 
 function isAllowed(source, lineIndex) {
@@ -246,7 +273,7 @@ export function scanSource(file, source) {
 
   const tests = [];
   const waits = [];
-  const bindings = [];
+  const declarations = [];
   const clicks = [];
   const helperDeclarations = [];
 
@@ -272,15 +299,8 @@ export function scanSource(file, source) {
       });
     }
 
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      const target = classifyTarget(node.initializer);
-      if (target !== null) {
-        bindings.push({
-          name: node.name.text,
-          position: node.getStart(sourceFile),
-          ...target,
-        });
-      }
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      declarations.push({ node, position: node.getStart(sourceFile) });
     }
 
     const target = clickTarget(node);
@@ -302,7 +322,133 @@ export function scanSource(file, source) {
     return best === null ? null : best.start;
   };
   for (const wait of waits) wait.caseStart = innermostTest(wait.position);
-  for (const binding of bindings) binding.caseStart = innermostTest(binding.position);
+  for (const declaration of declarations) {
+    declaration.caseStart = innermostTest(declaration.position);
+  }
+
+  const helperAliases = [];
+  const bindings = [];
+
+  for (const { node, position, caseStart } of declarations) {
+    if (ts.isObjectBindingPattern(node.name) && isLookupProvider(node.initializer)) {
+      for (const element of node.name.elements) {
+        if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue;
+        const key =
+          element.propertyName === undefined
+            ? element.name.text
+            : propertyKeyText(element.propertyName);
+        if (key === null || !ROLE_LOOKUPS.has(key)) continue;
+        helperAliases.push({
+          name: element.name.text,
+          lookup: key,
+          position,
+          caseStart,
+        });
+      }
+      continue;
+    }
+
+    if (ts.isIdentifier(node.name)) {
+      bindings.push({
+        name: node.name.text,
+        position,
+        caseStart,
+        initializer: node.initializer,
+        elementOfArray: false,
+      });
+    } else if (ts.isArrayBindingPattern(node.name)) {
+      for (const element of node.name.elements) {
+        if (!ts.isBindingElement(element)) continue;
+        if (element.dotDotDotToken !== undefined) continue;
+        if (!ts.isIdentifier(element.name)) continue;
+        bindings.push({
+          name: element.name.text,
+          position,
+          caseStart,
+          initializer: node.initializer,
+          elementOfArray: true,
+        });
+      }
+    }
+  }
+
+  const helperAliasFor = (name, caseStart, position) => {
+    let best = null;
+    for (const candidate of helperAliases) {
+      if (candidate.name !== name) continue;
+      if (candidate.caseStart !== caseStart) continue;
+      if (candidate.position >= position) continue;
+      if (best === null || candidate.position > best.position) best = candidate;
+    }
+    return best;
+  };
+
+  const bindingCache = new Map();
+  const resolvingBindings = new Set();
+
+  function resolveBindingTarget(binding) {
+    if (bindingCache.has(binding)) return bindingCache.get(binding);
+    if (resolvingBindings.has(binding)) return null;
+    resolvingBindings.add(binding);
+    const initializerTarget = resolveExpression(binding.initializer, binding.caseStart);
+    let target = null;
+    if (binding.elementOfArray) {
+      if (initializerTarget !== null && initializerTarget.kind === 'array') {
+        target = { kind: 'raw', lookup: initializerTarget.lookup };
+      }
+    } else {
+      target = initializerTarget;
+    }
+    resolvingBindings.delete(binding);
+    bindingCache.set(binding, target);
+    return target;
+  }
+
+  function resolveBinding(name, caseStart, position) {
+    let best = null;
+    for (const candidate of bindings) {
+      if (candidate.name !== name) continue;
+      if (candidate.caseStart !== caseStart) continue;
+      if (candidate.position >= position) continue;
+      if (best === null || candidate.position > best.position) best = candidate;
+    }
+    return best === null ? null : resolveBindingTarget(best);
+  }
+
+  function resolveExpression(expression, caseStart) {
+    const value = unwrap(expression);
+    if (isReadyHelperCall(value)) return { kind: 'ready', lookup: null };
+    if (ts.isCallExpression(value)) {
+      const directMethod = propertyName(value.expression);
+      if (directMethod !== null && ROLE_LOOKUPS.has(directMethod)) {
+        if (!hasToolbarRoleName(value)) return null;
+        return { kind: lookupKind(directMethod), lookup: directMethod };
+      }
+      if (ts.isIdentifier(value.expression)) {
+        const alias = helperAliasFor(
+          value.expression.text,
+          caseStart,
+          value.expression.getStart(sourceFile),
+        );
+        if (alias !== null) {
+          if (!hasToolbarRoleName(value)) return null;
+          return { kind: lookupKind(alias.lookup), lookup: alias.lookup };
+        }
+      }
+    }
+    const arraySource = elementSource(value);
+    if (arraySource !== null) {
+      const sourceTarget = resolveExpression(arraySource, caseStart);
+      if (sourceTarget !== null && sourceTarget.kind === 'array') {
+        return { kind: 'raw', lookup: sourceTarget.lookup };
+      }
+      return null;
+    }
+    if (ts.isIdentifier(value)) {
+      return resolveBinding(value.text, caseStart, value.getStart(sourceFile));
+    }
+    return null;
+  }
 
   const lineOf = (position) =>
     sourceFile.getLineAndCharacterOfPosition(position).line + 1;
@@ -311,17 +457,7 @@ export function scanSource(file, source) {
 
   for (const click of clicks) {
     const caseStart = innermostTest(click.position);
-    let target = classifyTarget(click.target);
-    if (target === null && ts.isIdentifier(click.target)) {
-      let binding = null;
-      for (const candidate of bindings) {
-        if (candidate.name !== click.target.text) continue;
-        if (candidate.caseStart !== caseStart) continue;
-        if (candidate.position >= click.position) continue;
-        if (binding === null || candidate.position > binding.position) binding = candidate;
-      }
-      if (binding !== null) target = { kind: binding.kind, lookup: binding.lookup };
-    }
+    const target = resolveExpression(click.target, caseStart);
     if (target === null || target.kind !== 'raw') continue;
 
     const settled = waits.some(

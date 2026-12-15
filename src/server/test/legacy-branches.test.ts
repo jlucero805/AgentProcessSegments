@@ -204,6 +204,7 @@ describe('legacy branch migration', () => {
     expect(branchTip(repo, branchName(id))).not.toBeNull();
   }, 30_000);
 
+  // migrateRepo defaults to a spawning git runner, but a missing repo returns before using it.
   it('reports a missing repo without aborting other repositories', async () => {
     const absent = path.join(tempDir(), 'missing');
     const entries = await migrateRepo({
@@ -215,7 +216,7 @@ describe('legacy branch migration', () => {
     expect(entries).toEqual([
       expect.objectContaining({ action: 'skip-no-repo', requestId: 'req-missing' }),
     ]);
-  });
+  }, 30_000);
 
   it('reports orphan legacy refs but never deletes them by default', async () => {
     const repo = makeRepo();
@@ -474,6 +475,7 @@ describe('single-row legacy branch retirement', () => {
     expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
   }, 30_000);
 
+  // retireLegacyBranch defaults to a spawning git runner, but a missing repo returns early.
   it('reports a missing repo without throwing', async () => {
     const absent = path.join(tempDir(), 'missing');
     const entry = await retireLegacyBranch({
@@ -483,7 +485,7 @@ describe('single-row legacy branch retirement', () => {
     });
 
     expect(entry).toMatchObject({ action: 'skip-no-repo', requestId: 'req-absent' });
-  });
+  }, 30_000);
 });
 
 describe('request repository branch backfill', () => {

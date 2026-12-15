@@ -146,7 +146,7 @@ describe('HarnessTerminalService', () => {
       }),
     );
     expect(engine.markSessionStarted).toHaveBeenCalledWith('req-1');
-  });
+  }, 30_000);
 
   it('reports the branch the first ensure stored, with one repository read per status call', async () => {
     const { service, repo } = setup();
@@ -160,19 +160,19 @@ describe('HarnessTerminalService', () => {
     expect((await service.status('req-1')).branch).toBe('aps/req-1');
     expect(require).toHaveBeenCalledTimes(1);
     expect(require).toHaveBeenCalledWith('req-1');
-  });
+  }, 30_000);
 
   it('reports a legacy or custom branch verbatim', async () => {
     const { service, current } = setup();
     current.branch = 'sbox/legacy-id';
 
     expect((await service.status('req-1')).branch).toBe('sbox/legacy-id');
-  });
+  }, 30_000);
 
   it('refuses an ensure while a structured turn owns the conversation', async () => {
     const { service } = setup({ live: true });
     await expect(service.ensure('req-1')).rejects.toBeInstanceOf(SessionBusyError);
-  });
+  }, 30_000);
 
   it('reports a disabled terminal as unavailable instead of spawning', async () => {
     const { service, terminal } = setup();
@@ -187,7 +187,7 @@ describe('HarnessTerminalService', () => {
     });
     await expect(service.ensure('req-1')).rejects.toThrow(/disabled/i);
     expect(terminal.ensureHarness).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it('stops an attached but idle harness before a turn', async () => {
     // Recent presence traffic does not count as input; only lastInputAt does.
@@ -202,7 +202,7 @@ describe('HarnessTerminalService', () => {
 
     expect(terminal.stopHarness).toHaveBeenCalledWith('request:req-1');
     expect(terminal.listHarness).toHaveBeenCalledWith('request:req-1');
-  });
+  }, 30_000);
 
   it('defers the turn when a human is actively using the terminal', async () => {
     const active = session({ attached: 1, lastActivityAt: Date.now(), lastInputAt: Date.now() });
@@ -210,7 +210,7 @@ describe('HarnessTerminalService', () => {
 
     await expect(service.beforeTurn('req-1')).rejects.toBeInstanceOf(SessionBusyError);
     expect(terminal.stopHarness).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it('refuses to start a turn if the terminal survived the stop sequence', async () => {
     const stuck = session({ attached: 0, lastActivityAt: Date.now() - 120_000 });
@@ -218,7 +218,7 @@ describe('HarnessTerminalService', () => {
     vi.mocked(terminal.listHarness).mockResolvedValue([stuck]);
 
     await expect(service.beforeTurn('req-1')).rejects.toBeInstanceOf(HandoffError);
-  });
+  }, 30_000);
 
   it('lets a human lane move preempt an actively used terminal', async () => {
     const active = session({ attached: 1, lastActivityAt: Date.now(), lastInputAt: Date.now() });
@@ -227,7 +227,7 @@ describe('HarnessTerminalService', () => {
     await service.beforeTurn('req-1', { preempt: true });
 
     expect(terminal.stopHarness).toHaveBeenCalledWith('request:req-1');
-  });
+  }, 30_000);
 
   it('releases the lease after a turn and reports ownership', async () => {
     const active = session({ attached: 1, lastActivityAt: Date.now(), lastInputAt: Date.now() });
@@ -240,7 +240,7 @@ describe('HarnessTerminalService', () => {
 
     current.agentStatus = 'working';
     expect((await service.status('req-1')).agentStatus).toBe('working');
-  });
+  }, 30_000);
 
   it('takes over, holds the lock against the master, and clears on hand-back', async () => {
     const active = session({
@@ -259,7 +259,7 @@ describe('HarnessTerminalService', () => {
     service.handBack('req-1');
     expect((await service.status('req-1')).humanHeld).toBe(false);
     await service.beforeTurn('req-1');
-  });
+  }, 30_000);
 
   it('a human lane move preempts a manual hold', async () => {
     const active = session({ attached: 1, lastInputAt: Date.now() });
@@ -269,7 +269,7 @@ describe('HarnessTerminalService', () => {
     await service.beforeTurn('req-1', { preempt: true });
 
     expect((await service.status('req-1')).humanHeld).toBe(false);
-  });
+  }, 30_000);
 
   it('closes every harness session for a request on dispose without a grace wait', async () => {
     const first = session({ id: 'term-1' });
@@ -280,5 +280,5 @@ describe('HarnessTerminalService', () => {
 
     expect(terminal.close).toHaveBeenCalledWith('term-1');
     expect(terminal.close).toHaveBeenCalledWith('term-2');
-  });
+  }, 30_000);
 });

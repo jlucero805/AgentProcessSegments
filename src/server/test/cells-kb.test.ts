@@ -29,7 +29,7 @@ describe('cells', () => {
     expect(cells.rename(a.id, 'Gamma').name).toBe('Gamma');
     expect(cells.get(b.id)?.name).toBe('beta');
     expect(cells.get('missing')).toBeNull();
-  });
+  }, 30_000);
 
   it('detaches requests instead of deleting them', () => {
     const { cells, repo } = fresh();
@@ -42,7 +42,7 @@ describe('cells', () => {
     const survivor = repo.require(request.id);
     expect(survivor.cellId).toBeNull();
     expect(survivor.title).toBe('keep me');
-  });
+  }, 30_000);
 
   it('removes activity but keeps follow-up markers when a cell is deleted', () => {
     const { cells, db, repo } = fresh();
@@ -76,13 +76,13 @@ describe('cells', () => {
     expect(events.hasEvent(request.id, 'followup', 'Add metrics')).toBe(true);
     expect(events.list({ cellId: other.id })).toHaveLength(1);
     expect(repo.require(request.id).cellId).toBeNull();
-  });
+  }, 30_000);
 
   it('throws for a missing cell', () => {
     const { cells } = fresh();
     expect(() => cells.remove('nope')).toThrowError(CellNotFoundError);
     expect(() => cells.rename('nope', 'x')).toThrowError(CellNotFoundError);
-  });
+  }, 30_000);
 
   it('stores and clears a cell process policy', () => {
     const { cells } = fresh();
@@ -117,7 +117,7 @@ describe('cells', () => {
     expect(cleared.process).toBeNull();
     expect(cells.getProcess(cell.id)).toBeNull();
     expect(cells.setMasterInterval(cell.id, null).masterIntervalMinutes).toBeNull();
-  });
+  }, 30_000);
 });
 
 describe('knowledge base', () => {
@@ -131,7 +131,7 @@ describe('knowledge base', () => {
     expect(kb.list()).toHaveLength(1);
     expect(kb.getByRequest(request.id)?.content).toBe('two');
     expect(replaced.title).toBe('Second');
-  });
+  }, 30_000);
 
   it('searches titles and bodies, treating LIKE wildcards literally', () => {
     const { kb } = fresh();
@@ -143,7 +143,7 @@ describe('knowledge base', () => {
     expect(kb.search('100%').map((entry) => entry.requestId)).toEqual(['r2']);
     expect(kb.search('100_').length).toBe(0);
     expect(kb.search('C:\\temp').map((entry) => entry.requestId)).toEqual(['r3']);
-  });
+  }, 30_000);
 
   it('requires every term and ranks title hits above body hits', () => {
     const { kb } = fresh();
@@ -159,7 +159,7 @@ describe('knowledge base', () => {
     ]);
     expect(kb.search('deploy unrelated').map((entry) => entry.requestId)).toEqual(['d']);
     expect(kb.search('deploy missing').length).toBe(0);
-  });
+  }, 30_000);
 
   it('breaks relevance ties by recency and honours the limit', () => {
     const { kb } = fresh();
@@ -175,5 +175,5 @@ describe('knowledge base', () => {
 
     expect(kb.search('hit').map((entry) => entry.requestId)).toEqual(['new', 'old']);
     expect(kb.search('hit', 1).map((entry) => entry.requestId)).toEqual(['new']);
-  });
+  }, 30_000);
 });

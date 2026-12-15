@@ -1864,7 +1864,7 @@ describe('OpencodeHarness', () => {
       { id: 'opencode-go/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash 1017' },
     ]);
     expect(await probeOpencodeModels(path.join(base, 'missing'))).toBeNull();
-  });
+  }, 30_000);
 
   it('exposes the OpenCode fallback catalogue when probing is unavailable', () => {
     const harness = new OpencodeHarness();
@@ -1899,7 +1899,7 @@ describe('OpencodeHarness', () => {
         OPENCODE_DISABLE_PROJECT_CONFIG: '1',
       }),
     ).toEqual([{ id: 'opencode-go/model-a', label: 'opencode-go/model-a' }]);
-  });
+  }, 30_000);
 });
 
 describe('interactive harness prepares', () => {

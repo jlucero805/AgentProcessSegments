@@ -116,7 +116,7 @@ describe('ArtifactRetention', () => {
     await expect(retention.runOnce()).resolves.toMatchObject({
       requestDirs: { deleted: 0 },
     });
-  });
+  }, 30_000);
 
   it('keeps a directory exactly at the cutoff and removes one older', async () => {
     const env = makeEnv();
@@ -138,7 +138,7 @@ describe('ArtifactRetention', () => {
 
     expect(existsSync(path.join(env.dataDir, 'requests', boundary.id))).toBe(true);
     expect(existsSync(path.join(env.dataDir, 'requests', older.id))).toBe(false);
-  });
+  }, 30_000);
 
   it('keeps a terminal directory whose transcript was touched recently', async () => {
     const env = makeEnv();
@@ -156,7 +156,7 @@ describe('ArtifactRetention', () => {
     await retention.runOnce();
 
     expect(existsSync(dir)).toBe(true);
-  });
+  }, 30_000);
 
   it('keeps non-terminal requests, live turns, reserved chats, and unknown entries', async () => {
     const env = makeEnv();
@@ -188,7 +188,7 @@ describe('ArtifactRetention', () => {
     expect(existsSync(path.join(env.dataDir, 'requests', 'notes.txt'))).toBe(true);
     expect(existsSync(path.join(env.dataDir, 'requests', active.id))).toBe(true);
     expect(existsSync(path.join(env.dataDir, 'requests', live.id))).toBe(true);
-  });
+  }, 30_000);
 
   it('deletes orphan directories whose request row is gone', async () => {
     const env = makeEnv();
@@ -205,7 +205,7 @@ describe('ArtifactRetention', () => {
     await retention.runOnce();
 
     expect(existsSync(dir)).toBe(false);
-  });
+  }, 30_000);
 
   it('does nothing when the window is zero', async () => {
     const env = makeEnv();
@@ -226,7 +226,7 @@ describe('ArtifactRetention', () => {
       worktrees: { deleted: 0, cutoff: null },
     });
     expect(existsSync(dir)).toBe(true);
-  });
+  }, 30_000);
 
   it('removes an expired terminal checkout and keeps its branch', async () => {
     const env = makeEnv();
@@ -354,7 +354,7 @@ describe('ArtifactRetention', () => {
     expect(result.worktrees.deleted).toBe(1);
     expect(existsSync(dir)).toBe(false);
     expect(errors.error).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it('prunes a stale registration when the checkout directory is already gone', async () => {
     const env = makeEnv();
@@ -402,7 +402,7 @@ describe('ArtifactRetention', () => {
 
     expect(result.requestDirs.deleted).toBe(4);
     for (const id of ids) expect(existsSync(path.join(env.dataDir, 'requests', id))).toBe(false);
-  });
+  }, 30_000);
 
   it('joins an in-flight pass instead of starting a second one', async () => {
     const env = makeEnv();
@@ -420,7 +420,7 @@ describe('ArtifactRetention', () => {
     const second = retention.runOnce();
     expect(second).toBe(first);
     await first;
-  });
+  }, 30_000);
 
   it('reports one error, keeps going, and recovers on the next run', async () => {
     const env = makeEnv();
@@ -461,7 +461,7 @@ describe('ArtifactRetention', () => {
 
     await retention.runOnce();
     expect(existsSync(firstDir)).toBe(false);
-  });
+  }, 30_000);
 
   it('reports a listing failure without rejecting', async () => {
     const env = makeEnv();
@@ -480,7 +480,7 @@ describe('ArtifactRetention', () => {
       requestDirs: { deleted: 0 },
     });
     expect(errors.error).toHaveBeenCalledTimes(1);
-  });
+  }, 30_000);
 
   it('prunes on start, hourly, and settings changes', async () => {
     const env = makeEnv();
@@ -519,7 +519,7 @@ describe('ArtifactRetention', () => {
     retention.stop();
     // Drain any in-flight pass before the database closes.
     await retention.runOnce();
-  });
+  }, 30_000);
 
   it('stops pruning after stop()', async () => {
     const env = makeEnv();
@@ -558,5 +558,5 @@ describe('ArtifactRetention', () => {
       vi.useRealTimers();
       runOnce.mockRestore();
     }
-  });
+  }, 30_000);
 });

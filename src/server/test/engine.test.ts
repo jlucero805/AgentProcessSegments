@@ -127,7 +127,7 @@ describe('turn engine', () => {
     expect(session?.requestId).toBe(request.id);
     expect(session?.scope).toBe('request');
     expect(h.harness.process?.messages[0]).toContain('Groom me');
-  });
+  }, 30_000);
 
   it('starts different request sessions with the same stable prompt prefix', async () => {
     const h = fresh(() => [initLine('sess-stable'), textLine('ok'), resultLine()]);
@@ -170,7 +170,7 @@ describe('turn engine', () => {
     expect(betaMessage.slice(stable.length)).toContain('Beta ticket');
     expect(alphaMessage.slice(stable.length)).not.toContain('Beta ticket');
     expect(betaMessage.slice(stable.length)).not.toContain('Alpha ticket');
-  });
+  }, 30_000);
 
   it('records one usage row with the resolved request model and cell', async () => {
     const h = fresh(() => [
@@ -209,7 +209,7 @@ describe('turn engine', () => {
       reasoning_tokens: 0,
       cost_usd: 0.0123,
     });
-  });
+  }, 30_000);
 
   it('records Claude usage deltas across resumed turns', async () => {
     let call = 0;
@@ -241,7 +241,7 @@ describe('turn engine', () => {
       { input_tokens: 10, cost_usd: 0.1 },
       { input_tokens: 15, cost_usd: 0.15 },
     ]);
-  });
+  }, 30_000);
 
   it('keeps reported presence on a cumulative cache total that does not grow', async () => {
     let call = 0;
@@ -284,7 +284,7 @@ describe('turn engine', () => {
       { cache_read_tokens: 10, cache_read_reported: 1, cache_write_reported: 1 },
       { cache_read_tokens: 0, cache_read_reported: 1, cache_write_reported: 1 },
     ]);
-  });
+  }, 30_000);
 
   it('records master, KB, and setup turns without a request id', async () => {
     const h = fresh(() => [
@@ -310,7 +310,7 @@ describe('turn engine', () => {
       { session_id: '__kb__', scope: 'kb', cell_id: null, request_id: null },
       { session_id: '__setup__:draft-1', scope: 'setup', cell_id: null, request_id: null },
     ]);
-  });
+  }, 30_000);
 
   it('does not record cancelled, timed-out, or usage-less turns', async () => {
     const h = fresh(() => [initLine('sess-usage')]);
@@ -329,7 +329,7 @@ describe('turn engine', () => {
     await noUsage.promise;
     await settle();
     expect(h.usage.query({}).totals.turns).toBe(0);
-  });
+  }, 30_000);
 
   it('keeps the turn alive when a usage insert fails', async () => {
     const h = fresh(() => [
@@ -348,7 +348,7 @@ describe('turn engine', () => {
     expect(turn.events.some((event) => event.t === 'done')).toBe(true);
     expect(h.repo.require(request.id).agentStatus).toBe('idle');
     expect(h.engine.transcript(request.id).some((message) => message.kind === 'text')).toBe(true);
-  });
+  }, 30_000);
 
   it('includes enabled intake instructions in the first clarification turn', async () => {
     const h = fresh(() => defaultScript());
@@ -370,7 +370,7 @@ describe('turn engine', () => {
     expect(
       messages.some((message) => message.text.includes('AgentProcessSegments repository')),
     ).toBe(true);
-  });
+  }, 30_000);
 
   it('replays buffered events to a subscriber that attaches mid-turn', async () => {
     const h = fresh(() => []);
@@ -393,7 +393,7 @@ describe('turn engine', () => {
     expect(seen.filter((type) => type !== 'agent_log')).toEqual(['text', 'done']);
     expect(h.engine.hasLive(request.id)).toBe(false);
     expect(h.engine.attach(request.id, () => {})).toBe(false);
-  });
+  }, 30_000);
 
   it('is idempotent while a turn is in flight', async () => {
     const h = fresh(() => []);
@@ -407,7 +407,7 @@ describe('turn engine', () => {
     h.harness.process?.emit(resultLine());
     await first.promise;
     await settle();
-  });
+  }, 30_000);
 
   it('stops a live turn and keeps the saved session for the next message', async () => {
     const h = fresh(() => [initLine('sess-stop')]);
@@ -435,7 +435,7 @@ describe('turn engine', () => {
     await second.promise;
     await settle();
     expect(h.harness.sessions[1]?.sessionId).toBe('sess-stop');
-  });
+  }, 30_000);
 
   it('stops a live turn for a hard cap, saves the reason, and keeps the session', async () => {
     const h = fresh(() => [initLine('sess-cap')]);
@@ -484,7 +484,7 @@ describe('turn engine', () => {
     await next.promise;
     await settle();
     expect(h.harness.sessions[1]?.sessionId).toBe('sess-cap');
-  });
+  }, 30_000);
 
   it('stops only the paused cell with unknown-cost copy when spend cannot be verified', async () => {
     const errors = { error: vi.fn() };
@@ -577,7 +577,7 @@ describe('turn engine', () => {
     await settle();
     expect(h.harness.sessions[2]?.sessionId).toBe('sess-unknown');
     expect(errors.error).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it('stops sibling turns when a completed usage row crosses the overall cap', async () => {
     const errors = { error: vi.fn() };
@@ -626,7 +626,7 @@ describe('turn engine', () => {
     expect(h.repo.require(first.id).agentStatus).toBe('idle');
     expect(h.repo.require(first.id).unchecked).toBe(true);
     expect(errors.error).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it('records harness-reported spend when a hard cap stops an opencode turn', async () => {
     const h = fresh(() => []);
@@ -674,7 +674,7 @@ describe('turn engine', () => {
     expect(h.engine.transcript(request.id).some((message) => message.text.startsWith('⏸'))).toBe(
       true,
     );
-  });
+  }, 30_000);
 
   it('runs a cell master chat read-only and appends scheduler notes', async () => {
     const h = fresh(() => defaultScript());
@@ -692,7 +692,7 @@ describe('turn engine', () => {
     expect(
       h.engine.transcript(session).some((message) => message.text.includes('Master cycle')),
     ).toBe(true);
-  });
+  }, 30_000);
 
   it('runs a separate master chat per cell session', async () => {
     const h = fresh(() => defaultScript());
@@ -712,7 +712,7 @@ describe('turn engine', () => {
     expect(
       h.engine.transcript(session).some((message) => message.text.includes('Cell cycle')),
     ).toBe(true);
-  });
+  }, 30_000);
 
   it('discards cell-owned session directories and refuses new turns', async () => {
     const h = fresh(() => defaultScript());
@@ -747,7 +747,7 @@ describe('turn engine', () => {
     await expect(h.engine.startSummary('again', summary)).rejects.toThrow(/discarded/);
     expect(existsSync(masterDir)).toBe(false);
     expect(existsSync(summaryDir)).toBe(false);
-  });
+  }, 30_000);
 
   it('removes a session directory only after a pending prepare settles', async () => {
     const h = fresh(() => defaultScript());
@@ -776,7 +776,7 @@ describe('turn engine', () => {
 
     expect(existsSync(dir)).toBe(false);
     expect(h.engine.hasLive(session)).toBe(false);
-  });
+  }, 30_000);
 
   it('leaves another live cell session alone when one is discarded', async () => {
     const h = fresh(() => []);
@@ -795,7 +795,7 @@ describe('turn engine', () => {
     expect(existsSync(requestDir(h.config, aliveSession))).toBe(true);
 
     await h.engine.discardSession(aliveSession);
-  });
+  }, 30_000);
 
   it('runs the summary generator read-only in its own session', async () => {
     const h = createHarness(
@@ -821,7 +821,7 @@ describe('turn engine', () => {
     ).toBe(true);
     expect(h.engine.transcript('__master__')).toHaveLength(0);
     expect(h.repo.require(request.id).agentStatus).toBe('none');
-  });
+  }, 30_000);
 
   it('routes each request through its cell harness', async () => {
     const h = fresh((text) => [initLine('sess-routed'), textLine(`heard: ${text}`), resultLine()]);
@@ -843,7 +843,7 @@ describe('turn engine', () => {
     expect(h.opencode.sessions).toHaveLength(1);
     expect(h.opencode.sessions[0]?.requestId).toBe(openRequest.id);
     expect(h.opencode.sessions[0]?.model).toBe('opencode-go/deepseek-v4.1-flash');
-  });
+  }, 30_000);
 
   it('uses the default harness for null cells, setup, and unassigned master', async () => {
     const h = fresh(() => defaultScript());
@@ -865,7 +865,7 @@ describe('turn engine', () => {
     await master.promise;
     await settle();
     expect(h.harness.sessions).toHaveLength(3);
-  });
+  }, 30_000);
 
   it('routes a summary session through its cell harness', async () => {
     const h = fresh(() => defaultScript());
@@ -877,7 +877,7 @@ describe('turn engine', () => {
     expect(h.opencode.sessions).toHaveLength(1);
     expect(h.opencode.sessions[0]).toMatchObject({ scope: 'master' });
     expect(h.harness.sessions).toHaveLength(0);
-  });
+  }, 30_000);
 
   it('discards the old process and session when a cell harness changes', async () => {
     const h = fresh((text) => [initLine('sess-open'), textLine(`heard: ${text}`), resultLine()]);
@@ -899,7 +899,7 @@ describe('turn engine', () => {
     expect(h.harness.sessions).toHaveLength(1);
     expect(h.harness.sessions[0]?.sessionId).toBeNull();
     expect(h.engine.transcript(request.id).length).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   it('runs a request override on the other adapter and skips cell model defaults', async () => {
     const h = fresh((text) => [initLine('sess-override'), textLine(`heard: ${text}`), resultLine()]);
@@ -936,7 +936,7 @@ describe('turn engine', () => {
       model: 'cell-model',
       effort: 'high',
     });
-  });
+  }, 30_000);
 
   it('discards the old process and session when a request harness changes', async () => {
     const h = fresh((text) => [initLine('sess-request-switch'), textLine(`heard: ${text}`), resultLine()]);
@@ -962,7 +962,7 @@ describe('turn engine', () => {
       harness: 'opencode',
       sessionId: 'sess-request-switch',
     });
-  });
+  }, 30_000);
 
   it.skipIf(process.platform === 'win32')(
     'writes request state with owner-only permissions',
@@ -981,7 +981,7 @@ describe('turn engine', () => {
       expect(modeOf(path.join(dir, 'session.json'))).toBe(0o600);
       expect(modeOf(path.join(dir, 'transcript.json'))).toBe(0o600);
       expect(readdirSync(dir).filter((name) => name.includes('.tmp-'))).toEqual([]);
-    },
+    }, 30_000,
   );
 
   it.skipIf(process.platform === 'win32')(
@@ -1022,7 +1022,7 @@ describe('turn engine', () => {
         h.engine.transcript(request.id).some((message) => message.text === 'old'),
       ).toBe(true);
       expect(readdirSync(dir).filter((name) => name.includes('.tmp-'))).toEqual([]);
-    },
+    }, 30_000,
   );
 
   it('treats missing conversation state as empty without reporting', () => {
@@ -1037,7 +1037,7 @@ describe('turn engine', () => {
     expect(existsSync(requestDir(h.config, request.id))).toBe(false);
 
     warn.mockRestore();
-  });
+  }, 30_000);
 
   it('reports but does not move a corrupt transcript', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1066,7 +1066,7 @@ describe('turn engine', () => {
     expect(warn).toHaveBeenCalledTimes(1);
 
     warn.mockRestore();
-  });
+  }, 30_000);
 
   it.skipIf(process.platform === 'win32')(
     'preserves a corrupt transcript before the next write',
@@ -1098,7 +1098,7 @@ describe('turn engine', () => {
       ]);
 
       warn.mockRestore();
-    },
+    }, 30_000,
   );
 
   it('quarantines a corrupt session file during a turn', async () => {
@@ -1136,7 +1136,7 @@ describe('turn engine', () => {
     expect(names.filter((name) => name.includes('.tmp-'))).toEqual([]);
 
     warn.mockRestore();
-  });
+  }, 30_000);
 
   it.skipIf(process.platform === 'win32')(
     'quarantines a transcript path that is not a regular file',
@@ -1168,7 +1168,7 @@ describe('turn engine', () => {
       ]);
 
       warn.mockRestore();
-    },
+    }, 30_000,
   );
 
   it('runs a separate setup chat for the cell wizard', async () => {
@@ -1194,7 +1194,7 @@ describe('turn engine', () => {
         message.text.includes('never use an interactive question tool'),
       ),
     ).toBe(true);
-  });
+  }, 30_000);
 
   it('refuses every new turn before mutating state when a spend cap is active', async () => {
     let active: SpendPause | null = {
@@ -1244,7 +1244,7 @@ describe('turn engine', () => {
     await settle();
     expect(h.repo.require(request.id).clarifyStarted).toBe(true);
     expect(h.harness.sessions).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('pauses one cell without blocking another and resumes when the cap clears', async () => {
     const paused: SpendPause = {
@@ -1285,7 +1285,7 @@ describe('turn engine', () => {
     await alphaTurn.promise;
     await settle();
     expect(h.repo.require(alphaRequest.id).clarifyStarted).toBe(true);
-  });
+  }, 30_000);
 
   it('marks a request started when its first message is sent', async () => {
     const h = fresh(() => defaultScript());
@@ -1296,7 +1296,7 @@ describe('turn engine', () => {
     await settle();
 
     expect(h.repo.require(request.id).clarifyStarted).toBe(true);
-  });
+  }, 30_000);
 
   it('ends a live turn when the request is disposed', async () => {
     const h = fresh(() => []);
@@ -1313,7 +1313,7 @@ describe('turn engine', () => {
     expect(h.harness.process?.killed).toBe(true);
     expect(h.engine.hasLive(request.id)).toBe(false);
     expect(turn.events.find((event) => event.t === 'done')).toBeTruthy();
-  });
+  }, 30_000);
 
   it('resumes the saved session id on the next spawn', async () => {
     const h = fresh(() => [initLine('sess-persist'), resultLine()]);
@@ -1330,7 +1330,7 @@ describe('turn engine', () => {
 
     expect(h.harness.sessions).toHaveLength(2);
     expect(h.harness.sessions[1]?.sessionId).toBe('sess-persist');
-  });
+  }, 30_000);
 
   it('forgets only a saved session id, keeping the transcript and usage', async () => {
     const h = fresh(() => [
@@ -1364,14 +1364,14 @@ describe('turn engine', () => {
     await settle();
     expect(h.harness.sessions).toHaveLength(2);
     expect(h.harness.sessions[1]?.sessionId).toBeNull();
-  });
+  }, 30_000);
 
   it('clears no session when none was saved', () => {
     const h = fresh(() => []);
     const request = h.repo.create({ title: 'Never started' });
 
     expect(h.engine.clearSavedSession(request.id)).toBe(false);
-  });
+  }, 30_000);
 
   it('uses the configured default model when no request or cell model is set', async () => {
     const h = fresh(() => defaultScript());
@@ -1388,7 +1388,7 @@ describe('turn engine', () => {
     expect(h.harness.sessions[0]).toMatchObject({
       model: 'opencode-go/deepseek-v4.1-flash',
     });
-  });
+  }, 30_000);
 
   it('passes the cell auto-compaction percentage to request sessions only', async () => {
     let cellId = '';
@@ -1419,7 +1419,7 @@ describe('turn engine', () => {
     expect(h.harness.sessions[1]).toMatchObject({ scope: 'request', autocompactPercent: 80 });
     expect(h.harness.sessions[2]).toMatchObject({ scope: 'master', autocompactPercent: null });
     expect(h.harness.sessions[3]).toMatchObject({ scope: 'setup', autocompactPercent: null });
-  });
+  }, 30_000);
 
   it('uses cell model and effort defaults, with request overrides winning', async () => {
     const h = createHarness(defaultScript, () => ({
@@ -1445,7 +1445,7 @@ describe('turn engine', () => {
     await second.promise;
     await settle();
     expect(h.harness.sessions[1]).toMatchObject({ model: 'request-model', effort: 'low' });
-  });
+  }, 30_000);
 
   it('transitions on the dispatch kickoff and tells the agent not to push', async () => {
     const h = fresh(() => defaultScript());
@@ -1458,7 +1458,7 @@ describe('turn engine', () => {
     expect(h.repo.require(request.id).state).toBe('dispatch');
     expect(h.repo.require(request.id).branch).toBeNull();
     expect(h.harness.process?.messages[0]).toContain('Do not push');
-  });
+  }, 30_000);
 
   it('keeps the knowledge-base session read-only with no request scope', async () => {
     const h = fresh(() => defaultScript());
@@ -1475,7 +1475,7 @@ describe('turn engine', () => {
     expect(done?.t).toBe('done');
     if (done?.t === 'done') expect(done.request).toBeNull();
     expect(h.engine.hasLive(KB_SESSION_ID)).toBe(false);
-  });
+  }, 30_000);
 
   it('surfaces an agent exit as an error instead of hanging', async () => {
     const h = fresh(() => []);
@@ -1492,7 +1492,7 @@ describe('turn engine', () => {
     expect(error?.t).toBe('error');
     expect(h.repo.require(request.id).agentStatus).toBe('idle');
     expect(h.engine.hasLive(request.id)).toBe(false);
-  });
+  }, 30_000);
 
   it('includes recent child stderr when a process exits early', async () => {
     const h = fresh(() => []);
@@ -1516,7 +1516,7 @@ describe('turn engine', () => {
         .transcript(request.id)
         .some((message) => message.text.includes('authentication failed: no credentials')),
     ).toBe(true);
-  });
+  }, 30_000);
 
   it('surfaces a harness-reported error result once and persists it', async () => {
     const errorSpy = vi.fn();
@@ -1566,7 +1566,7 @@ describe('turn engine', () => {
     expect(
       h.usage.query({}).byCellSegment.find((row) => row.segment === 'plan'),
     ).toMatchObject({ turns: 1 });
-  });
+  }, 30_000);
 
   it('reports a harness error result as one failed-turn event', async () => {
     const failures: TurnFailureNotification[] = [];
@@ -1593,7 +1593,7 @@ describe('turn engine', () => {
       reason: 'harness error result',
     });
     expect(failures[0]?.occurredAt).toEqual(expect.any(Number));
-  });
+  }, 30_000);
 
   it('reports a process exit with only its code, not stderr', async () => {
     const failures: TurnFailureNotification[] = [];
@@ -1613,7 +1613,7 @@ describe('turn engine', () => {
       reason: 'process exited with code 7',
     });
     expect(JSON.stringify(failures)).not.toContain('super-secret');
-  });
+  }, 30_000);
 
   it('reports a timeout as a failure and never forwards stderr', async () => {
     const failures: TurnFailureNotification[] = [];
@@ -1627,7 +1627,7 @@ describe('turn engine', () => {
     expect(failures).toHaveLength(1);
     expect(failures[0]?.source).toBe('engine.timeout');
     expect(failures[0]?.reason).toMatch(/^timeout after /);
-  });
+  }, 30_000);
 
   it('reports an engine exception without raw error text', async () => {
     const failures: TurnFailureNotification[] = [];
@@ -1658,7 +1658,7 @@ describe('turn engine', () => {
         .transcript(request.id)
         .some((message) => message.kind === 'text' && message.text.startsWith('⚠')),
     ).toBe(true);
-  });
+  }, 30_000);
 
   it('resolves the turn promise when the harness spawn throws', async () => {
     const failures: TurnFailureNotification[] = [];
@@ -1679,7 +1679,7 @@ describe('turn engine', () => {
     });
     expect(turn.events.filter((event) => event.t === 'done')).toHaveLength(1);
     expect(h.repo.require(request.id).agentStatus).toBe('idle');
-  });
+  }, 30_000);
 
   it('does not report successful, cancelled, or non-request turns', async () => {
     const failures: TurnFailureNotification[] = [];
@@ -1700,7 +1700,7 @@ describe('turn engine', () => {
     await settle();
 
     expect(failures).toHaveLength(0);
-  });
+  }, 30_000);
 
   it('does not let a throwing failure hook change the turn outcome', async () => {
     const errorSpy = vi.fn();
@@ -1725,7 +1725,7 @@ describe('turn engine', () => {
     expect(failures).toHaveLength(0);
     expect(turn.events.some((event) => event.t === 'done')).toBe(true);
     expect(errorSpy.mock.calls.some(([source]) => source === 'notifications.event')).toBe(true);
-  });
+  }, 30_000);
 
   it('does not report a successful result as an error', async () => {
     const errorSpy = vi.fn();
@@ -1741,7 +1741,7 @@ describe('turn engine', () => {
     expect(h.engine.transcript(request.id).some((message) => message.text.startsWith('⚠'))).toBe(
       false,
     );
-  });
+  }, 30_000);
 
   it('persists a fallback warning when an error result carries no text', async () => {
     const h = freshWithErrors(() => [initLine('sess-empty-error'), errorResultLine()], {
@@ -1759,7 +1759,7 @@ describe('turn engine', () => {
     expect(
       h.engine.transcript(request.id).filter((message) => message.text === '⚠ agent reported an error'),
     ).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('suppresses duplicate error events and a late exit', async () => {
     const errorSpy = vi.fn();
@@ -1784,7 +1784,7 @@ describe('turn engine', () => {
       .filter((message) => message.kind === 'text' && message.text.startsWith('⚠'));
     expect(warnings.map((message) => message.text)).toEqual(['⚠ first failure']);
     expect(turn.events.filter((event) => event.t === 'done')).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('persists a repeated identical error once per turn', async () => {
     const h = freshWithErrors(
@@ -1805,7 +1805,7 @@ describe('turn engine', () => {
     ).toHaveLength(2);
     expect(first.events.filter((event) => event.t === 'error')).toHaveLength(1);
     expect(second.events.filter((event) => event.t === 'error')).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('persists and logs an OpenCode error event once', async () => {
     const errorSpy = vi.fn();
@@ -1836,7 +1836,7 @@ describe('turn engine', () => {
       request: request.id,
     });
     expect(turn.events.filter((event) => event.t === 'done')).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('times out a silent turn and emits an error plus done', async () => {
     const h = fresh(() => []);
@@ -1878,7 +1878,7 @@ describe('turn engine', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it('honors a per-cell turn ceiling and names the request and value', async () => {
     let cellId = '';
@@ -1911,7 +1911,7 @@ describe('turn engine', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it('falls back to the brain-wide ceiling when a cell has no override', async () => {
     const h = fresh(() => []);
@@ -1935,7 +1935,7 @@ describe('turn engine', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it('names a cell session when a master turn times out under its cell ceiling', async () => {
     let cellId = '';
@@ -1963,7 +1963,7 @@ describe('turn engine', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 });
 
 describe('agent log', () => {
@@ -2004,7 +2004,7 @@ describe('agent log', () => {
     expect(
       readFileSync(path.join(requestDir(h.config, request.id), 'transcript.json'), 'utf8'),
     ).not.toContain('RAW_');
-  });
+  }, 30_000);
 
   it('replays buffered raw lines before live lines', async () => {
     const h = fresh(() => []);
@@ -2032,7 +2032,7 @@ describe('agent log', () => {
     await settle();
     await turn.promise;
     await settle();
-  });
+  }, 30_000);
 
   it('bounds the raw line count and keeps the newest lines', async () => {
     const h = fresh(() => []);
@@ -2061,7 +2061,7 @@ describe('agent log', () => {
     await settle();
     await turn.promise;
     await settle();
-  });
+  }, 30_000);
 
   it('bounds the raw byte total when lines are large', async () => {
     const h = fresh(() => []);
@@ -2090,7 +2090,7 @@ describe('agent log', () => {
     await settle();
     await turn.promise;
     await settle();
-  });
+  }, 30_000);
 
   it('clears the raw buffer when the turn ends', async () => {
     const h = fresh(() => []);
@@ -2126,7 +2126,7 @@ describe('agent log', () => {
     await settle();
     await second.promise;
     await settle();
-  });
+  }, 30_000);
 
   it('never forwards raw lines to the error sink', async () => {
     const calls: Array<Record<string, unknown>> = [];
@@ -2147,7 +2147,7 @@ describe('agent log', () => {
 
     expect(calls).toEqual([]);
     expect(JSON.stringify(calls)).not.toContain('RAW_');
-  });
+  }, 30_000);
 });
 
 describe('request worktree branches', () => {
@@ -2197,7 +2197,7 @@ describe('request worktree branches', () => {
         stage: 'inspect',
       }),
     ]);
-  });
+  }, 30_000);
 
   it('reuses a legacy sbox/<id> branch and keeps it in the dispatch prompt', async () => {
     const h = fresh();
@@ -2340,7 +2340,7 @@ describe('terminal legacy branch cleanup', () => {
     await expect(h.engine.dispose(request.id)).resolves.toBeUndefined();
     expect(calls).toEqual([]);
     expect(h.repo.require(request.id).branch).toBe(`sbox/${request.id}`);
-  });
+  }, 30_000);
 });
 
 describe('interactive harness session resolution', () => {
@@ -2368,5 +2368,5 @@ describe('interactive harness session resolution', () => {
     const third = await h.engine.prepareInteractive(request.id);
     expect(third.sessionId).toBe(first.sessionId);
     expect(h.harness.sessions.at(-1)?.sessionStarted).toBe(true);
-  });
+  }, 30_000);
 });

@@ -144,6 +144,7 @@ describe('per-request git worktrees', () => {
     expect(ref).toBe(legacySha);
   }, 30_000);
 
+  // ensureWorktree can spawn git, but this input returns before it does; bound conservatively.
   it('falls back silently when a request has no target repo', async () => {
     const base = tempDir();
     const scratchDir = path.join(base, 'scratch');
@@ -160,8 +161,9 @@ describe('per-request git worktrees', () => {
 
     expect(result).toEqual({ cwd: scratchDir, branch: null, isolated: false });
     expect(calls).toEqual([]);
-  });
+  }, 30_000);
 
+  // ensureWorktree can spawn git, but this input returns before it does; bound conservatively.
   it('logs a missing target path and falls back to the scratch workdir', async () => {
     const base = tempDir();
     const scratchDir = path.join(base, 'scratch');
@@ -184,7 +186,7 @@ describe('per-request git worktrees', () => {
       context: { request: 'req-missing', targetRepo: absent, stage: 'target-missing' },
     });
     expect((calls[0]?.error as Error).message).toContain('does not exist');
-  });
+  }, 30_000);
 
   it('logs a non-repo target and falls back to the scratch workdir', async () => {
     const base = tempDir();
@@ -208,7 +210,7 @@ describe('per-request git worktrees', () => {
       context: { request: 'req-plain', targetRepo: plain, stage: 'inspect' },
     });
     expect((calls[0]?.error as Error).message).toContain('not a git repository');
-  });
+  }, 30_000);
 
   it('treats a bare repository as not a work tree', async () => {
     const base = tempDir();
@@ -328,7 +330,7 @@ describe('per-request git worktrees', () => {
     });
 
     expect(result).toEqual({ cwd: scratchDir, branch: null, isolated: false });
-  });
+  }, 30_000);
 });
 
 describe('worktree removal helper', () => {
@@ -374,5 +376,5 @@ describe('worktree removal helper', () => {
       }),
     ).resolves.toBeUndefined();
     expect(existsSync(dir)).toBe(true);
-  });
+  }, 30_000);
 });

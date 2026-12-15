@@ -228,7 +228,7 @@ describe('MasterService', () => {
     expect(notes.some((text) => text.includes('Prodded'))).toBe(true);
     expect(notes.some((text) => text.includes('Moved'))).toBe(true);
     expect(notes.some((text) => text.includes('Master cycle'))).toBe(true);
-  });
+  }, 30_000);
 
   it('reports a master turn failure and ignores an expected spend refusal', async () => {
     const fixture = setup();
@@ -270,7 +270,7 @@ describe('MasterService', () => {
 
     await runEnabledCells(second);
     expect(second.masterErrors).toHaveLength(0);
-  });
+  }, 30_000);
 
   it('reports a failure in the completion handler', async () => {
     const fixture = setup();
@@ -290,7 +290,7 @@ describe('MasterService', () => {
       requestId: request.id,
       segment: 'implement',
     });
-  });
+  }, 30_000);
 
   it('skips fresh, live, and disabled-cell queues', async () => {
     const fixture = setup();
@@ -310,7 +310,7 @@ describe('MasterService', () => {
     const disabled = await runEnabledCells(fixture);
     expect(disabled.dispatch).toBe(0);
     expect(fixture.sent).toHaveLength(0);
-  });
+  }, 30_000);
 
   it('does not treat viewing a request as activity', async () => {
     const fixture = setup();
@@ -322,7 +322,7 @@ describe('MasterService', () => {
 
     const result = await runEnabledCells(fixture);
     expect(result.prodded).toBe(1);
-  });
+  }, 30_000);
 
   it('selects at most the cell concurrency from the latest segments, oldest first', async () => {
     const process = processFor((config) => {
@@ -372,7 +372,7 @@ describe('MasterService', () => {
       { action: 'send', id: planningOld.id },
     ]);
     expect(fixture.repo.require(planningNew.id).state).toBe('clarify');
-  });
+  }, 30_000);
 
   it('starts the whole selected batch and returns before any turn settles', async () => {
     const fixture = setup();
@@ -408,7 +408,7 @@ describe('MasterService', () => {
 
     for (const release of pending) release();
     await settleMaster();
-  });
+  }, 30_000);
 
   it('does not prod the same request twice inside the interval', async () => {
     const fixture = setup({ autoReview: false });
@@ -421,7 +421,7 @@ describe('MasterService', () => {
     const second = await runEnabledCells(fixture);
     expect(second.prodded).toBe(0);
     expect(second.skipped).toBe(1);
-  });
+  }, 30_000);
 
   it('leaves work in dispatch without autoReview or the marker', async () => {
     const noAuto = setup({ autoReview: false });
@@ -437,7 +437,7 @@ describe('MasterService', () => {
     const other = dispatchRequest(noMarker, 'Not ready', noMarker.cells.create('Other').id);
     expect((await runEnabledCells(noMarker)).reviewed).toBe(0);
     expect(noMarker.repo.require(other.id).state).toBe('dispatch');
-  });
+  }, 30_000);
 
   it('leaves requests without a cell untouched', async () => {
     const fixture = setup();
@@ -451,7 +451,7 @@ describe('MasterService', () => {
     expect(fixture.started).toHaveLength(0);
     expect(fixture.events.list().filter((event) => event.requestId === request.id)).toHaveLength(0);
     expect(fixture.repo.require(request.id).state).toBe('dispatch');
-  });
+  }, 30_000);
 
   it('keeps each cell to its own requests when every cell runs', async () => {
     const fixture = setup();
@@ -476,7 +476,7 @@ describe('MasterService', () => {
     )).toBe(true);
     const notes = (fixture.engine.note as ReturnType<typeof vi.fn>).mock.calls;
     expect(notes.every(([session]) => session !== '__master__')).toBe(true);
-  });
+  }, 30_000);
 
   it('does not prod a request reassigned after the queue snapshot', async () => {
     const fixture = setup();
@@ -504,7 +504,7 @@ describe('MasterService', () => {
       state: 'dispatch',
       cellId: beta.id,
     });
-  });
+  }, 30_000);
 
   it('records a skip event when sending the prod fails', async () => {
     const fixture = setup();
@@ -516,7 +516,7 @@ describe('MasterService', () => {
     expect(result.skipped).toBe(1);
     const skip = fixture.events.list().find((event) => event.action === 'skip');
     expect(skip?.detail).toContain('session gone');
-  });
+  }, 30_000);
 
   it('starts unplanned intake requests when the segment is enabled', async () => {
     const process = processFor((config) => {
@@ -536,7 +536,7 @@ describe('MasterService', () => {
     expect(fixture.started).toEqual([request.id]);
     expect(fixture.startTexts[0]?.text).toContain('AgentProcessSegments repository');
     expect(fixture.events.list().some((event) => event.action === 'start')).toBe(true);
-  });
+  }, 30_000);
 
   it('advances a planned request when the plan segment reports the marker', async () => {
     const process = processFor((config) => {
@@ -560,7 +560,7 @@ describe('MasterService', () => {
     expect(fixture.repo.require(request.id).state).toBe('dispatch');
     expect(fixture.sent[0]?.text).toContain('Continue grooming');
     expect(fixture.events.list().some((event) => event.action === 'advance')).toBe(true);
-  });
+  }, 30_000);
 
   it('never prods finalize even when the segment is enabled', async () => {
     const process = processFor((config) => {
@@ -585,7 +585,7 @@ describe('MasterService', () => {
     expect(fixture.engine.note).not.toHaveBeenCalled();
     expect(fixture.repo.require(first.id).state).toBe('finalize');
     expect(fixture.repo.require(second.id).state).toBe('finalize');
-  });
+  }, 30_000);
 
   it('does not let an enabled finalize backlog take the cell concurrency', async () => {
     const process = processFor((config) => {
@@ -612,7 +612,7 @@ describe('MasterService', () => {
       fixture.events.list().filter((event) => event.requestId === waitingToIndex.id),
     ).toEqual([]);
     expect(fixture.repo.require(waitingToIndex.id).state).toBe('finalize');
-  });
+  }, 30_000);
 
   it('runs finishing segments before planning and intake work', async () => {
     const process = processFor((config) => {
@@ -640,7 +640,7 @@ describe('MasterService', () => {
       { action: 'send', id: planning.id },
       { action: 'start', id: raw.id },
     ]);
-  });
+  }, 30_000);
 
   it('uses a cell’s own process instead of the global template', async () => {
     const global = processFor((config) => {
@@ -668,7 +668,7 @@ describe('MasterService', () => {
     const notes = (fixture.engine.note as ReturnType<typeof vi.fn>).mock.calls;
     expect(notes.some(([session]) => session === `__master__:${cell.id}`)).toBe(true);
     expect(notes.every(([session]) => session !== '__master__')).toBe(true);
-  });
+  }, 30_000);
 
   it('respects a cell concurrency cap before prodding more work', async () => {
     const fixture = setup();
@@ -688,7 +688,7 @@ describe('MasterService', () => {
     age(fixture, request.id, 2 * 60_000);
     const allowed = await runEnabledCells(fixture);
     expect(allowed.prodded).toBe(1);
-  });
+  }, 30_000);
 
   it('serializes a merge segment with its own concurrency cap', async () => {
     const process = processFor((config) => {
@@ -717,7 +717,7 @@ describe('MasterService', () => {
     age(fixture, waiting.id, 2 * 60_000);
     const allowed = await runEnabledCells(fixture);
     expect(allowed.prodded).toBe(1);
-  });
+  }, 30_000);
 
   it('selects only the segment cap in one parallel batch', async () => {
     const process = processFor((config) => {
@@ -739,7 +739,7 @@ describe('MasterService', () => {
 
     expect(result.prodded).toBe(1);
     expect(fixture.turns).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('creates follow-up requests once per unique callout', async () => {
     const process = processFor((config) => {
@@ -780,7 +780,7 @@ describe('MasterService', () => {
     expect(
       fixture.repo.list().filter((item) => item.title === 'Add metrics' || item.title === 'Write docs'),
     ).toHaveLength(2);
-  });
+  }, 30_000);
 
   it('does not resurrect activity when a cell is deleted before a turn settles', async () => {
     const process = processFor((config) => {
@@ -816,7 +816,7 @@ describe('MasterService', () => {
     expect(fixture.events.list({ cellId: cell.id })).toHaveLength(0);
     expect(fixture.repo.list().filter((item) => item.title === 'Orphan')).toHaveLength(0);
     expect(fixture.engine.note).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it('carries the source harness and target repo into follow-ups', async () => {
     const repoUrl = 'https://github.com/example/repo';
@@ -845,7 +845,7 @@ describe('MasterService', () => {
       harness: 'opencode',
       targetRepo: repoUrl,
     });
-  });
+  }, 30_000);
 });
 
 describe('MasterScheduler', () => {
@@ -902,7 +902,7 @@ describe('MasterScheduler', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it('reports a scheduler cycle rejection', async () => {
     vi.useFakeTimers();
@@ -938,7 +938,7 @@ describe('MasterScheduler', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it('skips a tick while a cell run is still in flight', async () => {
     vi.useFakeTimers();
@@ -992,7 +992,7 @@ describe('MasterScheduler', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it('does not create an unassigned timer when no cells exist', async () => {
     vi.useFakeTimers();
@@ -1022,7 +1022,7 @@ describe('MasterScheduler', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it('skips a paused cell once, then resumes without per-tick spam', async () => {
     let pause: SpendPause | null = {
@@ -1077,7 +1077,7 @@ describe('MasterScheduler', () => {
       expect.any(String),
       expect.stringContaining('Resumed new work'),
     );
-  });
+  }, 30_000);
 
   it('does not advance or add follow-ups when a cap stops the turn', async () => {
     const process = processFor((config) => {
@@ -1119,7 +1119,7 @@ describe('MasterScheduler', () => {
       expect.anything(),
       expect.stringContaining('Moved'),
     );
-  });
+  }, 30_000);
 
   it('treats an admission race as a quiet skipped candidate', async () => {
     const errors = { error: vi.fn() };
@@ -1154,7 +1154,7 @@ describe('MasterScheduler', () => {
       expect.anything(),
       expect.stringContaining('Could not run'),
     );
-  });
+  }, 30_000);
 
   it('coalesces concurrent run-now calls for one cell', async () => {
     const base = tmpDir('sched');
@@ -1186,5 +1186,5 @@ describe('MasterScheduler', () => {
     release(result);
     expect(await first).toBe(result);
     expect(await second).toBe(result);
-  });
+  }, 30_000);
 });

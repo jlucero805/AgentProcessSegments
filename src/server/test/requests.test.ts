@@ -31,7 +31,7 @@ describe('request repository', () => {
     expect(request.cellId).toBeNull();
     expect(request.harness).toBeNull();
     expect(request.createdAt).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   it('encodes arrays, booleans, and nulls on edit', () => {
     const { repo } = fresh();
@@ -61,7 +61,7 @@ describe('request repository', () => {
     expect(cleared.digest).toBeNull();
     expect(cleared.harness).toBeNull();
     expect(cleared.skills).toEqual(['pstack', 'tdd']);
-  });
+  }, 30_000);
 
   it('enforces the transition table and reports the reason', () => {
     const { repo } = fresh();
@@ -78,7 +78,7 @@ describe('request repository', () => {
     expect(repo.transition(request.id, 'review').state).toBe('review');
     expect(repo.transition(request.id, 'finalize').state).toBe('finalize');
     expect(repo.transition(request.id, 'done').state).toBe('done');
-  });
+  }, 30_000);
 
   it('throws NOT_FOUND for a missing request', () => {
     const { repo } = fresh();
@@ -88,7 +88,7 @@ describe('request repository', () => {
     } catch (error) {
       expect((error as RequestError).code).toBe('NOT_FOUND');
     }
-  });
+  }, 30_000);
 
   it('filters by intake view, state, and cell', () => {
     const { repo, cells } = fresh();
@@ -105,7 +105,7 @@ describe('request repository', () => {
     expect(repo.list({ cellId: null }).map((r) => r.id).sort()).toEqual(
       [intake.id, started.id].sort(),
     );
-  });
+  }, 30_000);
 
   it('accumulates run ids and status flags', () => {
     const { repo } = fresh();
@@ -125,7 +125,7 @@ describe('request repository', () => {
 
     repo.setBranch(request.id, 'sbox/abc');
     expect(repo.require(request.id).branch).toBe('sbox/abc');
-  });
+  }, 30_000);
 
   it('does not count unseen-badge changes as activity', () => {
     const { repo } = fresh();
@@ -139,5 +139,5 @@ describe('request repository', () => {
     } finally {
       clock.mockRestore();
     }
-  });
+  }, 30_000);
 });

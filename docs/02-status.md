@@ -640,7 +640,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2210 vitest cases (one environmental root-skip): 1422 server across 72 files and 788 web across 50 files.
+- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -679,9 +679,12 @@ built and vended by the brain; real-CLI verification is still pending.
   — must pass a third `it` argument. `test/test-timeout-guard.test.ts` enforces it and
   names the file and test. It resolves same-file test-registration aliases such as
   `const posixIt = it.skipIf(...)` and follows local `src/server` imports/re-exports and
-  class wrappers transitively; higher-order passing (such as `promisify(fn)`),
-  reflection/dynamic dispatch, object-literal methods, third-party module internals,
-  imported/modifier test aliases, and assignments after declaration remain out of reach.
+  class wrappers transitively. It also treats a direct local
+  `util.promisify(<spawn API>)` binding as spawning. Arbitrary higher-order passing
+  (such as callbacks, or promisifying through a computed/aliased expression),
+  reflection/dynamic dispatch, computed method names, object-literal methods,
+  third-party module internals, imported/modifier test aliases, and assignments after
+  declaration remain out of reach.
   Permission assertions share one helper: `src/server/test/tmp.ts` owns `modeOf(target)`, and
   `src/server/test/tmp.test.ts` rejects local copies plus inline `.mode & 0o777` / `0x1ff` /
   `511` masks. `scripts/grant-github-scope.test.mjs` keeps its own local helper and guards it

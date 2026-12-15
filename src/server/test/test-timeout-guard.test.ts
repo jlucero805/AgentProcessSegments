@@ -28,6 +28,7 @@ const CHILD_PROCESS_APIS = new Set([
   'fork',
 ]);
 const RUN_PROCESS_MODULES = new Set(['./run-process', './run-process.js']);
+const UTIL_MODULES = new Set(['node:util', 'util']);
 
 interface SpawnNames {
   /** Identifiers called directly, e.g. `runProcess` or an aliased `git`. */
@@ -56,16 +57,17 @@ export interface TimeoutOffender {
  *
  * Spawn detection follows direct `node:child_process`/`node-pty`/`runProcess`/`makeApp`
  * calls, same-file wrappers, relative imports/re-exports under `src/server`, class
- * constructors and methods reached through constructed instances, and local helper
- * aliases. A function that constructs a class with spawn-capable methods is also treated
- * as spawn-capable, so a test using a daemon or store factory is covered. Test
- * registrations resolve same-file aliases such as `const posixIt = it.skipIf(...)`.
+ * constructors and methods reached through constructed instances, local helper
+ * aliases, and direct `util.promisify(<spawn API>)` bindings. A function that
+ * constructs a class with spawn-capable methods is also treated as spawn-capable, so a
+ * test using a daemon or store factory is covered. Test registrations resolve same-file
+ * aliases such as `const posixIt = it.skipIf(...)`.
  *
- * Higher-order passing (for example `promisify(execFile)` or callbacks passed to a
- * helper), reflection/dynamic dispatch, object-literal methods, third-party module
- * internals, imported/modifier test-registration aliases, and assignments after
- * declaration stay out of static reach. The four integration files are covered
- * wholesale regardless of body.
+ * Arbitrary higher-order passing (callbacks passed to a helper or promisifying an API
+ * through a computed/aliased expression), reflection/dynamic dispatch, computed method
+ * names, object-literal methods, third-party module internals, imported/modifier
+ * test-registration aliases, and assignments after declaration stay out of static
+ * reach. The four integration files are covered wholesale regardless of body.
  */
 const PTY_MODULES = new Set(['node-pty']);
 const PTY_SPAWN_APIS = new Set(['spawn']);
@@ -104,11 +106,33 @@ function calleeParts(expression: ts.Expression): string[] | null {
 function spawnNames(sourceFile: ts.SourceFile): SpawnNames {
   const direct = new Set(['makeApp']);
   const namespaces = new Set<string>();
+  const spawnApis = new Set<string>();
+  const promisifyBindings = new Set<string>();
+  const promisifyNamespaces = new Set<string>();
 
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement)) continue;
     const moduleSpecifier = statement.moduleSpecifier;
     if (!ts.isStringLiteral(moduleSpecifier)) continue;
+    const importClause = statement.importClause;
+    if (importClause === undefined) continue;
+    const bindings = importClause.namedBindings;
+
+    if (UTIL_MODULES.has(moduleSpecifier.text)) {
+      if (bindings === undefined) continue;
+      if (ts.isNamespaceImport(bindings)) {
+        promisifyNamespaces.add(bindings.name.text);
+        continue;
+      }
+      if (!ts.isNamedImports(bindings)) continue;
+      for (const element of bindings.elements) {
+        if ((element.propertyName ?? element.name).text === 'promisify') {
+          promisifyBindings.add(element.name.text);
+        }
+      }
+      continue;
+    }
+
     const childProcess = CHILD_PROCESS_MODULES.has(moduleSpecifier.text);
     const pty = PTY_MODULES.has(moduleSpecifier.text);
     const runProcess = RUN_PROCESS_MODULES.has(moduleSpecifier.text);
@@ -116,13 +140,10 @@ function spawnNames(sourceFile: ts.SourceFile): SpawnNames {
     if (!processModule && !runProcess) continue;
     const apis = pty ? PTY_SPAWN_APIS : CHILD_PROCESS_APIS;
 
-    const importClause = statement.importClause;
-    if (importClause === undefined) continue;
     if (processModule && importClause.name !== undefined) {
       namespaces.add(importClause.name.text);
     }
 
-    const bindings = importClause.namedBindings;
     if (bindings === undefined) continue;
     if (processModule && ts.isNamespaceImport(bindings)) {
       namespaces.add(bindings.name.text);
@@ -133,9 +154,48 @@ function spawnNames(sourceFile: ts.SourceFile): SpawnNames {
       const imported = (element.propertyName ?? element.name).text;
       if (processModule && apis.has(imported)) {
         direct.add(element.name.text);
+        spawnApis.add(element.name.text);
       }
       if (runProcess && imported === 'runProcess') {
         direct.add(element.name.text);
+      }
+    }
+  }
+
+  const isPromisify = (expression: ts.Expression): boolean => {
+    const parts = calleeParts(expression);
+    if (parts === null) return false;
+    if (parts.length === 1) return promisifyBindings.has(parts[0] ?? '');
+    return (
+      parts.length === 2 &&
+      promisifyNamespaces.has(parts[0] ?? '') &&
+      parts[1] === 'promisify'
+    );
+  };
+  const isPromisifiableSpawnApi = (expression: ts.Expression): boolean => {
+    const parts = calleeParts(unwrapExpression(expression));
+    if (parts === null) return false;
+    if (parts.length === 1) return spawnApis.has(parts[0] ?? '');
+    return (
+      parts.length === 2 &&
+      namespaces.has(parts[0] ?? '') &&
+      ALL_SPAWN_APIS.has(parts[1] ?? '')
+    );
+  };
+
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name) || declaration.initializer === undefined) {
+        continue;
+      }
+      const initializer = unwrapExpression(declaration.initializer);
+      if (!ts.isCallExpression(initializer) || !isPromisify(initializer.expression)) {
+        continue;
+      }
+      const wrapped = initializer.arguments[0];
+      if (wrapped !== undefined && isPromisifiableSpawnApi(wrapped)) {
+        direct.add(declaration.name.text);
       }
     }
   }
@@ -900,6 +960,54 @@ describe('server test timeout source guard', () => {
       'default import',
       'namespace import',
       're-exported helper',
+    ]);
+  });
+
+  it('follows local promisified spawn aliases in local and imported helpers', () => {
+    const offenders = scanSources(
+      new Map([
+        [
+          'fixture.test.ts',
+          [
+            "import { it } from 'vitest';",
+            "import { execFile as gitExec } from 'node:child_process';",
+            "import { promisify as wrap } from 'node:util';",
+            "import { runGit, runGitTwoHop } from './helper.js';",
+            "import { pure } from './unrelated.js';",
+            'const git = wrap(gitExec);',
+            "it('local promisified alias', () => { git('git', ['status']); });",
+            "it('imported promisified alias', () => { runGit(); });",
+            "it('imported two-hop promisified alias', () => { runGitTwoHop(); });",
+            "it('bounded imported promisified alias', () => { runGit(); }, 30_000);",
+            "it('unrelated promisify helper', () => { expect(pure()).toBe(1); });",
+          ].join('\n'),
+        ],
+        [
+          'helper.ts',
+          [
+            "import * as cp from 'node:child_process';",
+            "import * as util from 'util';",
+            'const exec = util.promisify(cp.execFile);',
+            "export function runGit() { return exec('git', ['status']); }",
+            'export function runGitTwoHop() { return runGit(); }',
+          ].join('\n'),
+        ],
+        [
+          'unrelated.ts',
+          [
+            "import { execFile } from 'node:child_process';",
+            'function promisify(fn: unknown) { return fn; }',
+            'const exec = promisify(execFile);',
+            "export function pure() { return exec('git', ['status']); }",
+          ].join('\n'),
+        ],
+      ]),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'local promisified alias',
+      'imported promisified alias',
+      'imported two-hop promisified alias',
     ]);
   });
 

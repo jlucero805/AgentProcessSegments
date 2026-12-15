@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2210 vitest cases: 1422 server across 72 files (one environmental root-skip) and 788 web across 50 files, all green.
+- 2211 vitest cases: 1423 server across 72 files (one environmental root-skip) and 788 web across 50 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + web static guards + shell + actionlint
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1422 server + 788 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1423 server + 788 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -305,9 +305,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `src/server/test/test-timeout-guard.test.ts` enforces this and names the file and
   test. It resolves same-file test-registration aliases such as
   `const posixIt = it.skipIf(...)` and follows local `src/server` imports/re-exports and
-  class wrappers transitively; higher-order passing (such as `promisify(fn)`),
-  reflection/dynamic dispatch, object-literal methods, third-party module internals,
-  imported/modifier test aliases, and assignments after declaration remain out of reach.
+  class wrappers transitively. It also treats a direct local
+  `util.promisify(<spawn API>)` binding as spawning. Arbitrary higher-order passing
+  (such as callbacks, or promisifying through a computed/aliased expression),
+  reflection/dynamic dispatch, computed method names, object-literal methods,
+  third-party module internals, imported/modifier test aliases, and assignments after
+  declaration remain out of reach.
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair

@@ -972,9 +972,9 @@ and rewrites this file, `AGENTS.md`, `docs/02-status.md`, and the `npm test` com
 matching disk during `npm test`.
 
 Do not derive the totals from `vitest list --json`: it lists each `it.each` block once
-rather than once per case and cannot see tests generated in a loop, so on this tree it
-reports 1318 server cases instead of 1407 and 707 web cases instead of 731. Neither kind
-of case appears in that list, which is why the case count is checked by a real run.
+rather than once per case and cannot see tests generated in a loop, so it under-reports
+both suites. Neither kind of case appears in that list, which is why the case count is
+checked by a real run.
 
 The root `npm test` script re-runs the full server suite under `umask 077`
 (`test:server-umask`), so a fixture that inherits permissive creation defaults fails on

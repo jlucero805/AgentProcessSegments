@@ -5,3 +5,5 @@ dist/
 *.sqlite-shm
 .DS_Store
 *.log
+# Screenshot staging (SCREENSHOT_STAGE_PREFIX in scripts/e2e/screenshot-output.mjs)
+docs/screenshots/.staging-*/

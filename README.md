@@ -159,7 +159,9 @@ capturing from a stale build.
 
 Before capturing, it also removes stale hidden working directories older than one hour from
 `docs/screenshots/`: leftover `.staging-*` capture directories. These are working
-directories a hard-killed run can leave behind, never the committed PNGs.
+directories a hard-killed run can leave behind, never the committed PNGs, and the root
+`.gitignore` ignores `docs/screenshots/.staging-*/`, so a leftover is never reported as
+untracked or picked up by a broad `git add` before the next capture sweeps it.
 
 The script exits non-zero when Puppeteer is missing, because a skipped capture is not a
 refresh of the committed images. Rerun with `--allow-missing-puppeteer` only when you

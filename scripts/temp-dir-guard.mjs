@@ -5,10 +5,28 @@ const OS_MODULES = new Set(['os', 'node:os']);
 const TEMP_DIR_NEEDLES = ['mkdtemp', ['os', 'tmpdir('].join('.')];
 /** Building a require in an ESM test exists only to launder a banned module. */
 const REQUIRE_FACTORY_NEEDLES = ['createRequire'];
+/** Node's module escape hatch has no legitimate use in an ESM test. */
+const BUILTIN_MODULE_NEEDLES = ['getBuiltinModule'];
 /** `require('node:os').tmpdir` with a dot, optional dot, or literal bracket. */
 const CHAINED_OS_REQUIRE =
   /(?<![.\w$])require\s*\(\s*['"](?:node:os|os)['"]\s*\)\s*(?:\?\.|\.)?\s*(?:tmpdir\b|\[\s*['"]tmpdir['"]\s*\])/;
+/** Dynamic imports of the os builtin are never needed by an ESM test. */
+const DYNAMIC_OS_IMPORT = /\bimport\s*\(\s*['"`](?:node:os|os)['"`]\s*\)/;
+/** Any non-literal-tmpdir bracket key after `require('node:os')`. */
+const INLINE_OS_COMPUTED =
+  /(?<![.\w$])require\s*\(\s*['"](?:node:os|os)['"]\s*\)\s*(?:\?\.)?\s*\[(?!\s*['"]tmpdir['"]\s*\])/;
+/** Computed-key destructuring from `require('node:os')`. */
+const REQUIRE_COMPUTED_DESTRUCTURE =
+  /\b(?:const|let|var)\s*\{[^}]*\[[^\]]*\][^}]*\}\s*=\s*require\(\s*['"](?:node:os|os)['"]\s*\)/;
+/** Direct literal `process.env` TMPDIR access or destructuring. */
+const DIRECT_TMPDIR_ENV = [
+  /\bprocess\s*(?:\?\.|\.)\s*env\s*(?:\?\.|\.)\s*TMPDIR\b/,
+  /\bprocess\s*(?:\?\.|\.)\s*env\s*(?:\?\.)?\s*\[\s*['"`]TMPDIR['"`]\s*\]/,
+  /\b(?:const|let|var)\s*\{[^}]*\bTMPDIR\b[^}]*\}\s*=\s*process\s*(?:\?\.|\.)\s*env\b/,
+];
 const IMPORT_FROM = /\bimport\b(?!\.)([^'"]*?)from\s*['"]([^'"]+)['"]/g;
+const IMPORT_EQUALS =
+  /\bimport\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/g;
 const REQUIRE_NAMESPACE =
   /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/g;
 const REQUIRE_DESTRUCTURE =
@@ -29,6 +47,10 @@ function osBindings(source) {
     const namespaceBinding = /^\s*\*\s+as\s+([A-Za-z_$][\w$]*)\s*(?:,|$)/.exec(clause)?.[1];
     if (defaultBinding !== undefined) bindings.push(defaultBinding);
     if (namespaceBinding !== undefined) bindings.push(namespaceBinding);
+  }
+
+  for (const match of source.matchAll(IMPORT_EQUALS)) {
+    if (OS_MODULES.has(match[2] ?? '')) bindings.push(match[1] ?? '');
   }
 
   for (const match of source.matchAll(REQUIRE_NAMESPACE)) {
@@ -56,8 +78,28 @@ export function tempDirOffenders(file, source, options) {
     if (source.includes(needle)) add(`builds a require with ${needle}`);
   }
 
+  for (const needle of BUILTIN_MODULE_NEEDLES) {
+    if (source.includes(needle)) add('uses process.getBuiltinModule');
+  }
+
   if (CHAINED_OS_REQUIRE.test(source)) {
     add('calls tmpdir inline from require("node:os")');
+  }
+
+  if (DYNAMIC_OS_IMPORT.test(source)) {
+    add('dynamically imports os');
+  }
+
+  if (INLINE_OS_COMPUTED.test(source)) {
+    add('accesses require("node:os") with a computed key');
+  }
+
+  if (REQUIRE_COMPUTED_DESTRUCTURE.test(source)) {
+    add('computed key destructured from require("node:os")');
+  }
+
+  if (DIRECT_TMPDIR_ENV.some((pattern) => pattern.test(source))) {
+    add('reads TMPDIR from process.env');
   }
 
   for (const match of source.matchAll(IMPORT_FROM)) {
@@ -77,8 +119,15 @@ export function tempDirOffenders(file, source, options) {
     if (new RegExp(`\\b${name}\\s*(?:\\?\\.|\\.)\\s*tmpdir\\b`).test(source)) {
       add(`${binding}.tmpdir is used`);
     }
-    if (new RegExp(`\\b${name}\\s*\\[\\s*['"]tmpdir['"]\\s*\\]`).test(source)) {
+    if (new RegExp(`\\b${name}\\s*(?:\\?\\.)?\\s*\\[\\s*['"]tmpdir['"]\\s*\\]`).test(source)) {
       add(`${binding}["tmpdir"] is used`);
+    }
+    if (
+      new RegExp(
+        `\\b${name}\\s*(?:\\?\\.)?\\s*\\[(?!\\s*['"]tmpdir['"]\\s*\\])`,
+      ).test(source)
+    ) {
+      add(`${binding} is accessed with a computed key`);
     }
     if (
       new RegExp(
@@ -86,6 +135,13 @@ export function tempDirOffenders(file, source, options) {
       ).test(source)
     ) {
       add(`tmpdir is destructured from ${binding}`);
+    }
+    if (
+      new RegExp(
+        `\\b(?:const|let|var)\\s*\\{[^}]*\\[[^\\]]*\\][^}]*\\}\\s*=\\s*${name}\\b`,
+      ).test(source)
+    ) {
+      add(`computed key is destructured from ${binding}`);
     }
   }
 

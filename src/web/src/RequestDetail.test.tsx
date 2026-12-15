@@ -693,6 +693,8 @@ function installSwitchingFetch(options: {
   gateRequests?: string[];
   gateUsage?: string[];
   gateClarify?: string[];
+  /** Gate manual save/transition/drop/index responses for these request ids. */
+  gateMutations?: string[];
   workflow?: (url: string) => Response | undefined;
   /** Serve a GET (for example the clarify NDJSON stream) instead of JSON. */
   stream?: (url: string) => Response | undefined;
@@ -727,10 +729,23 @@ function installSwitchingFetch(options: {
         if (method === 'PATCH') {
           const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
           patched.push(body);
+          if (options.gateMutations?.includes(requestId)) return hold(url);
           return jsonResponse({ ...options.rows[requestId], ...body });
         }
         if (options.gateRequests?.includes(requestId)) return hold(url);
         return jsonResponse(options.rows[requestId]);
+      }
+      const mutation = /^\/api\/requests\/([^/?]+)\/(transition|drop|index)$/.exec(url);
+      if (mutation && method === 'POST') {
+        const requestId = mutation[1]!;
+        if (options.gateMutations?.includes(requestId)) return hold(url);
+        const row = options.rows[requestId]!;
+        if (mutation[2] === 'transition') {
+          const body = JSON.parse(String(init?.body)) as { to: Request['state'] };
+          return jsonResponse({ ...row, state: body.to });
+        }
+        if (mutation[2] === 'drop') return jsonResponse({ ...row, state: 'dropped' });
+        return jsonResponse({ ...row, state: 'done' });
       }
       const clarify = /^\/api\/requests\/([^/?]+)\/clarify$/.exec(url);
       if (clarify) {
@@ -1055,6 +1070,155 @@ describe('RequestDetail card switching', () => {
     expect(screen.queryByDisplayValue('Unsaved first edit')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirm?' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Drop' })).toBeInTheDocument();
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  type ManualMutation = 'save' | 'transition' | 'drop' | 'index';
+  const mutationRows: Record<ManualMutation, Request> = {
+    save: first,
+    transition: { ...first, state: 'dispatch' },
+    drop: first,
+    index: { ...first, state: 'finalize', digest: 'draft' },
+  };
+  const mutationOutcomes: Record<ManualMutation, Request> = {
+    save: { ...first, title: 'First request (saved)' },
+    transition: { ...mutationRows.transition, state: 'review', title: 'First request (transitioned)' },
+    drop: { ...first, state: 'dropped', title: 'First request (dropped)' },
+    index: { ...mutationRows.index, state: 'done', title: 'First request (indexed)' },
+  };
+
+  async function triggerManualMutation(key: ManualMutation) {
+    switch (key) {
+      case 'save':
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        break;
+      case 'transition':
+        fireEvent.click(screen.getByRole('button', { name: 'Send to review' }));
+        break;
+      case 'drop':
+        fireEvent.click(screen.getByRole('button', { name: 'Drop' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Confirm?' }));
+        break;
+      case 'index':
+        fireEvent.click(screen.getByRole('button', { name: 'Index and finalize' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Confirm index?' }));
+        break;
+    }
+  }
+
+  it.each<ManualMutation>(['save', 'transition', 'drop', 'index'])(
+    'ignores a late %s response from the card the drawer already left',
+    async (key) => {
+      const onError = vi.fn();
+      const onChanged = vi.fn();
+      const { pending } = installSwitchingFetch({
+        rows: { 'req-1': mutationRows[key], 'req-2': second },
+        gateMutations: ['req-1'],
+      });
+      const view = render(drawer('req-1', onError, onChanged));
+
+      await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+      await triggerManualMutation(key);
+      await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+
+      view.rerender(drawer('req-2', onError, onChanged));
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+      // The new card starts clean even before the old mutation settles.
+      expect(screen.getByRole('button', { name: 'Save changes' })).not.toBeDisabled();
+
+      await act(async () => {
+        pending[0]!.respond(mutationOutcomes[key]);
+      });
+      expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+      expect(screen.getByDisplayValue('Second request')).toBeInTheDocument();
+      expect(screen.queryByText(mutationOutcomes[key].title)).not.toBeInTheDocument();
+      expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save changes' })).not.toBeDisabled();
+      expect(onError).not.toHaveBeenCalled();
+      expect(onChanged).toHaveBeenCalledTimes(1);
+    },
+    REQUEST_DETAIL_TEST_TIMEOUT_MS,
+  );
+
+  it.each<ManualMutation>(['save', 'transition', 'drop', 'index'])(
+    'ignores a late %s failure from the card the drawer already left',
+    async (key) => {
+      const onError = vi.fn();
+      const { pending } = installSwitchingFetch({
+        rows: { 'req-1': mutationRows[key], 'req-2': second },
+        gateMutations: ['req-1'],
+      });
+      const view = render(drawer('req-1', onError));
+
+      await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+      await triggerManualMutation(key);
+      await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+
+      view.rerender(drawer('req-2', onError));
+      await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+
+      await act(async () => {
+        pending[0]!.fail();
+      });
+      expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+      expect(screen.getByRole('button', { name: 'Save changes' })).not.toBeDisabled();
+      expect(onError).not.toHaveBeenCalled();
+    },
+    REQUEST_DETAIL_TEST_TIMEOUT_MS,
+  );
+
+  it('keeps the fresh load when a mutation from the previous visit to the same card settles', async () => {
+    const dispatchFirst = { ...first, state: 'dispatch' as const };
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': dispatchFirst, 'req-2': second },
+      gateMutations: ['req-1'],
+    });
+    const view = render(drawer('req-1'));
+
+    await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to review' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+
+    view.rerender(drawer('req-2'));
+    await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    view.rerender(drawer('req-1'));
+    await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+
+    await act(async () => {
+      pending[0]!.respond({ ...dispatchFirst, state: 'clarify', title: 'First request (stale)' });
+    });
+    expect(screen.getByDisplayValue('First request')).toBeInTheDocument();
+    expect(screen.queryByText('First request (stale)')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send to review' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dispatch' })).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('clears the saved badge and busy state when the drawer switches to another card', async () => {
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      gateMutations: ['req-1'],
+    });
+    const view = render(drawer('req-1'));
+
+    await screen.findByDisplayValue('First request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    await act(async () => {
+      pending.splice(0)[0]!.respond(first);
+    });
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    view.rerender(drawer('req-2'));
+    await screen.findByDisplayValue('Second request', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).not.toBeDisabled();
+
+    await act(async () => {
+      pending[0]!.respond({ ...first, title: 'First request (late)' });
+    });
+    expect(screen.getByDisplayValue('Second request')).toBeInTheDocument();
     expect(screen.queryByText('Saved')).not.toBeInTheDocument();
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 

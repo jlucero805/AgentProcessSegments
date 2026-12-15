@@ -118,15 +118,19 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   // effects below call them instead of every action handler.
   const [refreshToken, setRefreshToken] = useState(0);
   const [usageRefreshToken, setUsageRefreshToken] = useState(0);
-  // A workflow stream outlives the click that started it. Bump the token when
-  // the drawer moves to another request or unmounts so its events go inert.
+  // A workflow stream or manual row mutation outlives the click that started
+  // it. Bump the tokens when the drawer moves to another request or unmounts
+  // so late events, responses, and errors for the old card go inert.
   const streamToken = useRef(0);
+  const mutationToken = useRef(0);
   useEffect(() => {
     streamToken.current += 1;
+    mutationToken.current += 1;
   }, [id]);
   useEffect(
     () => () => {
       streamToken.current += 1;
+      mutationToken.current += 1;
     },
     [],
   );
@@ -192,6 +196,9 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setHarness(null);
     setSupportsEffort(true);
     setLiveText('');
+    setBusy(null);
+    setPending(null);
+    setSaved(false);
   }
 
   // A row fetched for another card must not render here, even for the tick
@@ -458,20 +465,29 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setSaved(false);
   };
 
+  // A manual mutation may resolve after the drawer moved to another card (or
+  // left and came back), so only the visit that started it may write UI state.
+  function isCurrentMutation(token: number): boolean {
+    return shownId.current === id && mutationToken.current === token;
+  }
+
   async function save() {
     if (!form || stale) return;
+    const token = mutationToken.current;
     setBusy('save');
     try {
       const saveForm = missingFormCell ? { ...form, cellId: '' } : form;
       const updated = await api.patchRequest(id, patchFromForm(saveForm, digest));
-      setRequest(updated);
-      setForm(formFromRequest(updated));
-      setSaved(true);
+      if (isCurrentMutation(token)) {
+        setRequest(updated);
+        setForm(formFromRequest(updated));
+        setSaved(true);
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentMutation(token)) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (isCurrentMutation(token)) setBusy(null);
     }
   }
 
@@ -530,47 +546,56 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   }
 
   async function transitionTo(to: State) {
+    const token = mutationToken.current;
     setBusy(`to:${to}`);
     setPending(null);
     try {
       const updated = await api.transition(id, to);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      if (isCurrentMutation(token)) {
+        setRequest(updated);
+        setForm(formFromRequest(updated));
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentMutation(token)) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (isCurrentMutation(token)) setBusy(null);
     }
   }
 
   async function dropRequest() {
+    const token = mutationToken.current;
     setBusy('drop');
     setPending(null);
     try {
       const updated = await api.drop(id);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      if (isCurrentMutation(token)) {
+        setRequest(updated);
+        setForm(formFromRequest(updated));
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentMutation(token)) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (isCurrentMutation(token)) setBusy(null);
     }
   }
 
   async function indexAndFinalize() {
+    const token = mutationToken.current;
     setBusy('index');
     setPending(null);
     try {
       const updated = await api.indexAndFinalize(id, digest.trim() === '' ? null : digest, true);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      if (isCurrentMutation(token)) {
+        setRequest(updated);
+        setForm(formFromRequest(updated));
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentMutation(token)) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (isCurrentMutation(token)) setBusy(null);
     }
   }
 

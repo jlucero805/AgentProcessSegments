@@ -326,7 +326,7 @@ built and vended by the brain; real-CLI verification is still pending.
   Finalize-column **Index all** control with a four-second two-click confirm, a
   right-side request drawer with editable fields and two-step confirms (mounted per
   request, so switching requests discards unsaved edits and drops a superseded row,
-  usage, or workflow-stream response), assistant-ui
+  usage, workflow-stream, or manual save/transition/drop/index response), assistant-ui
   chat with markdown and tool cards, slash-command autocomplete from `/api/commands`,
   a skills page, and a knowledge-base page with the `__kb__` chat. Single-origin vend
   was verified against the built server: `/` and client-side routes serve `index.html`,

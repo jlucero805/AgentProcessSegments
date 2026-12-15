@@ -111,7 +111,7 @@ describe('LineProcess', () => {
     expect(lines).toContain('{"ok":true}');
     expect(stderr).toEqual(['warn one', 'warn two']);
     expect(proc.recentStderr()).toBe('warn one\nwarn two');
-  });
+  }, 30_000);
 });
 
 describe('ClaudeHarness', () => {
@@ -713,7 +713,7 @@ describe('ClaudeHarness', () => {
     const event = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>;
     expect(event).toMatchObject({ type: 'result', subtype: 'error', is_error: true });
     expect(String(event['result'])).toContain('claude stdin is closed');
-  });
+  }, 30_000);
 
   it('captures an asynchronous EPIPE when the child closes stdin but stays alive', async () => {
     const { cwd } = workspace();
@@ -752,7 +752,7 @@ describe('ClaudeHarness', () => {
       await exited;
     }
     expect(lines).toHaveLength(1);
-  });
+  }, 30_000);
 
   it('writes the user message payload to a live child unchanged', async () => {
     const { cwd } = workspace();
@@ -794,7 +794,7 @@ describe('ClaudeHarness', () => {
       proc.kill('SIGKILL');
       await exited;
     }
-  });
+  }, 30_000);
 
   it('reports a closed stdin only once across repeated writes', async () => {
     const { cwd } = workspace();
@@ -814,7 +814,7 @@ describe('ClaudeHarness', () => {
     proc.writeUserMessage('one');
     proc.writeUserMessage('two');
     expect(lines).toHaveLength(1);
-  });
+  }, 30_000);
 });
 
 describe('OpencodeHarness', () => {
@@ -1771,7 +1771,7 @@ describe('OpencodeHarness', () => {
 
     const part = lines[0]?.part as { text?: string } | undefined;
     expect(JSON.parse(part?.text ?? '{}')).toEqual({ cwd, pwd: cwd });
-  });
+  }, 30_000);
 
   it('strips config overrides and disables project config in the spawned child environment', async () => {
     const { base, cwd } = workspace();
@@ -1811,7 +1811,7 @@ describe('OpencodeHarness', () => {
       pwd: cwd,
       keep: 'keep',
     });
-  });
+  }, 30_000);
 
   it('makes the master session read-only with no user MCP or plugins', async () => {
     const { home, cwd, dir } = workspace();
@@ -2014,7 +2014,7 @@ describe('HarnessRegistry', () => {
     expect(registry.get('claude')).not.toBe(registry.get('opencode'));
     expect(registry.get('claude').id).toBe('claude');
     expect(registry.get('opencode').id).toBe('opencode');
-  });
+  }, 30_000);
 });
 
 describe('HarnessModelCatalog', () => {

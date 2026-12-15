@@ -129,7 +129,7 @@ describe('terminal daemon', () => {
     );
     expect(await terminal.list()).toEqual([]);
     expect(await terminal.closeIfUnattached('ghost')).toBe('missing');
-  });
+  }, 30_000);
 
   it('shares one session across concurrent ensure calls from separate clients', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -154,7 +154,7 @@ describe('terminal daemon', () => {
     expect(await first.close(a.session.id)).toBe(true);
     await first.dispose();
     await second.dispose();
-  });
+  }, 30_000);
 
   it('reuses one session across concurrent ensure calls at the cap', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -179,7 +179,7 @@ describe('terminal daemon', () => {
     for (const session of await first.list()) await first.close(session.id);
     await first.dispose();
     await second.dispose();
-  });
+  }, 30_000);
 
   it('forwards focus and keeps the focused attachment as the resize owner', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -217,7 +217,7 @@ describe('terminal daemon', () => {
     first?.detach();
     second?.detach();
     await terminal.dispose();
-  });
+  }, 30_000);
 
   it('keeps an exited session visible across a client restart', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -242,7 +242,7 @@ describe('terminal daemon', () => {
     expect(await restarted.status()).toMatchObject({ sessions: 1, alive: 0, exited: 1 });
     expect(await restarted.close(created.id)).toBe(true);
     await restarted.dispose();
-  });
+  }, 30_000);
 
   it('keeps sessions and scrollback when the brain client is replaced', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -306,7 +306,7 @@ describe('terminal daemon', () => {
     reattached?.detach();
     await second.close(created.id);
     await second.dispose();
-  });
+  }, 30_000);
 
   it('binds an owner-only socket and rejects an over-long path', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -321,7 +321,7 @@ describe('terminal daemon', () => {
     await expect(
       startTerminalDaemon({ socketPath: tooLong, enabled: true, cwd, log: () => {} }),
     ).rejects.toThrowError(/too long/);
-  });
+  }, 30_000);
 
   it('refuses a second live daemon and replaces a stale socket file', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -337,7 +337,7 @@ describe('terminal daemon', () => {
     await start(staleSocket, cwd);
     expect(await client(staleSocket, cwd).status()).toMatchObject({ available: true });
     expect(existsSync(staleSocket)).toBe(true);
-  });
+  }, 30_000);
 
   it('rejects a protocol mismatch instead of hanging', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -366,7 +366,7 @@ describe('terminal daemon', () => {
       ok: false,
       error: { code: 'protocol' },
     });
-  });
+  }, 30_000);
 
   it('survives a real daemon process and a client restart', async () => {
     const cwd = tmpDir('terminal-daemon-cwd');
@@ -494,7 +494,7 @@ describe('terminal daemon', () => {
       exited: 0,
       unavailableReason: 'disabled',
     });
-  });
+  }, 30_000);
 });
 
 describe('terminal daemon harness sessions', () => {
@@ -531,5 +531,5 @@ describe('terminal daemon harness sessions', () => {
 
     expect(await terminal.stopHarness('request:req-1')).toBe(true);
     expect(await terminal.listHarness('request:req-1')).toEqual([]);
-  });
+  }, 30_000);
 });

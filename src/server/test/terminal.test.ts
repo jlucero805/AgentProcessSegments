@@ -62,7 +62,7 @@ describe('SessionStore', () => {
     });
     expect(store.list()).toEqual([]);
     expect(() => store.create()).toThrowError(TerminalError);
-  });
+  }, 30_000);
 
   it('ensures one session and reuses it across opens', () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -77,7 +77,7 @@ describe('SessionStore', () => {
     expect(second.session.id).toBe(first.session.id);
     expect(second.sessions).toHaveLength(1);
     store.closeAll();
-  });
+  }, 30_000);
 
   it('reuses the newest live session, then the newest exited one', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -104,7 +104,7 @@ describe('SessionStore', () => {
     expect(dead.session.id).toBe(newer.id);
     expect(dead.sessions).toHaveLength(2);
     store.closeAll();
-  });
+  }, 30_000);
 
   it('reuses a session instead of refusing at the cap', () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -114,7 +114,7 @@ describe('SessionStore', () => {
     expect(ids).toContain(ensured.session.id);
     expect(store.list()).toHaveLength(4);
     store.closeAll();
-  });
+  }, 30_000);
 
   it('closes only a session with no attached listener', () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -129,13 +129,13 @@ describe('SessionStore', () => {
     expect(store.closeIfUnattached(created.id)).toBe('closed');
     expect(store.list()).toEqual([]);
     expect(store.closeIfUnattached('ghost')).toBe('missing');
-  });
+  }, 30_000);
 
   it('refuses to ensure when the terminal is disabled', () => {
     const store = new SessionStore(false, tmpDir('terminal'));
     expect(() => store.ensure()).toThrowError(TerminalError);
     expect(store.list()).toEqual([]);
-  });
+  }, 30_000);
 
   it('tracks real input separately from attach, focus, and resize traffic', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -236,7 +236,7 @@ describe('SessionStore', () => {
     await expect(store.stopHarness('request:req-1')).resolves.toBe(true);
     expect(store.listHarness('request:req-1')).toEqual([]);
     store.closeAll();
-  });
+  }, 30_000);
 
   it('does not let harness sessions consume the desktop shell cap', () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -261,7 +261,7 @@ describe('SessionStore', () => {
     expect(shell.created).toBe(true);
     expect(store.list()).toHaveLength(1);
     store.closeAll();
-  });
+  }, 30_000);
 
   it('lets a single attachment resize without a focus claim', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -278,7 +278,7 @@ describe('SessionStore', () => {
 
     attachment?.detach();
     store.closeAll();
-  });
+  }, 30_000);
 
   it('lets only the focused attachment resize while an owner exists', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -308,7 +308,7 @@ describe('SessionStore', () => {
     first?.detach();
     second?.detach();
     store.closeAll();
-  });
+  }, 30_000);
 
   it('keeps legacy last-write-wins when no attachment claims focus', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -326,7 +326,7 @@ describe('SessionStore', () => {
     first?.detach();
     second?.detach();
     store.closeAll();
-  });
+  }, 30_000);
 
   it('releases resize ownership when the owner detaches', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -345,7 +345,7 @@ describe('SessionStore', () => {
 
     other?.detach();
     store.closeAll();
-  });
+  }, 30_000);
 
   it('keeps a shell alive across detach/attach and replays scrollback', async () => {
     const cwd = tmpDir('terminal');
@@ -386,7 +386,7 @@ describe('SessionStore', () => {
     expect(store.close(created.id)).toBe(true);
     expect(store.list()).toEqual([]);
     expect(store.status()).toMatchObject({ sessions: 0, alive: 0, exited: 0 });
-  });
+  }, 30_000);
 
   it('caps live sessions and evicts the oldest exited session at the limit', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -408,7 +408,7 @@ describe('SessionStore', () => {
     expect(store.list().some((session) => session.id === exitedId)).toBe(false);
     expect(store.status()).toMatchObject({ sessions: 4, alive: 4, exited: 0 });
     store.closeAll();
-  });
+  }, 30_000);
 
   it('evicts every exited session when they fill the cap', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -425,7 +425,7 @@ describe('SessionStore', () => {
     expect(store.list().filter((session) => !session.alive)).toHaveLength(3);
     expect(store.status()).toMatchObject({ sessions: 4, alive: 1, exited: 3 });
     store.closeAll();
-  });
+  }, 30_000);
 
   it('closeAll ends every session and notifies attached listeners', () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -437,7 +437,7 @@ describe('SessionStore', () => {
 
     expect(store.list()).toEqual([]);
     expect(events.some((event) => event.t === 'closed')).toBe(true);
-  });
+  }, 30_000);
 
   it('keeps replay bounded after a burst larger than the scrollback cap', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
@@ -461,7 +461,7 @@ describe('SessionStore', () => {
     replayed?.detach();
     live?.detach();
     store.closeAll();
-  });
+  }, 30_000);
 });
 
 describe('InProcessTerminal', () => {
@@ -492,7 +492,7 @@ describe('InProcessTerminal', () => {
     expect(replay).not.toBeNull();
     await terminal.dispose();
     expect(await terminal.list()).toEqual([]);
-  });
+  }, 30_000);
 
   it('does not let an attach-time size override the focused attachment', async () => {
     const terminal = new InProcessTerminal(true, tmpDir('terminal'));
@@ -513,7 +513,7 @@ describe('InProcessTerminal', () => {
     owner?.detach();
     second?.detach();
     await terminal.dispose();
-  });
+  }, 30_000);
 
   it('reports the in-process fallback as non-persistent', async () => {
     const terminal = new InProcessTerminal(true, tmpDir('terminal'));

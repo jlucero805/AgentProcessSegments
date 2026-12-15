@@ -930,7 +930,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2208 vitest cases: 1420 server cases across 72 files (state machine,
+`npm test` runs 2210 vitest cases: 1422 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -990,14 +990,16 @@ reviewed `eslint-disable-next-line no-restricted-syntax -- <reason>` exemptions,
 
 Process-spawning server tests also carry an explicit per-test timeout: every test in
 `cutover.test.ts`, `upgrade.test.ts`, `http.test.ts`, and `dev-preflight.test.ts`, plus
-any test that calls `makeApp`, `runProcess`, or a child-process spawn API — directly or
-through a helper function defined in the same test file — must pass a third argument
-such as `30_000` or `TEST_TIMEOUT`. `src/server/test/test-timeout-guard.test.ts` rejects a
-missing bound and names the file and test. It resolves same-file test-registration
-aliases such as `const posixIt = it.skipIf(...)` and follows same-file wrapper functions
-transitively; imported/modifier aliases, imported production helpers, object/class
-methods, and wrapper aliases remain out of reach. The rest of the suite keeps Vitest's
-5 s default.
+any test that calls `makeApp`, `runProcess`, a child-process or `node-pty` spawn API, or
+a local wrapper that reaches one — including imported/re-exported functions, class
+constructors or methods on constructed instances, and helper aliases — must pass a third
+argument such as `30_000` or `TEST_TIMEOUT`. `src/server/test/test-timeout-guard.test.ts`
+rejects a missing bound and names the file and test. It resolves same-file
+test-registration aliases such as `const posixIt = it.skipIf(...)` and follows local
+`src/server` imports/re-exports and class wrappers transitively; higher-order passing
+(such as `promisify(fn)`), reflection/dynamic dispatch, object-literal methods,
+third-party module internals, imported/modifier test aliases, and assignments after
+declaration remain out of reach. The rest of the suite keeps Vitest's 5 s default.
 
 Permission assertions use `modeOf()` from `src/server/test/tmp.ts`; `src/server/test/tmp.test.ts`
 rejects local copies of that helper and inline `mode & 0o777` masks.

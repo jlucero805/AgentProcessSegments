@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -52,6 +51,37 @@ export interface TimeoutOffender {
   reason: string;
 }
 
+/**
+ * Static timeout guard for server tests.
+ *
+ * Spawn detection follows direct `node:child_process`/`node-pty`/`runProcess`/`makeApp`
+ * calls, same-file wrappers, relative imports/re-exports under `src/server`, class
+ * constructors and methods reached through constructed instances, and local helper
+ * aliases. A function that constructs a class with spawn-capable methods is also treated
+ * as spawn-capable, so a test using a daemon or store factory is covered. Test
+ * registrations resolve same-file aliases such as `const posixIt = it.skipIf(...)`.
+ *
+ * Higher-order passing (for example `promisify(execFile)` or callbacks passed to a
+ * helper), reflection/dynamic dispatch, object-literal methods, third-party module
+ * internals, imported/modifier test-registration aliases, and assignments after
+ * declaration stay out of static reach. The four integration files are covered
+ * wholesale regardless of body.
+ */
+const PTY_MODULES = new Set(['node-pty']);
+const PTY_SPAWN_APIS = new Set(['spawn']);
+const ALL_SPAWN_APIS = new Set([...CHILD_PROCESS_APIS, ...PTY_SPAWN_APIS]);
+const VIRTUAL_ROOT = path.resolve('/virtual-timeout-guard');
+
+const COMPILER_OPTIONS: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.NodeNext,
+  moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  noEmit: true,
+  noLib: true,
+  skipLibCheck: true,
+  types: [],
+};
+
 /** Flatten an identifier/property/bracket callee into path parts, or null when dynamic. */
 function calleeParts(expression: ts.Expression): string[] | null {
   if (ts.isIdentifier(expression)) return [expression.text];
@@ -80,25 +110,28 @@ function spawnNames(sourceFile: ts.SourceFile): SpawnNames {
     const moduleSpecifier = statement.moduleSpecifier;
     if (!ts.isStringLiteral(moduleSpecifier)) continue;
     const childProcess = CHILD_PROCESS_MODULES.has(moduleSpecifier.text);
+    const pty = PTY_MODULES.has(moduleSpecifier.text);
     const runProcess = RUN_PROCESS_MODULES.has(moduleSpecifier.text);
-    if (!childProcess && !runProcess) continue;
+    const processModule = childProcess || pty;
+    if (!processModule && !runProcess) continue;
+    const apis = pty ? PTY_SPAWN_APIS : CHILD_PROCESS_APIS;
 
     const importClause = statement.importClause;
     if (importClause === undefined) continue;
-    if (childProcess && importClause.name !== undefined) {
+    if (processModule && importClause.name !== undefined) {
       namespaces.add(importClause.name.text);
     }
 
     const bindings = importClause.namedBindings;
     if (bindings === undefined) continue;
-    if (childProcess && ts.isNamespaceImport(bindings)) {
+    if (processModule && ts.isNamespaceImport(bindings)) {
       namespaces.add(bindings.name.text);
       continue;
     }
     if (!ts.isNamedImports(bindings)) continue;
     for (const element of bindings.elements) {
       const imported = (element.propertyName ?? element.name).text;
-      if (childProcess && CHILD_PROCESS_APIS.has(imported)) {
+      if (processModule && apis.has(imported)) {
         direct.add(element.name.text);
       }
       if (runProcess && imported === 'runProcess') {
@@ -115,52 +148,275 @@ function isSpawnCall(node: ts.CallExpression, names: SpawnNames): boolean {
   if (parts === null) return false;
   if (parts.length === 1) return names.direct.has(parts[0] ?? '');
   if (parts.length === 2) {
-    return names.namespaces.has(parts[0] ?? '') && CHILD_PROCESS_APIS.has(parts[1] ?? '');
+    return names.namespaces.has(parts[0] ?? '') && ALL_SPAWN_APIS.has(parts[1] ?? '');
   }
   return false;
 }
 
-/** Collect same-file `function` declarations and function-valued `const`/`let` names. */
-function collectHelpers(sourceFile: ts.SourceFile): Map<string, ts.Node[]> {
-  const helpers = new Map<string, ts.Node[]>();
-  const add = (name: string, value: ts.Node): void => {
-    const existing = helpers.get(name);
-    if (existing === undefined) helpers.set(name, [value]);
-    else existing.push(value);
+interface Analysis {
+  checker: ts.TypeChecker;
+  bodies: Map<ts.Symbol, ts.Node[]>;
+  owners: Map<ts.Node, ts.Symbol>;
+  spawnNames: Map<ts.SourceFile, SpawnNames>;
+  capable: Set<ts.Symbol>;
+  /** Class symbols whose own constructor body reaches a spawn. */
+  constructorCapable: Set<ts.Symbol>;
+}
+
+interface Callables {
+  bodies: Map<ts.Symbol, ts.Node[]>;
+  owners: Map<ts.Node, ts.Symbol>;
+  classMembers: Map<ts.Symbol, ts.Symbol[]>;
+  classes: Set<ts.Symbol>;
+}
+
+/** Build a program from virtual sources and/or files on disk, resolving only relative imports. */
+function createProgramFor(
+  virtualFiles: ReadonlyMap<string, string>,
+  roots: readonly string[],
+): ts.Program {
+  const options = COMPILER_OPTIONS;
+  const baseHost = ts.createCompilerHost(options, true);
+  const virtual = new Map(
+    [...virtualFiles].map(([fileName, source]) => [path.resolve(fileName), source]),
+  );
+  const virtualPaths = [...virtual.keys()];
+  const baseFileExists = baseHost.fileExists.bind(baseHost);
+  const baseReadFile = baseHost.readFile.bind(baseHost);
+  const baseGetSourceFile = baseHost.getSourceFile.bind(baseHost);
+  const baseDirectoryExists = baseHost.directoryExists?.bind(baseHost);
+
+  const host: ts.CompilerHost = {
+    ...baseHost,
+    fileExists: (fileName) => virtual.has(path.resolve(fileName)) || baseFileExists(fileName),
+    readFile: (fileName) => virtual.get(path.resolve(fileName)) ?? baseReadFile(fileName),
+    directoryExists: (directoryName) => {
+      const resolved = path.resolve(directoryName);
+      return (
+        resolved === path.parse(resolved).root ||
+        virtualPaths.some((fileName) => fileName.startsWith(`${resolved}${path.sep}`)) ||
+        (baseDirectoryExists?.(directoryName) ?? false)
+      );
+    },
+    getSourceFile: (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
+      const source = virtual.get(path.resolve(fileName));
+      if (source !== undefined) {
+        return ts.createSourceFile(fileName, source, languageVersion, true);
+      }
+      return baseGetSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
+    },
+    writeFile: () => {},
+    resolveModuleNameLiterals: (literals, containingFile, redirectedReference, compilerOptions) =>
+      literals.map((literal) => {
+        if (!literal.text.startsWith('.')) return { resolvedModule: undefined };
+        return ts.resolveModuleName(
+          literal.text,
+          containingFile,
+          compilerOptions,
+          host,
+          undefined,
+          redirectedReference,
+        );
+      }),
   };
+
+  return ts.createProgram(roots, options, host);
+}
+
+function unwrapExpression(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function symbolAtExpression(
+  checker: ts.TypeChecker,
+  expression: ts.Expression,
+): ts.Symbol | undefined {
+  const unwrapped = unwrapExpression(expression);
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    return (
+      checker.getSymbolAtLocation(unwrapped.name) ?? checker.getSymbolAtLocation(unwrapped)
+    );
+  }
+  return checker.getSymbolAtLocation(unwrapped);
+}
+
+/** Resolve import aliases and local variable aliases to the declaration symbol they reach. */
+function resolveTargetSymbol(
+  checker: ts.TypeChecker,
+  bodies: ReadonlyMap<ts.Symbol, ts.Node[]>,
+  owners: ReadonlyMap<ts.Node, ts.Symbol>,
+  symbol: ts.Symbol,
+  seen: Set<ts.Symbol> = new Set(),
+): ts.Symbol {
+  let current = symbol;
+  const aliases = new Set<ts.Symbol>();
+  while ((current.flags & ts.SymbolFlags.Alias) !== 0 && !aliases.has(current)) {
+    aliases.add(current);
+    try {
+      const next = checker.getAliasedSymbol(current);
+      if (next === current) break;
+      current = next;
+    } catch {
+      break;
+    }
+  }
+
+  // Property access can return a transient symbol; map its declaration back to the
+  // symbol collected from the class/function declaration.
+  const declared = current.declarations
+    ?.map((declaration) => owners.get(declaration))
+    .find((candidate) => candidate !== undefined);
+  if (declared !== undefined) current = declared;
+
+  if (seen.has(current)) return current;
+  seen.add(current);
+  if (bodies.has(current)) return current;
+
+  for (const declaration of current.declarations ?? []) {
+    if (
+      !ts.isVariableDeclaration(declaration) ||
+      !ts.isIdentifier(declaration.name) ||
+      declaration.initializer === undefined
+    ) {
+      continue;
+    }
+    const initializer = unwrapExpression(declaration.initializer);
+    if (
+      ts.isArrowFunction(initializer) ||
+      ts.isFunctionExpression(initializer) ||
+      ts.isClassExpression(initializer)
+    ) {
+      continue;
+    }
+    const nextSymbol = symbolAtExpression(checker, initializer);
+    if (nextSymbol === undefined) continue;
+    const target = resolveTargetSymbol(checker, bodies, owners, nextSymbol, seen);
+    if (target !== current) return target;
+  }
+
+  return current;
+}
+
+function targetForExpression(
+  analysis: Analysis,
+  expression: ts.Expression,
+): ts.Symbol | undefined {
+  const symbol = symbolAtExpression(analysis.checker, expression);
+  if (symbol === undefined) return undefined;
+  return resolveTargetSymbol(analysis.checker, analysis.bodies, analysis.owners, symbol);
+}
+
+function collectCallables(program: ts.Program, checker: ts.TypeChecker): Callables {
+  const bodies = new Map<ts.Symbol, ts.Node[]>();
+  const owners = new Map<ts.Node, ts.Symbol>();
+  const classMembers = new Map<ts.Symbol, ts.Symbol[]>();
+  const classes = new Set<ts.Symbol>();
+
+  const addBody = (
+    symbol: ts.Symbol | undefined,
+    body: ts.Node,
+    declaration: ts.Node,
+  ): void => {
+    if (symbol === undefined) return;
+    const existing = bodies.get(symbol);
+    if (existing === undefined) bodies.set(symbol, [body]);
+    else existing.push(body);
+    owners.set(declaration, symbol);
+  };
+  const addMember = (classSymbol: ts.Symbol, member: ts.Symbol): void => {
+    const existing = classMembers.get(classSymbol);
+    if (existing === undefined) classMembers.set(classSymbol, [member]);
+    else existing.push(member);
+  };
+  const recordClass = (node: ts.ClassLikeDeclaration): void => {
+    if (node.name === undefined) return;
+    const classSymbol = checker.getSymbolAtLocation(node.name);
+    if (classSymbol === undefined) return;
+    classes.add(classSymbol);
+    owners.set(node, classSymbol);
+    for (const member of node.members) {
+      if (ts.isConstructorDeclaration(member) && member.body !== undefined) {
+        addBody(classSymbol, member, member);
+      } else if (
+        ts.isMethodDeclaration(member) ||
+        ts.isGetAccessorDeclaration(member) ||
+        ts.isSetAccessorDeclaration(member)
+      ) {
+        const symbol = checker.getSymbolAtLocation(member.name);
+        if (symbol !== undefined) {
+          addBody(symbol, member, member);
+          addMember(classSymbol, symbol);
+        }
+      } else if (
+        ts.isPropertyDeclaration(member) &&
+        member.initializer !== undefined &&
+        (ts.isArrowFunction(member.initializer) || ts.isFunctionExpression(member.initializer))
+      ) {
+        const symbol = checker.getSymbolAtLocation(member.name);
+        if (symbol !== undefined) {
+          addBody(symbol, member.initializer, member);
+          addMember(classSymbol, symbol);
+        }
+      }
+    }
+  };
+
   const visit = (node: ts.Node): void => {
-    if (ts.isFunctionDeclaration(node) && node.name !== undefined) {
-      add(node.name.text, node);
+    if (ts.isFunctionDeclaration(node) && node.name !== undefined && node.body !== undefined) {
+      addBody(checker.getSymbolAtLocation(node.name), node, node);
     } else if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
       node.initializer !== undefined &&
       (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
     ) {
-      add(node.name.text, node.initializer);
+      addBody(checker.getSymbolAtLocation(node.name), node.initializer, node);
+    } else if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+      recordClass(node);
     }
     ts.forEachChild(node, visit);
   };
-  visit(sourceFile);
-  return helpers;
+
+  for (const sourceFile of program.getSourceFiles()) visit(sourceFile);
+  return { bodies, owners, classMembers, classes };
 }
 
-/** Whether a node calls a spawn API or a helper already known to reach one. */
+/** Whether a node calls a spawn API, constructs a spawning class, or reaches a capable wrapper. */
 function nodeReachesSpawn(
   node: ts.Node,
-  names: SpawnNames,
-  capable: ReadonlySet<string>,
+  analysis: Analysis,
+  constructCapableClasses: boolean,
 ): boolean {
   let found = false;
   const visit = (child: ts.Node): void => {
     if (found) return;
     if (ts.isCallExpression(child)) {
-      if (isSpawnCall(child, names)) {
+      const names = analysis.spawnNames.get(child.getSourceFile());
+      if (names !== undefined && isSpawnCall(child, names)) {
         found = true;
         return;
       }
-      const parts = calleeParts(child.expression);
-      if (parts !== null && parts.length === 1 && capable.has(parts[0] ?? '')) {
+      const target = targetForExpression(analysis, child.expression);
+      if (target !== undefined && analysis.capable.has(target)) {
+        found = true;
+        return;
+      }
+    } else if (ts.isNewExpression(child)) {
+      const target = targetForExpression(analysis, child.expression);
+      if (
+        target !== undefined &&
+        (analysis.constructorCapable.has(target) ||
+          (constructCapableClasses && analysis.capable.has(target)))
+      ) {
         found = true;
         return;
       }
@@ -172,32 +428,58 @@ function nodeReachesSpawn(
 }
 
 /**
- * Same-file helpers that reach a spawn, including multi-hop chains. A name with several
- * definitions is capable when any of them is, which can only require an extra bound.
+ * Compute spawn-capable functions, methods, and classes to a fixpoint. A class is
+ * capable when its constructor reaches a spawn or any of its own methods does, so
+ * constructing a store that can later spawn is conservatively attributed too.
  */
-function capableHelpers(sourceFile: ts.SourceFile, names: SpawnNames): Set<string> {
-  const helpers = collectHelpers(sourceFile);
-  const capable = new Set<string>();
+function analyzeProgram(program: ts.Program, checker: ts.TypeChecker): Analysis {
+  const { bodies, owners, classMembers, classes } = collectCallables(program, checker);
+  const spawnNamesByFile = new Map<ts.SourceFile, SpawnNames>();
+  for (const sourceFile of program.getSourceFiles()) {
+    spawnNamesByFile.set(sourceFile, spawnNames(sourceFile));
+  }
+  const analysis: Analysis = {
+    checker,
+    bodies,
+    owners,
+    spawnNames: spawnNamesByFile,
+    capable: new Set(),
+    constructorCapable: new Set(),
+  };
+
   let changed = true;
   while (changed) {
     changed = false;
-    for (const [name, values] of helpers) {
-      if (capable.has(name)) continue;
-      if (values.some((value) => nodeReachesSpawn(value, names, capable))) {
-        capable.add(name);
+    for (const [symbol, nodes] of bodies) {
+      if (analysis.capable.has(symbol)) continue;
+      if (nodes.some((body) => nodeReachesSpawn(body, analysis, true))) {
+        analysis.capable.add(symbol);
+        if (classes.has(symbol)) analysis.constructorCapable.add(symbol);
+        changed = true;
+      }
+    }
+    for (const [classSymbol, members] of classMembers) {
+      if (analysis.capable.has(classSymbol)) continue;
+      if (members.some((member) => analysis.capable.has(member))) {
+        analysis.capable.add(classSymbol);
         changed = true;
       }
     }
   }
-  return capable;
+  return analysis;
 }
 
 function bodySpawns(
   expression: ts.Expression | undefined,
-  names: SpawnNames,
-  capable: ReadonlySet<string>,
+  analysis: Analysis,
 ): boolean {
-  return expression !== undefined && nodeReachesSpawn(expression, names, capable);
+  if (expression === undefined) return false;
+  const unwrapped = unwrapExpression(expression);
+  if (!ts.isArrowFunction(unwrapped) && !ts.isFunctionExpression(unwrapped)) {
+    const target = targetForExpression(analysis, unwrapped);
+    if (target !== undefined && analysis.capable.has(target)) return true;
+  }
+  return nodeReachesSpawn(unwrapped, analysis, false);
 }
 
 function buildRegistration(
@@ -301,55 +583,71 @@ function hasExplicitTimeout(expression: ts.Expression | undefined): boolean {
   return true;
 }
 
-/**
- * Scan one source string for test registrations that should carry a bound.
- *
- * Spawn detection follows helper functions defined in the same file, including
- * multi-hop chains (`run()` around `runProcess`, `gitRepo()` around `execFileSync`), so a
- * test that spawns only through a local wrapper is still attributed to the test. It also
- * resolves same-file test-registration aliases such as
- * `const posixIt = it.skipIf(...)`. It does not resolve imported production helpers
- * (`ensureWorktree`, `migrateRepo`, ...), helpers imported from other test files,
- * object-literal or class methods, wrapper aliases (`const r = run`), higher-order
- * passing, imported/modifier test aliases, or assignments after declaration; those stay
- * out of static reach. The four integration files are covered wholesale regardless of
- * body.
- */
+/** Scan a set of virtual files and their relative imports for unbounded spawning tests. */
+export function scanSources(files: ReadonlyMap<string, string>): TimeoutOffender[] {
+  const virtual = new Map<string, string>();
+  const display = new Map<string, string>();
+  const roots: string[] = [];
+  for (const [fileName, source] of files) {
+    const absolute = path.resolve(VIRTUAL_ROOT, fileName);
+    virtual.set(absolute, source);
+    display.set(absolute, fileName);
+    roots.push(absolute);
+  }
+  return scanProgram(createProgramFor(virtual, roots), display);
+}
+
+/** Scan one source string, without resolving imports outside that source. */
 export function scanSource(file: string, source: string): TimeoutOffender[] {
-  const sourceFile = ts.createSourceFile(
-    file,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
+  return scanSources(new Map([[file, source]]));
+}
+
+/** Scan every `.ts` file under one test directory and its local imports. */
+export function scanServerTests(dir: string): TimeoutOffender[] {
+  const files = walkFiles(dir).filter((file) => file.endsWith('.ts'));
+  const roots = files.map((file) => path.join(dir, file));
+  const display = new Map(
+    files.map((file) => [path.resolve(dir, file), file]),
   );
-  const names = spawnNames(sourceFile);
-  const capable = capableHelpers(sourceFile, names);
-  const aliases = testAliases(sourceFile);
+  return scanProgram(createProgramFor(new Map(), roots), display);
+}
+
+function scanProgram(
+  program: ts.Program,
+  display: ReadonlyMap<string, string>,
+): TimeoutOffender[] {
+  const checker = program.getTypeChecker();
+  const analysis = analyzeProgram(program, checker);
   const offenders: TimeoutOffender[] = [];
 
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const test = registration(node, aliases);
-      if (test !== null && !test.name.endsWith('.todo')) {
-        const integration = INTEGRATION_FILES.has(file);
-        const spawns = bodySpawns(test.callback, names, capable);
-        if ((integration || spawns) && !hasExplicitTimeout(test.timeout)) {
-          const line =
-            sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-          offenders.push({
-            file,
-            line,
-            title: test.title,
-            reason: integration ? 'integration file' : 'spawns a process or builds the app',
-          });
+  for (const sourceFile of program.getSourceFiles()) {
+    const file = display.get(path.resolve(sourceFile.fileName));
+    if (file === undefined) continue;
+    const aliases = testAliases(sourceFile);
+
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const test = registration(node, aliases);
+        if (test !== null && !test.name.endsWith('.todo')) {
+          const integration = INTEGRATION_FILES.has(file);
+          const spawns = bodySpawns(test.callback, analysis);
+          if ((integration || spawns) && !hasExplicitTimeout(test.timeout)) {
+            const line =
+              sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+            offenders.push({
+              file,
+              line,
+              title: test.title,
+              reason: integration ? 'integration file' : 'spawns a process or builds the app',
+            });
+          }
         }
       }
-    }
-    ts.forEachChild(node, visit);
-  };
+      ts.forEachChild(node, visit);
+    };
 
-  visit(sourceFile);
+    visit(sourceFile);
+  }
   return offenders;
 }
 
@@ -361,8 +659,8 @@ function describeOffender(offender: TimeoutOffender): string {
 }
 
 const GUARD_MESSAGE =
-  'every test in the four integration files, and every test that directly spawns ' +
-  'a process or builds the app, must pass an explicit per-test timeout';
+  'every test in the four integration files, and every test that spawns a process or ' +
+  'builds the app directly or through a local wrapper, must pass an explicit per-test timeout';
 
 describe('server test timeout source guard', () => {
   it('requires a bound on every test in the four integration files', () => {
@@ -541,14 +839,149 @@ describe('server test timeout source guard', () => {
     expect(offenders.map((offender) => offender.title)).toEqual(['curried wrapper']);
   });
 
-  it('does not attribute imported production helpers to the test', () => {
-    const offenders = scanSource(
-      'fixture.test.ts',
-      [
-        "import { ensureWorktree } from '../src/clarify/worktree.js';",
-        "import { it } from 'vitest';",
-        "it('imported helper', async () => { await ensureWorktree({ requestId: 'r' }); });",
-      ].join('\n'),
+  it('follows imported and re-exported function wrappers', () => {
+    const offenders = scanSources(
+      new Map([
+        [
+          'fixture.test.ts',
+          [
+            "import { it } from 'vitest';",
+            "import { run, runTwoHop } from './helper.js';",
+            "import { pure } from './spawner.js';",
+            "import runDefault from './default.js';",
+            "import * as namespace from './namespace.js';",
+            "import { run as barrelRun } from './barrel.js';",
+            "it('imported one hop', () => { run(); });",
+            "it('imported two hops', () => { runTwoHop(); });",
+            "it('default import', () => { runDefault(); });",
+            "it('namespace import', () => { namespace.runNamespace(); });",
+            "it('re-exported helper', () => { barrelRun(); });",
+            "it('bounded imported wrapper', () => { runTwoHop(); }, 30_000);",
+            "it('pure imported helper', () => { expect(pure()).toBe(1); });",
+          ].join('\n'),
+        ],
+        [
+          'spawner.ts',
+          [
+            "import { spawn } from 'node:child_process';",
+            "export function spawner() { spawn('node', ['-v']); }",
+            'export function pure() { return 1; }',
+          ].join('\n'),
+        ],
+        [
+          'helper.ts',
+          [
+            "import { spawner } from './spawner.js';",
+            'export function run() { spawner(); }',
+            'export function runTwoHop() { run(); }',
+          ].join('\n'),
+        ],
+        [
+          'default.ts',
+          [
+            "import { spawner } from './spawner.js';",
+            'export default function runDefault() { spawner(); }',
+          ].join('\n'),
+        ],
+        [
+          'namespace.ts',
+          [
+            "import { runTwoHop } from './helper.js';",
+            'export function runNamespace() { runTwoHop(); }',
+          ].join('\n'),
+        ],
+        ['barrel.ts', "export { run } from './helper.js';"],
+      ]),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'imported one hop',
+      'imported two hops',
+      'default import',
+      'namespace import',
+      're-exported helper',
+    ]);
+  });
+
+  it('follows class methods, constructors, and helper aliases without flagging pure methods', () => {
+    const offenders = scanSources(
+      new Map([
+        [
+          'fixture.test.ts',
+          [
+            "import { it } from 'vitest';",
+            "import { ConstructorSpawn, Store, parse } from './store.js';",
+            "import { run } from './helper.js';",
+            'const alias = run;',
+            'function makeStore() { return new Store(); }',
+            "it('method through this', () => { const store = new Store(); store.ensure(); });",
+            "it('method bounded', () => { new Store().ensure(); }, 30_000);",
+            "it('pure method', () => { expect(new Store().list()).toEqual([]); });",
+            "it('constructor spawns', () => { new ConstructorSpawn(); });",
+            "it('helper alias', () => { alias(); });",
+            "it('factory returning a store', () => { makeStore(); });",
+            "it('pure imported helper', () => { expect(parse()).toBe(1); });",
+          ].join('\n'),
+        ],
+        [
+          'store.ts',
+          [
+            "import { spawn } from 'node-pty';",
+            'export class Store {',
+            "  create() { spawn('node', ['-v']); }",
+            '  ensure() { this.create(); }',
+            '  list() { return []; }',
+            '}',
+            'export class ConstructorSpawn {',
+            "  constructor() { spawn('node', ['-v']); }",
+            '}',
+            'export function parse() { return 1; }',
+          ].join('\n'),
+        ],
+        [
+          'helper.ts',
+          [
+            "import { spawn } from 'node:child_process';",
+            "export function run() { spawn('node', ['-v']); }",
+          ].join('\n'),
+        ],
+      ]),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'method through this',
+      'constructor spawns',
+      'helper alias',
+      'factory returning a store',
+    ]);
+  });
+
+  it('terminates on cyclic local imports', () => {
+    const offenders = scanSources(
+      new Map([
+        [
+          'fixture.test.ts',
+          [
+            "import { it } from 'vitest';",
+            "import { a } from './a.js';",
+            "it('cycle without spawn', () => { a(); });",
+          ].join('\n'),
+        ],
+        [
+          'a.ts',
+          [
+            "import { b } from './b.js';",
+            'export function a() { b(); }',
+          ].join('\n'),
+        ],
+        [
+          'b.ts',
+          [
+            "import { a } from './a.js';",
+            'export function b() { a(); }',
+          ].join('\n'),
+        ],
+      ]),
     );
 
     expect(offenders).toEqual([]);
@@ -578,10 +1011,7 @@ describe('server test timeout source guard', () => {
 
   it('finds every unbounded integration or process-spawning test', () => {
     const offenders: TimeoutOffender[] = [];
-    for (const file of walkFiles(testDir)) {
-      if (!file.endsWith('.ts')) continue;
-      offenders.push(...scanSource(file, readFileSync(path.join(testDir, file), 'utf8')));
-    }
+    offenders.push(...scanServerTests(testDir));
 
     expect(offenders.map(describeOffender), GUARD_MESSAGE).toEqual([]);
   }, 30_000);

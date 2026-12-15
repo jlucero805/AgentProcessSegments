@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -10,7 +9,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -24,6 +22,7 @@ import {
   resolveCaptureOutputDir,
   screenshotHashProblems,
 } from './screenshot-output.mjs';
+import { testTmpDir } from '../test-tmp.mjs';
 
 const DESKTOP = Object.freeze({ width: 2880, height: 1900 });
 
@@ -37,7 +36,7 @@ function fakePng(width, height, fill = 0x7f) {
 }
 
 function fixture(t) {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-screenshot-output-'));
+  const root = testTmpDir('aps-screenshot-output-');
   const shotsDir = path.join(root, 'screenshots');
   mkdirSync(shotsDir);
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -45,7 +44,7 @@ function fixture(t) {
 }
 
 function captureFixture(t) {
-  const base = mkdtempSync(path.join(os.tmpdir(), 'aps-screenshot-output-guard-'));
+  const base = testTmpDir('aps-screenshot-output-guard-');
   const repo = path.join(base, 'repo');
   const shotsDir = path.join(repo, 'docs', 'screenshots');
   const outside = path.join(base, 'outside');

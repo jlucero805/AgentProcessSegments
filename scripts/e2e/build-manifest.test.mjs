@@ -2,17 +2,16 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BUILD_TARGETS, checkBuildFreshness, hashContent } from './build-freshness.mjs';
 import { writeBuildManifest } from './build-manifest.mjs';
+import { testTmpDir } from '../test-tmp.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./build-manifest.mjs', import.meta.url));
 const WEB = BUILD_TARGETS.find((target) => target.name === 'web');
@@ -40,7 +39,7 @@ const FILES = Object.freeze({
 });
 
 function makeRepo(t) {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-build-manifest-'));
+  const root = testTmpDir('aps-build-manifest-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [relative, content] of Object.entries(FILES)) {
     const file = path.join(root, relative);

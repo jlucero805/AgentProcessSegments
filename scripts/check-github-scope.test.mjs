@@ -3,8 +3,7 @@
 // token, or the host gh config.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +16,7 @@ import {
   redact,
   UsageError,
 } from './check-github-scope.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const script = path.join(repoRoot, 'scripts', 'check-github-scope.mjs');
@@ -28,7 +28,7 @@ let gh;
 let sequence = 0;
 
 before(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'aps-gh-scope-'));
+  dir = testTmpDir('aps-gh-scope-');
   gh = path.join(dir, 'gh');
   // One generic fake: stdout/stderr/status and the argv capture come from env,
   // so each case is a fixture rather than another shell script.

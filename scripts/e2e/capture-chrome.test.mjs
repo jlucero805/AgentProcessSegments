@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -18,6 +18,7 @@ import {
   resolveCaptureChrome,
   writeApprovedEnvironment,
 } from './capture-chrome.mjs';
+import { testTmpDir } from '../test-tmp.mjs';
 
 const PINNED = '159.0.8154.59';
 const OS_RELEASE = [
@@ -28,7 +29,7 @@ const OS_RELEASE = [
 ].join('\n');
 
 function tempDir(t) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'aps-capture-chrome-'));
+  const dir = testTmpDir('aps-capture-chrome-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

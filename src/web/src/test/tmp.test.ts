@@ -1,10 +1,25 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cleanupTmpDirs, tmpDir, tmpRoot } from './tmp';
+import { cleanupTmpDirs, createTmpRoot, tmpDir, tmpRoot } from './tmp';
 
 const webSrc = path.resolve(process.cwd(), 'src');
+const repo = path.resolve(webSrc, '../../..');
 const EXEMPT = new Set(['test/tmp.ts', 'test/tmp.test.ts']);
+
+function isWithin(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return (
+    relative === '' ||
+    (relative !== '..' &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative))
+  );
+}
+
+function isOutsideRepo(target: string): boolean {
+  return !isWithin(realpathSync(repo), realpathSync(target));
+}
 
 /** Every `.ts`/`.tsx` source file under `src/web/src`, relative to that root. */
 function sourceFiles(dir = webSrc, base = webSrc): string[] {
@@ -107,6 +122,59 @@ describe('web test temp dirs', () => {
     expect(path.basename(first)).toMatch(/^web-first-/);
     expect(existsSync(first)).toBe(true);
     expect(existsSync(second)).toBe(true);
+    expect(isOutsideRepo(tmpRoot())).toBe(true);
+    expect(isOutsideRepo(first)).toBe(true);
+    expect(() => tmpDir('../escape')).toThrow(/prefix/);
+    expect(() => tmpDir('nested/label')).toThrow(/prefix/);
+
+    const fakeRepo = tmpDir('fake-repo');
+    const externalBase = tmpDir('external-base');
+    const attempted: string[] = [];
+    const chosen = createTmpRoot({
+      tmpdir: path.join(fakeRepo, '.tmp'),
+      repoRoot: fakeRepo,
+      fallbacks: [externalBase],
+      create: (base) => {
+        attempted.push(base);
+        return path.join(base, 'aps-web-tests-Stub01');
+      },
+    });
+    expect(attempted).toEqual([realpathSync(externalBase)]);
+    expect(chosen).toBe(path.join(realpathSync(externalBase), 'aps-web-tests-Stub01'));
+
+    const blockedTemp = path.join(fakeRepo, '.tmp');
+    const blockedFallback = path.join(fakeRepo, '.other');
+    let refusal: unknown;
+    try {
+      createTmpRoot({
+        tmpdir: blockedTemp,
+        repoRoot: fakeRepo,
+        fallbacks: [blockedFallback],
+      });
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(Error);
+    const message = (refusal as Error).message;
+    expect(message).toContain('TMPDIR');
+    expect(message).toContain(blockedTemp);
+    expect(message).toContain(blockedFallback);
+    expect(message).toContain(realpathSync(fakeRepo));
+    expect(message).toMatch(/outside the checkout/);
+
+    const priorTmpdir = process.env.TMPDIR;
+    try {
+      cleanupTmpDirs();
+      process.env.TMPDIR = repo;
+      const relocated = tmpDir('relocated');
+      expect(isOutsideRepo(tmpRoot())).toBe(true);
+      expect(isOutsideRepo(relocated)).toBe(true);
+      expect(path.dirname(relocated)).toBe(tmpRoot());
+    } finally {
+      cleanupTmpDirs();
+      if (priorTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = priorTmpdir;
+    }
   });
 
   it('removes the per-file root and can run twice', () => {

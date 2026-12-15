@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +12,7 @@ import {
   systemdVersion,
   unitDiagnostics,
 } from './verify-systemd-unit.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const UNIT = '/tmp/unit.service';
 const repoRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -188,7 +188,7 @@ test('required directives keep their exact canonical spelling', () => {
 });
 
 test('the CLI rejects a forbidden boolean synonym before platform checks', () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'aps-unit-synonym-'));
+  const dir = testTmpDir('aps-unit-synonym-');
   try {
     const unitPath = path.join(dir, 'unit.service');
     writeFileSync(

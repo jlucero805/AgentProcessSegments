@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { identifiesAsClaude, looksLikeClaude, probeClaudeVersion } from './claude-bin.mjs';
+import { testTmpDir } from '../test-tmp.mjs';
 
 const posixOnly = { skip: process.platform === 'win32' };
 let dir;
 
 before(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'aps-claude-probe-'));
+  dir = testTmpDir('aps-claude-probe-');
 });
 
 after(() => {

@@ -2,14 +2,12 @@ import assert from 'node:assert/strict';
 import * as nodeFs from 'node:fs';
 import {
   existsSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -23,13 +21,14 @@ import {
   releaseScreenshotLock,
   SCREENSHOT_LOCK_TOOL,
 } from './screenshot-lock.mjs';
+import { testTmpDir } from '../test-tmp.mjs';
 
 const NOW = 1_700_000_000_000;
 const SAME_HOST = 'ci-2';
 const STARTED_AT = '2026-12-14T08:30:00.000Z';
 
 function tempLock(t, name = 'aps-screenshots-demo.lock') {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'aps-screenshot-lock-'));
+  const dir = testTmpDir('aps-screenshot-lock-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return path.join(dir, name);
 }

@@ -1048,8 +1048,11 @@ worker cap; all other inherited `APS_*` names remain scrubbed, and unset keeps t
 config's capped default.
 
 Server test fixtures live under one `sbox-tests-*` root per test file in the OS temp
-directory, and web test fixtures live under one `aps-web-tests-*` root per test file;
-both roots are removed when the file finishes, including after a failing assertion.
+directory, and web test fixtures live under one `aps-web-tests-*` root per test file.
+If `TMPDIR` resolves inside the repository checkout, either helper relocates its root
+to an external writable fallback or fails with one actionable error naming `TMPDIR`
+and the checkout, never creating fixtures inside the repository. Both roots are removed
+when the file finishes, including after a failing assertion.
 A crashed or killed run can still leave a root behind; run
 `node scripts/clean-test-tmp.mjs` to preview stale `sbox-*`/`aps-*` temp dirs older than
 an hour, plus the pinned `/tmp/aps-screenshots-demo` screenshot fixture root, which is

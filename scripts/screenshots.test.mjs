@@ -11,8 +11,7 @@
 // capture cannot leave the docs stale.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -26,6 +25,7 @@ import {
   collectScreenshotContractProblems,
 } from './e2e/screenshot-contract.mjs';
 import { SCREENSHOT_STAGE_PREFIX } from './e2e/screenshot-output.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'screenshots.mjs');
@@ -72,7 +72,7 @@ export async function resolve(specifier, context, nextResolve) {
 `;
 
 function runScreenshots(t, hook, args = []) {
-  const temp = mkdtempSync(path.join(os.tmpdir(), 'aps-screenshots-test-'));
+  const temp = testTmpDir('aps-screenshots-test-');
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   writeFileSync(path.join(temp, 'hooks.mjs'), hook);
   writeFileSync(

@@ -7,8 +7,7 @@
 // responses, never the first request/cell that happens to match its title.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,6 +17,7 @@ import {
   captureLocatorProblems,
   hookOwnershipProblems,
 } from './e2e/screenshot-contract.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'ui-smoke.mjs');
@@ -44,7 +44,7 @@ export async function resolve(specifier, context, nextResolve) {
 `;
 
 function runUiSmoke(t, hook, args = []) {
-  const temp = mkdtempSync(path.join(os.tmpdir(), 'aps-ui-smoke-test-'));
+  const temp = testTmpDir('aps-ui-smoke-test-');
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   writeFileSync(path.join(temp, 'hooks.mjs'), hook);
   writeFileSync(

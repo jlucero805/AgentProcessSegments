@@ -4,7 +4,7 @@
 // or network access.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -18,6 +18,7 @@ import {
   UsageError,
   versionAtLeast,
 } from './check-native.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const script = path.join(repoRoot, 'scripts', 'check-native.mjs');
@@ -30,7 +31,7 @@ after(() => {
 });
 
 function tempDir(prefix) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = testTmpDir(prefix);
   roots.push(dir);
   return dir;
 }

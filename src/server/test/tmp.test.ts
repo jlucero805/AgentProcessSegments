@@ -1,14 +1,35 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { walkFiles } from '../src/util/files.js';
 import { runProcess } from './run-process.js';
-import { tmpDir, tmpRoot } from './tmp.js';
+import { cleanupTmpDirs, createTmpRoot, tmpDir, tmpRoot } from './tmp.js';
 
 const repo = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 const testDir = path.join(repo, 'src', 'server', 'test');
 const sweeper = path.join(repo, 'scripts', 'clean-test-tmp.mjs');
+
+function isWithin(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return (
+    relative === '' ||
+    (relative !== '..' &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative))
+  );
+}
+
+function isOutsideRepo(target: string): boolean {
+  return !isWithin(realpathSync(repo), realpathSync(target));
+}
 
 async function runSweeper(
   tmpDirPath: string,
@@ -122,6 +143,59 @@ describe('test temp dirs', () => {
     expect(path.basename(first)).toMatch(/^guard-first-/);
     expect(existsSync(first)).toBe(true);
     expect(existsSync(second)).toBe(true);
+    expect(isOutsideRepo(tmpRoot())).toBe(true);
+    expect(isOutsideRepo(first)).toBe(true);
+    expect(() => tmpDir('../escape')).toThrow(/prefix/);
+    expect(() => tmpDir('nested/label')).toThrow(/prefix/);
+
+    const fakeRepo = tmpDir('fake-repo');
+    const externalBase = tmpDir('external-base');
+    const attempted: string[] = [];
+    const chosen = createTmpRoot({
+      tmpdir: path.join(fakeRepo, '.tmp'),
+      repoRoot: fakeRepo,
+      fallbacks: [externalBase],
+      create: (base) => {
+        attempted.push(base);
+        return path.join(base, 'sbox-tests-Stub01');
+      },
+    });
+    expect(attempted).toEqual([realpathSync(externalBase)]);
+    expect(chosen).toBe(path.join(realpathSync(externalBase), 'sbox-tests-Stub01'));
+
+    const blockedTemp = path.join(fakeRepo, '.tmp');
+    const blockedFallback = path.join(fakeRepo, '.other');
+    let refusal: unknown;
+    try {
+      createTmpRoot({
+        tmpdir: blockedTemp,
+        repoRoot: fakeRepo,
+        fallbacks: [blockedFallback],
+      });
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(Error);
+    const message = (refusal as Error).message;
+    expect(message).toContain('TMPDIR');
+    expect(message).toContain(blockedTemp);
+    expect(message).toContain(blockedFallback);
+    expect(message).toContain(realpathSync(fakeRepo));
+    expect(message).toMatch(/outside the checkout/);
+
+    const priorTmpdir = process.env.TMPDIR;
+    try {
+      cleanupTmpDirs();
+      process.env.TMPDIR = repo;
+      const relocated = tmpDir('relocated');
+      expect(isOutsideRepo(tmpRoot())).toBe(true);
+      expect(isOutsideRepo(relocated)).toBe(true);
+      expect(path.dirname(relocated)).toBe(tmpRoot());
+    } finally {
+      cleanupTmpDirs();
+      if (priorTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = priorTmpdir;
+    }
   });
 
   it('keeps temp-dir creation out of individual test files', () => {

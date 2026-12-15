@@ -3,13 +3,11 @@ import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +20,7 @@ import {
   resolveCaptureChromeInstallTarget,
   runInstallCaptureChrome,
 } from './install-capture-chrome.mjs';
+import { testTmpDir } from '../test-tmp.mjs';
 
 const CACHE_DIR = '/fake/puppeteer-cache';
 const ACTUAL_HASH = 'f'.repeat(64);
@@ -416,7 +415,7 @@ test('verify succeeds but warns when the throwaway cache cannot be removed', asy
 
 test('verify leaves a real warm cache untouched and deletes the download', async (t) => {
   const record = approvedRecord();
-  const warm = mkdtempSync(path.join(os.tmpdir(), 'aps-warm-cache-'));
+  const warm = testTmpDir('aps-warm-cache-');
   t.after(() => rmSync(warm, { recursive: true, force: true }));
   const executable = path.join(
     warm,

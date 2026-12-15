@@ -1,8 +1,7 @@
 // Offline guard for scripts/check-external-links.mjs. Every scan injects a fake
 // fetcher, so no test opens a socket or depends on DNS.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +18,7 @@ import {
   parseArgs,
   probeTarget,
 } from './check-external-links.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const tempRoots = [];
@@ -28,7 +28,7 @@ after(() => {
 });
 
 function makeRoot(files) {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-external-links-'));
+  const root = testTmpDir('aps-external-links-');
   tempRoots.push(root);
   for (const [relative, content] of Object.entries(files)) {
     const absolute = path.join(root, relative);

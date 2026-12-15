@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { waitFor } from './wait-for.mjs';
+import { testTmpDir } from '../test-tmp.mjs';
 
 const scriptsRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const helperName = path.join(scriptsRoot, 'e2e', 'wait-for.mjs');
@@ -227,7 +227,7 @@ test('one waitFor declaration remains and all five drivers import it', () => {
 });
 
 test('the declaration guard catches every local waitFor binding shape', (t) => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'aps-waitfor-guard-'));
+  const dir = testTmpDir('aps-waitfor-guard-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
   const fixtures = {

@@ -5,8 +5,7 @@
 // suite, and subprocess cases keep the real CLI behavior honest.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +19,7 @@ import {
   measuredProblems,
   parseDoc,
 } from './check-test-counts.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const script = path.join(repoRoot, 'scripts/check-test-counts.mjs');
@@ -78,7 +78,7 @@ function makeFixture({
     'docs/02-status.md': docText(counts).split('\n')[0],
   },
 } = {}) {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'aps-test-counts-'));
+  const root = testTmpDir('aps-test-counts-');
   tempRoots.push(root);
   for (let index = 0; index < disk.serverFiles; index += 1) {
     writeFixtureFile(root, `src/server/test/case-${index}.test.ts`, '');

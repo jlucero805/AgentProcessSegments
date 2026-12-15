@@ -11,12 +11,10 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -36,13 +34,14 @@ import {
 } from './web-stress/results.mjs';
 import { parseSupervisorArgs, SupervisorUsageError } from './web-stress/suite-supervisor.mjs';
 import { SUITES, suiteArgs } from './web-stress/suites.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const entry = path.join(repoRoot, 'scripts', 'web-stress.mjs');
 const supervisor = path.join(repoRoot, 'scripts', 'web-stress', 'suite-supervisor.mjs');
 
 function temp(t, prefix) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = testTmpDir(prefix);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +15,7 @@ import {
   scanSource,
   UsageError,
 } from './check-web-terminal-add.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const script = path.join(repoRoot, 'scripts', 'check-web-terminal-add.mjs');
@@ -68,7 +68,7 @@ function violationsOf(text) {
 let tempRoot;
 
 before(() => {
-  tempRoot = mkdtempSync(path.join(os.tmpdir(), 'aps-web-terminal-add-'));
+  tempRoot = testTmpDir('aps-web-terminal-add-');
 });
 
 after(() => {

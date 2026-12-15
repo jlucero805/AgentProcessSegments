@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +14,7 @@ import {
   scanSource,
   UsageError,
 } from './check-web-wait-budgets.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const script = path.join(repoRoot, 'scripts', 'check-web-wait-budgets.mjs');
@@ -39,7 +39,7 @@ function runCli(args) {
 let tempRoot;
 
 before(() => {
-  tempRoot = mkdtempSync(path.join(os.tmpdir(), 'aps-web-wait-budgets-'));
+  tempRoot = testTmpDir('aps-web-wait-budgets-');
 });
 
 after(() => {

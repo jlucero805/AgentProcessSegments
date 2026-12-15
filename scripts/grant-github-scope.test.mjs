@@ -7,14 +7,12 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { classify, UsageError } from './check-github-scope.mjs';
@@ -28,6 +26,7 @@ import {
   runRefresh,
   startHandoff,
 } from './grant-github-scope.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const posixOnly = { skip: process.platform === 'win32' };
 const DECOY_TOKEN = 'gho_notreal0123456789abcdef';
@@ -36,7 +35,7 @@ let dir;
 let gh;
 
 before(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), 'aps-gh-grant-'));
+  dir = testTmpDir('aps-gh-grant-');
   gh = path.join(dir, 'gh');
   writeFileSync(
     gh,

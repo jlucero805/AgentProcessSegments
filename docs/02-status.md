@@ -106,7 +106,11 @@ built and vended by the brain; real-CLI verification is still pending.
   terminal tab. After `+` creates a shell, the panel re-reads `GET /api/terminals` so any
   evicted exited tabs disappear immediately. The desktop panel and the request drawer
   build xterm from one shared option set (`src/web/src/terminalOptions.ts`), so the font,
-  cursor, theme, and 5000-line scrollback cannot drift between them.
+  cursor, theme, and 5000-line scrollback cannot drift between them. They also share one
+  resize/focus/fit authority and font-ready remeasure path
+  (`src/web/src/terminalResize.ts`, `src/web/src/fonts.ts`), so the observer/listener
+  wiring, focus gate, and remeasure sequence live once while each surface supplies its
+  own `canAct` check.
   The daemon is a separate user unit, so shells and scrollback survive a brain restart;
   a daemon restart or host reboot still loses them. In daemon mode a normal brain
   shutdown only disposes client sockets; the in-process fallback still closes its PTYs.
@@ -640,7 +644,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2221 vitest cases (one environmental root-skip): 1423 server across 72 files and 798 web across 51 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

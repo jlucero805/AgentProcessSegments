@@ -53,3 +53,25 @@ export function remeasureTerminal(term: Terminal, fit: FitAddon): void {
   term.options.fontFamily = MONO_FONT_STACK;
   fit.fit();
 }
+
+/**
+ * Wait for both committed mono weights, then remeasure and let the caller
+ * publish the new size and tell the PTY. The caller owns the "still current"
+ * check and `afterMeasure` because a surface can dispose or unmount while the
+ * faces load; failures stay best-effort so the resize observer can retry.
+ */
+export function remeasureWhenReady(
+  term: Terminal,
+  fit: FitAddon,
+  { isCurrent, afterMeasure }: { isCurrent: () => boolean; afterMeasure: () => void },
+): Promise<void> {
+  return waitForMonoFont().then(() => {
+    if (!isCurrent()) return;
+    try {
+      remeasureTerminal(term, fit);
+      afterMeasure();
+    } catch {
+      // The surface may still be settling; the resize observer retries.
+    }
+  });
+}

@@ -4,6 +4,7 @@ import {
   MONO_FONT_SIZE,
   MONO_FONT_STACK,
   remeasureTerminal,
+  remeasureWhenReady,
   waitForMonoFont,
 } from './fonts';
 
@@ -61,5 +62,65 @@ describe('bundled mono font readiness', () => {
     expect(seen).toEqual([MONO_FONT_FAMILY, MONO_FONT_STACK]);
     expect(term.options.fontFamily).toBe(MONO_FONT_STACK);
     expect(fit.fit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('remeasureWhenReady', () => {
+  function fakeTerm() {
+    return {
+      options: {
+        get fontFamily() {
+          return MONO_FONT_STACK;
+        },
+        set fontFamily(_value: string) {},
+      },
+    } as unknown as Parameters<typeof remeasureWhenReady>[0];
+  }
+
+  it('skips remeasure and the follow-up when the term is no longer current', async () => {
+    const fit = { fit: vi.fn() };
+    const afterMeasure = vi.fn();
+
+    await remeasureWhenReady(fakeTerm(), fit as never, {
+      isCurrent: () => false,
+      afterMeasure,
+    });
+
+    expect(fit.fit).not.toHaveBeenCalled();
+    expect(afterMeasure).not.toHaveBeenCalled();
+  });
+
+  it('remeasures and then runs the follow-up when the term is current', async () => {
+    const fit = { fit: vi.fn() };
+    const afterMeasure = vi.fn();
+
+    await remeasureWhenReady(fakeTerm(), fit as never, {
+      isCurrent: () => true,
+      afterMeasure,
+    });
+
+    expect(fit.fit).toHaveBeenCalledTimes(1);
+    expect(afterMeasure).toHaveBeenCalledTimes(1);
+    expect(fit.fit.mock.invocationCallOrder[0]).toBeLessThan(
+      afterMeasure.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('swallows a remeasure failure and skips the follow-up', async () => {
+    const fit = {
+      fit: vi.fn(() => {
+        throw new Error('not laid out');
+      }),
+    };
+    const afterMeasure = vi.fn();
+
+    await expect(
+      remeasureWhenReady(fakeTerm(), fit as never, {
+        isCurrent: () => true,
+        afterMeasure,
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(afterMeasure).not.toHaveBeenCalled();
   });
 });

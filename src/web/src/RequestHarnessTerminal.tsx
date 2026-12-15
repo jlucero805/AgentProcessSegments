@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, describeError } from './api';
-import { remeasureTerminal, waitForMonoFont } from './fonts';
+import { remeasureWhenReady } from './fonts';
 import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
 import { recordTerminalSize } from './terminalMetrics';
 import { createTerminal } from './terminalOptions';
+import { createResizeAuthority } from './terminalResize';
 import { TranscriptList } from './TranscriptList';
 import type { RequestTerminalStatus, TerminalSessionInfo, TranscriptMsg } from './types';
 import { Button, cn } from './ui';
@@ -87,49 +88,28 @@ function TerminalSurface({
       const socket = socketRef.current;
       if (socket?.readyState === 1) socket.send(JSON.stringify(value));
     };
-    const resize = (): void => {
-      if (!isFocusedWindow() || disabledRef.current) return;
-      try {
-        fit.fit();
-        recordTerminalSize(container, term);
-        send({ type: 'resize', cols: term.cols, rows: term.rows });
-      } catch {
-        // Ignore a resize before layout.
-      }
-    };
-    const claim = (): void => {
-      if (!isFocusedWindow() || disabledRef.current) return;
-      try {
-        fit.fit();
-        recordTerminalSize(container, term);
-      } catch {
-        // Ignore a focus before layout.
-      }
-      send({ type: 'focus', cols: term.cols, rows: term.rows });
-    };
+    const authority = createResizeAuthority({
+      container,
+      term,
+      fit,
+      send,
+      canAct: () => isFocusedWindow() && !disabledRef.current,
+    });
 
     // The pane may open before the bundled face finishes loading. Remeasure
     // after both weights are ready so the PTY size follows the real cell width.
-    void waitForMonoFont().then(() => {
-      if (termRef.current !== term) return;
-      try {
-        remeasureTerminal(term, fit);
+    void remeasureWhenReady(term, fit, {
+      isCurrent: () => termRef.current === term,
+      afterMeasure: () => {
         recordTerminalSize(container, term);
-        resize();
-      } catch {
-        // The pane may still be settling; the resize observer retries.
-      }
+        authority.resize();
+      },
     });
 
     const dataSubscription = term.onData((data) => {
       if (!disabledRef.current) send({ type: 'input', data });
     });
-    const observer = new ResizeObserver(resize);
-    observer.observe(container);
-    window.addEventListener('resize', resize);
-    window.addEventListener('focus', claim);
-    const onVisibilityChange = (): void => claim();
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    authority.attach();
 
     const connect = (): void => {
       if (disposed) return;
@@ -165,7 +145,7 @@ function TerminalSurface({
           } else if (message.t === 'ready') {
             attempts = 0;
             callbacks.current.onConnection('connected');
-            claim();
+            authority.claim();
           } else if (message.t === 'error') {
             const text = message.message ?? 'terminal error';
             if (text === MISSING_SESSION_ERROR && !missingRef.current) {
@@ -216,10 +196,7 @@ function TerminalSurface({
       disposed = true;
       intentional = true;
       if (retry !== null) clearTimeout(retry);
-      observer.disconnect();
-      window.removeEventListener('resize', resize);
-      window.removeEventListener('focus', claim);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      authority.detach();
       dataSubscription.dispose();
       socketRef.current?.close();
       socketRef.current = null;

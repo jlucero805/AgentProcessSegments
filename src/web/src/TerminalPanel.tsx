@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ApiError, api, describeError } from './api';
-import { remeasureTerminal, waitForMonoFont } from './fonts';
+import { remeasureWhenReady } from './fonts';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { usePanelSize } from './panelSize';
 import {
@@ -18,6 +18,7 @@ import {
 } from './terminalLayout';
 import { recordTerminalSize } from './terminalMetrics';
 import { createTerminal } from './terminalOptions';
+import { createResizeAuthority } from './terminalResize';
 import { sameTerminalSessions, TERMINAL_SYNC_INTERVAL_MS } from './terminalSync';
 import type { TerminalSessionInfo, TerminalStatus } from './types';
 import { Button, IconButton, cn } from './ui';
@@ -422,59 +423,33 @@ export function TerminalPanel({
       const socket = socketRef.current;
       if (socket?.readyState === 1) socket.send(JSON.stringify(value));
     };
-    const resize = (): void => {
-      if (!isFocusedWindow()) return;
-      try {
-        fit.fit();
-        recordTerminalSize(container, term);
-        send({ type: 'resize', cols: term.cols, rows: term.rows });
-      } catch {
-        // Ignore a resize before layout.
-      }
-    };
-    const claim = (): void => {
-      if (!isFocusedWindow()) return;
-      try {
-        fit.fit();
-        recordTerminalSize(container, term);
-      } catch {
-        // Ignore a focus before layout.
-      }
-      send({ type: 'focus', cols: term.cols, rows: term.rows });
-    };
-    claimRef.current = claim;
+    const authority = createResizeAuthority({
+      container,
+      term,
+      fit,
+      send,
+      canAct: isFocusedWindow,
+    });
+    claimRef.current = authority.claim;
 
     // xterm measured a cell when it opened; if the bundled face was still
     // loading, that measurement used the fallback. Wait for both committed
     // weights, then force a measurement and tell the PTY about the new size.
-    void waitForMonoFont().then(() => {
-      if (termRef.current !== term) return;
-      try {
-        remeasureTerminal(term, fit);
+    void remeasureWhenReady(term, fit, {
+      isCurrent: () => termRef.current === term,
+      afterMeasure: () => {
         recordTerminalSize(container, term);
-        resize();
-      } catch {
-        // The panel may still be settling; the resize observer retries.
-      }
+        authority.resize();
+      },
     });
 
     const dataSubscription = term.onData((data) => send({ type: 'input', data }));
 
-    const observer = new ResizeObserver(resize);
-    observer.observe(container);
-    window.addEventListener('resize', resize);
-    window.addEventListener('focus', claim);
-    const onVisibilityChange = (): void => {
-      claim();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    authority.attach();
     term.focus();
 
     return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', resize);
-      window.removeEventListener('focus', claim);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      authority.detach();
       claimRef.current = null;
       dataSubscription.dispose();
       term.dispose();

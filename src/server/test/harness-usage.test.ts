@@ -271,7 +271,7 @@ describe('usage source', () => {
         | { source: string; turns: number }
         | undefined),
     ).toEqual({ source: 'human_tui', turns: 1 });
-  }, 30_000);
+  });
 });
 
 describe('human TUI usage recording', () => {
@@ -348,5 +348,5 @@ describe('human TUI usage recording', () => {
       output_tokens: 5,
     });
     expect(turns[0]?.cost_usd).toBeCloseTo(0.1);
-  }, 30_000);
+  });
 });

@@ -216,7 +216,7 @@ describe('legacy branch migration', () => {
     expect(entries).toEqual([
       expect.objectContaining({ action: 'skip-no-repo', requestId: 'req-missing' }),
     ]);
-  }, 30_000);
+  });
 
   it('reports orphan legacy refs but never deletes them by default', async () => {
     const repo = makeRepo();
@@ -485,7 +485,7 @@ describe('single-row legacy branch retirement', () => {
     });
 
     expect(entry).toMatchObject({ action: 'skip-no-repo', requestId: 'req-absent' });
-  }, 30_000);
+  });
 });
 
 describe('request repository branch backfill', () => {

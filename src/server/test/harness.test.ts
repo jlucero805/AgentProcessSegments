@@ -2014,7 +2014,7 @@ describe('HarnessRegistry', () => {
     expect(registry.get('claude')).not.toBe(registry.get('opencode'));
     expect(registry.get('claude').id).toBe('claude');
     expect(registry.get('opencode').id).toBe('opencode');
-  }, 30_000);
+  });
 });
 
 describe('HarnessModelCatalog', () => {

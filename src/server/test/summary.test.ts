@@ -346,7 +346,7 @@ describe('SummaryService', () => {
         .transcript(summarySessionId(cell.id))
         .some((message) => message.text.includes('scorecard writer')),
     ).toBe(true);
-  }, 30_000);
+  });
 
   it('reuses the summary session on the next run', async () => {
     let run = 0;
@@ -370,7 +370,7 @@ describe('SummaryService', () => {
     expect(second.content).toContain('# Second report');
     expect(fixture.harness.harness.sessions).toHaveLength(2);
     expect(fixture.harness.harness.sessions[1]?.sessionId).toBe('summary-session');
-  }, 30_000);
+  });
 
   it('clears a stale OpenCode location and retries once as a fresh session', async () => {
     let run = 0;
@@ -408,7 +408,7 @@ describe('SummaryService', () => {
     expect(fixture.harness.opencode.sessions[2]?.sessionId).toBeNull();
     expect(fixture.notify).not.toHaveBeenCalled();
     expect(fixture.errors.error).not.toHaveBeenCalled();
-  }, 30_000);
+  });
 
   it('does not retry a stale location when no session was saved', async () => {
     const fixture = setup(
@@ -428,7 +428,7 @@ describe('SummaryService', () => {
       reason: 'harness error result',
       occurredAt: expect.any(Number),
     });
-  }, 30_000);
+  });
 
   it('gives up after the single stale-location retry', async () => {
     let run = 0;
@@ -454,7 +454,7 @@ describe('SummaryService', () => {
 
     expect(fixture.harness.opencode.sessions).toHaveLength(3);
     expect(fixture.notify).toHaveBeenCalledTimes(1);
-  }, 30_000);
+  });
 
   it('records a generation failure and writes no row', async () => {
     const fixture = setup(() => [initLine(), resultLine()]);
@@ -474,7 +474,7 @@ describe('SummaryService', () => {
       reason: 'scorecard returned no text',
       occurredAt: expect.any(Number),
     });
-  }, 30_000);
+  });
 
   it('notifies for an engine error result with the safe classification', async () => {
     const fixture = setup(() => [
@@ -495,7 +495,7 @@ describe('SummaryService', () => {
       reason: 'harness error result',
     });
     expect(JSON.stringify(event)).not.toContain('provider secret error');
-  }, 30_000);
+  });
 
   it('notifies for a non-zero exit and maps the safe reason', async () => {
     const fixture = setup(() => []);
@@ -512,7 +512,7 @@ describe('SummaryService', () => {
       reason: 'process exited with code 1',
       occurredAt: expect.any(Number),
     });
-  }, 30_000);
+  });
 
   it('maps every engine failure source and reports a hook that throws', async () => {
     expect(summaryFailureSource('engine.result')).toBe('summary.result');
@@ -536,7 +536,7 @@ describe('SummaryService', () => {
       expect.any(Error),
       { kind: 'summary.failed', cellId: cell.id },
     );
-  }, 30_000);
+  });
 
   it('notifies when the scorecard cannot be stored', async () => {
     const fixture = setup(() => [initLine(), textLine('# Report'), resultLine()]);
@@ -553,7 +553,7 @@ describe('SummaryService', () => {
       reason: 'could not save scorecard',
       occurredAt: expect.any(Number),
     });
-  }, 30_000);
+  });
 
   it('treats a cap-stopped generation as a pause, not a failure', async () => {
     const fixture = setup(() => []);
@@ -588,7 +588,7 @@ describe('SummaryService', () => {
         .transcript(summarySessionId(cell.id))
         .some((message) => message.text.startsWith('⏸')),
     ).toBe(true);
-  }, 30_000);
+  });
 
   it('removes stored reports with their cell', () => {
     const fixture = setup(() => []);
@@ -606,7 +606,7 @@ describe('SummaryService', () => {
 
     expect(fixture.summaries.latest(cell.id)).toBeNull();
     expect(fixture.summaries.list()).toHaveLength(0);
-  }, 30_000);
+  });
 
   it('refuses to start a second generation in the same summary session', async () => {
     const fixture = setup(() => [initLine(), textLine('# Report'), resultLine()]);

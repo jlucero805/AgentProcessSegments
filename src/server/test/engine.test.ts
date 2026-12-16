@@ -2199,6 +2199,31 @@ describe('request worktree branches', () => {
     ]);
   }, 30_000);
 
+  it('logs a stuck worktree removal failure during dispose and still resolves', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const errors: ErrorSink = {
+      error: (source, error, context) => calls.push({ source, error, ...(context ?? {}) }),
+    };
+    const h = freshWithErrors(defaultScript, errors);
+    const plain = tmpDir('engine-plain');
+    const request = h.repo.create({ title: 'Stuck worktree', targetRepo: plain });
+    const dir = path.join(h.config.dataDir, 'worktrees', request.id);
+    mkdirSync(dir, { recursive: true });
+    h.repo.transition(request.id, 'dropped');
+
+    await expect(h.engine.dispose(request.id)).resolves.toBeUndefined();
+
+    expect(existsSync(dir)).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      source: 'engine.worktree',
+      request: request.id,
+      targetRepo: plain,
+      stage: 'remove',
+    });
+    expect((calls[0]?.error as Error).message).toContain('cannot resolve a git repository');
+  }, 30_000);
+
   it('reuses a legacy sbox/<id> branch and keeps it in the dispatch prompt', async () => {
     const h = fresh();
     const repo = gitRepo();

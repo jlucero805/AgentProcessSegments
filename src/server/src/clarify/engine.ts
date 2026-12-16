@@ -1620,6 +1620,7 @@ export class Engine {
       requestId: id,
       dataDir: this.config.dataDir,
       scratchDir: requestDir(this.config, id),
+      errors: this.deps.errors,
     });
 
     if (request) {

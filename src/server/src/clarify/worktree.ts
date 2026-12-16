@@ -27,6 +27,11 @@ export interface EnsureWorktreeInput extends WorktreeInput {
   errors?: ErrorSink;
 }
 
+export interface RemoveWorktreeInput extends WorktreeInput {
+  /** Error-only sink; a failed removal is reported here and never blocks cleanup. */
+  errors?: ErrorSink;
+}
+
 export interface WorktreeResult {
   cwd: string;
   branch: string | null;
@@ -174,8 +179,8 @@ export async function pruneWorktreeRepo(repo: string): Promise<void> {
 }
 
 /** Remove the checkout but keep the branch, since the work itself is the record. */
-export async function removeWorktree(input: WorktreeInput): Promise<void> {
-  const { targetRepo, requestId } = input;
+export async function removeWorktree(input: RemoveWorktreeInput): Promise<void> {
+  const { targetRepo, requestId, errors } = input;
   if (!targetRepo) return;
 
   const dir = worktreePath(input.dataDir, requestId);
@@ -183,7 +188,9 @@ export async function removeWorktree(input: WorktreeInput): Promise<void> {
 
   try {
     await removeWorktreeAt(dir, targetRepo);
-  } catch {
-    // A stale worktree is bookkeeping, never a reason to fail the transition.
+  } catch (error) {
+    // A stale worktree is bookkeeping, never a reason to fail the transition;
+    // report it so a stuck checkout is visible to an operator.
+    errors?.error('engine.worktree', error, { request: requestId, targetRepo, stage: 'remove' });
   }
 }

@@ -1074,7 +1074,9 @@ defaults.
   no target repo or git fails; a non-null target that cannot produce a checkout is
   recorded as `engine.worktree` in the error log. Transcript, session, and MCP config
   stay in the scratch workdir, out of the repo. `dispose(id)` kills the child, removes the worktree, and
-  then retires a legacy `sbox/<id>` ref once the checkout is gone.
+  then retires a legacy `sbox/<id>` ref once the checkout is gone. A worktree removal
+  failure is recorded as `engine.worktree` with `stage: 'remove'`, leaves the checkout on
+  disk for the retention sweep, and does not fail `dispose`.
   `retention.requestArtifactsDays` later sweeps leftover checkouts for terminal or
   row-less requests; it never touches a non-terminal request and keeps the branch. A
   startup/hourly sweeper catches terminal rows left by older builds or a transient git

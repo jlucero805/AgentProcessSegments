@@ -96,12 +96,14 @@ describe('per-request git worktrees', () => {
     const repo = makeRepo();
     const base = tempDir();
     const input = { dataDir: path.join(base, 'data'), scratchDir: path.join(base, 'scratch') };
+    const { calls, errors } = recordingSink();
 
     const worktree = await ensureWorktree({ ...input, targetRepo: repo, requestId: 'req-d' });
-    await removeWorktree({ ...input, targetRepo: repo, requestId: 'req-d' });
+    await removeWorktree({ ...input, targetRepo: repo, requestId: 'req-d', errors });
 
     expect(existsSync(worktree.cwd)).toBe(false);
     expect(branches(repo)).toContain('aps/req-d');
+    expect(calls).toEqual([]);
   }, 30_000);
 
   it('reuses a legacy sbox branch instead of creating the new prefix', async () => {
@@ -358,23 +360,66 @@ describe('worktree removal helper', () => {
     expect(branches(repo)).toContain('aps/req-orphan');
   }, 30_000);
 
-  it('throws for a plain directory and removeWorktree still swallows its failure', async () => {
+  it('throws for a plain directory and removeWorktree reports its failure to the sink', async () => {
     const plain = tempDir();
     await expect(removeWorktreeAt(plain, null)).rejects.toThrow();
 
     const dataDir = path.join(tempDir(), 'data');
     const scratchDir = path.join(tempDir(), 'scratch');
     const dir = path.join(dataDir, 'worktrees', 'req-plain');
+    const targetRepo = tempDir();
+    mkdirSync(dir, { recursive: true });
+    const { calls, errors } = recordingSink();
+
+    await expect(
+      removeWorktree({
+        targetRepo,
+        requestId: 'req-plain',
+        dataDir,
+        scratchDir,
+        errors,
+      }),
+    ).resolves.toBeUndefined();
+    expect(existsSync(dir)).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      source: 'engine.worktree',
+      context: { request: 'req-plain', targetRepo, stage: 'remove' },
+    });
+    expect((calls[0]?.error as Error).message).toContain('cannot resolve a git repository');
+  }, 30_000);
+
+  it('resolves silently without an error sink when removal fails', async () => {
+    const dataDir = path.join(tempDir(), 'data');
+    const scratchDir = path.join(tempDir(), 'scratch');
+    const dir = path.join(dataDir, 'worktrees', 'req-no-sink');
     mkdirSync(dir, { recursive: true });
 
     await expect(
       removeWorktree({
         targetRepo: tempDir(),
-        requestId: 'req-plain',
+        requestId: 'req-no-sink',
         dataDir,
         scratchDir,
       }),
     ).resolves.toBeUndefined();
     expect(existsSync(dir)).toBe(true);
+  }, 30_000);
+
+  it('logs nothing when there is no target repo or no checkout directory', async () => {
+    const dataDir = path.join(tempDir(), 'data');
+    const scratchDir = path.join(tempDir(), 'scratch');
+    const { calls, errors } = recordingSink();
+
+    await removeWorktree({ targetRepo: null, requestId: 'req-none', dataDir, scratchDir, errors });
+    await removeWorktree({
+      targetRepo: tempDir(),
+      requestId: 'req-absent',
+      dataDir,
+      scratchDir,
+      errors,
+    });
+
+    expect(calls).toEqual([]);
   }, 30_000);
 });

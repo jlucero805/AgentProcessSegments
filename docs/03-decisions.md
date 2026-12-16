@@ -94,7 +94,9 @@ repo still needs a cwd.
 and the scratch workdir when there is no repo or git fails. When only a legacy
 `sbox/<id>` branch exists, it reuses that branch unchanged instead of creating the new
 prefix, and an existing checkout reports the branch it is actually on. `removeWorktree`
-removes the checkout and keeps the branch.
+removes the checkout and keeps the branch; a removal failure is logged as an
+`engine.worktree` error with `stage: 'remove'`, leaves the checkout on disk, and still
+lets the transition complete.
 
 **Cost.** The branch and its commits outlive the request by design. Legacy
 `sbox/<id>` branches may coexist with new `aps/<id>` branches until the request becomes
@@ -3262,8 +3264,9 @@ attempt logs; a persistent breakage reports on every turn and rotation bounds th
 No UI signal or dedupe is added here.
 
 **Cost.** One optional input field, one logging helper, and one engine call site, plus
-tests and docs. Repeated failures repeat the record; `removeWorktree`'s deliberate
-best-effort silence and retention reports are untouched.
+tests and docs. Repeated failures repeat the record; retention reports are untouched.
+`removeWorktree` later adopted the same `engine.worktree` sink for removal failures while
+keeping cleanup best-effort (see D7).
 
 ## D128. A changed valid process file is re-read without a restart
 

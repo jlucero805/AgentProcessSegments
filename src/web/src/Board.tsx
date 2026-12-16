@@ -303,6 +303,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
 
   function endDrag() {
     setDragging(null);
+    setDraggingColumn(null);
     setOver(null);
     dragRef.current = null;
   }
@@ -368,7 +369,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
                     event.dataTransfer.effectAllowed = 'move';
                     event.dataTransfer.setData('application/x-aps-column', column);
                   }}
-                  onDragEnd={() => setDraggingColumn(null)}
+                  onDragEnd={endDrag}
                   className="cursor-grab text-[11px] font-semibold uppercase tracking-widest text-zinc-500 hover:text-zinc-300"
                 >
                   {COLUMN_LABELS[column]}

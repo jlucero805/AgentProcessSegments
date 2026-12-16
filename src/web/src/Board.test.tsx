@@ -405,11 +405,67 @@ describe('Board', () => {
     render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
     await screen.findByText('Groom this');
     const lane = screen.getByTestId('column-review');
+    const transfer = fakeDataTransfer();
+    transfer.dropEffect = 'none';
+    transfer.setData('text/plain', 'external text');
 
-    const handled = fireEvent.dragOver(lane, { dataTransfer: fakeDataTransfer() });
+    const handled = fireEvent.dragOver(lane, { dataTransfer: transfer });
 
     expect(handled).toBe(true);
+    expect(transfer.dropEffect).toBe('none');
     expect(lane.className).not.toContain('border-zinc-700');
+    expect(lane.className).not.toContain('bg-zinc-900/50');
+    window.localStorage.clear();
+  });
+
+  it('highlights a lane during an in-app card drag and clears it on leave', async () => {
+    installFetch([makeRequest({ id: 'a', title: 'Groom this' })]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    const card = (await screen.findByText('Groom this')).closest('button');
+    expect(card).not.toBeNull();
+    const lane = screen.getByTestId('column-review');
+    const transfer = fakeDataTransfer();
+    transfer.dropEffect = 'none';
+    fireEvent.dragStart(card as HTMLElement, { dataTransfer: transfer });
+
+    const handled = fireEvent.dragOver(lane, { dataTransfer: transfer });
+
+    expect(handled).toBe(false);
+    expect(transfer.dropEffect).toBe('move');
+    expect(lane.className).toContain('border-zinc-700');
+    expect(lane.className).toContain('bg-zinc-900/50');
+
+    fireEvent.dragLeave(lane);
+    expect(lane.className).not.toContain('border-zinc-700');
+    fireEvent.dragEnd(card as HTMLElement);
+    window.localStorage.clear();
+  });
+
+  it('keeps the lane affordance during a lane-header drag and clears it on drag end', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const handle = screen.getByTestId('column-handle-review');
+    const lane = screen.getByTestId('column-intake');
+    const transfer = fakeDataTransfer();
+    transfer.dropEffect = 'none';
+    fireEvent.dragStart(handle, { dataTransfer: transfer });
+
+    const handled = fireEvent.dragOver(lane, { dataTransfer: transfer });
+
+    expect(handled).toBe(false);
+    expect(transfer.dropEffect).toBe('move');
+    expect(lane.className).toContain('bg-zinc-900/50');
+    expect(lane.className).toContain('border-dashed');
+    expect(lane.className).toContain('border-zinc-600');
+
+    fireEvent.dragEnd(handle);
+
+    expect(lane.className).not.toContain('bg-zinc-900/50');
+    expect(lane.className).not.toContain('border-dashed');
+    expect(lane.className).not.toContain('border-zinc-600');
     window.localStorage.clear();
   });
 

@@ -640,7 +640,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2217 vitest cases (one environmental root-skip): 1423 server across 72 files and 794 web across 51 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -802,8 +802,11 @@ built and vended by the brain; real-CLI verification is still pending.
   capture logs the persistent-daemon proof and rewrites `docs/screenshots/terminal.png`
   during the run; no capture is added to the normal push/PR CI job. The UI fonts are not
   installed by the job: the SPA serves Inter, JetBrains Mono, and the exact Noto Sans
-  Symbols 2 and Noto Sans Math subsets from its own build (`src/web/public/fonts/`). The
-  capture record's
+  Symbols 2 and Noto Sans Math subsets from its own build (`src/web/public/fonts/`).
+  `src/web/src/monoGlyphCoverage.test.ts` derives the mono coverage from the committed
+  woff2 cmap tables, checks the Noto subset ranges against their cmaps, and fails with the
+  file, line, code point, glyph, and fix when an allowlisted mono-rendered source literal
+  is uncovered. The capture record's
   `informational.fontPackages` is empty, so the smoke installs no font package; the shell
   smoke also refuses a host that still has a DejaVu family.
 

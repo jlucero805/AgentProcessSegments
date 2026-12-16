@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2211 vitest cases: 1423 server across 72 files (one environmental root-skip) and 788 web across 50 files, all green.
+- 2217 vitest cases: 1423 server across 72 files (one environmental root-skip) and 794 web across 51 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + web static guards + shell + actionlint
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1423 server + 788 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1423 server + 794 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -357,7 +357,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `src/web/src/fonts.ts` is first in Tailwind and both xterm surfaces, disables coding
   ligatures, and triggers a remeasure/re-fit after the two weights load. The terminal
   publishes its fitted `cols`/`rows`; the capture refuses a fit narrower than the staged
-  120-column PTY. `src/web/public` is a web build input
+  120-column PTY. `src/web/src/monoGlyphCoverage.test.ts` checks that non-ASCII literals
+  in the allowlisted mono-rendered sources are covered by the committed woff2 cmap
+  tables of JetBrains Mono or the Noto symbol subsets, and fails with the file, line,
+  code point, glyph, and fix when one is not. `src/web/public` is a web build input
   (`scripts/e2e/build-freshness.mjs`), so replacing a font makes the built SPA stale.
   Before the first shot it visits every captured route and probes every visible text
   owner for the platform fonts Chromium used, then prints the exact Chrome build,

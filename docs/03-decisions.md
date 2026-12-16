@@ -5205,3 +5205,39 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. Mono-rendered source literals are checked against the committed font cmaps
+
+**Context.** D187 left the exact symbol subset `unicode-range` literals and the capture
+probe as the only guard against a new mono glyph. A source literal such as a tool-result
+marker is only visible in the capture after a fixture paints that state, and then only as
+a host-family fallback; all current mono literals happen to be covered by JetBrains Mono
+or the two committed Noto subsets, so a future uncovered literal would ship unnoticed.
+
+**Decision.** `src/web/src/monoGlyphCoverage.test.ts` contains a small dev-only WOFF2
+reader using Node's Brotli support to parse format 4 and 12 cmap subtables from the four
+committed mono-stack woff2 faces, plus a TypeScript `createSourceFile` scan of an explicit
+allowlist of mono-rendered sources (`terminal.ts`, `agentLog.ts`,
+`AgentLogTranscript.tsx`, `TerminalTranscript.tsx`, `Thread.tsx`, `HelpPanel.tsx`,
+`MermaidDiagram.tsx`, and `terminalOptions.ts`). The scan checks non-ASCII string,
+template, and JSX text literals, including escapes but not comments, against JetBrains
+Mono Regular/Bold and the Noto subsets constrained to their `styles.css` `unicode-range`
+values, and also fails when a symbol face's cmap and range disagree. An uncovered code
+point fails with the file, line, `U+XXXX` code point, glyph, and the fix: use a covered
+glyph or extend the symbol subset and update its range in `styles.css`, the ranges pinned
+in `fontAssets.test.ts`, and the docs. Inter and host families do not count as mono
+coverage.
+
+**Alternatives.** Hard-coding a coverage table was rejected because the committed woff2
+cmaps are the source of truth and already need pinning against the subset ranges. Adding
+a font parser dependency was rejected because Node's built-in Brotli stream plus a tiny
+cmap parser is enough and stays dev-only. Scanning all Markdown or runtime server text was
+rejected because docs, PTY output, and chat payloads are data rather than committed UI
+literals. Raw source-text scanning that includes comments was rejected because comments
+are not painted and would add noise.
+
+**Cost.** A new mono-rendered source file must be added to the allowlist or its literals
+can bypass the guard, and a new intentional symbol must be regenerated into a symbol
+subset and added to its `unicode-range` and `fontAssets.test.ts` ranges rather than just
+appearing in source. The guard reads only source assets and adds no browser, build, or
+runtime dependency.

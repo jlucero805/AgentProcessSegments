@@ -932,7 +932,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2211 vitest cases: 1423 server cases across 72 files (state machine,
+`npm test` runs 2217 vitest cases: 1423 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -948,7 +948,7 @@ time-boxed overrides and their read-only history, webhook/email/Slack/Discord de
 dedupe/retry/signing with an
 injected sender, delivery history and resend, docs manifest/traversal/HTTP, error-log
 format/rotation, skill discovery, terminal session lifecycle, and the HTTP API over a
-real socket) and 788 web cases across 50 files (shared contract re-exports, NDJSON
+real socket) and 794 web cases across 51 files (shared contract re-exports, NDJSON
 client, chat folding, the cross-tab and crash-safe chat sends, slash/skill
 resolution, request-form mapping, docs helpers and Help overlay, documentation links,
 Help anchors, manifest-aware served-page links, served image/non-Markdown targets,
@@ -1206,8 +1206,11 @@ stack lives in
 remeasure and re-fit after the two mono weights load. The terminal exposes its fitted
 `cols`/`rows`; the capture logs them and refuses a terminal narrower than the staged
 120-column PTY. `src/web/src/fontAssets.test.ts` guards the assets, licenses,
-declarations, preloads, and stacks; `src/web/public` is a web build input, so replacing a
-font also invalidates `src/web/dist`.
+declarations, preloads, and stacks; `src/web/src/monoGlyphCoverage.test.ts` reads the
+committed woff2 cmap tables and scans the allowlisted mono-rendered sources for non-ASCII
+literals, failing with the file, line, code point, and glyph when the bundled mono stack
+does not cover one. `src/web/public` is a web build input, so replacing a font also
+invalidates `src/web/dist`.
 The run also
 visits every captured route before the first shot and probes all visible text owners for
 the platform fonts they use, then prints the Chrome build, OS/arch, viewport scale,

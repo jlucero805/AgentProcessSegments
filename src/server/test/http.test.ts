@@ -1393,6 +1393,89 @@ describe('http api', () => {
     expect(listed.json()).toHaveLength(1);
   }, TEST_TIMEOUT);
 
+  it('still allows manual requests with the same title', async () => {
+    await makeApp();
+
+    const first = await call('POST', '/api/requests', { title: 'Add login checks' });
+    const second = await call('POST', '/api/requests', { title: 'Add login checks' });
+
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect((await call('GET', '/api/requests')).json()).toHaveLength(2);
+  }, TEST_TIMEOUT);
+
+  it('returns an existing open request when an agent asks for a near-identical follow-up', async () => {
+    const { h } = await makeApp();
+    const cell = h.cells.create('Alpha');
+    const existing = h.repo.create({ title: 'Add login checks', cellId: cell.id });
+    const before = h.repo.require(existing.id).updatedAt;
+
+    const matched = await call('POST', '/api/requests', {
+      title: 'add `login` checks!',
+      cellId: cell.id,
+      dedupeOpen: true,
+      sourceRequestId: 'source-1',
+    });
+
+    expect(matched.status).toBe(200);
+    expect(matched.json()).toMatchObject({
+      id: existing.id,
+      title: 'Add login checks',
+    });
+    const request = matched.json() as { context: string };
+    expect(request.context).toContain('source-1');
+    expect(request.context).toContain('add `login` checks!');
+    expect(h.repo.require(existing.id).updatedAt).toBe(before);
+    expect((await call('GET', '/api/requests')).json()).toHaveLength(1);
+
+    const repeat = await call('POST', '/api/requests', {
+      title: 'Add login checks',
+      cellId: cell.id,
+      dedupeOpen: true,
+      sourceRequestId: 'source-1',
+    });
+    expect(repeat.status).toBe(200);
+    expect((h.repo.require(existing.id).context ?? '').match(/source-1/g)).toHaveLength(1);
+  }, TEST_TIMEOUT);
+
+  it('scopes agent follow-up dedupe to open same-cell same-repo work', async () => {
+    const { h } = await makeApp();
+    const cell = h.cells.create('Alpha');
+    const otherCell = h.cells.create('Other');
+    const closed = h.repo.create({ title: 'Fix login race', cellId: cell.id });
+    h.db.prepare("UPDATE requests SET state = 'done' WHERE id = ?").run(closed.id);
+    h.repo.create({ title: 'Fix login race', cellId: otherCell.id });
+    h.repo.create({
+      title: 'Fix login race',
+      cellId: cell.id,
+      targetRepo: 'https://github.com/example/repo',
+    });
+
+    const created = await call('POST', '/api/requests', {
+      title: 'fix login race',
+      cellId: cell.id,
+      dedupeOpen: true,
+      sourceRequestId: 'source-1',
+    });
+
+    expect(created.status).toBe(201);
+    expect(created.json().title).toBe('fix login race');
+  }, TEST_TIMEOUT);
+
+  it('excludes the sourcing request from agent follow-up dedupe', async () => {
+    const { h } = await makeApp();
+    const source = h.repo.create({ title: 'Add login checks' });
+
+    const created = await call('POST', '/api/requests', {
+      title: 'Add login checks',
+      dedupeOpen: true,
+      sourceRequestId: source.id,
+    });
+
+    expect(created.status).toBe(201);
+    expect(created.json().id).not.toBe(source.id);
+  }, TEST_TIMEOUT);
+
   it('rejects a request pointed at a missing cell', async () => {
     const { h } = await makeApp();
     const cell = h.cells.create('Alpha');

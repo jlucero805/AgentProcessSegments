@@ -140,4 +140,50 @@ describe('request repository', () => {
       clock.mockRestore();
     }
   }, 30_000);
+
+  it('finds the oldest open near-duplicate in the same cell and repo', () => {
+    const { repo, cells, db } = fresh();
+    const cell = cells.create('Alpha');
+    const otherCell = cells.create('Other');
+    const older = repo.create({ title: 'Add login checks', cellId: cell.id });
+    const newer = repo.create({ title: 'add `login` checks!', cellId: cell.id });
+    db.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run(1000, older.id);
+    db.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run(2000, newer.id);
+    repo.create({ title: 'Add login checks', cellId: otherCell.id });
+    repo.create({
+      title: 'Add login checks',
+      cellId: cell.id,
+      targetRepo: 'https://github.com/example/repo',
+    });
+
+    expect(
+      repo.findOpenDuplicate('Add login checks', {
+        cellId: cell.id,
+        targetRepo: null,
+      })?.id,
+    ).toBe(older.id);
+    expect(
+      repo.findOpenDuplicate('Add login checks', {
+        cellId: cell.id,
+        targetRepo: null,
+        excludeId: older.id,
+      })?.id,
+    ).toBe(newer.id);
+  }, 30_000);
+
+  it('attaches follow-up provenance once without touching updated_at', () => {
+    const { repo, cells } = fresh();
+    const cell = cells.create('Alpha');
+    const existing = repo.create({ title: 'Add login checks', cellId: cell.id });
+    repo.edit(existing.id, { context: 'Existing note' });
+    const before = repo.require(existing.id).updatedAt;
+
+    const first = repo.attachFollowUpSource(existing.id, 'source-1', 'add `login` checks!');
+    const second = repo.attachFollowUpSource(existing.id, 'source-1', 'add `login` checks!');
+
+    expect(first.context).toContain('Existing note');
+    expect(first.context).toContain('source-1');
+    expect((second.context ?? '').match(/source-1/g)).toHaveLength(1);
+    expect(second.updatedAt).toBe(before);
+  }, 30_000);
 });

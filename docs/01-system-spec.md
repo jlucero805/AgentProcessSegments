@@ -457,7 +457,8 @@ filters, pagination, and granted/extended/expires/revoked/note columns.
 `id` (uuid PK), `cell_id`, `request_id`, `action`
 (`cycle|start|prod|review|advance|followup|skip`), `detail`, `created_at`. Indexes:
 `idx_master_events_created` and `idx_master_events_request`. One row is written per
-scheduler cycle, start, prod, review, advance, skip, and created follow-up.
+scheduler cycle, start, prod, review, advance, skip, and follow-up callout. A `followup`
+row is also written when a callout attaches to an existing near-identical open request.
 
 `retention.masterEventsDays` in `config.json` (editable from the Config page) bounds the
 table: default 90 days, `0` keeps activity forever. A job runs shortly after startup, then
@@ -1190,7 +1191,9 @@ MCP server. Tools: `update_request`, `get_request`, `spawn_request`, `list_reque
 `mcp__aps__*` and allow-listed so the agent can call them under auto-approve.
 `spawn_request` defaults the new request's cell, harness override, and target repo to the
 calling request's values; explicit arguments win, and a different `cellId` opts out of
-the harness/repo copy. If the calling request cannot be read, the tool returns an error
+the harness/repo copy. It asks the server to dedupe near-identical open requests in the
+same cell and target repo, returning the existing request and attaching provenance instead
+of creating another row. If the calling request cannot be read, the tool returns an error
 instead of creating an unassigned request.
 
 ### Wire contracts

@@ -846,6 +846,168 @@ describe('MasterService', () => {
       targetRepo: repoUrl,
     });
   }, 30_000);
+
+  it('attaches a near-identical follow-up to an open request instead of creating a duplicate', async () => {
+    const process = processFor((config) => {
+      const implement = segment(config, 'implement');
+      implement.idleMinutes = 1;
+      implement.readyMarker = null;
+      implement.advanceTo = null;
+      implement.followUps.enabled = true;
+    });
+    const fixture = setup({}, process);
+    const cell = fixture.cells.create('Follow-up cell');
+    const existing = fixture.repo.create({ title: 'Add login checks', cellId: cell.id });
+    const withContext = fixture.repo.edit(existing.id, { context: 'Existing note' });
+    const source = dispatchRequest(fixture, 'Build it', cell.id);
+    (fixture.engine.transcript as ReturnType<typeof vi.fn>).mockReturnValue([
+      { role: 'agent', kind: 'text', text: 'FOLLOW-UP: add `login` checks!', ts: 1 },
+    ]);
+
+    const result = await runEnabledCells(fixture);
+
+    expect(result.followUps).toBe(0);
+    expect(
+      fixture.repo.list().filter((item) => item.title.toLowerCase().includes('login')),
+    ).toHaveLength(1);
+    const updated = fixture.repo.require(existing.id);
+    expect(updated.context).toContain('Existing note');
+    expect(updated.context).toContain(source.id);
+    expect(updated.context).toContain('add `login` checks!');
+    expect(updated.updatedAt).toBe(withContext.updatedAt);
+    expect(fixture.events.hasEvent(source.id, 'followup', 'add `login` checks!')).toBe(true);
+    const notes = (fixture.engine.note as ReturnType<typeof vi.fn>).mock.calls.map(
+      ([, text]) => String(text),
+    );
+    expect(notes.some((text) => text.includes(existing.id))).toBe(true);
+    expect(notes.some((text) => text.startsWith('Created follow-up'))).toBe(false);
+  }, 30_000);
+
+  it('dedupes near-identical follow-ups from two sources in one cycle', async () => {
+    const process = processFor((config) => {
+      const implement = segment(config, 'implement');
+      implement.idleMinutes = 1;
+      implement.readyMarker = null;
+      implement.advanceTo = null;
+      implement.followUps.enabled = true;
+      implement.maxPerCycle = 10;
+    });
+    const fixture = setup({}, process);
+    const cell = fixture.cells.create('Follow-up cell', null, null, { maxConcurrent: 5 });
+    const first = dispatchRequest(fixture, 'First source', cell.id);
+    const second = dispatchRequest(fixture, 'Second source', cell.id);
+    setStartDate(fixture, first.id, Date.now() - 10_000);
+    setStartDate(fixture, second.id, Date.now() - 5_000);
+    (fixture.engine.transcript as ReturnType<typeof vi.fn>).mockImplementation((id: string) => [
+      {
+        role: 'agent',
+        kind: 'text',
+        text:
+          id === first.id
+            ? 'FOLLOW-UP: Add login checks'
+            : 'FOLLOW-UP: add `login` checks!',
+        ts: 1,
+      },
+    ]);
+
+    const result = await runEnabledCells(fixture);
+
+    expect(result.followUps).toBe(1);
+    const created = fixture.repo.list().filter((item) => item.title.toLowerCase().includes('login'));
+    expect(created).toHaveLength(1);
+    expect(created[0]?.context).toContain(second.id);
+    expect(fixture.events.hasEvent(first.id, 'followup', 'Add login checks')).toBe(true);
+    expect(fixture.events.hasEvent(second.id, 'followup', 'add `login` checks!')).toBe(true);
+  }, 30_000);
+
+  it('creates one request when one turn emits two near-identical callouts', async () => {
+    const process = processFor((config) => {
+      const implement = segment(config, 'implement');
+      implement.idleMinutes = 1;
+      implement.readyMarker = null;
+      implement.advanceTo = null;
+      implement.followUps.enabled = true;
+    });
+    const fixture = setup({}, process);
+    const cell = fixture.cells.create('Follow-up cell');
+    const source = dispatchRequest(fixture, 'Build it', cell.id);
+    (fixture.engine.transcript as ReturnType<typeof vi.fn>).mockReturnValue([
+      {
+        role: 'agent',
+        kind: 'text',
+        text: 'FOLLOW-UP: Add login checks\nFOLLOW-UP: add `login` checks!',
+        ts: 1,
+      },
+    ]);
+
+    const result = await runEnabledCells(fixture);
+
+    expect(result.followUps).toBe(1);
+    const created = fixture.repo.list().filter((item) => item.title.toLowerCase().includes('login'));
+    expect(created).toHaveLength(1);
+    expect(created[0]?.context).toContain(source.id);
+  }, 30_000);
+
+  it('scopes follow-up dedupe to open same-cell same-repo work and excludes the source', async () => {
+    const process = processFor((config) => {
+      const implement = segment(config, 'implement');
+      implement.idleMinutes = 1;
+      implement.readyMarker = null;
+      implement.advanceTo = null;
+      implement.followUps.enabled = true;
+    });
+    const fixture = setup({}, process);
+    const cell = fixture.cells.create('Follow-up cell', null, null, { maxConcurrent: 5 });
+    const otherCell = fixture.cells.create('Other cell');
+    const repoUrl = 'https://github.com/example/repo';
+
+    // Different cell, different repo, and a closed ticket must all allow a new request.
+    fixture.repo.create({ title: 'Add login checks', cellId: otherCell.id });
+    fixture.repo.create({ title: 'Add login checks', cellId: cell.id, targetRepo: repoUrl });
+    const closed = fixture.repo.create({
+      title: 'Add login checks',
+      cellId: cell.id,
+      targetRepo: null,
+    });
+    fixture.db.prepare("UPDATE requests SET state = 'done' WHERE id = ?").run(closed.id);
+
+    const source = dispatchRequest(fixture, 'Build it', cell.id);
+    (fixture.engine.transcript as ReturnType<typeof vi.fn>).mockReturnValue([
+      { role: 'agent', kind: 'text', text: 'FOLLOW-UP: Add login checks', ts: 1 },
+    ]);
+
+    const result = await runEnabledCells(fixture);
+
+    expect(result.followUps).toBe(1);
+    const matches = fixture.repo
+      .list()
+      .filter((item) => item.title === 'Add login checks' && item.cellId === cell.id && item.targetRepo === null);
+    expect(matches).toHaveLength(2);
+    expect(matches.some((item) => item.id === source.id)).toBe(false);
+  }, 30_000);
+
+  it('creates a follow-up when only the source itself has the same title', async () => {
+    const process = processFor((config) => {
+      const implement = segment(config, 'implement');
+      implement.idleMinutes = 1;
+      implement.readyMarker = null;
+      implement.advanceTo = null;
+      implement.followUps.enabled = true;
+    });
+    const fixture = setup({}, process);
+    const cell = fixture.cells.create('Follow-up cell');
+    const source = dispatchRequest(fixture, 'Add login checks', cell.id);
+    (fixture.engine.transcript as ReturnType<typeof vi.fn>).mockReturnValue([
+      { role: 'agent', kind: 'text', text: 'FOLLOW-UP: Add login checks', ts: 1 },
+    ]);
+
+    const result = await runEnabledCells(fixture);
+
+    expect(result.followUps).toBe(1);
+    expect(
+      fixture.repo.list().filter((item) => item.title === 'Add login checks' && item.id !== source.id),
+    ).toHaveLength(1);
+  }, 30_000);
 });
 
 describe('MasterScheduler', () => {

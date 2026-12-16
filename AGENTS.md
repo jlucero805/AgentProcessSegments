@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2211 vitest cases: 1423 server across 72 files (one environmental root-skip) and 788 web across 50 files, all green.
+- 2226 vitest cases: 1438 server across 72 files (one environmental root-skip) and 788 web across 50 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + web static guards + shell + actionlint
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1423 server + 788 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1438 server + 788 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -779,10 +779,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     human bulk action: keep it scoped to `finalize` and skip working requests or requests
     with no digest instead of closing them silently. Do not add an automatic finalize
     transition without an explicit indexing path.
-16. **Follow-ups are deduplicated.** A `FOLLOW-UP:` line creates one request per source
-    request/title; the `followup` event is the dedupe key. `master_events` retention and
-    cell deletion never delete `followup` rows, so pruning activity or deleting a cell
-    cannot resurrect a duplicate.
+16. **Follow-ups are deduplicated.** A `FOLLOW-UP:` line or `spawn_request` does not
+    create a second open request when a near-identical open request already exists in the
+    same cell and target repo (normalized exact title, or at least 3 significant tokens
+    with ≥0.8 token-set overlap); the existing request is returned and a provenance line is
+    appended to its context. `FOLLOW-UP:` callouts keep the exact per-source `followup`
+    event dedupe key, and `master_events` retention and cell deletion never delete
+    `followup` rows, so pruning activity or deleting a cell cannot resurrect a duplicate.
+    Manual request creation stays permissive.
 17. **Terminal sessions are daemon-owned and visible.** The detached
     `agent-process-segments-terminal.service` owns the PTYs; the brain never spawns it
     and never sends close-all on shutdown. A WebSocket attaches/detaches; it must never

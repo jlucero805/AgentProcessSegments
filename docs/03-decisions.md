@@ -5205,3 +5205,32 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. Follow-ups reuse a near-identical open request instead of filing another
+
+**Context.** `createFollowUps()` deduplicated only exact repeats of one source request's
+`FOLLOW-UP:` title, and the `spawn_request` MCP tool had no check at all. Two segments or
+source requests observing the same gap therefore created parallel open tickets, as in the
+duplicate `--verify` rows that motivated this change.
+
+**Decision.** `process/follow-ups.ts` owns deterministic title normalization (NFKC,
+lowercase, punctuation to spaces) and matching: normalized exact equality, or at least
+three significant tokens after stopwords with token-set overlap coefficient ≥0.8. Candidate
+lookup is limited to non-terminal requests in the same cell and target repo, excluding the
+source id, and picks the oldest match. Both `createFollowUps()` and the agent-only
+`POST /api/requests` dedupe option (`dedupeOpen` with `sourceRequestId`, used by
+`spawn_request`) return or reuse that existing request instead of inserting a row, append
+one idempotent provenance line to its context without bumping `updated_at`, and (for master
+callouts) still record the `followup` event with the exact parsed title to keep the
+per-source dedupe key permanent. Manual request creation remains permissive.
+
+**Alternatives.** Requiring only exact title equality missed real capitalization and
+punctuation variants. Embedding or model-based semantic matching was rejected as an
+external dependency and nondeterministic; the conservative token-overlap rule catches the
+motivating wording pair without guessing at paraphrases. Global dedupe across cells or
+repos was rejected because identical titles can be intentional separate work.
+
+**Cost.** Deliberately distinct titles that share almost all significant tokens can still
+be collapsed, so the matcher stays conservative (minimum token count and threshold). A
+matched callout does not create a new row; its provenance appears only in the existing
+request's context and the master activity event/note.

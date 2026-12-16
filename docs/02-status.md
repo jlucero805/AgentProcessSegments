@@ -36,9 +36,11 @@ built and vended by the brain; real-CLI verification is still pending.
   waiting for the turns, then settles each completion in the background, recording
   `start`/`prod`/`advance`/`review`/`followup`/`cycle`/`skip` events and advancing on
   exact markers through legal transitions. A segment can also create follow-up requests
-  from `FOLLOW-UP:` callouts; those children inherit the source request’s cell, harness
-  override, and target repo. The `spawn_request` MCP tool applies the same inheritance,
-  except that naming a different cell skips the harness/repo copy. Each cell has its own
+  from `FOLLOW-UP:` callouts; near-identical open requests in the same cell and target repo
+  are matched deterministically (normalized title or ≥0.8 significant-token overlap) and
+  reused with a provenance line instead of duplicated. The `spawn_request` MCP tool
+  applies the same inheritance and server-side dedupe, except that naming a different cell
+  skips the harness/repo copy. Each cell has its own
   master chat; manual run, status, and event history are cell-scoped. The Config page
   edits the global schedule/template, and the Cell master drawer shows the selected
   cell’s status, prompts, activity, and chat.
@@ -266,8 +268,10 @@ built and vended by the brain; real-CLI verification is still pending.
 - MCP server (`src/server/src/mcp/server.ts`): stdio server keyed and registered as
   `aps`, scoped by `APS_REQUEST_ID`, proxying to the loopback API. Request sessions get
   `update_request`, `get_request`, `list_requests`, `spawn_request`, `index_to_kb`; the
-  KB session gets `search_kb` and `list_kb`. `GET /api/kb?q=…&limit=…` backs the search
-  tool. Brain calls have an `APS_MCP_TIMEOUT_MS` ceiling (default 15 s) and return an MCP
+  KB session gets `search_kb` and `list_kb`. `spawn_request` returns an existing open
+  near-identical request in the same cell and target repo instead of creating a duplicate.
+  `GET /api/kb?q=…&limit=…` backs the search tool. Brain calls have an
+  `APS_MCP_TIMEOUT_MS` ceiling (default 15 s) and return an MCP
   `isError` result, so a stalled loopback call cannot hold the agent forever. The proxy
   calls the loopback brain directly with no credential (D160). The harness injects no
   operator token into the MCP child or the agent shell; generated MCP configs are
@@ -591,7 +595,8 @@ built and vended by the brain; real-CLI verification is still pending.
   forever) is edited on its own Config card and stored in `config.json`. A startup + hourly
   job deletes `master_events` older than the window in 1000-row batches. Activity is not
   rolled up; scorecards keep their own `cell_summaries` reports. Rows with
-  `action = 'followup'` are never pruned, because they are the deduplication key for
+  `action = 'followup'` are never pruned, because they remain the per-source
+  deduplication key for
   `FOLLOW-UP:` titles. It records only `retention.prune` failures and joins overlapping
   runs. Deleting a cell removes its non-followup activity immediately; its reserved master
   and summary session directories are discarded too, and a failed removal records
@@ -640,7 +645,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2226 vitest cases (one environmental root-skip): 1438 server across 72 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

@@ -118,6 +118,8 @@ const createSchema = z.object({
   targetRepo: z.string().nullable().optional(),
   cellId: z.string().nullable().optional(),
   harness: z.enum(HARNESS_IDS).nullable().optional(),
+  dedupeOpen: z.boolean().optional(),
+  sourceRequestId: z.string().min(1).nullable().optional(),
 });
 
 const editSchema = z.object({
@@ -822,7 +824,22 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.post('/api/requests', async (request, reply) => {
     const input = createSchema.parse(request.body);
     assertCell(cells, input.cellId);
-    const created = repo.create(input);
+    const { dedupeOpen, sourceRequestId, ...fields } = input;
+    if (dedupeOpen) {
+      const existing = repo.findOpenDuplicate(fields.title, {
+        cellId: fields.cellId ?? null,
+        targetRepo: fields.targetRepo ?? null,
+        excludeId: sourceRequestId ?? null,
+      });
+      if (existing) {
+        const attached =
+          sourceRequestId != null
+            ? repo.attachFollowUpSource(existing.id, sourceRequestId, fields.title)
+            : existing;
+        return reply.code(200).send(attached);
+      }
+    }
+    const created = repo.create(fields);
     return reply.code(201).send(created);
   });
 

@@ -301,6 +301,8 @@ describe('bundled aps mcp server', () => {
       cellId: 'cell-1',
       harness: 'opencode',
       targetRepo: 'https://example.test/repo',
+      dedupeOpen: true,
+      sourceRequestId: 'req-1',
     });
 
     const store = calls.find((entry) => entry.method === 'POST' && entry.path === '/api/kb');
@@ -318,6 +320,8 @@ describe('bundled aps mcp server', () => {
       cellId: 'cell-1',
       harness: 'opencode',
       targetRepo: 'https://example.test/repo',
+      dedupeOpen: true,
+      sourceRequestId: 'req-1',
     });
   });
 
@@ -327,7 +331,12 @@ describe('bundled aps mcp server', () => {
     await call('spawn_request', { title: 'Elsewhere', cellId: 'cell-2' });
 
     const spawn = calls.find((entry) => entry.method === 'POST' && entry.path === '/api/requests');
-    expect(spawn?.body).toEqual({ title: 'Elsewhere', cellId: 'cell-2' });
+    expect(spawn?.body).toEqual({
+      title: 'Elsewhere',
+      cellId: 'cell-2',
+      dedupeOpen: true,
+      sourceRequestId: 'req-1',
+    });
   });
 
   it('keeps explicit spawn fields and clears them with null', async () => {
@@ -346,6 +355,8 @@ describe('bundled aps mcp server', () => {
       cellId: 'cell-2',
       harness: 'claude',
       targetRepo: null,
+      dedupeOpen: true,
+      sourceRequestId: 'req-1',
     });
   });
 
@@ -360,6 +371,8 @@ describe('bundled aps mcp server', () => {
       cellId: 'cell-1',
       harness: null,
       targetRepo: 'https://example.test/repo',
+      dedupeOpen: true,
+      sourceRequestId: 'req-1',
     });
   });
 
@@ -371,7 +384,11 @@ describe('bundled aps mcp server', () => {
     await call('spawn_request', { title: 'Unassigned' });
 
     const spawn = calls.find((entry) => entry.method === 'POST' && entry.path === '/api/requests');
-    expect(spawn?.body).toEqual({ title: 'Unassigned' });
+    expect(spawn?.body).toEqual({
+      title: 'Unassigned',
+      dedupeOpen: true,
+      sourceRequestId: 'req-1',
+    });
   });
 
   it('refuses to spawn when the parent request cannot be read', async () => {
@@ -401,6 +418,7 @@ describe('bundled aps mcp server', () => {
     const spawn = tools.find((tool) => tool.name === 'spawn_request');
 
     expect(spawn?.description).toContain('inherits');
+    expect(spawn?.description).toContain('near-identical');
     expect(spawn?.inputSchema.properties).toHaveProperty('cellId');
     expect(spawn?.inputSchema.properties).toHaveProperty('harness');
   });

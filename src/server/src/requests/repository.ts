@@ -10,6 +10,7 @@ import {
   type State,
 } from '../domain/request.js';
 import { segmentForState } from '../process/definition.js';
+import { isNearDuplicateFollowUpTitle } from '../process/follow-ups.js';
 import { RequestSegmentRepository } from '../usage/segments.js';
 
 export type RequestErrorCode = 'NOT_FOUND' | 'ILLEGAL_TRANSITION' | 'BUSY';
@@ -182,6 +183,54 @@ export class RequestRepository {
         now,
       );
     this.segments.enter(id, input.cellId ?? null, 'intake', now);
+    return this.require(id);
+  }
+
+  /**
+   * Oldest non-terminal request in the same cell and target repo with a
+   * near-identical title. Agent-created follow-ups use this to avoid filing a
+   * second open ticket for work another source already reported.
+   */
+  findOpenDuplicate(
+    title: string,
+    options: {
+      cellId: string | null;
+      targetRepo: string | null;
+      excludeId?: string | null | undefined;
+    },
+  ): Request | null {
+    const terminals = TERMINAL_STATES.map(() => '?').join(', ');
+    const cellClause = options.cellId === null ? 'cell_id IS NULL' : 'cell_id = ?';
+    const params: Array<string | null> = [...TERMINAL_STATES];
+    if (options.cellId !== null) params.push(options.cellId);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM requests
+          WHERE state NOT IN (${terminals}) AND ${cellClause}
+          ORDER BY created_at ASC, id ASC`,
+      )
+      .all(...params) as RequestRow[];
+    for (const row of rows) {
+      if (options.excludeId != null && row.id === options.excludeId) continue;
+      if (row.target_repo !== options.targetRepo) continue;
+      if (isNearDuplicateFollowUpTitle(title, row.title)) return toRequest(row);
+    }
+    return null;
+  }
+
+  /**
+   * Attach one source reference to an existing request's context without
+   * replacing earlier context or touching `updated_at`. Idempotent per source.
+   */
+  attachFollowUpSource(id: string, sourceId: string, title: string): Request {
+    const request = this.require(id);
+    const marker = `Also requested by follow-up from request ${sourceId}:`;
+    if (request.context?.includes(marker)) return request;
+    const safeTitle = title.replace(/\s+/g, ' ').trim();
+    const line = `${marker} ${safeTitle}`;
+    const current = request.context?.trimEnd() ?? '';
+    const next = current === '' ? line : `${current}\n\n${line}`;
+    this.write(id, [['context', next]], false);
     return this.require(id);
   }
 

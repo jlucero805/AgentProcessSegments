@@ -360,7 +360,9 @@ export function buildMcpServer(options: McpOptions): McpServer {
       description:
         'Create a follow-up request on the board and return it. It inherits this request’s ' +
         'cell, harness override, and target repo unless you pass them explicitly; moving it ' +
-        'to a different cell uses that cell’s defaults instead.',
+        'to a different cell uses that cell’s defaults instead. If an open request in the ' +
+        'same cell and target repo has a near-identical title, returns that request instead ' +
+        'of creating a duplicate.',
       inputSchema: {
         title: z.string().min(1),
         body: z.string().optional(),
@@ -393,7 +395,9 @@ export function buildMcpServer(options: McpOptions): McpServer {
             fields['targetRepo'] = defaults.targetRepo;
           }
         }
+        fields['sourceRequestId'] = requestId;
       }
+      fields['dedupeOpen'] = true;
       return respond(api.call('POST', '/api/requests', fields));
     },
   );

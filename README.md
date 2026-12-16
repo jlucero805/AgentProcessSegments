@@ -427,8 +427,9 @@ Master activity retention lives in `config.json` as `retention.masterEventsDays`
 editable from the Config page. The default is 90 days; `0` keeps activity forever. A
 startup/hourly job deletes older `master_events` rows in batches. Activity is not rolled
 up: the UI reads only the latest events, and scorecard history stays in `cell_summaries`.
-Rows that record a created follow-up (`action = 'followup'`) are never pruned, because
-they are the deduplication key for repeated `FOLLOW-UP:` titles. Deleting a cell
+Rows that record a follow-up callout (`action = 'followup'`) are never pruned, because
+they remain the per-source deduplication key for repeated `FOLLOW-UP:` titles; near-identical
+open requests are also reused across sources. Deleting a cell
 immediately removes its non-followup activity and its reserved master and summary session
 directories; the follow-up markers survive so detached requests keep their dedupe history.
 
@@ -932,7 +933,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2211 vitest cases: 1423 server cases across 72 files (state machine,
+`npm test` runs 2226 vitest cases: 1438 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

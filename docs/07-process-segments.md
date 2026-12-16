@@ -315,15 +315,21 @@ If you discover work that should happen later, list each item on its own line as
 `FOLLOW-UP: <short title>`.
 ```
 
-After the turn, each matching line creates a new request in the same cell, linked in the
-activity log as a `followup` event. The child inherits the source request’s harness
-override and target repo; a `null` value stays `null`. Titles are deduplicated per source
-request, so the same callout cannot be re-created on a later cycle. The agent’s
-`spawn_request` MCP tool is still available for richer follow-ups. It defaults the new
-request’s cell, harness override, and target repo to the calling request’s values;
-explicit arguments win, and naming a different `cellId` skips the harness/repo copy so the
-new cell’s defaults apply. A failed parent read returns an error instead of creating an
-unassigned request.
+After the turn, each matching line creates a new request in the same cell unless an open
+request in the same cell and target repo already has a near-identical title. Matching is
+deterministic: titles are Unicode-normalized and lowercased with punctuation collapsed to
+spaces, and a title with at least three significant tokens also matches when its token set
+overlaps another by at least 0.8. Closed (`done`/`dropped`) requests and the source request
+itself are ignored; the oldest open match wins. A matched callout does not create a row;
+the master records the `followup` event for per-source idempotence, appends a provenance
+line to the existing request’s context without touching `updatedAt`, and notes the
+existing request. The child inherits the source request’s harness override and target repo;
+a `null` value stays `null`. The agent’s `spawn_request` MCP tool is still available for
+richer follow-ups and uses the same server-side dedupe, returning the existing request on a
+match. It defaults the new request’s cell, harness override, and target repo to the
+calling request’s values; explicit arguments win, and naming a different `cellId` skips the
+harness/repo copy so the new cell’s defaults apply. A failed parent read returns an error
+instead of creating an unassigned request.
 
 ## UI
 

@@ -262,6 +262,20 @@ export class MasterService {
     let created = 0;
     for (const title of titles) {
       if (this.deps.events.hasEvent(source.id, 'followup', title)) continue;
+      const duplicate = this.deps.repo.findOpenDuplicate(title, {
+        cellId,
+        targetRepo: source.targetRepo,
+        excludeId: source.id,
+      });
+      if (duplicate) {
+        this.record({ cellId, requestId: source.id, action: 'followup', detail: title });
+        this.deps.repo.attachFollowUpSource(duplicate.id, source.id, title);
+        this.note(
+          cellId,
+          `Follow-up "${title}" from "${source.title}" matched open request "${duplicate.title}" (${duplicate.id}); no duplicate created.`,
+        );
+        continue;
+      }
       this.deps.repo.create({
         title,
         body: `Follow-up from "${source.title}" (${source.id}).\n\nCreated by the ${segment.label} segment.`,

@@ -23,7 +23,11 @@ import {
   isSchedulableSegment,
   type ProcessConfig,
 } from '../src/process/definition.js';
-import { parseFollowUps } from '../src/process/follow-ups.js';
+import {
+  isNearDuplicateFollowUpTitle,
+  normalizeFollowUpTitle,
+  parseFollowUps,
+} from '../src/process/follow-ups.js';
 import { ProcessStore } from '../src/process/store.js';
 
 function tempFile(name = 'process.json'): string {
@@ -957,5 +961,41 @@ describe('parseFollowUps', () => {
   it('caps runaway output', () => {
     const text = Array.from({ length: 20 }, (_, index) => `FOLLOW-UP: Task ${index}`).join('\n');
     expect(parseFollowUps(text, 'FOLLOW-UP:', 3)).toHaveLength(3);
+  });
+});
+
+describe('follow-up title matching', () => {
+  it('normalizes case, punctuation, backticks, hyphens, and whitespace', () => {
+    expect(normalizeFollowUpTitle('  Fix `--verify`   warm-cache / hint! ')).toBe(
+      'fix verify warm cache hint',
+    );
+  });
+
+  it('matches normalized exact titles and ignores short-title partials', () => {
+    expect(isNearDuplicateFollowUpTitle('Fix login-button', 'fix `login button`!')).toBe(true);
+    expect(isNearDuplicateFollowUpTitle('Add tests', 'Add tests for OAuth')).toBe(false);
+  });
+
+  it('matches the motivating near-identical --verify pair', () => {
+    const canonical =
+      'Name `--verify` in the pinned-browser refusal text so operators discover the warm-cache proof';
+    const duplicate =
+      'Mention `--verify` in the pinned-browser refusal text ' +
+      '(`describeChromeResolutionFailure` in `scripts/e2e/capture-chrome.mjs`) ' +
+      'so operators discover the warm-cache proof; it is a separate UX change.';
+
+    expect(isNearDuplicateFollowUpTitle(canonical, duplicate)).toBe(true);
+  });
+
+  it('keeps distinct features and empty titles apart', () => {
+    expect(
+      isNearDuplicateFollowUpTitle(
+        'Add a migration for the legacy rows',
+        'Add metrics for the legacy dashboard',
+      ),
+    ).toBe(false);
+    expect(isNearDuplicateFollowUpTitle('', '')).toBe(false);
+    expect(isNearDuplicateFollowUpTitle('   ', '---')).toBe(false);
+    expect(isNearDuplicateFollowUpTitle('...', '---')).toBe(false);
   });
 });

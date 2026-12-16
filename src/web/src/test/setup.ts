@@ -2,7 +2,12 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterAll, afterEach, vi } from 'vitest';
 import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
-import { cleanupTmpDirs } from './tmp';
+import { cleanupTmpDirs, installTmpDirBackstop } from './tmp';
+
+// Point TMPDIR at this file's root before test modules load so stray temp calls
+// stay inside it. Vitest runs after-hooks in reverse registration order, so a
+// test file's own teardown runs before this hook.
+const restoreTmpDir = installTmpDirBackstop();
 
 // A vmThreads VM context has no Node web streams, and assistant-stream reads them at
 // import time. Seed them from node:stream/web before any test module loads.
@@ -29,7 +34,10 @@ if (typeof Element.prototype.scrollTo !== 'function') {
 
 // Vitest runs after-hooks in reverse registration order, so a test file's own
 // teardown runs before its temp root is deleted.
-afterAll(cleanupTmpDirs);
+afterAll(() => {
+  restoreTmpDir();
+  cleanupTmpDirs();
+});
 
 afterEach(() => {
   cleanup();

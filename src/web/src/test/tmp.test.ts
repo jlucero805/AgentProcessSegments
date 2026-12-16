@@ -1,8 +1,15 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { tempDirOffenders, walkSourceFiles } from '../../../../scripts/temp-dir-guard.mjs';
-import { cleanupTmpDirs, createTmpRoot, tmpDir, tmpRoot } from './tmp';
+import {
+  cleanupTmpDirs,
+  createTmpRoot,
+  installTmpDirBackstop,
+  tmpDir,
+  tmpRoot,
+} from './tmp';
 
 const webSrc = path.resolve(process.cwd(), 'src');
 const repo = path.resolve(webSrc, '../../..');
@@ -27,16 +34,22 @@ describe('web test temp dirs', () => {
   it('creates fixtures under one per-file root', () => {
     const first = tmpDir('web-first');
     const second = tmpDir('web-first');
+    const setupRoot = tmpRoot();
+    const stray = mkdtempSync(path.join(os.tmpdir(), 'stray-'));
 
-    expect(path.dirname(first)).toBe(tmpRoot());
-    expect(path.dirname(second)).toBe(tmpRoot());
-    expect(path.basename(tmpRoot())).toMatch(/^aps-web-tests-[A-Za-z0-9]{6}$/);
+    expect(path.dirname(first)).toBe(setupRoot);
+    expect(path.dirname(second)).toBe(setupRoot);
+    expect(path.basename(setupRoot)).toMatch(/^aps-web-tests-[A-Za-z0-9]{6}$/);
     expect(first).not.toBe(second);
     expect(path.basename(first)).toMatch(/^web-first-/);
     expect(existsSync(first)).toBe(true);
     expect(existsSync(second)).toBe(true);
-    expect(isOutsideRepo(tmpRoot())).toBe(true);
+    expect(os.tmpdir()).toBe(setupRoot);
+    expect(process.env.TMPDIR).toBe(setupRoot);
+    expect(path.dirname(stray)).toBe(setupRoot);
+    expect(isOutsideRepo(setupRoot)).toBe(true);
     expect(isOutsideRepo(first)).toBe(true);
+    expect(isOutsideRepo(stray)).toBe(true);
     expect(() => tmpDir('../escape')).toThrow(/prefix/);
     expect(() => tmpDir('nested/label')).toThrow(/prefix/);
 
@@ -75,19 +88,52 @@ describe('web test temp dirs', () => {
     expect(message).toContain(realpathSync(fakeRepo));
     expect(message).toMatch(/outside the checkout/);
 
-    const priorTmpdir = process.env.TMPDIR;
+    cleanupTmpDirs();
+    expect(existsSync(setupRoot)).toBe(false);
+    expect(existsSync(stray)).toBe(false);
+    expect(process.env.TMPDIR).not.toBe(setupRoot);
+
+    process.env.TMPDIR = '';
+    const restoreEmpty = installTmpDirBackstop();
+    const emptyRoot = tmpRoot();
+    expect(emptyRoot).not.toBe(setupRoot);
+    expect(process.env.TMPDIR).toBe(emptyRoot);
+    expect(os.tmpdir()).toBe(emptyRoot);
+    restoreEmpty();
+    restoreEmpty();
+    expect(process.env.TMPDIR).toBe('');
+    cleanupTmpDirs();
+
+    delete process.env.TMPDIR;
+    const restoreAbsent = installTmpDirBackstop();
+    const absentRoot = tmpRoot();
+    expect(absentRoot).not.toBe(setupRoot);
+    expect(process.env.TMPDIR).toBe(absentRoot);
+    expect(os.tmpdir()).toBe(absentRoot);
+    restoreAbsent();
+    expect(Object.hasOwn(process.env, 'TMPDIR')).toBe(false);
+    expect(process.env.TMPDIR).toBeUndefined();
+    cleanupTmpDirs();
+
+    process.env.TMPDIR = repo;
+    const restoreCheckoutTmpdir = installTmpDirBackstop();
     try {
-      cleanupTmpDirs();
-      process.env.TMPDIR = repo;
       const relocated = tmpDir('relocated');
       expect(isOutsideRepo(tmpRoot())).toBe(true);
       expect(isOutsideRepo(relocated)).toBe(true);
+      expect(os.tmpdir()).toBe(tmpRoot());
+      expect(process.env.TMPDIR).toBe(tmpRoot());
       expect(path.dirname(relocated)).toBe(tmpRoot());
     } finally {
-      cleanupTmpDirs();
-      if (priorTmpdir === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = priorTmpdir;
+      restoreCheckoutTmpdir();
     }
+    expect(process.env.TMPDIR).toBe(repo);
+    cleanupTmpDirs();
+
+    const recreated = tmpRoot();
+    expect(existsSync(recreated)).toBe(true);
+    expect(os.tmpdir()).toBe(recreated);
+    expect(process.env.TMPDIR).toBe(recreated);
   });
 
   it('removes the per-file root and can run twice', () => {

@@ -1,5 +1,6 @@
-import { realpathSync, rmSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
+import { createTmpDirLifecycle } from '../../../../scripts/test-tmp-backstop.mjs';
 import {
   createFixtureDir,
   createOutsideRepoDir,
@@ -7,8 +8,6 @@ import {
 
 // Web tests run with cwd at src/web under `npm test --workspace src/web`.
 const REPO_ROOT = realpathSync(path.resolve(process.cwd(), '../..'));
-
-let root: string | null = null;
 
 export interface CreateTmpRootOptions {
   tmpdir?: string;
@@ -41,10 +40,20 @@ export function createTmpRoot({
   });
 }
 
+const lifecycle = createTmpDirLifecycle({ createRoot: () => createTmpRoot() });
+
+/**
+ * Point `TMPDIR` at this test file's root so stray `os.tmpdir()` or `mkdtemp`
+ * calls land inside it, and return an idempotent restore for the inherited
+ * value (or its absence). Installed by test/setup.ts before test modules load.
+ */
+export function installTmpDirBackstop(): () => void {
+  return lifecycle.installTmpDirBackstop();
+}
+
 /** This test file's temp root; created on first use and removed after the file. */
 export function tmpRoot(): string {
-  root ??= createTmpRoot();
-  return root;
+  return lifecycle.tmpRoot();
 }
 
 /** A fresh work directory for one fixture, inside this test file's temp root. */
@@ -58,7 +67,5 @@ export function tmpDir(prefix: string): string {
 
 /** Remove the whole root. Called by test/setup.ts in `afterAll`; safe to repeat. */
 export function cleanupTmpDirs(): void {
-  if (root === null) return;
-  rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-  root = null;
+  lifecycle.cleanupTmpDirs();
 }

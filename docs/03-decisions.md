@@ -5205,3 +5205,41 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. The capture preflights the hidden temp tree and browser-profile filesystem
+
+**Context.** D190 made the pinned `/tmp/aps-screenshots-demo` filesystem check read-only
+and fail closed before staging, but `TMPDIR` may point at another filesystem. The hidden
+`mkdtempSync` tree (SQLite/WAL database, data dir, config/process/error logs, XDG/HOME)
+and Puppeteer's throwaway profile then live on that filesystem; a full one still failed
+late with `ENOSPC` after the sweep and temp tree creation. Under the default `TMPDIR=/tmp`
+they shared the already-checked filesystem, masking the gap.
+
+**Decision.** `scripts/e2e/screenshot-fixtures.mjs` adds
+`SCREENSHOT_TEMP_REQUIRED_BYTES = 256 MiB` and `readCaptureTempSpace()` (same read-only
+`statfs` read, nearest-existing-ancestor walk on `ENOENT`/`ENOTDIR`, and fail-closed error
+handling as D190), pure `describeCaptureTempSpace()`, and `isSameFilesystem()` comparing
+probed device ids. `scripts/screenshots.mjs` resolves `tempRoot = os.tmpdir()` once,
+checks both `demoRoot` and `tempRoot` at module scope after the build/Chrome guards and
+before the stale-staging sweep, `mkdtempSync`, lock, `rmSync(demoRoot)`, seed, or staging,
+and prints all applicable refusal blocks before exiting 1. Targets on the same filesystem
+are checked/reported once so default `TMPDIR=/tmp` still needs 256 MiB, not 512 MiB;
+distinct filesystems each need 256 MiB. The hidden tree is created from the preflighted
+`tempRoot`, and Puppeteer receives `userDataDir: path.join(temp, 'browser-profile')` so
+the profile is on the preflighted filesystem and existing browser-before-temp cleanup
+removes it. The fixture module keeps no `node:os`/`process.env` reads; the pinned-root
+refusal text is unchanged, while the hidden-temp refusal names the root, probed
+filesystem, amounts, and says to free space or point `TMPDIR` at a filesystem with space
+(refusing rather than skipping).
+
+**Alternatives.** Deduping by path string was rejected because a missing root probes its
+parent and symlinks can resolve to the same filesystem under another path. Charging a
+second 256 MiB on the same filesystem was rejected because one free-space pool holds both
+trees. Relying on Puppeteer's default profile location was rejected because the profile
+would not be pinned inside the preflight target or removed with the temp tree. A write
+probe or opt-out flag was rejected for the reasons in D190.
+
+**Cost.** A host with a distinct `TMPDIR` filesystem now needs 256 MiB free on that
+filesystem as well as `/tmp`, and a capture that would have fit can refuse; same-filesystem
+hosts keep the single floor. The check is still a precondition, not a reservation, and
+does not diagnose inode-only exhaustion or the staging/output-dir filesystem.

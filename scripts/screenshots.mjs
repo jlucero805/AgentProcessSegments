@@ -57,7 +57,10 @@
 // stale staging dirs, creates the hidden temp tree, or takes that lock, the
 // capture checks the root's filesystem has 256 MiB free, and refuses with the
 // pinned path, the requirement, and what is available; TMPDIR cannot relocate
-// the root.
+// the root. It also checks the hidden temp tree's filesystem — chosen by
+// os.tmpdir()/TMPDIR and holding the browser profile pinned inside the tree —
+// with the same 256 MiB floor when that is a different filesystem, refusing
+// read-only and failing closed when free space cannot be verified.
 //
 // Everything runs against a throwaway database, data dir, and config. The
 // script starts its own brain and terminal daemon on that temp socket, so no
@@ -86,7 +89,14 @@
 // body-copy matching returns.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,7 +135,10 @@ import { freePort } from './e2e/free-port.mjs';
 import { installPinnedDate, PINNED_NOW } from './e2e/pinned-clock.mjs';
 import { parseScreenshotArgs, resolvePuppeteer } from './e2e/puppeteer.mjs';
 import {
+  describeCaptureTempSpace,
   describeFixtureRootSpace,
+  isSameFilesystem,
+  readCaptureTempSpace,
   readFixtureRootSpace,
   SCREENSHOT_FIXTURE_LOCK,
   SCREENSHOT_FIXTURE_PATHS,
@@ -178,6 +191,9 @@ const shotsDir = captureOutputDir ?? approvedShotsDir;
 // module pins that root outside the checkout and independent of TMPDIR, so only
 // the hidden temp tree below may follow the host temp dir.
 const { demoRoot, pluginsDir, terminalCwd } = SCREENSHOT_FIXTURE_PATHS;
+// The hidden throwaway tree and the browser profile pinned inside it follow the
+// host temp dir. Preflight this same value before mkdtempSync creates the tree.
+const tempRoot = os.tmpdir();
 const shots = Object.freeze({
   board: path.join(shotsDir, 'board.png'),
   master: path.join(shotsDir, 'master.png'),
@@ -318,12 +334,25 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-// The pinned root lives on the host temp filesystem, so refuse before the
+// The pinned root and the hidden capture temp tree (with the browser profile
+// pinned inside it) live on host temp filesystems, so refuse before the
 // stale-staging sweep, the hidden temp tree, the shared-root lock, or any seed
-// when that filesystem cannot hold the capture. The check is read-only, so a
-// refusal cannot delete a pre-existing root or any other artifact.
+// when either filesystem cannot hold the capture. Both checks are read-only, so
+// a refusal cannot delete a pre-existing root or any other artifact. When both
+// targets are on the same filesystem (default TMPDIR=/tmp), report it once.
 const fixtureSpace = readFixtureRootSpace(demoRoot);
-const spaceProblems = describeFixtureRootSpace({ root: demoRoot, space: fixtureSpace });
+const tempSpace = readCaptureTempSpace(tempRoot);
+const sameCaptureFilesystem = isSameFilesystem({
+  first: fixtureSpace,
+  second: tempSpace,
+  deviceOf: (probe) => statSync(probe).dev,
+});
+const spaceProblems = [
+  ...describeFixtureRootSpace({ root: demoRoot, space: fixtureSpace }),
+  ...(sameCaptureFilesystem
+    ? []
+    : describeCaptureTempSpace({ root: tempRoot, space: tempSpace })),
+];
 if (spaceProblems.length > 0) {
   for (const line of spaceProblems) console.error(line);
   process.exit(1);
@@ -350,7 +379,8 @@ const { DEFAULT_MASTER_PROMPT, DEFAULT_SUMMARY_PROMPT } = await import(
 );
 const Database = (await import('better-sqlite3')).default;
 
-const temp = mkdtempSync(path.join(os.tmpdir(), 'aps-screenshots-'));
+const temp = mkdtempSync(path.join(tempRoot, 'aps-screenshots-'));
+const browserProfileDir = path.join(temp, 'browser-profile');
 const dbPath = path.join(temp, 'screenshots.sqlite');
 const dataDir = path.join(temp, 'data');
 const configPath = path.join(temp, 'config.json');
@@ -1960,11 +1990,15 @@ async function capture() {
   // before the browser opens keeps the PTY buffer deterministic.
   await stageTerminal(base, port);
 
+  // Keep the throwaway browser profile inside the preflighted hidden temp tree
+  // so the temp-dir cleanup removes it after the browser closes.
+  mkdirSync(browserProfileDir, { recursive: true });
   browser = await puppeteer.launch({
     headless: true,
     // The pinned build, not whatever Puppeteer would pick from its own cache;
     // its version is checked against the approved record below.
     executablePath,
+    userDataDir: browserProfileDir,
     // Puppeteer's default handlers call process.exit(130/143) as soon as the
     // signal arrives, which would skip our async cleanup. Let the coordinator
     // own both signals instead.

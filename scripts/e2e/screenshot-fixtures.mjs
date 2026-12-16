@@ -31,6 +31,14 @@ export const SCREENSHOT_FIXTURE_PATHS = Object.freeze({
 // without blocking a plausible capture host.
 export const SCREENSHOT_FIXTURE_REQUIRED_BYTES = 256 * 1024 * 1024;
 
+// When the hidden capture temp tree lives on another filesystem (TMPDIR points
+// away from /tmp), that filesystem carries the SQLite/WAL database, data dir,
+// config/process/error logs, XDG/HOME dirs, and the browser profile pinned
+// inside the tree. Use the same precondition floor as the pinned fixture root;
+// this is not a reservation, so a filesystem that fills after the check can
+// still fail with ENOSPC.
+export const SCREENSHOT_TEMP_REQUIRED_BYTES = 256 * 1024 * 1024;
+
 function formatSpace(bytes) {
   const mib = bytes / (1024 * 1024);
   const shown = mib < 10 ? Math.round(mib * 10) / 10 : Math.round(mib);
@@ -38,9 +46,9 @@ function formatSpace(bytes) {
 }
 
 /**
- * Available bytes on the filesystem that would hold the pinned fixture root.
+ * Available bytes on the filesystem that would hold a capture path.
  *
- * A missing root is normal, so this walks up to its nearest existing ancestor;
+ * A missing path is normal, so this walks up to its nearest existing ancestor;
  * it only walks on ENOENT/ENOTDIR. Any other statfs failure is reported instead
  * of skipped, so an unreadable path can never turn the check into a bypass.
  *
@@ -49,7 +57,7 @@ function formatSpace(bytes) {
  * @returns {{ ok: true, probe: string, availableBytes: number }
  *   | { ok: false, probe: string, error: { code: string | null, message: string } }}
  */
-export function readFixtureRootSpace(root = SCREENSHOT_FIXTURE_ROOT, statfs = statfsSync) {
+function readSpace(root, statfs) {
   let probe = path.resolve(root);
   for (;;) {
     try {
@@ -65,6 +73,32 @@ export function readFixtureRootSpace(root = SCREENSHOT_FIXTURE_ROOT, statfs = st
       probe = parent;
     }
   }
+}
+
+/**
+ * Available bytes on the filesystem that would hold the pinned fixture root.
+ *
+ * @param {string} root
+ * @param {(target: string) => { bavail: number, bsize: number }} statfs
+ * @returns {{ ok: true, probe: string, availableBytes: number }
+ *   | { ok: false, probe: string, error: { code: string | null, message: string } }}
+ */
+export function readFixtureRootSpace(root = SCREENSHOT_FIXTURE_ROOT, statfs = statfsSync) {
+  return readSpace(root, statfs);
+}
+
+/**
+ * Available bytes on the filesystem that would hold the hidden capture temp
+ * tree and browser profile. The caller passes the host temp root from
+ * scripts/screenshots.mjs so this module stays free of host environment reads.
+ *
+ * @param {string} root
+ * @param {(target: string) => { bavail: number, bsize: number }} statfs
+ * @returns {{ ok: true, probe: string, availableBytes: number }
+ *   | { ok: false, probe: string, error: { code: string | null, message: string } }}
+ */
+export function readCaptureTempSpace(root, statfs = statfsSync) {
+  return readSpace(root, statfs);
 }
 
 /**
@@ -106,4 +140,69 @@ export function describeFixtureRootSpace({
     `  error${code}: ${space?.error?.message ?? 'statfs returned no usable result'}`,
     '  the capture refuses instead of skipping this check; fix the path and rerun.',
   ];
+}
+
+/**
+ * Refusal lines for the hidden capture temp tree and browser-profile
+ * filesystem, or [] when it can hold the capture. Pure: the caller supplies the
+ * statfs result and the resolved host temp root.
+ *
+ * @param {{
+ *   root: string,
+ *   requiredBytes?: number,
+ *   space: ReturnType<typeof readCaptureTempSpace>,
+ * }} input
+ * @returns {string[]}
+ */
+export function describeCaptureTempSpace({
+  root,
+  requiredBytes = SCREENSHOT_TEMP_REQUIRED_BYTES,
+  space,
+}) {
+  if (space?.ok && space.availableBytes >= requiredBytes) return [];
+
+  if (space?.ok) {
+    return [
+      'screenshots: not enough space for the hidden screenshot capture temp tree and browser profile',
+      `  root: ${root}`,
+      `  filesystem: ${space.probe}`,
+      `  needs: ${formatSpace(requiredBytes)} (${requiredBytes} bytes) free`,
+      `  available: ${formatSpace(space.availableBytes)} (${space.availableBytes} bytes)`,
+      `  TMPDIR selects ${root}, so free space on that filesystem or point TMPDIR at a filesystem with space and rerun.`,
+      '  the hidden database/data/config tree and browser profile live there; the capture refuses instead of skipping.',
+    ];
+  }
+
+  const code = space?.error?.code ? ` (${space.error.code})` : '';
+  return [
+    'screenshots: cannot verify free space for the hidden screenshot capture temp tree and browser profile',
+    `  root: ${root}`,
+    `  probe: ${space?.probe ?? root}`,
+    `  error${code}: ${space?.error?.message ?? 'statfs returned no usable result'}`,
+    '  the capture refuses instead of skipping this check; fix the path and rerun.',
+  ];
+}
+
+/**
+ * Whether two successful space reads probe the same filesystem, so callers can
+ * avoid reporting the same shortage twice. Unreadable reads or an injected
+ * device probe failure are treated as distinct so both targets are reported.
+ *
+ * @param {{
+ *   first: ReturnType<typeof readFixtureRootSpace>,
+ *   second: ReturnType<typeof readCaptureTempSpace>,
+ *   deviceOf: (probe: string) => number,
+ * }} input
+ * @returns {boolean}
+ */
+export function isSameFilesystem({ first, second, deviceOf }) {
+  if (typeof deviceOf !== 'function') {
+    throw new TypeError('isSameFilesystem: deviceOf must be a function');
+  }
+  if (!first?.ok || !second?.ok) return false;
+  try {
+    return deviceOf(first.probe) === deviceOf(second.probe);
+  } catch {
+    return false;
+  }
 }

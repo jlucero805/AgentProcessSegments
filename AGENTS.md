@@ -193,7 +193,8 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # stages every capture, validates, then replaces;
                                # holds /tmp/aps-screenshots-demo.lock, so a second
                                # run exits non-zero naming the holder
-                               # refuses when /tmp has under 256 MiB free
+                               # refuses when /tmp or the TMPDIR temp tree has
+                               # under 256 MiB free
                                # SIGINT/SIGTERM close the browser, brain, daemon,
                                # temp dir, and release the lock
 node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without
@@ -563,11 +564,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
   database/data/config tree and cannot change committed image bytes. That root lives on
   `/tmp`, so the capture host needs 256 MiB (268435456 bytes) free there even when `TMPDIR`
-  points at another disk. Before it sweeps stale staging dirs, creates the hidden temp tree,
-  takes the sibling lock, or removes the root, it checks the root's filesystem with `statfs`
-  and refuses read-only when less than 256 MiB is available, printing the pinned root, the
-  probed filesystem, and both amounts; an unreadable probe refuses rather than skipping the
-  check, and moving the root is a recapture under `--accept-environment-change`. The capture
+  points at another disk. The hidden capture temp tree — the throwaway database/data/config/
+  log/XDG tree plus the browser profile pinned inside it — lives under `os.tmpdir()`/
+  `TMPDIR` and needs the same 256 MiB floor when that filesystem differs from `/tmp`; when
+  both share a filesystem it is checked once. Before it sweeps stale staging dirs, creates
+  the hidden temp tree, takes the sibling lock, or removes the root, it checks each
+  filesystem with `statfs` and refuses read-only when less than 256 MiB is available,
+  printing the root, the probed filesystem, and both amounts; an unreadable probe refuses
+  rather than skipping the check. Moving the pinned root is a recapture under
+  `--accept-environment-change`; for a distinct temp filesystem the refusal says to free
+  space or point `TMPDIR` at a filesystem with space. The capture
   holds the sibling lock `/tmp/aps-screenshots-demo.lock` while it runs, so a second capture
   on the host exits non-zero naming the holder instead of deleting the live run's fixtures;
   a lock left by a killed run is recovered once it is older than

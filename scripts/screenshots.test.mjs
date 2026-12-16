@@ -1000,20 +1000,30 @@ test('the capture lock is acquired before the shared fixture root is removed', (
   assert.match(forcedBlock[1], /releaseFixtureLock\(\);/, 'the forced path must release the lock');
 });
 
-test('the capture checks fixture root space before any staging, lock, or sweep', () => {
+test('the capture checks fixture-root and hidden-temp space before any staging, lock, or sweep', () => {
   const source = readFileSync(script, 'utf8');
-  const read = source.indexOf('const fixtureSpace = readFixtureRootSpace(demoRoot);');
-  const describe = source.indexOf(
-    'describeFixtureRootSpace({ root: demoRoot, space: fixtureSpace })',
+  const tempRoot = source.indexOf('const tempRoot = os.tmpdir();');
+  const fixtureRead = source.indexOf('const fixtureSpace = readFixtureRootSpace(demoRoot);');
+  const tempRead = source.indexOf('const tempSpace = readCaptureTempSpace(tempRoot);');
+  const sameFs = source.indexOf('const sameCaptureFilesystem = isSameFilesystem({');
+  const fixtureDescribe = source.indexOf(
+    '...describeFixtureRootSpace({ root: demoRoot, space: fixtureSpace }),',
+  );
+  const tempDescribe = source.indexOf(
+    'describeCaptureTempSpace({ root: tempRoot, space: tempSpace })',
   );
   const sweep = source.indexOf('sweepStaleScreenshotSiblings({');
-  const temp = source.indexOf("mkdtempSync(path.join(os.tmpdir(), 'aps-screenshots-'))");
+  const temp = source.indexOf("mkdtempSync(path.join(tempRoot, 'aps-screenshots-'))");
   const captureStart = source.indexOf('async function capture()');
   const acquire = source.indexOf('acquireScreenshotLock({');
   const destructive = source.indexOf('rmSync(demoRoot');
 
-  assert.ok(read >= 0, 'the capture must read the fixture root space');
-  assert.ok(describe > read, 'the refusal lines must follow the space read');
+  assert.ok(tempRoot >= 0, 'the capture must resolve the host temp root once');
+  assert.ok(fixtureRead >= 0, 'the capture must read the fixture root space');
+  assert.ok(tempRead > fixtureRead, 'the capture must read the hidden temp root space');
+  assert.ok(sameFs > tempRead, 'same-filesystem dedupe must follow both reads');
+  assert.ok(fixtureDescribe > sameFs, 'the fixture refusal lines must follow the checks');
+  assert.ok(tempDescribe > fixtureDescribe, 'the temp refusal lines must follow both reads');
   for (const [label, index] of [
     ['the stale-staging sweep', sweep],
     ['the hidden temp tree', temp],
@@ -1022,19 +1032,33 @@ test('the capture checks fixture root space before any staging, lock, or sweep',
     ['rmSync(demoRoot)', destructive],
   ]) {
     assert.ok(index >= 0, `expected ${label}`);
-    assert.ok(read < index, `the space check must run before ${label}`);
+    assert.ok(fixtureRead < index, `the space check must run before ${label}`);
+    assert.ok(tempRead < index, `the temp-space check must run before ${label}`);
+    assert.ok(tempDescribe < index, `the temp refusal must run before ${label}`);
   }
+  assert.ok(tempRoot < temp, 'the hidden temp tree must use the preflighted temp root');
   assert.equal(
     (source.match(/readFixtureRootSpace\(/g) ?? []).length,
     1,
     'only one read may own the fixture-space check',
   );
   assert.equal(
+    (source.match(/readCaptureTempSpace\(/g) ?? []).length,
+    1,
+    'only one read may own the hidden-temp-space check',
+  );
+  assert.equal(
+    (source.match(/isSameFilesystem\(/g) ?? []).length,
+    1,
+    'only one helper may own same-filesystem dedupe',
+  );
+  assert.equal(
     (source.match(/rmSync\(demoRoot/g) ?? []).length,
     1,
     'the destructive removal must stay single',
   );
-  const refusal = source.slice(read, sweep);
+  const refusal = source.slice(fixtureRead, sweep);
+  assert.match(refusal, /deviceOf: \(probe\) => statSync\(probe\)\.dev/);
   assert.match(refusal, /for \(const line of spaceProblems\) console\.error\(line\);/);
   assert.match(refusal, /process\.exit\(1\);/);
   assert.doesNotMatch(
@@ -1042,4 +1066,28 @@ test('the capture checks fixture root space before any staging, lock, or sweep',
     /process\.exitCode/,
     'a module-scope refusal must exit before cleanup starts',
   );
+});
+
+test('the capture pins the browser profile inside the hidden temp tree', () => {
+  const source = readFileSync(script, 'utf8');
+  const profile = source.indexOf("const browserProfileDir = path.join(temp, 'browser-profile');");
+  const temp = source.indexOf("const temp = mkdtempSync(path.join(tempRoot, 'aps-screenshots-'));");
+  const prepare = source.indexOf('mkdirSync(browserProfileDir, { recursive: true });');
+  const launch = source.indexOf('browser = await puppeteer.launch({');
+  const userDataDir = source.indexOf('userDataDir: browserProfileDir,');
+  const cleanupBlock = source.match(/const steps = \[([\s\S]*?)\n {2}\];/);
+
+  assert.ok(temp >= 0, 'the hidden temp tree must be created from the preflighted root');
+  assert.ok(profile > temp, 'the browser profile must live inside the hidden temp tree');
+  assert.ok(prepare > profile, 'the profile directory must be created explicitly');
+  assert.ok(launch > prepare, 'the profile directory must exist before launch');
+  assert.ok(userDataDir > launch, 'Puppeteer must use the temp-tree profile directory');
+  assert.ok(cleanupBlock, 'cleanup() must list its steps');
+  const browserStep = cleanupBlock[1].indexOf("['browser', closeBrowser]");
+  const tempStep = cleanupBlock[1].indexOf("['temp dir', removeTemp]");
+  assert.ok(browserStep >= 0 && tempStep >= 0, 'cleanup must close the browser and remove temp');
+  assert.ok(browserStep < tempStep, 'the browser must close before its temp-tree profile is removed');
+  const forcedBlock = source.match(/function forceCleanup\(\) \{([\s\S]*?)\n\}/);
+  assert.ok(forcedBlock, 'the script must define forceCleanup()');
+  assert.match(forcedBlock[1], /removeTree\(temp\);/, 'the forced path must remove the profile tree');
 });

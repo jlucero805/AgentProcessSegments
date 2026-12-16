@@ -133,12 +133,17 @@ Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
 `scripts/e2e/screenshot-fixtures.mjs`, so `TMPDIR` chooses only the hidden
 database/data/config tree and cannot change committed bytes. That root lives on `/tmp`, so
 the capture host needs 256 MiB (268435456 bytes) free there even when `TMPDIR` points at
-another disk. Before it sweeps stale staging directories, creates the hidden temp tree, or
-takes the lock, it reads that filesystem with `statfs` and refuses read-only when less than
-256 MiB is available, printing the pinned root, the probed filesystem, and the required and
+another disk. The hidden capture temp tree — the throwaway database/data/config/log/XDG
+tree plus the browser profile pinned inside it under `browser-profile/` — lives on the
+`os.tmpdir()`/`TMPDIR` filesystem and needs the same 256 MiB floor when that is a
+different filesystem; when both targets share a filesystem (the default `TMPDIR=/tmp`) it
+is checked once. Before it sweeps stale staging directories, creates the hidden temp tree,
+or takes the lock, it reads each filesystem with `statfs` and refuses read-only when less
+than 256 MiB is available, printing the root, the probed filesystem, and the required and
 available bytes; an unreadable probe refuses too instead of skipping the check. It never
-relocates the root: `TMPDIR` cannot move it, and moving it is a recapture under
-`--accept-environment-change`. One capture runs per host: it holds the sibling lock
+relocates the pinned root: `TMPDIR` cannot move it, and moving it is a recapture under
+`--accept-environment-change`; for a distinct temp filesystem the refusal says to free
+space or point `TMPDIR` at a filesystem with space. One capture runs per host: it holds the sibling lock
 `/tmp/aps-screenshots-demo.lock`, so a second run (including `--check-unchanged`,
 `--output-dir`, or a capture spawned by
 `scripts/screenshot-byte-stability.mjs`) exits non-zero naming the holder instead of

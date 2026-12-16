@@ -233,9 +233,6 @@ export class SummaryService {
     // retried once as a fresh session; the recorded directory can be gone after
     // a data-directory move. Every other failure keeps the normal path.
     for (let attempt = 0; ; attempt += 1) {
-      // Take the boundary per attempt: the failed first turn leaves its warning
-      // in the transcript and it must not become part of the scorecard.
-      const before = this.deps.engine.transcript(sessionId).length;
       let turn: LiveTurn;
       try {
         turn = await this.deps.engine.startSummary(prompt, sessionId, context);
@@ -266,9 +263,10 @@ export class SummaryService {
         );
         return this.fail(cellId, new Error(turn.failure));
       }
-      const body = this.deps.engine
-        .transcript(sessionId)
-        .slice(before)
+      // Each attempt owns its messages, even when the persisted transcript cap
+      // drops older entries while this turn runs. The failed first attempt's
+      // warning therefore cannot leak into a successful retry.
+      const body = turn.turnMessages
         .filter((message) => message.role === 'agent' && message.kind === 'text')
         .map((message) => message.text.trim())
         .filter((text) => text !== '')

@@ -65,6 +65,7 @@ import type {
   TurnUsage,
 } from './harness.js';
 import { buildFirstPrompt, joinPrompt } from './prompts.js';
+import { boundTranscript } from './transcript.js';
 import type { AgentProcess } from './transport.js';
 import { ensureWorktree, removeWorktree, worktreePath } from './worktree.js';
 
@@ -110,6 +111,8 @@ export interface LiveTurn {
   failureReported: boolean;
   /** Index in the seeded transcript where this turn's messages start. */
   readonly transcriptStart: number;
+  /** Messages produced by this turn before the persisted transcript tail is bounded. */
+  turnMessages: TranscriptMsg[];
   /** Identity and resolved settings captured once for usage recording. */
   readonly turnId: string;
   readonly scope: UsageScope;
@@ -820,6 +823,7 @@ export class Engine {
     const parser = this.harnessFor(meta.harnessId).createParser(this.loadTranscript(id));
     const turn: LiveTurn = {
       events: [],
+      turnMessages: [],
       agentLog: [],
       agentLogBytes: 0,
       subscribers: new Set(),
@@ -978,7 +982,8 @@ export class Engine {
           });
         }
       }
-      this.saveTranscript(id, transcript);
+      turn.turnMessages = transcript.slice(Math.min(turn.transcriptStart, transcript.length));
+      const bounded = this.saveTranscript(id, transcript);
 
       if (request) {
         this.repo.setAgentStatus(id, 'idle');
@@ -1010,7 +1015,7 @@ export class Engine {
       const fresh = this.repo.get(id) ?? null;
       turn.done = true;
       if (turn.stoppedBy) this.broadcast(turn, { t: 'paused', pause: turn.stoppedBy });
-      this.broadcast(turn, { t: 'done', request: fresh, transcript });
+      this.broadcast(turn, { t: 'done', request: fresh, transcript: bounded });
 
       turn.agentLog.length = 0;
       turn.agentLogBytes = 0;
@@ -1574,19 +1579,21 @@ export class Engine {
 
   private loadTranscript(id: string): TranscriptMsg[] {
     const state = this.transcriptState(id);
-    if (state.status === 'ok') return state.value;
+    if (state.status === 'ok') return boundTranscript(state.value);
     if (state.status === 'unreadable') {
       this.reportState(id, 'transcript', this.stateFile(id, 'transcript.json'), state.reason);
     }
     return [];
   }
 
-  private saveTranscript(id: string, transcript: TranscriptMsg[]): void {
+  private saveTranscript(id: string, transcript: TranscriptMsg[]): TranscriptMsg[] {
+    const bounded = boundTranscript(transcript);
     const dir = this.privateDir(id);
     const file = path.join(dir, 'transcript.json');
     const state = this.transcriptState(id);
-    if (!this.preserveState(id, 'transcript', file, state)) return;
-    writePrivateFile(file, JSON.stringify(transcript, null, 2));
+    if (!this.preserveState(id, 'transcript', file, state)) return bounded;
+    writePrivateFile(file, JSON.stringify(bounded, null, 2));
+    return bounded;
   }
 
   private appendUserMessage(id: string, text: string): void {

@@ -24,7 +24,11 @@ import {
   AGENT_LOG_MAX_BYTES,
   AGENT_LOG_MAX_LINES,
   AGENT_LOG_MAX_LINE_CHARS,
+  TRANSCRIPT_MAX_BYTES,
+  TRANSCRIPT_MAX_ENTRIES,
+  TRANSCRIPT_MAX_FIELD_CHARS,
   type AgentLogEvent,
+  type TranscriptMsg,
 } from '../src/domain/request.js';
 import type { SpendPause } from '../src/domain/budget.js';
 import type { TurnFailureNotification } from '../src/domain/notifications.js';
@@ -1170,6 +1174,136 @@ describe('turn engine', () => {
       warn.mockRestore();
     }, 30_000,
   );
+
+  it('bounds the persisted transcript and done payload to the newest tail', async () => {
+    const h = fresh(() => [initLine('sess-cap'), textLine('latest agent'), resultLine()]);
+    const request = h.repo.create({ title: 'Cap transcript' });
+    const dir = requestDir(h.config, request.id);
+    mkdirSync(dir, { recursive: true });
+    const seeded = Array.from({ length: TRANSCRIPT_MAX_ENTRIES }, (_, index) => ({
+      role: index % 2 === 0 ? 'you' : 'agent',
+      kind: 'text',
+      text: `seed-${index}-${'a'.repeat(4_000)}`,
+      ts: index + 1,
+    }));
+    writeFileSync(path.join(dir, 'transcript.json'), JSON.stringify(seeded, null, 2));
+
+    const turn = await h.engine.start(request.id);
+    await turn.promise;
+    await settle();
+
+    const file = path.join(dir, 'transcript.json');
+    const raw = readFileSync(file, 'utf8');
+    const persisted = JSON.parse(raw) as TranscriptMsg[];
+    expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(TRANSCRIPT_MAX_BYTES);
+    expect(persisted.length).toBeLessThan(TRANSCRIPT_MAX_ENTRIES);
+    expect(persisted.some((message) => message.text.startsWith('seed-0-'))).toBe(false);
+    expect(persisted.some((message) => message.text.startsWith('seed-199-'))).toBe(true);
+    expect(persisted.at(-1)).toMatchObject({ role: 'agent', kind: 'text', text: 'latest agent' });
+    expect(h.engine.transcript(request.id)).toEqual(persisted);
+
+    const done = turn.events.find((event) => event.t === 'done');
+    expect(done?.t).toBe('done');
+    if (done?.t === 'done') expect(done.transcript).toEqual(persisted);
+  }, 30_000);
+
+  it('keeps a failure warning as the newest entry at the transcript cap', async () => {
+    const h = fresh(() => [initLine('sess-warning'), errorResultLine('boom')]);
+    const request = h.repo.create({ title: 'Warning at cap' });
+    const dir = requestDir(h.config, request.id);
+    mkdirSync(dir, { recursive: true });
+    const seeded = Array.from({ length: TRANSCRIPT_MAX_ENTRIES }, (_, index) => ({
+      role: 'agent',
+      kind: 'text',
+      text: `old-${index}`,
+      ts: index + 1,
+    }));
+    writeFileSync(path.join(dir, 'transcript.json'), JSON.stringify(seeded, null, 2));
+
+    const turn = await h.engine.start(request.id);
+    await turn.promise;
+    await settle();
+
+    const persisted = JSON.parse(
+      readFileSync(path.join(dir, 'transcript.json'), 'utf8'),
+    ) as TranscriptMsg[];
+    expect(persisted).toHaveLength(TRANSCRIPT_MAX_ENTRIES);
+    expect(persisted.at(-1)).toMatchObject({
+      role: 'agent',
+      kind: 'text',
+      text: '⚠ boom',
+    });
+    expect(h.engine.transcript(request.id)).toEqual(persisted);
+    const done = turn.events.find((event) => event.t === 'done');
+    if (done?.t === 'done') expect(done.transcript).toEqual(persisted);
+  }, 30_000);
+
+  it('reads a legacy oversized transcript as a bounded tail without rewriting it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = { error: vi.fn() };
+    const h = freshWithErrors(() => defaultScript(), errors);
+    const request = h.repo.create({ title: 'Legacy oversized transcript' });
+    const dir = requestDir(h.config, request.id);
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'transcript.json');
+    const entries = Array.from({ length: TRANSCRIPT_MAX_ENTRIES + 25 }, (_, index) => ({
+      role: 'agent',
+      kind: 'text',
+      text:
+        index === TRANSCRIPT_MAX_ENTRIES + 24
+          ? `newest:${'z'.repeat(TRANSCRIPT_MAX_FIELD_CHARS)}`
+          : `old-${index}-${'a'.repeat(3_000)}`,
+      ts: index + 1,
+    }));
+    const payload = JSON.stringify(entries, null, 2);
+    expect(Buffer.byteLength(payload, 'utf8')).toBeGreaterThan(TRANSCRIPT_MAX_BYTES);
+    writeFileSync(file, payload);
+    const before = statSync(file).mtimeMs;
+
+    const bounded = h.engine.transcript(request.id);
+
+    expect(readFileSync(file, 'utf8')).toBe(payload);
+    expect(statSync(file).mtimeMs).toBe(before);
+    expect(errors.error).not.toHaveBeenCalled();
+    expect(readdirSync(dir).filter((name) => name.includes('.unreadable-'))).toEqual([]);
+    expect(bounded.length).toBeLessThanOrEqual(TRANSCRIPT_MAX_ENTRIES);
+    expect(bounded.length).toBeLessThan(entries.length);
+    expect(Buffer.byteLength(JSON.stringify(bounded, null, 2), 'utf8')).toBeLessThanOrEqual(
+      TRANSCRIPT_MAX_BYTES,
+    );
+    expect(bounded.at(-1)?.text).toBe(
+      `${`newest:${'z'.repeat(TRANSCRIPT_MAX_FIELD_CHARS)}`.slice(0, TRANSCRIPT_MAX_FIELD_CHARS)}\n… (7 chars truncated)`,
+    );
+
+    h.engine.note(request.id, 'after');
+    const raw = readFileSync(file, 'utf8');
+    const shrunk = JSON.parse(raw) as TranscriptMsg[];
+    expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(TRANSCRIPT_MAX_BYTES);
+    expect(shrunk.length).toBeLessThanOrEqual(TRANSCRIPT_MAX_ENTRIES);
+    expect(shrunk.at(-1)).toMatchObject({ role: 'agent', kind: 'text', text: 'after' });
+    expect(shrunk.some((message) => message.text.startsWith('newest:'))).toBe(true);
+    expect(shrunk.some((message) => message.text.startsWith('old-'))).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  }, 30_000);
+
+  it('clips an oversized note before writing it', () => {
+    const h = fresh(() => defaultScript());
+    const request = h.repo.create({ title: 'Oversized note' });
+    const text = `n${'o'.repeat(TRANSCRIPT_MAX_FIELD_CHARS + 2)}`;
+
+    h.engine.note(request.id, text);
+
+    const file = path.join(requestDir(h.config, request.id), 'transcript.json');
+    const persisted = JSON.parse(readFileSync(file, 'utf8')) as TranscriptMsg[];
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]?.text).toBe(
+      `${text.slice(0, TRANSCRIPT_MAX_FIELD_CHARS)}\n… (3 chars truncated)`,
+    );
+    expect(Buffer.byteLength(readFileSync(file, 'utf8'), 'utf8')).toBeLessThanOrEqual(
+      TRANSCRIPT_MAX_BYTES,
+    );
+  }, 30_000);
 
   it('runs a separate setup chat for the cell wizard', async () => {
     const h = fresh(() => defaultScript());

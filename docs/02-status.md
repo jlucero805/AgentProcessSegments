@@ -159,7 +159,11 @@ built and vended by the brain; real-CLI verification is still pending.
   and finishes with `done`. Early exits and timeouts include capped child stderr. A
   harness-reported error result fails the turn once: one `error` event, one persisted
   `⚠` line, and one `engine.result` log entry; a parser-emitted error is never dropped
-  from the saved transcript. The turn model falls back to `APS_DEFAULT_MODEL`; OpenCode
+  from the saved transcript. The saved transcript and every `done`/`/clarify` copy keep
+  the newest bounded tail (at most 200 entries and 512 KiB serialized JSON; free-form
+  fields clip at 16,000 chars with a count-only suffix). A legacy larger file is read as
+  its bounded tail without being reported as unreadable or rewritten, and the next write
+  shrinks it. The turn model falls back to `APS_DEFAULT_MODEL`; OpenCode
   defaults to `opencode-go/deepseek-v4.1-flash` instead of its slower free default.
   First-turn prompts use one builder that keeps a stable role/process prefix ahead of
   the ticket, branch, cell context, and intake text; resumed sessions send only the new
@@ -244,7 +248,9 @@ built and vended by the brain; real-CLI verification is still pending.
   `--apply` to change). It never recurses into `cwd/` checkouts and refuses a symlinked
   `requests/` root (exit 1) instead of chmodding through the link. A missing state file is
   empty; an unreadable or invalid one is reported and moved to
-  `<name>.unreadable-<timestamp>-<random>` (`0600`) before the next write.
+  `<name>.unreadable-<timestamp>-<random>` (`0600`) before the next write. Transcripts
+  are capped to the newest 200 entries under 512 KiB serialized JSON; a valid legacy
+  larger transcript reads as its bounded tail and shrinks on the next write.
 - Upgrade evidence: `npm run repair:upgrades` tightens the shared `~/.aps-cutover` root,
   `~/.aps-cutover/upgrades`, and each direct run directory to `0700` and each top-level
   `db-backup.sqlite` to `0600` (dry run by default; `--apply` to change). It never follows
@@ -640,7 +646,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2225 vitest cases (one environmental root-skip): 1437 server across 73 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -849,7 +855,8 @@ built and vended by the brain; real-CLI verification is still pending.
   spec's `models`/`source`/`effortLevels`, and accepts `harness`, `cellId`, or
   `requestId`, so the SPA can resolve the right catalog and tell when effort is inert.
 - `GET /clarify` adds `active` alongside `started`/`transcript` so a reconnecting client
-  knows whether a live turn can be reattached.
+  knows whether a live turn can be reattached. Its `transcript` is the same bounded
+  newest tail persisted by the engine (at most 200 entries and 512 KiB serialized JSON).
 - `POST /clarify/send` marks the request started when it is the first message, even if
   `/clarify/start` was skipped.
 - Sessions carry a scope (`request`, `kb`, or `master`) to the bundled `aps` MCP server via

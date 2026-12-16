@@ -477,7 +477,11 @@ scratch `cwd`) and removes leftover `$APS_DATA_DIR/worktrees/<id>` checkouts, bu
 `done` or `dropped` requests older than the window. Non-terminal requests, live turns,
 reserved master/summary/setup/KB chats, and non-request folders are never touched. Git
 branches are kept; uncommitted work in an expired checkout is discarded, as it already is
-on a normal terminal dispose.
+on a normal terminal dispose. Conversation transcripts are capped separately: each
+`transcript.json` and every `GET /clarify` or `done` copy keeps the newest 200 entries
+under 512 KiB of serialized JSON, with free-form fields clipped at 16,000 chars. A valid
+larger transcript from an older version is read as its bounded tail and shrunk on the
+next write; the full dropped history is not recoverable.
 
 `./scripts/smoke.sh` boots the built server on a throwaway database and exercises the
 main routes over a real socket.
@@ -844,6 +848,7 @@ src/server/src
   kb/                 KbRepository: one entry per request, ranked literal search
   http/server.ts      Fastify routes, zod validation, NDJSON streaming, SPA vend
   clarify/engine.ts   one persistent agent session per request, buffered live turns
+  clarify/transcript.ts  bounded newest-tail transcript helper and field clipping
   clarify/harness.ts  harness seam: session prep, spawn, parser, model probe
   clarify/harnesses/claude.ts    claude CLI, merged MCP config, allowlist
   clarify/harnesses/opencode.ts  opencode CLI, JSONC user config merge, per-turn runs, session resume
@@ -932,7 +937,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2211 vitest cases: 1423 server cases across 72 files (state machine,
+`npm test` runs 2225 vitest cases: 1437 server cases across 73 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

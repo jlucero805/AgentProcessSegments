@@ -5205,3 +5205,48 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. The persisted transcript keeps a bounded newest tail
+
+**Context.** `engine.ts` rewrote the whole `transcript.json` array on every note, user
+append, and turn finish, and `loadTranscript` parsed the whole file on every
+`GET /api/requests/:id/clarify`, fallback `done`, and internal read. Nothing capped the
+entry count or serialized bytes, and reserved `__master__`/`__summary__`/`__setup__`/`__kb__`
+workdirs never expire under artifact retention, so a long-lived conversation grew without
+limit. The Claude parser capped only tool results at 8,000 chars; OpenCode tool results,
+tool inputs, agent text, and user text were unbounded. `SummaryService.generate` also
+used a pre-turn transcript length as a slice boundary, which pruning would shift.
+
+**Decision.** `domain/request.ts` exports `TRANSCRIPT_MAX_ENTRIES = 200`,
+`TRANSCRIPT_MAX_BYTES = 512 * 1024` (UTF-8 bytes of `JSON.stringify(list, null, 2)`), and
+`TRANSCRIPT_MAX_FIELD_CHARS = 16 * 1024`. `clarify/transcript.ts` exposes pure
+`boundTranscript`, which clips free-form entry strings with the existing count-only
+`… (N chars truncated)` suffix, keeps the newest whole entries in order under both caps,
+and shrinks or drops one entry that still cannot fit alone. `Engine.loadTranscript` and
+`saveTranscript` bound every read and write; `finishTurn` computes the warning dedupe
+before bounding once, persists that array, and broadcasts the same array in `done` (the
+stream fallback and `/clarify` already read through `Engine.transcript`). Reads remain
+pure: a valid legacy file larger than the caps returns only its newest bounded tail
+without quarantine, `engine.transcript.unreadable`, chmod, rename, or mtime change, and
+the next normal write shrinks it. `LiveTurn.turnMessages` captures the current turn's
+messages before the tail is bounded, and `SummaryService.generate` reads that instead of
+a pre-turn length slice so pruning at the cap cannot drop or contaminate a scorecard.
+`TranscriptMsg`, `/clarify`, the SPA, and all parser/live stream shapes are unchanged.
+
+**Alternatives.** A `?before`/`?since` cursor, pagination, or a history archive endpoint
+was rejected because the SPA seeds the whole thread and the retained tail is small enough
+to serialize per request. Writing the trimmed tail on read was rejected because GET must
+not mutate state or bump transcript mtime, which D60 artifact retention uses as activity.
+A synthetic "earlier messages trimmed" entry was rejected because it would alter
+`TranscriptMsg` semantics, confuse browser claim matching, and pollute master/summary
+text extraction. An in-memory cache or ETag was deferred because the bounded file is now
+small and caching would add invalidation rules for direct file changes and quarantine.
+A configurable cap was rejected to avoid another settings surface for this fix.
+
+**Cost.** Dropping old entries is lossy and silent once the caps are exceeded; there is no
+way to recover the dropped history. Free-form fields longer than 16,000 chars are clipped,
+so a delivery claim or follow-up marker beyond that prefix could be missed, though normal
+messages fit. The live parser array can still grow within one very large turn before
+`finishTurn` bounds the persisted and returned tail. OpenCode's live `tool_result` event
+remains uncapped, tracked separately because this change keeps live stream shapes intact.
+Reads still serialize the bounded retained tail on each request; that cost is now capped.

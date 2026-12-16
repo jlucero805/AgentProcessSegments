@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { tmpDir } from './tmp.js';
+import { requestDir } from '../src/config.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CellDraftStore } from '../src/cells/drafts.js';
 import {
@@ -51,6 +52,7 @@ import {
 } from './helpers.js';
 import { budgetPeriod, type SpendPause } from '../src/domain/budget.js';
 import { masterSessionId, summarySessionId } from '../src/domain/sessions.js';
+import { TRANSCRIPT_MAX_BYTES, TRANSCRIPT_MAX_ENTRIES, type TranscriptMsg } from '../src/domain/request.js';
 import type { ErrorSink } from '../src/logging/errors.js';
 
 // Node exposes a global WebSocket but @types/node 22 does not declare it, and the
@@ -4368,6 +4370,41 @@ describe('http api', () => {
 
     const idle = await call('GET', `/api/requests/${request.id}/clarify/stream`);
     expect(idle.json()).toEqual({ active: false });
+  }, TEST_TIMEOUT);
+
+  it('returns only the bounded transcript tail from the clarify snapshot', async () => {
+    const { h } = await makeApp();
+    const request = h.repo.create({ title: 'Oversized snapshot' });
+    const dir = requestDir(h.config, request.id);
+    mkdirSync(dir, { recursive: true });
+    const entries = Array.from({ length: TRANSCRIPT_MAX_ENTRIES + 30 }, (_, index) => ({
+      role: 'agent',
+      kind: 'text',
+      text: `entry-${index}-${'x'.repeat(3_000)}`,
+      ts: index + 1,
+    }));
+    writeFileSync(
+      path.join(dir, 'transcript.json'),
+      JSON.stringify(entries, null, 2),
+    );
+
+    const snapshot = await call('GET', `/api/requests/${request.id}/clarify`);
+
+    expect(snapshot.status).toBe(200);
+    const body = snapshot.json() as {
+      started: boolean;
+      transcript: TranscriptMsg[];
+      active: boolean;
+    };
+    expect(body.started).toBe(false);
+    expect(body.active).toBe(false);
+    expect(body.transcript.length).toBeLessThanOrEqual(TRANSCRIPT_MAX_ENTRIES);
+    expect(body.transcript.length).toBeLessThan(entries.length);
+    expect(
+      Buffer.byteLength(JSON.stringify(body.transcript, null, 2), 'utf8'),
+    ).toBeLessThanOrEqual(TRANSCRIPT_MAX_BYTES);
+    expect(body.transcript.at(-1)?.text).toBe(entries.at(-1)?.text);
+    expect(body.transcript.some((message) => message.text.startsWith('entry-0-'))).toBe(false);
   }, TEST_TIMEOUT);
 
   it('refuses a clarify send while a turn is live', async () => {

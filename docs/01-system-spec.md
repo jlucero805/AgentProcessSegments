@@ -1024,7 +1024,11 @@ defaults.
   idempotent; a second caller attaches.
 - **Turn parsing:** reads stream-json lines, accumulates text deltas and tool cards
   (input plus capped output), persists an ordered `transcript.json`, and resolves on the
-  `result` event. A `result` with `is_error: true` or an `error*` subtype, and any
+  `result` event. The persisted transcript keeps only the newest bounded tail: at most
+  `TRANSCRIPT_MAX_ENTRIES` (200) entries and `TRANSCRIPT_MAX_BYTES` (512 KiB) of UTF-8
+  serialized JSON, with free-form fields clipped at `TRANSCRIPT_MAX_FIELD_CHARS`
+  (16,000 chars); `done.transcript` and `GET /clarify` return the same bounded tail.
+  A `result` with `is_error: true` or an `error*` subtype, and any
   parser-emitted `error` event (for example OpenCode's `error`), fails the turn once:
   the engine broadcasts one `{t:'error'}`, persists one `⚠` transcript line, logs one
   `engine.result` entry, and then finishes with `done`. The failure text is the CLI
@@ -1093,7 +1097,9 @@ defaults.
   (`mcp-config.json` or `opencode/opencode.json`). The `requests/` parent and each
   `<id>` workdir are created `0700`; `transcript.json` and `session.json` are written
   atomically with mode `0600`. A loose workdir or file left by an older version is
-  repaired on the next write. A missing state file is normal empty state. A state file
+  repaired on the next write. A valid transcript larger than the caps is read as its
+  bounded newest tail without being reported or rewritten; the next write shrinks the
+  file to that tail. A missing state file is normal empty state. A state file
   that exists but cannot be read or parsed is reported once per path per process as
   `engine.session.unreadable` / `engine.transcript.unreadable` and renamed to
   `<name>.unreadable-<timestamp>-<random>` (`0600`) immediately before the next write,
@@ -1223,6 +1229,9 @@ Input to the child is written to stdin as
 **TranscriptMsg**, persisted to `transcript.json`, returned by `GET /clarify`, and
 carried in the `done` event:
 `{role:'you'|'agent', kind:'text'|'tool', text, toolId?, toolName?, toolInput?, toolResult?, toolError?, ts}`.
+Every persisted or returned array is the bounded newest tail (200 entries, 512 KiB
+serialized, 16,000-char free-form fields); older entries are dropped from the front and
+oversized fields end with a count-only `… (N chars truncated)` suffix.
 
 **HTTP error mapping:** `ZodError` becomes 400 `{error:'invalid',issues}`;
 `RequestError` becomes 404 for `NOT_FOUND` and 409 otherwise; anything else becomes 500

@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { requestDir } from '../src/config.js';
 import { tmpDir } from './tmp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CellRepository } from '../src/cells/repository.js';
@@ -7,6 +9,7 @@ import { openDb, type Db } from '../src/db.js';
 import type { HarnessId } from '../src/domain/harness.js';
 import type { SummaryFailureNotification } from '../src/domain/notifications.js';
 import { summarySessionId } from '../src/domain/sessions.js';
+import { TRANSCRIPT_MAX_ENTRIES } from '../src/domain/request.js';
 import { RequestRepository } from '../src/requests/repository.js';
 import { SettingsStore } from '../src/settings.js';
 import { SummaryRepository } from '../src/summary/repository.js';
@@ -620,6 +623,28 @@ describe('SummaryService', () => {
     await turn.promise;
     await settle();
     expect(fixture.summaries.latest(cell.id)).toBeNull();
+    expect(fixture.notify).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('extracts only the current attempt when the summary transcript is at the cap', async () => {
+    const fixture = setup(() => [initLine('summary-cap'), textLine('# New report'), resultLine()]);
+    const cell = fixture.harness.cells.create('Alpha');
+    const sessionId = summarySessionId(cell.id);
+    const dir = requestDir(fixture.harness.config, sessionId);
+    mkdirSync(dir, { recursive: true });
+    const old = Array.from({ length: TRANSCRIPT_MAX_ENTRIES }, (_, index) => ({
+      role: 'agent',
+      kind: 'text',
+      text: `old-report-${index}`,
+      ts: index + 1,
+    }));
+    writeFileSync(path.join(dir, 'transcript.json'), JSON.stringify(old, null, 2));
+
+    const summary = await fixture.service.generate(cell.id);
+
+    expect(summary.content).toContain('# New report');
+    expect(summary.content).not.toContain('old-report-');
+    expect(fixture.harness.engine.transcript(sessionId)).toHaveLength(TRANSCRIPT_MAX_ENTRIES);
     expect(fixture.notify).not.toHaveBeenCalled();
   }, 30_000);
 });

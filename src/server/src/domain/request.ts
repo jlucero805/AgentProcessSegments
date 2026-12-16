@@ -147,6 +147,15 @@ export interface TranscriptMsg {
   ts: number;
 }
 
+/**
+ * Caps on the persisted conversation transcript and its returned `done`/HTTP
+ * copies: newest entries are kept under the entry and UTF-8 serialized byte
+ * ceilings, with each free-form string clipped to the field ceiling.
+ */
+export const TRANSCRIPT_MAX_ENTRIES = 200;
+export const TRANSCRIPT_MAX_BYTES = 512 * 1024;
+export const TRANSCRIPT_MAX_FIELD_CHARS = 16 * 1024;
+
 /** Caps shared by the server's per-turn raw buffer and the browser scrollback. */
 export const AGENT_LOG_MAX_LINES = 2_000;
 export const AGENT_LOG_MAX_BYTES = 256 * 1024;

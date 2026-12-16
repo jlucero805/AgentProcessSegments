@@ -28,12 +28,15 @@
 // per-file `createSourceFile` API (no Program or typecheck), so comments,
 // strings, template literals, regex literals, and JSX text cannot produce false
 // matches. Lookups are resolved through inline role queries, `within(...)`
-// wrappers, destructured role helpers such as `const { findByRole } = screen`,
-// and `const`/`let` bindings in the same `it`/`test` case, including array
-// results resolved through indexing, `.at()`, or array destructuring. Clicks on
-// targets it cannot resolve (collection transforms, property aliases, or
-// module-level bindings) are ignored, and waits written outside the case
-// (helper functions, hooks) are not readiness evidence.
+// wrappers, destructured role helpers and provider property aliases such as
+// `const { findByRole } = screen` or `const find = screen.findByRole` (both in
+// the same `it`/`test` case and at module scope), and `const`/`let` bindings in
+// the same case. Array results are resolved through indexing, `.at()`, array
+// destructuring, common collection transforms such as `.filter`/`.slice`/
+// `.map`/`.find`, `Array.from(...)`, and spread copies. Clicks on targets it
+// still cannot resolve (imported or wrapper-function helpers, dynamic keys,
+// module-level query-result bindings, or other dataflow) are ignored, and waits
+// written outside the case (helper functions, hooks) are not readiness evidence.
 //
 // Usage:
 //   node scripts/check-web-terminal-add.mjs [--root <dir>] [--help]
@@ -68,6 +71,24 @@ const ROLE_LOOKUPS = new Set([
   'queryAllByRole',
 ]);
 const ARRAY_ROLE_LOOKUPS = new Set(['getAllByRole', 'findAllByRole', 'queryAllByRole']);
+const ARRAY_PRESERVING_TRANSFORMS = new Set([
+  'filter',
+  'slice',
+  'map',
+  'flat',
+  'flatMap',
+  'concat',
+  'reverse',
+  'sort',
+  'toSorted',
+  'toReversed',
+  'toSpliced',
+  'with',
+  'splice',
+  'copyWithin',
+  'fill',
+]);
+const ELEMENT_TRANSFORMS = new Set(['find', 'findLast', 'pop', 'shift']);
 const CLICK_RECEIVERS = new Set(['fireEvent', 'userEvent']);
 const READY_HELPER = 'newTerminalButton';
 const LOADING_CLEARED = /Loading terminals[\s\S]*?not\.toBeInTheDocument/;
@@ -208,13 +229,35 @@ function lookupKind(method) {
   return ARRAY_ROLE_LOOKUPS.has(method) ? 'array' : 'raw';
 }
 
-/** Whether an expression is the `screen` object or a `within(...)` wrapper. */
-function isLookupProvider(expression) {
+/** Whether an expression is `screen` or a direct `within(...)` wrapper. */
+function isDirectLookupProvider(expression) {
   const value = unwrap(expression);
   if (ts.isIdentifier(value)) return value.text === 'screen';
   if (!ts.isCallExpression(value)) return false;
   if (ts.isIdentifier(value.expression)) return value.expression.text === 'within';
   return propertyName(value.expression) === 'within';
+}
+
+/** The argument of `Array.from(x)`, or null for any other call. */
+function arrayFromArgument(call) {
+  const callee = unwrap(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) {
+    return null;
+  }
+  if (propertyName(callee) !== 'from') return null;
+  const receiver = unwrap(callee.expression);
+  return ts.isIdentifier(receiver) && receiver.text === 'Array'
+    ? (call.arguments[0] ?? null)
+    : null;
+}
+
+/** The receiver of a property or static-string element method call. */
+function methodCallReceiver(call) {
+  const callee = unwrap(call.expression);
+  if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
+    return callee.expression;
+  }
+  return null;
 }
 
 /** The array expression indexed by `x[0]` or `x.at(0)`, or null. */
@@ -274,6 +317,7 @@ export function scanSource(file, source) {
   const tests = [];
   const waits = [];
   const declarations = [];
+  const shadowDeclarations = [];
   const clicks = [];
   const helperDeclarations = [];
 
@@ -299,8 +343,12 @@ export function scanSource(file, source) {
       });
     }
 
-    if (ts.isVariableDeclaration(node) && node.initializer) {
-      declarations.push({ node, position: node.getStart(sourceFile) });
+    if (ts.isVariableDeclaration(node)) {
+      if (node.initializer) {
+        declarations.push({ node, position: node.getStart(sourceFile) });
+      } else {
+        shadowDeclarations.push({ node, position: node.getStart(sourceFile) });
+      }
     }
 
     const target = clickTarget(node);
@@ -325,64 +373,147 @@ export function scanSource(file, source) {
   for (const declaration of declarations) {
     declaration.caseStart = innermostTest(declaration.position);
   }
+  for (const declaration of shadowDeclarations) {
+    declaration.caseStart = innermostTest(declaration.position);
+  }
 
-  const helperAliases = [];
-  const bindings = [];
+  const symbols = [];
+
+  function addShadowSymbols(name, position, caseStart) {
+    if (ts.isIdentifier(name)) {
+      symbols.push({ name: name.text, position, caseStart, role: 'shadow', helper: null });
+      return;
+    }
+    for (const element of name.elements) {
+      if (!ts.isBindingElement(element)) continue;
+      addShadowSymbols(element.name, position, caseStart);
+    }
+  }
+
+  for (const { node, position, caseStart } of shadowDeclarations) {
+    addShadowSymbols(node.name, position, caseStart);
+  }
 
   for (const { node, position, caseStart } of declarations) {
-    if (ts.isObjectBindingPattern(node.name) && isLookupProvider(node.initializer)) {
-      for (const element of node.name.elements) {
-        if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue;
-        const key =
-          element.propertyName === undefined
-            ? element.name.text
-            : propertyKeyText(element.propertyName);
-        if (key === null || !ROLE_LOOKUPS.has(key)) continue;
-        helperAliases.push({
-          name: element.name.text,
-          lookup: key,
-          position,
-          caseStart,
-        });
-      }
-      continue;
-    }
-
     if (ts.isIdentifier(node.name)) {
-      bindings.push({
+      symbols.push({
         name: node.name.text,
         position,
         caseStart,
+        role: 'binding',
         initializer: node.initializer,
         elementOfArray: false,
+        helper: null,
       });
     } else if (ts.isArrayBindingPattern(node.name)) {
       for (const element of node.name.elements) {
         if (!ts.isBindingElement(element)) continue;
         if (element.dotDotDotToken !== undefined) continue;
         if (!ts.isIdentifier(element.name)) continue;
-        bindings.push({
+        symbols.push({
           name: element.name.text,
           position,
           caseStart,
+          role: 'binding',
           initializer: node.initializer,
           elementOfArray: true,
+          helper: null,
+        });
+      }
+    } else if (ts.isObjectBindingPattern(node.name)) {
+      for (const element of node.name.elements) {
+        if (!ts.isBindingElement(element) || !ts.isIdentifier(element.name)) continue;
+        const key =
+          element.propertyName === undefined
+            ? element.name.text
+            : propertyKeyText(element.propertyName);
+        symbols.push({
+          name: element.name.text,
+          position,
+          caseStart,
+          role: 'destructured',
+          source: node.initializer,
+          key,
+          helper: null,
         });
       }
     }
   }
 
-  const helperAliasFor = (name, caseStart, position) => {
-    let best = null;
-    for (const candidate of helperAliases) {
+  /** The visible declaration of `name`: same-case declaration, else module-level. */
+  function visibleSymbol(name, caseStart, position) {
+    let local = null;
+    let moduleLevel = null;
+    for (const candidate of symbols) {
       if (candidate.name !== name) continue;
-      if (candidate.caseStart !== caseStart) continue;
       if (candidate.position >= position) continue;
-      if (best === null || candidate.position > best.position) best = candidate;
+      if (candidate.caseStart === caseStart) {
+        if (local === null || candidate.position > local.position) local = candidate;
+      } else if (candidate.caseStart === null) {
+        if (moduleLevel === null || candidate.position > moduleLevel.position) {
+          moduleLevel = candidate;
+        }
+      }
     }
-    return best;
+    return local ?? moduleLevel;
+  }
+
+  /** Whether an expression is `screen`, `within(...)`, or a wrapper binding. */
+  function isLookupProvider(expression, caseStart, position, seen = new Set()) {
+    const value = unwrap(expression);
+    if (isDirectLookupProvider(value)) return true;
+    if (!ts.isIdentifier(value) || value.text === 'screen') return false;
+    const symbol = visibleSymbol(value.text, caseStart, position);
+    if (
+      symbol === null ||
+      seen.has(symbol) ||
+      symbol.role !== 'binding' ||
+      symbol.elementOfArray
+    ) {
+      return false;
+    }
+    seen.add(symbol);
+    return isLookupProvider(symbol.initializer, symbol.caseStart, symbol.position, seen);
+  }
+
+  /** The role method read from a provider property expression, or null. */
+  function helperFromProperty(expression, caseStart, position) {
+    const value = unwrap(expression);
+    if (
+      !ts.isPropertyAccessExpression(value) &&
+      !ts.isElementAccessExpression(value)
+    ) {
+      return null;
+    }
+    const method = propertyName(value);
+    if (method === null || !ROLE_LOOKUPS.has(method)) return null;
+    return isLookupProvider(value.expression, caseStart, position) ? method : null;
+  }
+
+  for (const symbol of symbols) {
+    if (symbol.role === 'binding' && !symbol.elementOfArray) {
+      symbol.helper = helperFromProperty(
+        symbol.initializer,
+        symbol.caseStart,
+        symbol.position,
+      );
+    } else if (symbol.role === 'destructured') {
+      if (
+        symbol.key !== null &&
+        ROLE_LOOKUPS.has(symbol.key) &&
+        isLookupProvider(symbol.source, symbol.caseStart, symbol.position)
+      ) {
+        symbol.helper = symbol.key;
+      }
+    }
+  }
+
+  const helperAliasFor = (name, caseStart, position) => {
+    const symbol = visibleSymbol(name, caseStart, position);
+    return symbol === null || symbol.helper === null ? null : { lookup: symbol.helper };
   };
 
+  const bindings = symbols.filter((symbol) => symbol.role === 'binding');
   const bindingCache = new Map();
   const resolvingBindings = new Set();
 
@@ -435,12 +566,45 @@ export function scanSource(file, source) {
           return { kind: lookupKind(alias.lookup), lookup: alias.lookup };
         }
       }
+      const fromArgument = arrayFromArgument(value);
+      if (fromArgument !== null) {
+        const sourceTarget = resolveExpression(fromArgument, caseStart);
+        return sourceTarget !== null && sourceTarget.kind === 'array'
+          ? { kind: 'array', lookup: sourceTarget.lookup }
+          : null;
+      }
+      const method = propertyName(value.expression);
+      const receiver = methodCallReceiver(value);
+      if (
+        method !== null &&
+        receiver !== null &&
+        (ARRAY_PRESERVING_TRANSFORMS.has(method) || ELEMENT_TRANSFORMS.has(method))
+      ) {
+        const receiverTarget = resolveExpression(receiver, caseStart);
+        if (receiverTarget !== null && receiverTarget.kind === 'array') {
+          return {
+            kind: ELEMENT_TRANSFORMS.has(method) ? 'raw' : 'array',
+            lookup: receiverTarget.lookup,
+          };
+        }
+        return null;
+      }
     }
     const arraySource = elementSource(value);
     if (arraySource !== null) {
       const sourceTarget = resolveExpression(arraySource, caseStart);
       if (sourceTarget !== null && sourceTarget.kind === 'array') {
         return { kind: 'raw', lookup: sourceTarget.lookup };
+      }
+      return null;
+    }
+    if (ts.isArrayLiteralExpression(value)) {
+      for (const element of value.elements) {
+        if (!ts.isSpreadElement(element)) continue;
+        const spreadTarget = resolveExpression(element.expression, caseStart);
+        if (spreadTarget !== null && spreadTarget.kind === 'array') {
+          return { kind: 'array', lookup: spreadTarget.lookup };
+        }
       }
       return null;
     }

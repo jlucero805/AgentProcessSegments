@@ -333,6 +333,290 @@ test('keeps readiness waits and the allow marker effective for new target shapes
   assert.deepEqual(violationsOf(text), []);
 });
 
+test('rejects toolbar + clicks through collection transforms', () => {
+  const text = fixture(
+    "it('filter inline', async () => {",
+    "  fireEvent.click(screen.getAllByRole('button', { name: /^New terminal:/ }).filter((button) => !button.hasAttribute('disabled'))[0]);",
+    '});',
+    "it('filter and slice bound', async () => {",
+    "  const buttons = screen.getAllByRole('button', { name: /^New terminal:/ });",
+    "  const shown = buttons.filter((button) => !button.hasAttribute('disabled'));",
+    '  fireEvent.click(shown[0]);',
+    '  shown.slice(0, 1).at(0).click();',
+    '});',
+    "it('find transforms', async () => {",
+    "  const buttons = screen.queryAllByRole('button', { name: /^New terminal:/ });",
+    '  fireEvent.click(buttons.find((button) => button));',
+    '  buttons.findLast((button) => button).click();',
+    '});',
+    "it('array from and spread', async () => {",
+    "  const buttons = await screen.findAllByRole('button', { name: /^New terminal:/ });",
+    '  fireEvent.click(Array.from(buttons)[0]);',
+    '  fireEvent.click([...buttons][0]);',
+    '  fireEvent.click([...buttons].slice(0, 1).at(0));',
+    '});',
+    "it('mapped and popped', async () => {",
+    "  const buttons = screen.queryAllByRole('button', { name: /^New terminal:/ });",
+    '  buttons.map((button) => button).pop().click();',
+    '  buttons.toSorted(() => 0).shift().click();',
+    '});',
+    "it('wrapper transformed', async () => {",
+    '  const { getAllByRole: all } = within(container);',
+    "  const add = all('button', { name: /^New terminal:/ }).filter(Boolean).find(Boolean);",
+    '  add.click();',
+    '});',
+  );
+
+  const violations = violationsOf(text);
+  assert.deepEqual(
+    violations.map(({ line }) => line),
+    [
+      lineOf(text, "fireEvent.click(screen.getAllByRole('button', { name: /^New terminal:/ }).filter"),
+      lineOf(text, 'fireEvent.click(shown[0]);'),
+      lineOf(text, 'shown.slice(0, 1).at(0).click();'),
+      lineOf(text, 'fireEvent.click(buttons.find('),
+      lineOf(text, 'buttons.findLast('),
+      lineOf(text, 'fireEvent.click(Array.from(buttons)[0]);'),
+      lineOf(text, 'fireEvent.click([...buttons][0]);'),
+      lineOf(text, 'fireEvent.click([...buttons].slice(0, 1).at(0));'),
+      lineOf(text, 'buttons.map((button) => button).pop().click();'),
+      lineOf(text, 'buttons.toSorted(() => 0).shift().click();'),
+      lineOf(text, 'add.click();'),
+    ],
+  );
+  const messages = violations.map(({ message }) => message);
+  assert.match(messages[0], /through getAllByRole\(\)/);
+  assert.match(messages[1], /through getAllByRole\(\)/);
+  assert.match(messages[2], /through getAllByRole\(\)/);
+  assert.match(messages[3], /through queryAllByRole\(\)/);
+  assert.match(messages[4], /through queryAllByRole\(\)/);
+  assert.match(messages[5], /through findAllByRole\(\)/);
+  assert.match(messages[6], /through findAllByRole\(\)/);
+  assert.match(messages[7], /through findAllByRole\(\)/);
+  assert.match(messages[8], /through queryAllByRole\(\)/);
+  assert.match(messages[9], /through queryAllByRole\(\)/);
+  assert.match(messages[10], /through getAllByRole\(\)/);
+});
+
+test('rejects toolbar + clicks through role-helper property aliases', () => {
+  const text = fixture(
+    "it('screen property alias inline', async () => {",
+    '  const find = screen.findByRole;',
+    "  fireEvent.click(await find('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('screen property alias bound', async () => {",
+    '  const get = screen.getByRole;',
+    "  const add = get('button', { name: 'New terminal: up to 4 sessions' });",
+    '  add.click();',
+    '});',
+    "it('collection aliases', async () => {",
+    '  const all = screen.getAllByRole;',
+    "  fireEvent.click(all('button', { name: /^New terminal:/ }).filter(Boolean)[0]);",
+    "  const query = screen['queryAllByRole'];",
+    "  query('button', { name: /^New terminal:/ }).slice(0, 1)[0].click();",
+    '});',
+    "it('query property alias', async () => {",
+    '  const query = screen.queryByRole;',
+    "  fireEvent.click(query('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('within property aliases', async () => {",
+    '  const ui = within(container);',
+    '  const find = ui.findByRole;',
+    "  const scopedAdd = await find('button', { name: /^New terminal:/ });",
+    '  scopedAdd.click();',
+    "  const findAll = within(container)['findAllByRole'];",
+    "  fireEvent.click((await findAll('button', { name: /^New terminal:/ }))[0]);",
+    '});',
+    "it('alias call site name', async () => {",
+    '  const findAlias = screen.findByRole;',
+    "  fireEvent.click(await findAlias('button', { name: /^Close terminal/ }));",
+    "  fireEvent.click(await findAlias('button', { name: /^New terminal:/ }));",
+    '});',
+  );
+
+  const violations = violationsOf(text);
+  assert.deepEqual(
+    violations.map(({ line }) => line),
+    [
+      lineOf(text, "fireEvent.click(await find('button'"),
+      lineOf(text, 'add.click();'),
+      lineOf(text, "fireEvent.click(all('button'"),
+      lineOf(text, "query('button', { name: /^New terminal:/ }).slice"),
+      lineOf(text, "fireEvent.click(query('button'"),
+      lineOf(text, 'scopedAdd.click();'),
+      lineOf(text, "fireEvent.click((await findAll('button'"),
+      lineOf(text, "fireEvent.click(await findAlias('button', { name: /^New terminal:/ }));"),
+    ],
+  );
+  const messages = violations.map(({ message }) => message);
+  assert.match(messages[0], /through findByRole\(\)/);
+  assert.match(messages[1], /through getByRole\(\)/);
+  assert.match(messages[2], /through getAllByRole\(\)/);
+  assert.match(messages[3], /through queryAllByRole\(\)/);
+  assert.match(messages[4], /through queryByRole\(\)/);
+  assert.match(messages[5], /through findByRole\(\)/);
+  assert.match(messages[6], /through findAllByRole\(\)/);
+  assert.match(messages[7], /through findByRole\(\)/);
+});
+
+test('rejects toolbar + clicks through module-level helpers and honors shadowing', () => {
+  const text = fixture(
+    'const { findByRole, getAllByRole: all } = screen;',
+    'const findAlias = screen.findByRole;',
+    "it('module destructured inline', async () => {",
+    "  fireEvent.click(await findByRole('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('module renamed collection bound', async () => {",
+    "  const buttons = all('button', { name: /^New terminal:/ });",
+    '  const add = buttons.filter(Boolean)[0];',
+    '  add.click();',
+    '});',
+    "it('module property alias', async () => {",
+    "  fireEvent.click(await findAlias('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('same-case non-helper shadow', async () => {",
+    '  const findByRole = vi.fn();',
+    "  fireEvent.click(findByRole('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('uninitialized local shadow', async () => {",
+    '  let findByRole;',
+    '  findByRole = () => null;',
+    "  fireEvent.click(findByRole('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('declares local helper', async () => {",
+    '  const findLocal = screen.findByRole;',
+    "  fireEvent.click(await findLocal('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('does not reuse local helper', async () => {",
+    "  fireEvent.click(await findLocal('button', { name: /^New terminal:/ }));",
+    '});',
+  );
+
+  const violations = violationsOf(text);
+  assert.deepEqual(
+    violations.map(({ line }) => line),
+    [
+      lineOf(text, "fireEvent.click(await findByRole('button'"),
+      lineOf(text, 'add.click();'),
+      lineOf(text, "fireEvent.click(await findAlias('button'"),
+      lineOf(text, "fireEvent.click(await findLocal('button'"),
+    ],
+  );
+  const messages = violations.map(({ message }) => message);
+  assert.match(messages[0], /through findByRole\(\)/);
+  assert.match(messages[1], /through getAllByRole\(\)/);
+  assert.match(messages[2], /through findByRole\(\)/);
+  assert.match(messages[3], /through findByRole\(\)/);
+});
+
+test('keeps readiness waits and allow markers effective for transforms and module helpers', () => {
+  const text = fixture(
+    'const { findByRole } = screen;',
+    "it('waited transform', async () => {",
+    "  await waitForUi(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());",
+    "  const buttons = screen.getAllByRole('button', { name: /^New terminal:/ });",
+    '  fireEvent.click(buttons.filter(Boolean)[0]);',
+    '});',
+    "it('waited module helper', async () => {",
+    '  await waitForUi(() => expect(FakeWebSocket.urls).toHaveLength(1));',
+    "  fireEvent.click(await findByRole('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('marked transform', async () => {",
+    '  // aps-allow-new-terminal-race: deliberate transformed disabled click',
+    "  fireEvent.click(screen.getAllByRole('button', { name: /^New terminal:/ }).filter(Boolean)[0]);",
+    '});',
+    "it('marked module helper', async () => {",
+    '  // aps-allow-new-terminal-race: deliberate module-helper disabled click',
+    "  fireEvent.click(await findByRole('button', { name: /^New terminal:/ }));",
+    '});',
+  );
+
+  assert.deepEqual(violationsOf(text), []);
+});
+
+test('does not carry readiness waits across cases for transforms or module helpers', () => {
+  const text = fixture(
+    'const { findByRole } = screen;',
+    "it('settled first', async () => {",
+    "  await waitForUi(() => expect(screen.queryByText('Loading terminals…')).not.toBeInTheDocument());",
+    "  fireEvent.click(await findByRole('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('next transform', async () => {",
+    "  const buttons = screen.getAllByRole('button', { name: /^New terminal:/ });",
+    '  fireEvent.click(buttons.filter(Boolean)[0]);',
+    '});',
+    "it('next module helper', async () => {",
+    "  fireEvent.click(await findByRole('button', { name: /^New terminal:/ }));",
+    '});',
+  );
+
+  const violations = violationsOf(text);
+  assert.deepEqual(
+    violations.map(({ line }) => line),
+    [
+      lineOf(text, 'fireEvent.click(buttons.filter(Boolean)[0]);'),
+      linesOf(text, "fireEvent.click(await findByRole('button', { name: /^New terminal:/ }));")[1],
+    ],
+  );
+  const messages = violations.map(({ message }) => message);
+  assert.match(messages[0], /through getAllByRole\(\)/);
+  assert.match(messages[1], /through findByRole\(\)/);
+});
+
+test('ignores non-toolbar names through transforms and helper aliases', () => {
+  const text = fixture(
+    'const { findByRole } = screen;',
+    'const findAlias = screen.findByRole;',
+    "it('non-toolbar new shapes', async () => {",
+    "  const close = screen.getAllByRole('button', { name: /^Close terminal/ });",
+    '  fireEvent.click(close.filter(Boolean)[0]);',
+    '  fireEvent.click(Array.from(close)[0]);',
+    "  fireEvent.click(within(container).getAllByRole('button', { name: /^Close terminal/ }).filter(Boolean)[0]);",
+    "  fireEvent.click(await findByRole('button', { name: /^Close terminal/ }));",
+    "  fireEvent.click(await findAlias('button', { name: /^Close terminal/ }));",
+    '  const find = screen.findByRole;',
+    "  fireEvent.click(await find('button', { name: /^Close terminal/ }));",
+    '});',
+  );
+
+  assert.deepEqual(violationsOf(text), []);
+});
+
+test('ignores retained unresolved helper and result-binding shapes', () => {
+  const text = fixture(
+    "const buttons = screen.getAllByRole('button', { name: /^New terminal:/ });",
+    'const { findByRole } = screen;',
+    'function wrapperFind() {',
+    "  return screen.findByRole('button', { name: /^New terminal:/ });",
+    '}',
+    "it('module result binding', async () => {",
+    '  fireEvent.click(buttons[0]);',
+    '});',
+    "it('local wrapper function', async () => {",
+    '  fireEvent.click(wrapperFind());',
+    '});',
+    "it('alias chain', async () => {",
+    '  const find = screen.findByRole;',
+    '  const findAgain = find;',
+    "  fireEvent.click(await findAgain('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('dynamic key', async () => {",
+    "  const method = 'findByRole';",
+    "  fireEvent.click(await screen[method]('button', { name: /^New terminal:/ }));",
+    '});',
+    "it('module helper still resolves', async () => {",
+    "  fireEvent.click(await findByRole('button', { name: /^New terminal:/ }));",
+    '});',
+  );
+
+  const violations = violationsOf(text);
+  assert.deepEqual(
+    violations.map(({ line }) => line),
+    [lineOf(text, "fireEvent.click(await findByRole('button', { name: /^New terminal:/ }));")],
+  );
+  assert.match(violations[0].message, /through findByRole\(\)/);
+});
+
 test('accepts the readiness helper inline, bound, and through a method click', () => {
   const text = fixture(
     "it('inline helper', async () => {",

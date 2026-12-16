@@ -4,7 +4,8 @@
 # Run this after `npm run build` and a Puppeteer/Chrome install on a host that is
 # not already running agent-process-segments-terminal.service. It invokes
 # scripts/screenshots.mjs without the deliberate skip flag and fails unless the
-# run proved the persistent daemon backend and published a fresh terminal.png.
+# run proved the persistent daemon backend, published a fresh terminal.png, and
+# left docs/screenshots identical to the committed bytes.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -67,6 +68,22 @@ if [[ ! -s docs/screenshots/terminal.png ]]; then
 fi
 if [[ ! docs/screenshots/terminal.png -nt "$marker" ]]; then
   echo "screenshot smoke: docs/screenshots/terminal.png was not rewritten by this run" >&2
+  exit 1
+fi
+
+if ! git_status=$(git status --porcelain -- docs/screenshots); then
+  echo "screenshot smoke: could not compare docs/screenshots with the committed baseline" >&2
+  exit 1
+fi
+if [[ -n "$git_status" ]]; then
+  echo "screenshot smoke: the fresh capture changed committed screenshot bytes" >&2
+  printf '%s\n' "$git_status" >&2
+  echo "screenshot smoke: this is host/environment drift or a real rendering regression" >&2
+  echo "  inspect against the committed baseline: git checkout -- docs/screenshots && node scripts/screenshots.mjs --check-unchanged" >&2
+  echo "  accept a deliberate environment/rendering change: node scripts/screenshots.mjs --accept-environment-change" >&2
+  echo "  (add --chrome-archive-revision=<digits> and --chrome-archive-sha256=<64 lowercase hex> for a Chrome build/platform/architecture change)" >&2
+  echo "  review the full recaptured set, then commit docs/screenshots/*.png with scripts/e2e/capture-environment.json" >&2
+  echo "  discard this run's output: git checkout -- docs/screenshots" >&2
   exit 1
 fi
 

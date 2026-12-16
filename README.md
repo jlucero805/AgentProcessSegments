@@ -183,9 +183,12 @@ job removes any DejaVu package the runner supplies, fails if a DejaVu family sur
 proves the committed bytes reproduce twice in independent processes, runs
 `scripts/screenshots.mjs --check-unchanged` against that font-free host, then runs
 `scripts/screenshot-smoke.sh`. The smoke fails unless the capture logs its
-persistent-daemon proof and rewrites the terminal capture during the run, and it refuses
-a host that still has a DejaVu family. Reproduce it locally after the build and Puppeteer
-install above:
+persistent-daemon proof, rewrites the terminal capture during the run, and leaves
+`docs/screenshots/` identical to the committed bytes. A mismatch lists the changed paths
+and names both the environment-drift inspection (`git checkout -- docs/screenshots` then
+`node scripts/screenshots.mjs --check-unchanged`) and the deliberate
+`--accept-environment-change` full-set recapture path; it also refuses a host that still
+has a DejaVu family. Reproduce it locally after the build and Puppeteer install above:
 
 ```bash
 ./scripts/screenshot-smoke.sh
@@ -1244,7 +1247,8 @@ spawned brain and daemon, removes the temp board and the pinned visible fixture 
 releases the capture lock. The
 `deploy/screenshot-smoke-workflow.yml` source template runs the same capture through
 `scripts/screenshot-smoke.sh` on a clean host once published, after the two-run
-byte-stability check; see [Screens](#screens).
+byte-stability check and the `--check-unchanged` pass; the publishing smoke also fails if
+its fresh capture changes committed screenshot bytes. See [Screens](#screens).
 
 CI (`.github/workflows/ci.yml`, published byte-for-byte from the
 `deploy/ci-workflow.yml` template) runs an `npm audit --omit=dev --audit-level=high`
@@ -1260,7 +1264,9 @@ The clean-host screenshot smoke is a separate, opt-in workflow sourced from
 published, it runs the real capture daily, on manual dispatch, and on a PR labeled
 `screenshot-smoke`, using a pinned Puppeteer/Chrome install so the clean-host PTY path is
 exercised instead of only source-checked. Before the publishing capture it proves two
-independent captures are byte-identical, so drift cannot be masked by rewriting the images.
+independent captures are byte-identical and runs an unchanged-bytes check; the publishing
+smoke itself fails if the freshly published PNGs differ from the committed bytes, naming
+the drift-inspection and `--accept-environment-change` recapture paths.
 
 A push that adds or edits a file under `.github/workflows/` also needs a `workflow`-scoped
 credential. Run `npm run check:github-scope` before such a push: exit 0 is the only green

@@ -202,7 +202,8 @@ node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs 
                                # different TMPDIR values; fails unless the PNG bytes match
 ./scripts/screenshot-smoke.sh  # clean-host proof after build + Puppeteer/Chrome;
                                # fails on an active terminal unit and requires the
-                               # persistent-daemon proof plus a fresh terminal.png
+                               # persistent-daemon proof, a fresh terminal.png, and
+                               # unchanged committed docs/screenshots bytes
 node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to delete
 npm run migrate:paths           # move legacy paths; refuses while a brain unit, process,
                                 # answering health endpoint, or fresh brain lock is present
@@ -556,7 +557,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/screenshots.mjs --check-unchanged` pass, and finally
   `scripts/screenshot-smoke.sh` after it is published; the smoke refuses an active
   `agent-process-segments-terminal.service`, a host with a DejaVu family, and requires the
-  capture's persistent-daemon proof plus a fresh `terminal.png`.
+  capture's persistent-daemon proof, a fresh `terminal.png`, and `docs/screenshots/`
+  matching the committed bytes. A published-bytes mismatch lists the changed paths and
+  points to restoring the committed files for `--check-unchanged` inspection or to a
+  deliberate `--accept-environment-change` full-set recapture.
   `scripts/screenshot-smoke.test.mjs` guards that wiring, and checks the installed build
   and bundled fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The visible Skills and Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
@@ -654,8 +658,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   which captures twice into throwaway directories under different `TMPDIR` values and
   fails unless every PNG from the two runs matches, Help included;
   `scripts/screenshots.mjs --check-unchanged` compares a
-  fresh capture with the committed set and writes nothing. A changed environment record
-  still goes through `--accept-environment-change`; the result is one deliberate
+  fresh capture with the committed set and writes nothing. The clean-host publishing smoke
+  also fails if its fresh capture leaves any `docs/screenshots/` path different from
+  `HEAD`, so a drift or regression cannot be absorbed by publishing. A changed environment
+  record still goes through `--accept-environment-change`; the result is one deliberate
   recapture, not churn.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning

@@ -799,9 +799,12 @@ built and vended by the brain; real-CLI verification is still pending.
   family, runs the two-run `scripts/screenshot-byte-stability.mjs` check with a different
   `TMPDIR` per run, then runs `node scripts/screenshots.mjs --check-unchanged` against
   that font-free host before `scripts/screenshot-smoke.sh`. The smoke fails unless the
-  capture logs the persistent-daemon proof and rewrites `docs/screenshots/terminal.png`
-  during the run; no capture is added to the normal push/PR CI job. The UI fonts are not
-  installed by the job: the SPA serves Inter, JetBrains Mono, and the exact Noto Sans
+  capture logs the persistent-daemon proof, rewrites `docs/screenshots/terminal.png`
+  during the run, and leaves `docs/screenshots/` identical to the committed bytes; a
+  mismatch lists the changed paths and names the committed-baseline `--check-unchanged`
+  inspection (after restoring the committed files) and the `--accept-environment-change`
+  full-set recapture path. No capture is added to the normal push/PR CI job. The UI
+  fonts are not installed by the job: the SPA serves Inter, JetBrains Mono, and the exact Noto Sans
   Symbols 2 and Noto Sans Math subsets from its own build (`src/web/public/fonts/`). The
   capture record's
   `informational.fontPackages` is empty, so the smoke installs no font package; the shell

@@ -110,7 +110,8 @@ template, and a separate scheduled/PR-label screenshot-smoke workflow sourced fr
 `deploy/screenshot-smoke-workflow.yml` and published to
 `.github/workflows/screenshot-smoke.yml` with a `workflow`-scoped credential, exercising
 the real browser capture against the persistent terminal daemon after a two-run
-byte-stability check that fails unless both independent captures are byte-identical.
+byte-stability check that fails unless both independent captures are byte-identical, and
+failing the publishing smoke when its fresh capture changes committed screenshot bytes.
 
 **Alternatives.** A system-wide unit; keeping the workflow only as an unpublished
 template.

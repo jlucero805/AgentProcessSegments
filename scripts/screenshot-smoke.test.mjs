@@ -181,6 +181,50 @@ test('the smoke fails on a dirty host and proves a fresh persistent terminal cap
   assert.notEqual(statSync(smokePath).mode & 0o111, 0, 'screenshot-smoke.sh must be executable');
 });
 
+test('the smoke fails when the fresh capture changes committed screenshot bytes', () => {
+  const smoke = read(smokePath);
+
+  assert.match(smoke, /^node scripts\/screenshots\.mjs 2>&1 \| tee "\$log"$/m);
+  assert.match(
+    smoke,
+    /if ! git_status=\$\(git status --porcelain -- docs\/screenshots\); then\n {2}echo "screenshot smoke: could not compare docs\/screenshots with the committed baseline" >&2\n {2}exit 1\nfi/,
+  );
+  assert.match(smoke, /if \[\[ -n "\$git_status" \]\]; then/);
+  assert.match(smoke, /screenshot smoke: the fresh capture changed committed screenshot bytes/);
+  assert.match(smoke, /printf '%s\\n' "\$git_status" >&2/);
+  assert.match(smoke, /host\/environment drift or a real rendering regression/);
+  assert.match(
+    smoke,
+    /git checkout -- docs\/screenshots && node scripts\/screenshots\.mjs --check-unchanged/,
+  );
+  assert.match(smoke, /node scripts\/screenshots\.mjs --accept-environment-change/);
+  assert.match(smoke, /--chrome-archive-revision=<digits>/);
+  assert.match(smoke, /--chrome-archive-sha256=<64 lowercase hex>/);
+  assert.match(smoke, /commit docs\/screenshots\/\*\.png with scripts\/e2e\/capture-environment\.json/);
+  assert.match(smoke, /discard this run's output: git checkout -- docs\/screenshots/);
+
+  const capture = smoke.indexOf('node scripts/screenshots.mjs 2>&1 | tee "$log"');
+  const freshCheck = smoke.indexOf('docs/screenshots/terminal.png -nt');
+  const byteCheck = smoke.indexOf('git status --porcelain -- docs/screenshots');
+  const byteFailure = smoke.indexOf('the fresh capture changed committed screenshot bytes');
+  const success = smoke.indexOf('echo "screenshot smoke: terminal.png was refreshed');
+
+  assert.ok(capture >= 0, 'the plain publishing capture must remain');
+  assert.ok(freshCheck > capture, 'the terminal mtime check must run after the capture');
+  assert.ok(byteCheck > freshCheck, 'the committed-byte check must run after the freshness check');
+  assert.ok(byteFailure > byteCheck, 'the failure branch must follow the byte check');
+  assert.ok(success > byteFailure, 'the smoke must succeed only after the byte check passes');
+
+  const checkoutLines = smoke
+    .split('\n')
+    .filter((line) => line.includes('git checkout -- docs/screenshots'));
+  assert.ok(checkoutLines.length >= 2, 'the guidance must name both checkout commands');
+  assert.ok(
+    checkoutLines.every((line) => /^\s*echo "/.test(line)),
+    'the smoke must print checkout guidance rather than auto-reverting screenshots',
+  );
+});
+
 test('the published screenshot workflow matches the deploy template when present', (t) => {
   const template = read(workflowPath);
   assert.match(template, /Publish this file byte-for-byte/);

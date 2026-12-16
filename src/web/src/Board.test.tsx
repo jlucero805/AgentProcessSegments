@@ -65,6 +65,11 @@ function readOrder(): Array<string | undefined> {
     .map((element) => element.getAttribute('data-testid')?.replace('column-', ''));
 }
 
+function fireDragLeave(target: Element, relatedTarget: Element | null): void {
+  // jsdom has no DragEvent constructor, so build a MouseEvent to carry relatedTarget.
+  fireEvent(target, new MouseEvent('dragleave', { bubbles: true, relatedTarget }));
+}
+
 describe('Board', () => {
   it('renders intake and started clarify requests in their own columns', async () => {
     installFetch([
@@ -410,6 +415,51 @@ describe('Board', () => {
 
     expect(handled).toBe(true);
     expect(lane.className).not.toContain('border-zinc-700');
+    window.localStorage.clear();
+  });
+
+  it('keeps the lane highlight when a card drag moves over a child of the lane', async () => {
+    installFetch([makeRequest({ id: 'a', title: 'Groom this' })]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    const card = (await screen.findByText('Groom this')).closest('button');
+    expect(card).not.toBeNull();
+    const lane = screen.getByTestId('column-intake');
+
+    fireEvent.dragStart(card as HTMLElement, { dataTransfer: fakeDataTransfer() });
+    fireEvent.dragOver(lane, { dataTransfer: fakeDataTransfer() });
+    expect(lane.className).toContain('bg-zinc-900/50');
+
+    fireDragLeave(lane, card as Element);
+    expect(lane.className).toContain('bg-zinc-900/50');
+
+    fireDragLeave(lane, document.body);
+    expect(lane.className).not.toContain('bg-zinc-900/50');
+
+    fireEvent.dragOver(lane, { dataTransfer: fakeDataTransfer() });
+    expect(lane.className).toContain('bg-zinc-900/50');
+    fireDragLeave(lane, null);
+    expect(lane.className).not.toContain('bg-zinc-900/50');
+    window.localStorage.clear();
+  });
+
+  it('keeps the lane highlight when a lane drag moves over a child of the lane', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-review');
+    const lane = screen.getByTestId('column-review');
+    const handle = screen.getByTestId('column-handle-review');
+
+    fireEvent.dragStart(handle, { dataTransfer: fakeDataTransfer() });
+    fireEvent.dragOver(lane, { dataTransfer: fakeDataTransfer() });
+    expect(lane.className).toContain('bg-zinc-900/50');
+
+    fireDragLeave(lane, handle);
+    expect(lane.className).toContain('bg-zinc-900/50');
+
+    fireDragLeave(lane, document.body);
+    expect(lane.className).not.toContain('bg-zinc-900/50');
     window.localStorage.clear();
   });
 

@@ -344,7 +344,13 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
               event.dataTransfer.dropEffect = 'move';
               setOver(column);
             }}
-            onDragLeave={() => setOver((current) => (current === column ? null : current))}
+            onDragLeave={(event) => {
+              // Moving onto a card or another child fires dragleave on the lane while
+              // the pointer is still inside it; keep the highlight until it truly exits.
+              const related = event.relatedTarget;
+              if (related instanceof Node && event.currentTarget.contains(related)) return;
+              setOver((current) => (current === column ? null : current));
+            }}
             onDrop={(event) => drop(event, column)}
             className={cn(
               'flex min-h-0 min-w-[85vw] snap-start flex-col rounded-xl border border-transparent bg-zinc-900/20 p-2 transition-colors md:min-w-0',

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { markdownDescription, walkFiles } from '../util/files.js';
+import { isPathInside, markdownDescription, walkFiles } from '../util/files.js';
 import type { CommandInfo, InstallInput, PluginInfo } from './types.js';
 
 export type { CommandInfo, InstallInput, PluginInfo } from './types.js';
@@ -61,11 +61,6 @@ function readManifest(file: string): PluginManifest {
   }
 }
 
-function inside(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
-
 export class PluginManager {
   constructor(private readonly pluginsDir: string) {}
 
@@ -91,7 +86,7 @@ export class PluginManager {
       let source = staging;
       if (input.subdir) {
         const candidate = path.resolve(staging, input.subdir);
-        if (!inside(staging, candidate)) {
+        if (!isPathInside(staging, candidate)) {
           throw new PluginError('BAD_SUBDIR', `subdir escapes the clone: ${input.subdir}`);
         }
         source = candidate;

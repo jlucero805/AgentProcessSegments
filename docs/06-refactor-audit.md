@@ -121,6 +121,9 @@ and error-event shape.
 - Read-only OpenCode sessions now strip user `plugin`, `agent`, `command`, and `skills`
   entries, matching the "no user plugins" claim for KB/master.
 - Git worktree calls have a 30 s timeout so a wedged git cannot hang a turn.
+- `util/files.ts` owns `isPathInside` for the strict descendant checks previously duplicated
+  between docs screenshot assets and plugin subdir installs; the helper compares paths
+  lexically and leaves realpath validation to the docs caller.
 - Removed dead exports: `KB_REQUEST_ID`, the unused web `sendClarify`, the duplicated
   web `TRANSITIONS`/`STATES` constants, and the unused `AGENT_BADGE.dot`.
 - `App` parses the URL once; `KbEntries` no longer issues duplicate initial searches.

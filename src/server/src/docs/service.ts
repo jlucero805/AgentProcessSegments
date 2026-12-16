@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { isPathInside } from '../util/files.js';
 import { SCREENSHOT_TYPES } from './assets.js';
 import { HELP_MANIFEST } from './manifest.js';
 import type { DocManifestEntry, DocPage } from './manifest.js';
@@ -12,11 +13,6 @@ export interface DocContent extends DocPage {
 }
 
 const SLUG = /^[a-z0-9-]+$/;
-
-function inside(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
 
 /** Read-only access to the repo docs, with an explicit slug manifest. */
 export class DocsService {
@@ -60,7 +56,7 @@ export class DocsService {
     const root = path.join(this.docsDir, 'screenshots');
     if (!existsSync(root)) return null;
     const candidate = path.resolve(root, relative);
-    if (!inside(root, candidate)) return null;
+    if (!isPathInside(root, candidate)) return null;
     let real: string;
     let realRoot: string;
     try {
@@ -69,7 +65,7 @@ export class DocsService {
     } catch {
       return null;
     }
-    if (!inside(realRoot, real)) return null;
+    if (!isPathInside(realRoot, real)) return null;
     const type = SCREENSHOT_TYPES[path.extname(real).toLowerCase()];
     if (!type) return null;
     return { file: real, type };

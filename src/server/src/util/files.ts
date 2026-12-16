@@ -8,6 +8,15 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
+/**
+ * True when `child` is strictly below `parent`; the parent itself is not inside.
+ * Paths are compared lexically, so callers must resolve them or use real paths first.
+ */
+export function isPathInside(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
 /** Create `dir` when missing and force it owner-only, repairing an older directory. */
 export function ensurePrivateDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });

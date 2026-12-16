@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MONO_FONT_STACK } from './fonts';
 import { MERMAID_FONT_FAMILY } from './mermaid';
+import { terminalLines } from './terminal';
 
 // The committed screenshots render text with the fonts this app ships, so these
 // assets are part of the product, not a build detail. Without them the browser
@@ -28,8 +29,12 @@ function fontFaces() {
   return stylesCss.match(/@font-face\s*\{[^}]*\}/g) ?? [];
 }
 
+function faceFamily(block: string): string {
+  return /font-family:\s*'([^']+)';/.exec(block)?.[1] ?? '';
+}
+
 function facesFor(family: string) {
-  return fontFaces().filter((block) => block.includes(`font-family: '${family}';`));
+  return fontFaces().filter((block) => faceFamily(block) === family);
 }
 
 function faceWith(family: string, style: string, weight: string) {
@@ -58,6 +63,22 @@ function covers(block: string, codePoint: number): boolean {
 
 function overlapsBasicLatin(block: string): boolean {
   return unicodeRanges(block).some(([start, end]) => start <= 0x7e && end >= 0x20);
+}
+
+function unquote(value: string): string {
+  return value.trim().replace(/^['"]+|['"]+$/g, '');
+}
+
+/** The default font stack declared on :root in styles.css. */
+function rootFontStack(): string[] {
+  const value = /:root\s*\{[^}]*font-family:\s*([^;]+);/.exec(stylesCss)?.[1];
+  return value ? value.split(',').map(unquote) : [];
+}
+
+/** A named font-family array from tailwind.config.js, unquoted. */
+function tailwindFontStack(name: string): string[] {
+  const value = new RegExp(`\\b${name}:\\s*\\[([^\\]]+)\\]`).exec(tailwindConfig)?.[1];
+  return value ? value.split(',').map(unquote) : [];
 }
 
 const WOFF2_FILES: ReadonlyArray<readonly [string, number]> = [
@@ -155,6 +176,45 @@ describe('bundled UI fonts', () => {
     }
     for (const file of ['NotoSansSymbols2-Regular.woff2', 'NotoSansMath-Regular.woff2']) {
       expect(readFileSync(path.join(fontsDir, file)).byteLength).toBeLessThan(20_000);
+    }
+  });
+
+  it('covers the terminal pause marker before host fallbacks', () => {
+    const paused = terminalLines([
+      {
+        id: 'paused',
+        role: 'assistant',
+        parts: [{ type: 'text', text: '⏸ paused by budget' }],
+        createdAt: new Date(0),
+      },
+    ]).lines[0];
+    expect(paused?.kind).toBe('paused');
+
+    const marker = Array.from(paused!.text.trimStart())[0]!;
+    const codePoint = marker.codePointAt(0)!;
+    const bundledFamilies = new Set(fontFaces().map(faceFamily));
+    const coveringFamilies = new Set(
+      fontFaces()
+        .filter((block) => covers(block, codePoint) && !overlapsBasicLatin(block))
+        .map(faceFamily),
+    );
+    expect(coveringFamilies.size).toBeGreaterThan(0);
+
+    // A marker only stays off a host fallback when every static input to the
+    // browser's font fallback agrees: the rendered code point, an explicit
+    // unicode-range on a committed face, and that family ahead of host
+    // fallbacks in the stack the component inherits. jsdom has no shaping
+    // engine, so this source guard is the unit-suite proof.
+    const stacks: ReadonlyArray<readonly [string, string[]]> = [
+      ['Tailwind mono', tailwindFontStack('mono')],
+      [':root sans', rootFontStack()],
+    ];
+    for (const [name, stack] of stacks) {
+      const hostIndex = stack.findIndex((family) => !bundledFamilies.has(family));
+      const coveringIndex = stack.findIndex((family) => coveringFamilies.has(family));
+      expect(hostIndex, `${name} has a host fallback`).toBeGreaterThan(-1);
+      expect(coveringIndex, `${name} includes a bundled family covering ${marker}`).toBeGreaterThanOrEqual(0);
+      expect(coveringIndex, `${name} puts the covering family before host fallbacks`).toBeLessThan(hostIndex);
     }
   });
 

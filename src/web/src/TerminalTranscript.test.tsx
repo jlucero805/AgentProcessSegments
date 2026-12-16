@@ -28,6 +28,7 @@ describe('TerminalTranscript', () => {
     expect(screen.getByText('▸ aps_read')).toHaveClass('text-zinc-500');
     expect(screen.getByText('⚠ failed')).toHaveClass('text-red-400');
     expect(screen.getByText('⏸ paused')).toHaveClass('text-amber-300');
+    expect(screen.getByTestId('terminal-transcript')).toHaveClass('font-mono');
   });
 
   it('shows the empty state and the truncation notice', () => {

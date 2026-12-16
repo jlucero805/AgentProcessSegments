@@ -1084,6 +1084,20 @@ describe('RequestDetail master turn', () => {
     updatedAt: 1_000,
   });
 
+  // Keep the pane's terminal socket from scheduling retries under fake timers;
+  // the header still renders the branch while the socket waits to open.
+  class IdleWebSocket {
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    onmessage: (() => void) | null = null;
+    send(): void {}
+    close(): void {
+      this.readyState = 3;
+    }
+  }
+
   function drawer(onError: () => void = () => {}, onChanged: () => void = () => {}) {
     return (
       <RequestDetail
@@ -1281,12 +1295,14 @@ describe('RequestDetail master turn', () => {
         ...baseRow,
         id: 'req-2',
         title: 'Another request',
+        branch: 'aps/other',
         updatedAt: baseRow.updatedAt + 1,
       };
       await act(async () => {
         await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
       });
       expect(screen.getByTestId('request-title')).toHaveTextContent('Master turn');
+      expect(screen.queryByText('aps/other')).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -1317,5 +1333,69 @@ describe('RequestDetail master turn', () => {
 
     expect(screen.getByTestId('request-title')).toHaveTextContent('Renamed by the master');
     expect(screen.getByDisplayValue('Unsaved master edit')).toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('shows a branch a master turn stores without moving updated_at and keeps unsaved edits', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('WebSocket', IdleWebSocket);
+      const rows: Record<string, Request> = { 'req-1': { ...baseRow, branch: null } };
+      const transcripts: Record<string, TranscriptMsg[]> = { 'req-1': [] };
+      const { urls } = installSwitchingFetch({ rows, transcripts });
+      render(drawer());
+      await act(async () => {});
+      const title = screen.getByLabelText('Title');
+      fireEvent.change(title, { target: { value: 'Unsaved master edit' } });
+      const clarifyReads = () => urls.filter((url) => url === '/api/requests/req-1/clarify').length;
+      const usageReads = () => urls.filter((url) => url.startsWith('/api/usage')).length;
+      const beforeClarify = clarifyReads();
+      const beforeUsage = usageReads();
+
+      rows['req-1'] = { ...baseRow, branch: 'aps/req-1' };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+
+      const pane = screen.getByTestId('request-harness-terminal');
+      expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-1');
+      expect(screen.getAllByText('aps/req-1').some((node) => !pane.contains(node))).toBe(true);
+      expect(screen.getByLabelText('Title')).toHaveValue('Unsaved master edit');
+      expect(clarifyReads()).toBe(beforeClarify);
+      expect(usageReads()).toBe(beforeUsage);
+
+      // A later row without the branch must not clear what the poll learned.
+      rows['req-1'] = { ...baseRow, branch: null, updatedAt: baseRow.updatedAt + 1 };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-1');
+      expect(screen.getAllByText('aps/req-1').some((node) => !pane.contains(node))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('shows a branch added by a newer polled row', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('WebSocket', IdleWebSocket);
+      const rows: Record<string, Request> = { 'req-1': { ...baseRow, branch: null } };
+      installSwitchingFetch({ rows });
+      render(drawer());
+      await act(async () => {});
+      rows['req-1'] = {
+        ...baseRow,
+        branch: 'aps/req-1',
+        updatedAt: baseRow.updatedAt + 1,
+      };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      const pane = screen.getByTestId('request-harness-terminal');
+      expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-1');
+      expect(screen.getAllByText('aps/req-1')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });

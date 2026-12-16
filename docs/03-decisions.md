@@ -5129,6 +5129,11 @@ for the human hold) now also updates the drawer. If that read fails, the label s
 for a reload, and the drawer still does not learn about a branch created by a master
 headless turn while it sits open; that path has no status read and is tracked separately.
 
+**Superseded in part by D191.** The drawer now also learns a branch stored by a master
+headless turn while it sits open: the existing row poll applies a branch-only patch even
+when `requests.updated_at` does not move, so the header and metadata pill follow that
+branch without a reload. The rest of the cost about a failed post-ensure read still stands.
+
 ## D189. The capture serializes its shared visible fixture root with a sibling lock
 
 **Context.** D181 pinned the visible fixture root to `/tmp/aps-screenshots-demo`, so every
@@ -5205,3 +5210,34 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. The drawer's row poll also picks up a branch stored by a master turn
+
+**Context.** D188 made the harness-terminal status carry `requests.branch` and had the
+pane report it after ensure, but a master headless turn creates the worktree through
+`Engine` without an attached drawer status read. `RequestDetail` now polls the request
+row every 5 s while the drawer is open, visible, and the request is non-terminal, so a
+master turn can become visible without a reload; however, the poll originally ignored
+rows whose `updated_at` did not increase, and `RequestRepository.setBranch` is not
+guaranteed to move `updated_at` (a separate change is removing that side effect).
+
+**Decision.** The existing row poll compares the polled row's non-empty trimmed `branch`
+independently of `updatedAt`. When the row is not newer but carries a branch the drawer
+does not show, it applies the same id-guarded branch-only patch used by the terminal
+status path and remembers the value in `learnedBranch`; newer rows also record their
+branch before applying the row. A branch-only tick never reseeds the form, transcript, or
+digest and never triggers the turn-settle/usage path. The poll's existing hidden, busy,
+unmount, id-change, and terminal-state bounds and its quiet failure handling continue to
+apply; no new timer or endpoint is added. The SPA still never synthesizes `aps/<id>` or
+falls back to `session.cwd`.
+
+**Alternatives.** Adding a separate branch-status poll was rejected because the row poll
+already fetches the authoritative row and the harness-terminal status read also contacts
+the terminal daemon; two timers would duplicate work. Reloading the request on a branch
+change was rejected because `load()` reseeds the editable form and discards unsaved edits.
+Relying on `updated_at` moving was rejected because `updated_at` belongs to the master's
+idle clock and history ordering.
+
+**Cost.** One extra branch comparison per existing row poll tick; a branch stored while the
+request is terminal or the drawer is hidden waits until the drawer reopens or becomes
+visible, as with the rest of the poll, and no new request is made.

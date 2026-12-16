@@ -299,6 +299,25 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     };
   }, [liveTurn, busy, id, settleTranscript, withLearnedBranch]);
 
+  // A first terminal ensure or a master turn can store the request branch
+  // after this drawer loaded its row. Patch only that field: reloading would
+  // restore `form` and silently discard edits the operator has not saved yet.
+  // Remember the value as well, so a row read that started before the worktree
+  // existed cannot clear the branch again when it lands afterwards.
+  const applyTerminalBranch = useCallback(
+    (next: string | null) => {
+      const value = next?.trim() ?? '';
+      if (!value) return;
+      learnedBranch.current.set(id, value);
+      setRequest((current) =>
+        current && current.id === id && current.branch !== value
+          ? { ...current, branch: value }
+          : current,
+      );
+    },
+    [id],
+  );
+
   // Read the row while the drawer is open so a turn started elsewhere becomes
   // visible here. Only the read-only presentation is patched: `load` owns the
   // form and the digest, and reseeding them would discard unsaved edits.
@@ -316,7 +335,14 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     if (shownId.current !== id || next.id !== id) return;
     const current = shownRow.current;
     if (!current || current.id !== id) return;
-    if (next.updatedAt <= current.updatedAt) return;
+    if (next.updatedAt <= current.updatedAt) {
+      // A master turn can store the branch without moving updated_at. Patch
+      // only the branch so a stale-looking row cannot reset the form or
+      // trigger the turn-settle path below.
+      applyTerminalBranch(next.branch);
+      return;
+    }
+    if (next.branch?.trim()) learnedBranch.current.set(id, next.branch.trim());
     setRequest(withLearnedBranch(next));
     // A turn that started and ended between two ticks leaves no stream behind,
     // so settle its thread from the saved copy. A turn that is still running is
@@ -325,7 +351,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     settledRow.current = next.updatedAt;
     setUsageRefreshToken((value) => value + 1);
     void settleTranscript();
-  }, [id, settleTranscript, withLearnedBranch]);
+  }, [applyTerminalBranch, id, settleTranscript, withLearnedBranch]);
 
   const polling = request !== null && request.id === id && !isTerminal(request.state);
 
@@ -345,25 +371,6 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [polling, pollRow]);
-
-  // The first terminal ensure can store the request branch after this drawer
-  // loaded its row. Patch only that field: reloading would restore `form` and
-  // silently discard edits the operator has not saved yet. Remember the value
-  // as well, so a row read that started before the worktree existed cannot
-  // clear the branch again when it lands afterwards.
-  const applyTerminalBranch = useCallback(
-    (next: string | null) => {
-      const value = next?.trim() ?? '';
-      if (!value) return;
-      learnedBranch.current.set(id, value);
-      setRequest((current) =>
-        current && current.id === id && current.branch !== value
-          ? { ...current, branch: value }
-          : current,
-      );
-    },
-    [id],
-  );
 
   const loadUsage = useCallback(async () => {
     const generation = nextGeneration(usageGeneration.current, id);

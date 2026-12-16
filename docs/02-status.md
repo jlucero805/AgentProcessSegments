@@ -381,7 +381,9 @@ built and vended by the brain; real-CLI verification is still pending.
   streams the running turn into the pane's transcript view, and when the turn ends it
   adopts the saved transcript, the row, and the usage card without a reload. A row poll
   every 5 s drives that (immediate on return-to-visible, paused while hidden and for a
-  terminal request) and never reseeds the editable form, so unsaved edits survive.
+  terminal request) and never reseeds the editable form, so unsaved edits survive. The
+  same poll patches only `request.branch` when a master turn stores the worktree branch,
+  even if `updated_at` did not change, so the header and metadata pill stay current.
 - One thread across segments: the drawer renders the same terminal for clarify, dispatch,
   review, and finalize (terminal states stay read-only), so the human can interject at
   any point in the workflow.
@@ -640,7 +642,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2213 vitest cases (one environmental root-skip): 1423 server across 72 files and 790 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

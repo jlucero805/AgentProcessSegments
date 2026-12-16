@@ -4551,7 +4551,9 @@ text (via CDP, or `unavailable`; D180 later widened this probe to every captured
 visible text owners), and the flags. Before publishing it compares every staged PNG's
 SHA-256 with the committed file and prints `unchanged`, `changed`, or `new` per image. The
 default run remains an atomic full-set refresh; the opt-in `--check-unchanged` mode
-validates the same captures but writes nothing and exits non-zero on any difference. The
+validates the same captures but publishes nothing to the committed set and leaves the
+committed images and record untouched (staged and temp state is removed on cleanup),
+exiting non-zero on any difference. The
 README states that the committed images are a rendering baseline and that a deliberate
 recapture must replace the full set.
 
@@ -4892,6 +4894,11 @@ symbol face in this change was rejected as a separate, larger recapture.
 that actually supplies a painted family rather than every package installed. A future
 fully host-independent capture still needs the symbol-fallback follow-up.
 
+**Superseded by D186 and D187.** D186 bundled the symbol faces and dropped the host font
+package entirely (`informational.fontPackages: []`), and D187 replaced the full faces with
+exact subsets without moving the committed images or record fields. The history above
+describes the earlier intermediate pin only.
+
 ## D183. The request terminal header shows the request branch, not its worktree path
 
 **Context.** D168 made the request drawer's Thread a native harness terminal. Its header
@@ -5048,9 +5055,11 @@ capture probe are the proof.
 
 **Cost.** The web build grows by roughly 650 KB of woff2 assets and two license files. A
 future symbol outside the pinned ranges will fall back to the host, so the capture probe
-fails and the range or face must be extended deliberately. This change requires a full
-11-image recapture in one `--accept-environment-change` run; the Chrome build, viewport,
-locale, flags, and archive pin do not move.
+fails and the range or face must be extended deliberately. The `a6d511f`
+`--accept-environment-change` recapture changed bytes in only
+`help-getting-started.png`, `master.png`, `request.png`, and `terminal.png`; the Chrome
+build, viewport, locale, flags, and archive pin did not move. D187 later shrank the faces
+to exact subsets without changing PNGs or record fields.
 
 **Superseded in part by D187.** The same two Noto faces are now committed as exact subsets
 with narrower ranges (about 6 KB total), while the family names, stacks, licenses, record,
@@ -5170,9 +5179,9 @@ is recovered by the same age bound rather than by liveness.
 ## D190. The capture refuses before staging when the pinned fixture root has no space
 
 **Context.** D181 pinned the visible fixture root to `/tmp/aps-screenshots-demo`, so
-`TMPDIR` chooses only the hidden database/data/config tree. A host whose `/tmp` had 24 MiB
-free on a 7.9 GiB tmpfs removed the previous fixture tree and then died later with an
-`ENOSPC` from an unrelated seed or browser write, after the lock and the destructive
+`TMPDIR` chooses only the hidden database/data/config/log/XDG tree. A host whose `/tmp`
+had 24 MiB free on a 7.9 GiB tmpfs removed the previous fixture tree and then died later
+with an `ENOSPC` from an unrelated seed or browser write, after the lock and the destructive
 removal; the failure named neither the pinned root nor the missing resource. That
 filesystem also holds the sibling lock, the hidden SQLite/WAL tree, and — under the default
 `TMPDIR=/tmp` — Puppeteer's throwaway browser profile.

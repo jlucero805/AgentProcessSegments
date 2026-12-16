@@ -195,9 +195,9 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # run exits non-zero naming the holder
                                # refuses when /tmp has under 256 MiB free
                                # SIGINT/SIGTERM close the browser, brain, daemon,
-                               # temp dir, and release the lock
+                               # temp dir, and pinned fixture root, then release the lock
 node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without
-                               # writing; exits non-zero on any difference
+                               # publishing or rewriting; exits non-zero on any difference
 node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs with
                                # different TMPDIR values; fails unless the PNG bytes match
 ./scripts/screenshot-smoke.sh  # clean-host proof after build + Puppeteer/Chrome;
@@ -363,9 +363,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   owner for the platform fonts Chromium used, then prints the exact Chrome build,
   OS/arch, viewport scale, locale/timezone, the exact font family union, launch flags, and
   recorded host details, and reports each staged capture as unchanged, changed, or new
-  against the committed file. `--check-unchanged` writes nothing and exits non-zero on
-  any difference, so a cross-host Chrome or font change is evidence to explain rather
-  than silent churn. The capture browser, archive, and fonts are pinned by
+  against the committed file. `--check-unchanged` publishes nothing to the committed
+  set and leaves the committed images and record untouched (staged and temp state is
+  removed on cleanup), exiting non-zero on any difference, so a cross-host Chrome or font
+  change is evidence to explain rather than silent churn. The capture browser, archive,
+  and fonts are pinned by
   `scripts/e2e/capture-environment.json`; a mismatch refuses the run before the first
   shot and names each expected/actual value, the pinned install command, the verified
   archive install helper, the archive URL and checksum, and the required font packages,
@@ -561,20 +563,22 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   and bundled fonts against `scripts/e2e/capture-environment.json`, without a browser.
   The visible Skills and Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
   `scripts/e2e/screenshot-fixtures.mjs`; an inherited `TMPDIR` chooses only the hidden
-  database/data/config tree and cannot change committed image bytes. That root lives on
-  `/tmp`, so the capture host needs 256 MiB (268435456 bytes) free there even when `TMPDIR`
-  points at another disk. Before it sweeps stale staging dirs, creates the hidden temp tree,
-  takes the sibling lock, or removes the root, it checks the root's filesystem with `statfs`
+  throwaway database/data/config/log/XDG tree and cannot change committed image bytes.
+  That root lives on `/tmp`, so the capture host needs 256 MiB (268435456 bytes) free there
+  even when `TMPDIR` points at another disk. Before it sweeps stale staging dirs, creates
+  the hidden temp tree, takes the sibling lock, or removes the root, it checks the root's
+  filesystem with `statfs`
   and refuses read-only when less than 256 MiB is available, printing the pinned root, the
   probed filesystem, and both amounts; an unreadable probe refuses rather than skipping the
   check, and moving the root is a recapture under `--accept-environment-change`. The capture
   holds the sibling lock `/tmp/aps-screenshots-demo.lock` while it runs, so a second capture
   on the host exits non-zero naming the holder instead of deleting the live run's fixtures;
   a lock left by a killed run is recovered once it is older than
-  `LOCK_MAX_AGE_MS` (15 minutes), with a visible `recovering stale lock` line. The capture
-  also removes that root best-effort on every exit, including the forced second signal, and
-  the removal before staging repairs a hard kill; `scripts/clean-test-tmp.mjs` reaps a
-  leftover root by exact name when the OS temp dir is its parent.
+  `LOCK_MAX_AGE_MS` (15 minutes), with a visible `recovering stale lock` line. Once the run
+  holds the lock, the capture also removes that root best-effort on every exit, including
+  the forced second signal, and the removal before staging repairs a hard kill; a run
+  refused by a live lock leaves the holder's root alone. `scripts/clean-test-tmp.mjs` reaps
+  a leftover root by exact name when the OS temp dir is its parent.
   The interactive capture pins the same exact build and font set in that record
   (`chrome@159.0.8154.59` with the bundled `Inter`, `JetBrains Mono`, `Noto Sans
   Symbols 2`, and `Noto Sans Math` families the SPA serves, and an empty host font
@@ -654,8 +658,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   which captures twice into throwaway directories under different `TMPDIR` values and
   fails unless every PNG from the two runs matches, Help included;
   `scripts/screenshots.mjs --check-unchanged` compares a
-  fresh capture with the committed set and writes nothing. A changed environment record
-  still goes through `--accept-environment-change`; the result is one deliberate
+  fresh capture with the committed set without publishing or rewriting the committed
+  images or record (staged and temp state is removed on cleanup). A changed environment
+  record still goes through `--accept-environment-change`; the result is one deliberate
   recapture, not churn.
 - **Node 22.7.** `app.inject()` throws because `light-my-request` requires ESM-only
   `cookie` v2. Tests listen on port 0 and use `fetch`. Do not "fix" this by pinning

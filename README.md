@@ -130,10 +130,10 @@ The script starts its own brain and terminal daemon on a throwaway Unix socket, 
 server or terminal service needs to be running first; it never attaches to the host's.
 The daemon keeps the terminal capture on the default persistent backend. The Skills and
 Terminal fixture root is pinned to `/tmp/aps-screenshots-demo` in
-`scripts/e2e/screenshot-fixtures.mjs`, so `TMPDIR` chooses only the hidden
-database/data/config tree and cannot change committed bytes. That root lives on `/tmp`, so
-the capture host needs 256 MiB (268435456 bytes) free there even when `TMPDIR` points at
-another disk. Before it sweeps stale staging directories, creates the hidden temp tree, or
+`scripts/e2e/screenshot-fixtures.mjs`, so `TMPDIR` chooses only the hidden throwaway
+database/data/config/log/XDG tree and cannot change committed bytes. That root lives on
+`/tmp`, so the capture host needs 256 MiB (268435456 bytes) free there even when `TMPDIR`
+points at another disk. Before it sweeps stale staging directories, creates the hidden temp tree, or
 takes the lock, it reads that filesystem with `statfs` and refuses read-only when less than
 256 MiB is available, printing the pinned root, the probed filesystem, and the required and
 available bytes; an unreadable probe refuses too instead of skipping the check. It never
@@ -143,9 +143,10 @@ relocates the root: `TMPDIR` cannot move it, and moving it is a recapture under
 `--output-dir`, or a capture spawned by
 `scripts/screenshot-byte-stability.mjs`) exits non-zero naming the holder instead of
 deleting the live run's fixtures. A lock left by a killed run is recovered once it is past
-the lock's bounded age, with a visible `recovering stale lock` line. The capture removes
-that root on every exit — a successful run, a failed run, and a `SIGINT`/`SIGTERM`
-interrupt — and the removal before each run repairs a hard kill. Before it
+the lock's bounded age, with a visible `recovering stale lock` line. Once the capture
+holds the lock, it removes that root on every exit — a successful run, a failed run, and a
+`SIGINT`/`SIGTERM` interrupt — and the removal before each run repairs a hard kill; a run
+refused by a live lock leaves the holder's root alone. Before it
 removes or stages the demo board, it checks that the pinned environment requires the
 daemon backend and keeps the socket inside the throwaway data dir, so a host service or
 an inherited setting cannot silently satisfy the capture. Before every shot it blurs the
@@ -252,7 +253,8 @@ bytes. Prove the new baseline is deterministic with `scripts/screenshot-byte-sta
 which captures twice into throwaway directories under different `TMPDIR` values and
 fails unless every PNG from the two runs matches, Help included;
 `scripts/screenshots.mjs --check-unchanged` compares a fresh
-capture against the committed set without writing.
+capture against the committed set without publishing or rewriting the committed images or
+environment record (staged and temp state is removed on cleanup).
 
 ![Agent Process Segments Floor with staged tasks across Requests, Plan, Implement, Review, Merge, and Finalize](docs/screenshots/board.png)
 
@@ -1222,8 +1224,10 @@ the run refuses to capture or publish when the environment does not match that r
 and names each differing value with the pinned install command, the verified archive
 install helper, archive URL/checksum, and host font packages.
 Run `node scripts/screenshots.mjs --check-unchanged`
-before committing a refresh; it captures and validates without writing and exits non-zero
-on any difference. Treat a non-zero result as environment drift, not automatically a bug.
+before committing a refresh; it captures and validates without publishing or rewriting the
+committed images or environment record (throwaway staging and temp state is removed on
+cleanup) and exits non-zero on any difference. Treat a non-zero result as environment
+drift, not automatically a bug.
 A deliberate environment change uses `--accept-environment-change`, which republishes
 every image and rewrites the record in that order; a changed Chrome version, platform, or
 architecture also needs `--chrome-archive-revision` and `--chrome-archive-sha256`, and the

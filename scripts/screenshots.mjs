@@ -34,9 +34,11 @@
 // --chrome-archive-sha256 so the record never inherits a stale checksum.
 //
 // Every run then reports whether each staged PNG is unchanged, changed, or new
-// against the committed file. --check-unchanged writes nothing and exits
-// non-zero on any difference, which is how a maintainer proves a host reproduces
-// the committed rendering baseline. --output-dir is the verification-only
+// against the committed file. --check-unchanged publishes nothing to the
+// committed set and leaves the committed images and record untouched (staged and
+// temp state is removed on cleanup); it exits non-zero on any difference, which
+// is how a maintainer proves a host reproduces the committed rendering baseline.
+// --output-dir is the verification-only
 // sibling: the same capture and size validation publish into a throwaway
 // directory instead of docs/screenshots/, so a caller can compare two
 // independent runs byte-for-byte without touching the committed set. It cannot
@@ -59,16 +61,18 @@
 // pinned path, the requirement, and what is available; TMPDIR cannot relocate
 // the root.
 //
-// Everything runs against a throwaway database, data dir, and config. The
-// script starts its own brain and terminal daemon on that temp socket, so no
+// Everything runs against a throwaway database, data, config, log, and XDG tree.
+// The script starts its own brain and terminal daemon on that temp socket, so no
 // pre-running app or terminal service is needed; both children and the capture
 // browser get a pinned env from scripts/e2e/env.mjs, so host app settings,
 // credentials, and locale cannot change the staged images. The visible Skills
 // and Terminal fixture root comes from scripts/e2e/screenshot-fixtures.mjs and
-// is independent of TMPDIR: only the hidden throwaway database/data/config tree
-// may follow the host temp dir. That pinned root lives on /tmp, so the capture
-// host needs free space there even when TMPDIR points at another disk. It is
-// removed on every exit, and the removal before each run repairs a hard kill.
+// is independent of TMPDIR: only the hidden throwaway
+// database/data/config/log/XDG tree may follow the host temp dir. That pinned
+// root lives on /tmp, so the capture host needs free space there even when
+// TMPDIR points at another disk. Once the run holds the fixture lock, the root is
+// removed on every exit, and the removal before each run repairs a hard kill; a
+// run refused by a live lock leaves it alone.
 // Before every shot
 // the capture blurs the active element, clears the selection, and disables
 // carets, animations, and transitions, so interactive paint state cannot leak
@@ -176,7 +180,8 @@ if (parsedArgs.ok && parsedArgs.outputDir) {
 const shotsDir = captureOutputDir ?? approvedShotsDir;
 // Host paths are visible in the Skills and Terminal screenshots. The fixture
 // module pins that root outside the checkout and independent of TMPDIR, so only
-// the hidden temp tree below may follow the host temp dir.
+// the hidden database/data/config/log/XDG temp tree below may follow the host
+// temp dir.
 const { demoRoot, pluginsDir, terminalCwd } = SCREENSHOT_FIXTURE_PATHS;
 const shots = Object.freeze({
   board: path.join(shotsDir, 'board.png'),

@@ -2,8 +2,8 @@
 //
 // The Skills and Terminal images render absolute host paths, so this root is a
 // literal instead of os.tmpdir(): an inherited TMPDIR must choose only the
-// hidden throwaway database/data/config tree, never a committed pixel. Changing
-// this value changes those images on purpose.
+// hidden throwaway database/data/config/log/XDG tree, never a committed pixel.
+// Changing this value changes those images on purpose.
 import { statfsSync } from 'node:fs';
 import path from 'node:path';
 

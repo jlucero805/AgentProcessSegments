@@ -579,12 +579,15 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (`chrome@159.0.8154.59` with the bundled `Inter`, `JetBrains Mono`, `Noto Sans
   Symbols 2`, and `Noto Sans Math` families the SPA serves, and an empty host font
   package list), resolves it from the Puppeteer cache or
-  `APS_SCREENSHOT_CHROME_PATH`,
-  and refuses to capture or publish when the Chrome build, OS family/arch, viewport,
+  `APS_SCREENSHOT_CHROME_PATH`, and
+  refuses to capture or publish when the Chrome build, OS family/arch, viewport,
   locale/timezone, exact font family union, or flags differ from the record;
   `--accept-environment-change` is the deliberate opt-in that republishes every image and
-  then rewrites the record. Keep the record free of host names, paths, and
-  identifiers, and never add the browser or fonts to `package.json`.
+  then rewrites the record. The record defaults to `scripts/e2e/capture-environment.json`;
+  `APS_CAPTURE_ENVIRONMENT_FILE` is a test seam that may select another record file, but
+  it must resolve inside the repository and name a file rather than a directory. Keep the
+  record free of host names, paths, and identifiers, and never add the browser or fonts to
+  `package.json`.
 - **The UI proofs assert structure, not copy.** `scripts/ui-smoke.mjs` locates
   elements through `data-testid` hooks, accessible `aria-label`s, and Help `data-slug`s;
   `scripts/ui-smoke.test.mjs` fails when one it uses is missing from `src/web/src` or

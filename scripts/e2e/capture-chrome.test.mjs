@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   CHROME_WARM_CACHE_VERIFY_COMMAND,
   formatAcceptEnvironmentCommand,
@@ -10,11 +19,13 @@ import {
 import {
   CHROME_PATH_ENV,
   DEFAULT_ENVIRONMENT_FILE,
+  ENVIRONMENT_FILE_ENV,
   describeApprovedEnvironmentFailure,
   describeChromeResolutionFailure,
   fallbackExecutablePath,
   loadApprovedEnvironment,
   readHostExtras,
+  resolveApprovedEnvironmentFile,
   resolveCaptureChrome,
   writeApprovedEnvironment,
 } from './capture-chrome.mjs';
@@ -39,6 +50,88 @@ test('the committed record loads through the default path-less reader', () => {
   assert.equal(loaded.ok, true);
   assert.equal(loaded.record.chromeVersion, PINNED);
   assert.equal(DEFAULT_ENVIRONMENT_FILE.endsWith('scripts/e2e/capture-environment.json'), true);
+});
+
+test('the record-path resolver defaults to the committed record', () => {
+  const repoRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
+  assert.deepEqual(resolveApprovedEnvironmentFile({ root: repoRoot, env: {} }), {
+    file: DEFAULT_ENVIRONMENT_FILE,
+    label: 'scripts/e2e/capture-environment.json',
+  });
+});
+
+test('an in-repo record override resolves relative and absolute paths', (t) => {
+  const root = realpathSync(tempDir(t));
+  const nested = path.join(root, 'scripts', 'e2e');
+  mkdirSync(nested, { recursive: true });
+
+  const relative = resolveApprovedEnvironmentFile({
+    root,
+    env: { [ENVIRONMENT_FILE_ENV]: 'scripts/e2e/alternate.json' },
+  });
+  assert.deepEqual(relative, {
+    file: path.join(nested, 'alternate.json'),
+    label: 'scripts/e2e/alternate.json',
+  });
+
+  const absoluteFile = path.join(nested, 'absolute.json');
+  const absolute = resolveApprovedEnvironmentFile({
+    root,
+    env: { [ENVIRONMENT_FILE_ENV]: absoluteFile },
+  });
+  assert.deepEqual(absolute, {
+    file: absoluteFile,
+    label: 'scripts/e2e/absolute.json',
+  });
+
+  const normalized = resolveApprovedEnvironmentFile({
+    root,
+    env: { [ENVIRONMENT_FILE_ENV]: 'scripts/e2e/../e2e/normalized.json' },
+  });
+  assert.equal(normalized.label, 'scripts/e2e/normalized.json');
+  assert.equal(normalized.file, path.join(nested, 'normalized.json'));
+});
+
+test('a record override cannot escape the repository, name a directory, or be blank', (t) => {
+  const root = realpathSync(tempDir(t));
+  const outside = realpathSync(tempDir(t));
+  mkdirSync(path.join(root, 'records'));
+  symlinkSync(outside, path.join(root, 'escape'));
+
+  for (const value of [
+    '../outside.json',
+    path.join(outside, 'absolute.json'),
+    path.join(root, 'escape', 'record.json'),
+  ]) {
+    assert.throws(
+      () =>
+        resolveApprovedEnvironmentFile({
+          root,
+          env: { [ENVIRONMENT_FILE_ENV]: value },
+        }),
+      /must stay inside the repository/,
+      `override must stay inside the repo: ${value}`,
+    );
+  }
+
+  assert.throws(
+    () =>
+      resolveApprovedEnvironmentFile({
+        root,
+        env: { [ENVIRONMENT_FILE_ENV]: 'records' },
+      }),
+    /must name a file, not a directory/,
+  );
+  for (const value of ['', '   ']) {
+    assert.throws(
+      () =>
+        resolveApprovedEnvironmentFile({
+          root,
+          env: { [ENVIRONMENT_FILE_ENV]: value },
+        }),
+      /must name a file inside the repository/,
+    );
+  }
 });
 
 test('a missing, unreadable, or invalid record reports its own reason', () => {
@@ -96,6 +189,33 @@ test('the record failure descriptions name the restore and the full bootstrap co
   assert.doesNotMatch(unreadable, /--chrome-archive-revision/);
   assert.doesNotMatch(unreadable, /--chrome-archive-sha256/);
   assert.doesNotMatch(unreadable, /node scripts\/screenshots\.mjs --accept-environment-change/);
+});
+
+test('custom record labels flow through every failure description', () => {
+  const label = 'scripts/e2e/alternate-environment.json';
+
+  const missing = describeApprovedEnvironmentFailure(
+    { reason: 'missing' },
+    { label },
+  ).join('\n');
+  assert.match(missing, /scripts\/e2e\/alternate-environment\.json is missing/);
+  assert.match(missing, /git checkout -- scripts\/e2e\/alternate-environment\.json/);
+  assert.match(missing, /--chrome-archive-revision=<digits>/);
+  assert.match(missing, /--chrome-archive-sha256=<64 lowercase hex>/);
+
+  const invalid = describeApprovedEnvironmentFailure(
+    { reason: 'invalid', error: new Error('bad record') },
+    { label },
+  ).join('\n');
+  assert.match(invalid, /scripts\/e2e\/alternate-environment\.json is not a usable approved environment/);
+  assert.match(invalid, /bad record/);
+
+  const unreadable = describeApprovedEnvironmentFailure(
+    { reason: 'unreadable', error: Object.assign(new Error('denied'), { code: 'EACCES' }) },
+    { label },
+  ).join('\n');
+  assert.match(unreadable, /could not read scripts\/e2e\/alternate-environment\.json/);
+  assert.match(unreadable, /git checkout -- scripts\/e2e\/alternate-environment\.json/);
 });
 
 test('an explicit APS_SCREENSHOT_CHROME_PATH wins over the cache', async () => {

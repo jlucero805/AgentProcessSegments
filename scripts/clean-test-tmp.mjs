@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Reclaim temp dirs left behind by killed or crashed test runs. Normal runs
 // delete their own per-file root (src/server/test/setup.ts and
-// src/web/src/test/setup.ts); this only looks at direct children of the OS temp
-// dir whose names look like mkdtemp output, plus the pinned screenshot fixture
-// root, which is matched by exact name because it is a literal, not mkdtemp.
+// src/web/src/test/setup.ts); this only looks at direct children of the
+// default scan roots (the OS temp dir and the pinned fixture root's parent,
+// deduped) whose names look like mkdtemp output, plus the pinned screenshot
+// fixture root, which is matched by exact name because it is a literal, not
+// mkdtemp.
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,17 +26,33 @@ export function isReclaimableName(name) {
 }
 
 export function usage(out = (line) => console.log(line)) {
-  out(`Usage: node scripts/clean-test-tmp.mjs [--older-than <minutes>] [--apply]
+  out(`Usage: node scripts/clean-test-tmp.mjs [--older-than <minutes>] [--apply] [--root <dir>]...
 
-Lists test temp dirs in ${os.tmpdir()} matching aps-* / sbox-* mkdtemp names,
-plus the pinned ${PINNED_FIXTURE_NAME} screenshot fixture root.
+Lists test temp dirs in ${os.tmpdir()} and the pinned fixture parent ${path.dirname(SCREENSHOT_FIXTURE_ROOT)}
+(deduped when they match) matching aps-* / sbox-* mkdtemp names, plus the pinned
+${PINNED_FIXTURE_NAME} screenshot fixture root. Repeated --root <dir> options replace that default scan set.
 Dry-run by default; --apply removes them. --older-than defaults to ${DEFAULT_OLDER_THAN_MINUTES}.`);
+}
+
+/**
+ * Pick the ordered, deduped scan roots. Pure: explicit `--root` values replace
+ * the default pair of the OS temp dir and the pinned fixture root's parent, and
+ * normalized duplicates collapse without touching the filesystem.
+ */
+export function resolveScanRoots({
+  tmpdir = os.tmpdir(),
+  pinnedRoot = SCREENSHOT_FIXTURE_ROOT,
+  roots = [],
+} = {}) {
+  const selected = roots.length > 0 ? roots : [tmpdir, path.dirname(pinnedRoot)];
+  return [...new Set(selected.map((root) => path.resolve(root)))];
 }
 
 export function parseArgs(argv) {
   let apply = false;
   let olderThan = DEFAULT_OLDER_THAN_MINUTES;
   let help = false;
+  const roots = [];
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -50,12 +68,19 @@ export function parseArgs(argv) {
         throw new UsageError('--older-than needs a non-negative number of minutes');
       }
       olderThan = value;
+    } else if (arg === '--root') {
+      const raw = argv[index + 1];
+      index += 1;
+      if (raw === undefined || raw.trim() === '' || raw.startsWith('-')) {
+        throw new UsageError('--root needs a directory');
+      }
+      roots.push(raw);
     } else {
       throw new UsageError(`unknown argument: ${arg ?? ''}`);
     }
   }
 
-  return { apply, olderThan, help };
+  return { apply, olderThan, help, roots };
 }
 
 /**
@@ -86,7 +111,9 @@ export function selectCandidates({ root, entries, cutoff, now, stat = lstatSync 
 export function main(
   argv,
   {
-    root = os.tmpdir(),
+    root,
+    tmpdir = os.tmpdir(),
+    pinnedRoot = SCREENSHOT_FIXTURE_ROOT,
     now = Date.now,
     stat = lstatSync,
     readdir = readdirSync,
@@ -106,24 +133,34 @@ export function main(
     throw error;
   }
 
-  const { apply, olderThan, help } = options;
+  const { apply, olderThan, help, roots: explicitRoots } = options;
   if (help) {
     usage(out);
     return 0;
   }
 
+  const roots = resolveScanRoots({
+    tmpdir,
+    pinnedRoot,
+    roots: explicitRoots.length > 0 ? explicitRoots : root === undefined ? [] : [root],
+  });
+  const rootLabel = roots.join(', ');
   const at = now();
   const cutoff = at - olderThan * 60_000;
-  const candidates = selectCandidates({
-    root,
-    entries: readdir(root, { withFileTypes: true }),
-    cutoff,
-    now: at,
-    stat,
-  });
+  const candidates = roots
+    .flatMap((scanRoot) =>
+      selectCandidates({
+        root: scanRoot,
+        entries: readdir(scanRoot, { withFileTypes: true }),
+        cutoff,
+        now: at,
+        stat,
+      }),
+    )
+    .sort((left, right) => left.dir.localeCompare(right.dir));
 
   if (!apply) {
-    out(`would remove ${candidates.length} temp dir(s) older than ${olderThan} min in ${root}`);
+    out(`would remove ${candidates.length} temp dir(s) older than ${olderThan} min in ${rootLabel}`);
     for (const candidate of candidates) out(`  ${candidate.dir} (${candidate.ageMinutes}m)`);
     if (candidates.length === 0) out('nothing to prune');
     return 0;
@@ -134,7 +171,7 @@ export function main(
     remove(candidate.dir);
     removed += 1;
   }
-  out(`removed ${removed} temp dir(s) older than ${olderThan} min in ${root}`);
+  out(`removed ${removed} temp dir(s) older than ${olderThan} min in ${rootLabel}`);
   return 0;
 }
 

@@ -14,6 +14,7 @@ import {
   isReclaimableName,
   main,
   parseArgs,
+  resolveScanRoots,
   selectCandidates,
 } from './clean-test-tmp.mjs';
 import { SCREENSHOT_FIXTURE_ROOT } from './e2e/screenshot-fixtures.mjs';
@@ -38,14 +39,43 @@ function statMap(times) {
   };
 }
 
+function listingsByRoot(entriesByRoot) {
+  return (root) => {
+    const entries = entriesByRoot[root];
+    if (entries === undefined) throw new Error(`unexpected scan root: ${root}`);
+    return entries;
+  };
+}
+
 test('parseArgs defaults to a 60-minute dry run', () => {
-  assert.deepEqual(parseArgs([]), { apply: false, olderThan: 60, help: false });
+  assert.deepEqual(parseArgs([]), { apply: false, olderThan: 60, help: false, roots: [] });
 });
 
 test('parseArgs accepts the documented flags', () => {
-  assert.deepEqual(parseArgs(['--apply']), { apply: true, olderThan: 60, help: false });
-  assert.deepEqual(parseArgs(['--older-than', '5']), { apply: false, olderThan: 5, help: false });
-  assert.deepEqual(parseArgs(['--older-than', '0']), { apply: false, olderThan: 0, help: false });
+  assert.deepEqual(parseArgs(['--apply']), {
+    apply: true,
+    olderThan: 60,
+    help: false,
+    roots: [],
+  });
+  assert.deepEqual(parseArgs(['--older-than', '5']), {
+    apply: false,
+    olderThan: 5,
+    help: false,
+    roots: [],
+  });
+  assert.deepEqual(parseArgs(['--older-than', '0']), {
+    apply: false,
+    olderThan: 0,
+    help: false,
+    roots: [],
+  });
+  assert.deepEqual(parseArgs(['--root', '/fake-a', '--root', '/fake-b']), {
+    apply: false,
+    olderThan: 60,
+    help: false,
+    roots: ['/fake-a', '/fake-b'],
+  });
   assert.equal(parseArgs(['-h']).help, true);
   assert.equal(parseArgs(['--help']).help, true);
   assert.equal(parseArgs(['--apply', '--apply']).apply, true, 'a repeated flag is harmless');
@@ -61,13 +91,58 @@ test('parseArgs reports a bad age or an unknown flag as a usage error', () => {
       argv.join(' '),
     );
   }
+  for (const argv of [['--root'], ['--root', ''], ['--root', '   '], ['--root', '--apply']]) {
+    assert.throws(
+      () => parseArgs(argv),
+      (error) => error instanceof UsageError && error.message === '--root needs a directory',
+      argv.join(' '),
+    );
+  }
   assert.throws(
     () => parseArgs(['--older-than=5']),
     (error) => error instanceof UsageError && error.message === 'unknown argument: --older-than=5',
   );
   assert.throws(
+    () => parseArgs(['--root=/tmp']),
+    (error) => error instanceof UsageError && error.message === 'unknown argument: --root=/tmp',
+  );
+  assert.throws(
     () => parseArgs(['--nope']),
     (error) => error instanceof UsageError && error.message === 'unknown argument: --nope',
+  );
+});
+
+test('resolveScanRoots defaults to the temp dir and pinned root parent, deduped', () => {
+  assert.deepEqual(
+    resolveScanRoots({ tmpdir: '/var/tmp', pinnedRoot: '/tmp/aps-screenshots-demo' }),
+    ['/var/tmp', '/tmp'],
+  );
+  assert.deepEqual(
+    resolveScanRoots({ tmpdir: '/tmp', pinnedRoot: '/tmp/aps-screenshots-demo' }),
+    ['/tmp'],
+  );
+  assert.deepEqual(
+    resolveScanRoots({ tmpdir: '/tmp/', pinnedRoot: '/tmp/aps-screenshots-demo' }),
+    ['/tmp'],
+    'normalized duplicates collapse to one root',
+  );
+  assert.deepEqual(
+    resolveScanRoots({
+      tmpdir: '/var/tmp/',
+      pinnedRoot: '/var/tmp/../../tmp/aps-screenshots-demo',
+    }),
+    ['/var/tmp', '/tmp'],
+  );
+});
+
+test('resolveScanRoots lets explicit roots replace the default pair and dedupes them', () => {
+  assert.deepEqual(
+    resolveScanRoots({
+      tmpdir: '/unused-tmp',
+      pinnedRoot: '/unused-pinned/aps-screenshots-demo',
+      roots: ['/fake-b', '/fake-a/', '/fake-b'],
+    }),
+    ['/fake-b', '/fake-a'],
   );
 });
 
@@ -166,6 +241,7 @@ test('main prints usage and exits 0 for --help', () => {
   assert.equal(code, 0);
   assert.match(out.join('\n'), /^Usage: node scripts\/clean-test-tmp\.mjs/);
   assert.match(out.join('\n'), /aps-screenshots-demo/);
+  assert.match(out.join('\n'), /--root <dir>/);
 });
 
 test('main reports a usage error on stderr and exits 2', () => {
@@ -182,6 +258,22 @@ test('main reports a usage error on stderr and exits 2', () => {
   assert.equal(code, 2);
   assert.deepEqual(out, []);
   assert.deepEqual(err, ['clean-test-tmp: unknown argument: --nope']);
+});
+
+test('main reports a missing --root as a usage error without scanning', () => {
+  const out = [];
+  const err = [];
+  const code = main(['--root'], {
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+    readdir: () => {
+      throw new Error('main must not scan on a usage error');
+    },
+  });
+
+  assert.equal(code, 2);
+  assert.deepEqual(out, []);
+  assert.deepEqual(err, ['clean-test-tmp: --root needs a directory']);
 });
 
 test('main dry-runs without statting or removing anything', () => {
@@ -231,6 +323,131 @@ test('main lists an aged pinned root and removes it only with --apply', () => {
   assert.equal(main(['--older-than', '30', '--apply'], options), 0);
   assert.deepEqual(out, ['removed 1 temp dir(s) older than 30 min in /fake-tmp']);
   assert.deepEqual(removed, ['/fake-tmp/aps-screenshots-demo']);
+});
+
+test('main defaults to TMPDIR and the pinned fixture parent, deduped when equal', () => {
+  const out = [];
+  const scanned = [];
+  const code = main([], {
+    tmpdir: '/tmp/',
+    pinnedRoot: '/tmp/aps-screenshots-demo',
+    now: () => NOW,
+    readdir: (root) => {
+      scanned.push(root);
+      return [entry('aps-screenshots-demo')];
+    },
+    stat: statMap({ 'aps-screenshots-demo': OLD }),
+    remove: () => {
+      throw new Error('a dry run must never remove');
+    },
+    out: (line) => out.push(line),
+    err: () => {},
+  });
+
+  assert.equal(code, 0);
+  assert.deepEqual(scanned, ['/tmp']);
+  assert.deepEqual(out, [
+    'would remove 1 temp dir(s) older than 60 min in /tmp',
+    '  /tmp/aps-screenshots-demo (90m)',
+  ]);
+});
+
+test('main scans every default root and names them all in one summary', () => {
+  const out = [];
+  const removed = [];
+  const options = {
+    tmpdir: '/var/tmp',
+    pinnedRoot: '/tmp/aps-screenshots-demo',
+    now: () => NOW,
+    readdir: listingsByRoot({
+      '/var/tmp': [
+        entry('aps-test-AAAAAA'),
+        entry('aps-test-FRESH1'),
+        entry('keep-me'),
+      ],
+      '/tmp': [
+        entry('aps-screenshots-demo'),
+        entry('sbox-test-BBBBBB'),
+        entry('aps-screenshots-demo-old'),
+      ],
+    }),
+    stat: statMap({
+      'aps-test-AAAAAA': OLD,
+      'aps-test-FRESH1': FRESH,
+      'keep-me': OLD,
+      'aps-screenshots-demo': OLD,
+      'sbox-test-BBBBBB': OLD,
+      'aps-screenshots-demo-old': OLD,
+    }),
+    remove: (dir) => removed.push(dir),
+    out: (line) => out.push(line),
+    err: () => {},
+  };
+
+  assert.equal(main(['--older-than', '30'], options), 0);
+  assert.deepEqual(out, [
+    'would remove 3 temp dir(s) older than 30 min in /var/tmp, /tmp',
+    '  /tmp/aps-screenshots-demo (90m)',
+    '  /tmp/sbox-test-BBBBBB (90m)',
+    '  /var/tmp/aps-test-AAAAAA (90m)',
+  ]);
+  assert.deepEqual(removed, []);
+
+  out.length = 0;
+  assert.equal(main(['--older-than', '30', '--apply'], options), 0);
+  assert.deepEqual(out, ['removed 3 temp dir(s) older than 30 min in /var/tmp, /tmp']);
+  assert.deepEqual(removed, [
+    '/tmp/aps-screenshots-demo',
+    '/tmp/sbox-test-BBBBBB',
+    '/var/tmp/aps-test-AAAAAA',
+  ]);
+});
+
+test('main --root replaces the default scan set and dedupes repeated paths', () => {
+  const out = [];
+  const removed = [];
+  const scanned = [];
+  const options = {
+    tmpdir: '/unused-tmp',
+    pinnedRoot: '/unused-pinned/aps-screenshots-demo',
+    now: () => NOW,
+    readdir: (root) => {
+      scanned.push(root);
+      return listingsByRoot({
+        '/fake-a': [entry('aps-test-AAAAAA')],
+        '/fake-b': [entry('sbox-test-BBBBBB')],
+      })(root);
+    },
+    stat: statMap({ 'aps-test-AAAAAA': OLD, 'sbox-test-BBBBBB': OLD }),
+    remove: (dir) => removed.push(dir),
+    out: (line) => out.push(line),
+    err: () => {},
+  };
+
+  assert.equal(
+    main(['--root', '/fake-b', '--root', '/fake-a/', '--root', '/fake-b', '--older-than', '0'], options),
+    0,
+  );
+  assert.deepEqual(scanned, ['/fake-b', '/fake-a']);
+  assert.deepEqual(out, [
+    'would remove 2 temp dir(s) older than 0 min in /fake-b, /fake-a',
+    '  /fake-a/aps-test-AAAAAA (90m)',
+    '  /fake-b/sbox-test-BBBBBB (90m)',
+  ]);
+  assert.deepEqual(removed, []);
+
+  out.length = 0;
+  scanned.length = 0;
+  assert.equal(
+    main(
+      ['--root', '/fake-b', '--root', '/fake-a/', '--older-than', '0', '--apply'],
+      options,
+    ),
+    0,
+  );
+  assert.deepEqual(scanned, ['/fake-b', '/fake-a']);
+  assert.deepEqual(out, ['removed 2 temp dir(s) older than 0 min in /fake-b, /fake-a']);
+  assert.deepEqual(removed, ['/fake-a/aps-test-AAAAAA', '/fake-b/sbox-test-BBBBBB']);
 });
 
 test('importing the module never runs the sweep', () => {

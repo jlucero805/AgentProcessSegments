@@ -1,16 +1,22 @@
+import { randomUUID } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
+  rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { SCREENSHOT_FIXTURE_ROOT } from '../../../scripts/e2e/screenshot-fixtures.mjs';
 import { tempDirOffenders, walkSourceFiles } from '../../../scripts/temp-dir-guard.mjs';
 import { walkFiles } from '../src/util/files.js';
 import { runProcess } from './run-process.js';
@@ -52,6 +58,68 @@ async function runSweeper(
     signal,
   });
   return result.stdout;
+}
+
+const SENTINEL_CONTENT = 'clean-test-tmp pinned-root sentinel\n';
+
+interface PinnedRootSentinel {
+  path: string;
+  cleanup: () => void;
+}
+
+/**
+ * Place a sentinel inside the real pinned fixture root to prove the sweeper
+ * test never deletes it. Creates the root only when absent and cleanup removes
+ * only the sentinel (and the created root only when empty).
+ */
+function createPinnedRootSentinel(): PinnedRootSentinel {
+  const root = SCREENSHOT_FIXTURE_ROOT;
+  let createdRoot = false;
+  let existing: ReturnType<typeof lstatSync> | undefined;
+  try {
+    existing = lstatSync(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+
+  if (existing === undefined) {
+    mkdirSync(root, { recursive: true });
+    createdRoot = true;
+  } else if (!existing.isDirectory() || existing.isSymbolicLink()) {
+    throw new Error(
+      `Refusing to place the sweeper sentinel in ${root}: expected a real directory`,
+    );
+  }
+
+  const originalTimes =
+    existing === undefined ? null : { atime: existing.atime, mtime: existing.mtime };
+  const sentinel = path.join(root, `.clean-test-tmp-sentinel-${randomUUID()}`);
+  try {
+    writeFileSync(sentinel, SENTINEL_CONTENT, { flag: 'wx' });
+  } catch (error) {
+    if (createdRoot) {
+      try {
+        rmdirSync(root);
+      } catch {
+        // Leave a non-empty directory in place.
+      }
+    }
+    throw error;
+  }
+
+  return {
+    path: sentinel,
+    cleanup: () => {
+      rmSync(sentinel, { force: true });
+      try {
+        if (originalTimes !== null) utimesSync(root, originalTimes.atime, originalTimes.mtime);
+        else if (createdRoot) rmdirSync(root);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+      }
+    },
+  };
 }
 
 describe('test temp dirs', () => {
@@ -259,45 +327,57 @@ describe('test temp dirs', () => {
   });
 
   it('sweeps stale mkdtemp dirs only, and only with --apply', async ({ signal }) => {
-    const fixture = tmpDir('sweeper');
-    const candidate = path.join(fixture, 'aps-test-AAAAAA');
-    mkdirSync(candidate);
-    writeFileSync(path.join(candidate, 'payload.txt'), 'inside\n');
-
-    const file = path.join(fixture, 'sbox-test-BBBBBB');
-    writeFileSync(file, 'not a directory\n');
-    const unrelated = path.join(fixture, 'keep-me');
-    mkdirSync(unrelated);
-
-    const target = path.join(fixture, 'target');
-    mkdirSync(target);
-    const link = path.join(fixture, 'sbox-test-CCCCCC');
-    let linked = false;
+    const sentinel = createPinnedRootSentinel();
     try {
-      symlinkSync(target, link);
-      linked = true;
-    } catch {
-      // Some filesystems do not allow symlinks for the test user.
+      const fixture = tmpDir('sweeper');
+      const candidate = path.join(fixture, 'aps-test-AAAAAA');
+      mkdirSync(candidate);
+      writeFileSync(path.join(candidate, 'payload.txt'), 'inside\n');
+
+      const file = path.join(fixture, 'sbox-test-BBBBBB');
+      writeFileSync(file, 'not a directory\n');
+      const unrelated = path.join(fixture, 'keep-me');
+      mkdirSync(unrelated);
+
+      const target = path.join(fixture, 'target');
+      mkdirSync(target);
+      const link = path.join(fixture, 'sbox-test-CCCCCC');
+      let linked = false;
+      try {
+        symlinkSync(target, link);
+        linked = true;
+      } catch {
+        // Some filesystems do not allow symlinks for the test user.
+      }
+
+      const dryRun = await runSweeper(fixture, ['--older-than', '0', '--root', fixture], signal);
+      expect(dryRun).toContain(candidate);
+      expect(dryRun).toContain('would remove 1');
+      expect(existsSync(candidate)).toBe(true);
+
+      const applied = await runSweeper(
+        fixture,
+        ['--older-than', '0', '--root', fixture, '--apply'],
+        signal,
+      );
+      expect(applied).toContain('removed 1');
+      expect(existsSync(candidate)).toBe(false);
+      expect(existsSync(file)).toBe(true);
+      expect(existsSync(unrelated)).toBe(true);
+      if (linked) {
+        expect(existsSync(link)).toBe(true);
+        expect(existsSync(target)).toBe(true);
+      }
+
+      expect(
+        await runSweeper(fixture, ['--older-than', '0', '--root', fixture], signal),
+      ).toContain('nothing to prune');
+
+      expect(existsSync(sentinel.path)).toBe(true);
+      expect(readFileSync(sentinel.path, 'utf8')).toBe(SENTINEL_CONTENT);
+    } finally {
+      sentinel.cleanup();
     }
-
-    const dryRun = await runSweeper(fixture, ['--older-than', '0'], signal);
-    expect(dryRun).toContain(candidate);
-    expect(dryRun).toContain('would remove 1');
-    expect(existsSync(candidate)).toBe(true);
-
-    const applied = await runSweeper(fixture, ['--older-than', '0', '--apply'], signal);
-    expect(applied).toContain('removed 1');
-    expect(existsSync(candidate)).toBe(false);
-    expect(existsSync(file)).toBe(true);
-    expect(existsSync(unrelated)).toBe(true);
-    if (linked) {
-      expect(existsSync(link)).toBe(true);
-      expect(existsSync(target)).toBe(true);
-    }
-
-    expect(await runSweeper(fixture, ['--older-than', '0'], signal)).toContain(
-      'nothing to prune',
-    );
   }, 30_000);
 });
 

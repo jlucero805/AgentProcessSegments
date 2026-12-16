@@ -4857,9 +4857,11 @@ and the forced second signal — and the removal before staging repairs a hard k
 capture that stops running cannot leave a seeded repository behind. Since D189 the capture
 also serializes that shared root with a sibling lock, so overlapping runs fail fast instead
 of deleting each other's fixtures. `scripts/clean-test-tmp.mjs` also reaps a leftover by
-exact name when the OS temp dir is the root's parent. A platform other than the approved
-linux-x64 baseline still needs a deliberate `--accept-environment-change` recapture, and
-changing the literal root remains a two-image recapture rather than a routine refresh.
+exact name in both the OS temp dir and the pinned root's parent (`/tmp`), deduped, so an
+inherited `TMPDIR` cannot hide it; a repeatable `--root <dir>` replaces that scan set.
+A platform other than the approved linux-x64 baseline still needs a deliberate
+`--accept-environment-change` recapture, and changing the literal root remains a two-image
+recapture rather than a routine refresh.
 
 ## D182. The capture pins only the DejaVu package that supplies a rendered family
 

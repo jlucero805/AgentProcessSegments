@@ -203,7 +203,9 @@ node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs 
 ./scripts/screenshot-smoke.sh  # clean-host proof after build + Puppeteer/Chrome;
                                # fails on an active terminal unit and requires the
                                # persistent-daemon proof plus a fresh terminal.png
-node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to delete
+node scripts/clean-test-tmp.mjs  # dry-run: stale temp dirs under TMPDIR and the pinned
+                               # root's parent, deduped; repeatable --root replaces the
+                               # scan set; --apply deletes
 npm run migrate:paths           # move legacy paths; refuses while a brain unit, process,
                                 # answering health endpoint, or fresh brain lock is present
 npm run migrate:branches        # dry-run/manual recovery for legacy sbox/* refs;
@@ -574,7 +576,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `LOCK_MAX_AGE_MS` (15 minutes), with a visible `recovering stale lock` line. The capture
   also removes that root best-effort on every exit, including the forced second signal, and
   the removal before staging repairs a hard kill; `scripts/clean-test-tmp.mjs` reaps a
-  leftover root by exact name when the OS temp dir is its parent.
+  leftover root by exact name in both the OS temp dir and the pinned root's parent
+  (`/tmp`), deduped, so an inherited `TMPDIR` cannot hide it; a repeatable `--root <dir>`
+  replaces that scan set.
   The interactive capture pins the same exact build and font set in that record
   (`chrome@159.0.8154.59` with the bundled `Inter`, `JetBrains Mono`, `Noto Sans
   Symbols 2`, and `Noto Sans Math` families the SPA serves, and an empty host font

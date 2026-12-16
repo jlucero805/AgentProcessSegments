@@ -17,8 +17,7 @@
 // a pass. The clean-host smoke runs this after the build and before the publishing
 // capture, so it never writes the committed images.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,28 +28,12 @@ import {
   evaluateByteStabilityRuns,
   formatByteStabilityReport,
   parseByteStabilityArgs,
+  readByteStabilityCaptureDir,
   STABILITY_RUNS,
 } from './e2e/screenshot-byte-stability.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const capturePath = path.join(root, 'scripts', 'screenshots.mjs');
-
-function hashCaptureDir(dir) {
-  let entries;
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return {};
-  }
-
-  const hashes = {};
-  for (const name of entries.sort()) {
-    if (!name.endsWith('.png')) continue;
-    const bytes = readFileSync(path.join(dir, name));
-    hashes[name] = createHash('sha256').update(bytes).digest('hex');
-  }
-  return hashes;
-}
 
 const args = parseByteStabilityArgs(process.argv.slice(2));
 if (!args.ok) {
@@ -91,12 +74,14 @@ try {
       );
     }
 
+    const captureDir = readByteStabilityCaptureDir(outputDir);
     const run = {
       status: result.status,
       signal: result.signal,
       stdout: result.stdout ?? '',
       stderr: result.stderr ?? '',
-      hashes: hashCaptureDir(outputDir),
+      hashes: captureDir.ok ? captureDir.hashes : {},
+      captureDir,
     };
     runs.push(run);
 

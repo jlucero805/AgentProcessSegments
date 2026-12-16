@@ -8,6 +8,8 @@
 // verification run can never publish or overwrite docs/screenshots/. Keeping
 // argument parsing, run classification, and the byte comparison here lets the
 // node:test guard cover every branch without Puppeteer, Chrome, or a built tree.
+import { createHash } from 'node:crypto';
+import * as nodeFs from 'node:fs';
 import path from 'node:path';
 import { ALLOW_MISSING_PUPPETEER, OUTPUT_DIR } from './puppeteer.mjs';
 
@@ -73,6 +75,43 @@ function combinedOutput(run) {
   return `${run?.stdout ?? ''}\n${run?.stderr ?? ''}`;
 }
 
+function errorDetails(error) {
+  return {
+    code: error?.code ?? null,
+    message: error?.message ?? String(error),
+  };
+}
+
+/**
+ * Read and hash one run's PNG captures. A missing output directory is a normal
+ * empty result so a clean exit that wrote nothing keeps its skip/unproven
+ * classification; any other listing or file read error is reported instead of
+ * being mistaken for no captures.
+ */
+export function readByteStabilityCaptureDir(dir, { fs = nodeFs } = {}) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { ok: true, hashes: {} };
+    return { ok: false, path: dir, error: errorDetails(error) };
+  }
+
+  const hashes = {};
+  for (const name of [...entries].sort()) {
+    if (!name.endsWith('.png')) continue;
+    const file = path.join(dir, name);
+    let bytes;
+    try {
+      bytes = fs.readFileSync(file);
+    } catch (error) {
+      return { ok: false, path: file, error: errorDetails(error) };
+    }
+    hashes[name] = createHash('sha256').update(bytes).digest('hex');
+  }
+  return { ok: true, hashes };
+}
+
 function describeStatus(run) {
   if (run?.status === null || run?.status === undefined) {
     return run?.signal ? `was terminated by ${run.signal}` : 'did not exit normally';
@@ -80,15 +119,26 @@ function describeStatus(run) {
   return `exited ${run.status}`;
 }
 
+function describeCaptureDirFailure(captureDir) {
+  const code = captureDir?.error?.code;
+  const message = captureDir?.error?.message ?? 'unknown read error';
+  const detail = code && !message.includes(code) ? `${code}: ${message}` : message;
+  return `could not read capture path ${captureDir?.path ?? '<unknown>'}: ${detail}`;
+}
+
 /**
  * Classify one capture child. A clean exit with at least one PNG is a capture;
  * a clean exit with no files is a skip only when the operator asked for it, or
- * an unproven no-op that must fail.
+ * an unproven no-op that must fail. A capture-directory read failure fails the
+ * run with the underlying filesystem error instead of looking like no captures.
  */
 export function classifyByteStabilityRun(run, { allowMissing = false } = {}) {
   if (run?.status !== 0) return { kind: 'failed', detail: describeStatus(run) };
   const fileCount = Object.keys(run?.hashes ?? {}).length;
   if (fileCount > 0) return { kind: 'captured', fileCount };
+  if (run?.captureDir?.ok === false) {
+    return { kind: 'failed', detail: describeCaptureDirFailure(run.captureDir) };
+  }
 
   const output = combinedOutput(run);
   if (output.includes(PUPPETEER_SKIP_PREFIX)) {

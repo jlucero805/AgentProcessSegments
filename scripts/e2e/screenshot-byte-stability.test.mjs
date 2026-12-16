@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +14,7 @@ import {
   formatByteStabilityReport,
   parseByteStabilityArgs,
   PUPPETEER_SKIP_PREFIX,
+  readByteStabilityCaptureDir,
   STABILITY_RUNS,
 } from './screenshot-byte-stability.mjs';
 
@@ -20,6 +22,10 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const HASH_A = 'a'.repeat(64);
 const HASH_B = 'b'.repeat(64);
 const HASH_C = 'c'.repeat(64);
+
+function sha256(value) {
+  return createHash('sha256').update(value).digest('hex');
+}
 
 const firstHashes = { 'board.png': HASH_A, 'kb.png': HASH_B };
 const secondHashes = { 'board.png': HASH_A, 'kb.png': HASH_B };
@@ -127,6 +133,157 @@ test('byte-stability gives each capture its own TMPDIR without mutating the host
     () => buildByteStabilityCaptureEnv({ hostEnv, runTemp: 'relative/tmp' }),
     /absolute/,
   );
+});
+
+test('byte-stability reads only sorted PNG captures and hashes their bytes', () => {
+  const dir = '/tmp/aps-byte-stability/run-1';
+  const readFiles = [];
+  const fs = {
+    readdirSync(target) {
+      assert.equal(target, dir);
+      return ['notes.txt', 'kb.png', 'board.png'];
+    },
+    readFileSync(file) {
+      readFiles.push(file);
+      return Buffer.from(path.basename(file));
+    },
+  };
+
+  const result = readByteStabilityCaptureDir(dir, { fs });
+
+  assert.deepEqual(readFiles, [
+    path.join(dir, 'board.png'),
+    path.join(dir, 'kb.png'),
+  ]);
+  assert.deepEqual(result, {
+    ok: true,
+    hashes: {
+      'board.png': sha256('board.png'),
+      'kb.png': sha256('kb.png'),
+    },
+  });
+  assert.deepEqual(Object.keys(result.hashes), ['board.png', 'kb.png']);
+});
+
+test('a missing capture directory stays skipable and unproven', () => {
+  const dir = '/tmp/aps-byte-stability/missing';
+  const error = new Error(`ENOENT: no such file or directory, scandir '${dir}'`);
+  error.code = 'ENOENT';
+  const result = readByteStabilityCaptureDir(dir, {
+    fs: {
+      readdirSync() {
+        throw error;
+      },
+    },
+  });
+
+  assert.deepEqual(result, { ok: true, hashes: {} });
+
+  const skipped = { ...skippedRun, hashes: result.hashes, captureDir: result };
+  assert.deepEqual(classifyByteStabilityRun(skipped, { allowMissing: true }), {
+    kind: 'skipped',
+  });
+  assert.match(
+    classifyByteStabilityRun(skipped).detail,
+    /puppeteer is missing/,
+  );
+
+  const unproven = { ...unprovenRun, hashes: result.hashes, captureDir: result };
+  assert.deepEqual(classifyByteStabilityRun(unproven), {
+    kind: 'unproven',
+    detail: 'exited 0 without writing any captures',
+  });
+});
+
+test('unreadable capture directories fail with the underlying error', () => {
+  for (const [code, message] of [
+    ['EACCES', 'permission denied'],
+    ['ENOTDIR', 'not a directory'],
+  ]) {
+    const dir = `/tmp/aps-byte-stability/${code}`;
+    const error = new Error(message);
+    error.code = code;
+    const result = readByteStabilityCaptureDir(dir, {
+      fs: {
+        readdirSync() {
+          throw error;
+        },
+      },
+    });
+
+    assert.deepEqual(result, {
+      ok: false,
+      path: dir,
+      error: { code, message },
+    });
+
+    const run = { ...unprovenRun, hashes: {}, captureDir: result };
+    const classification = classifyByteStabilityRun(run);
+    assert.equal(classification.kind, 'failed');
+    assert.match(classification.detail, /could not read capture path/);
+    assert.ok(classification.detail.includes(dir));
+    assert.match(classification.detail, new RegExp(code));
+    assert.match(classification.detail, new RegExp(message));
+    assert.doesNotMatch(classification.detail, /no capture files|without writing any captures/);
+
+    const evaluation = evaluateByteStabilityRuns([run]);
+    const failures = evaluation.failures.join('\n');
+    assert.equal(evaluation.ok, false);
+    assert.match(failures, /run 1\/2/);
+    assert.ok(failures.includes(dir));
+    assert.match(failures, new RegExp(code));
+    assert.match(failures, new RegExp(message));
+    assert.doesNotMatch(failures, /no capture files were produced|without writing any captures/);
+  }
+});
+
+test('an unreadable capture PNG names the file and underlying error', () => {
+  const dir = '/tmp/aps-byte-stability/run-1';
+  const file = path.join(dir, 'board.png');
+  const error = new Error('disk failure');
+  error.code = 'EIO';
+  const result = readByteStabilityCaptureDir(dir, {
+    fs: {
+      readdirSync() {
+        return ['board.png'];
+      },
+      readFileSync(target) {
+        assert.equal(target, file);
+        throw error;
+      },
+    },
+  });
+
+  assert.deepEqual(result, {
+    ok: false,
+    path: file,
+    error: { code: 'EIO', message: 'disk failure' },
+  });
+
+  const classification = classifyByteStabilityRun({
+    ...unprovenRun,
+    hashes: {},
+    captureDir: result,
+  });
+  assert.equal(classification.kind, 'failed');
+  assert.match(classification.detail, /could not read capture path/);
+  assert.ok(classification.detail.includes(file));
+  assert.match(classification.detail, /EIO/);
+  assert.match(classification.detail, /disk failure/);
+  assert.doesNotMatch(classification.detail, /no capture files|without writing any captures/);
+});
+
+test('a non-zero capture still reports its status when the directory is unreadable', () => {
+  const classification = classifyByteStabilityRun({
+    ...failedRun,
+    captureDir: {
+      ok: false,
+      path: '/tmp/aps-byte-stability/run-1',
+      error: { code: 'EACCES', message: 'permission denied' },
+    },
+  });
+
+  assert.deepEqual(classification, { kind: 'failed', detail: 'exited 1' });
 });
 
 test('byte-stability classifies captured, skipped, failed, and unproven runs', () => {
@@ -317,7 +474,11 @@ test('the driver captures twice into throwaway dirs and never publishes', () => 
     /env: buildByteStabilityCaptureEnv\(\{ hostEnv: process\.env, runTemp \}\)/,
     'each capture must receive its own TMPDIR',
   );
-  assert.match(source, /hashCaptureDir\(/);
+  assert.match(source, /readByteStabilityCaptureDir\(/);
+  assert.doesNotMatch(source, /function\s+hashCaptureDir\b/);
+  assert.doesNotMatch(source, /readdirSync/);
+  assert.doesNotMatch(source, /readFileSync/);
+  assert.doesNotMatch(source, /catch\s*\{\s*return\s*\{\s*\}\s*;?\s*\}/);
   assert.match(source, /cwd:\s*root/);
   assert.match(source, /STABILITY_RUNS/);
   assert.doesNotMatch(source, /CHECK_UNCHANGED|check-unchanged/);

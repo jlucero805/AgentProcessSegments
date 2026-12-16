@@ -932,7 +932,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2213 vitest cases: 1425 server cases across 72 files (state machine,
+`npm test` runs 2214 vitest cases: 1426 server cases across 72 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete
@@ -1005,11 +1005,14 @@ imports/re-exports and class wrappers transitively, recognizes inline options ob
 and treats a direct local `util.promisify(<spawn API>)` binding as spawning. Options
 supplied through a spread without their own `timeout`, or through a nonliteral
 expression with an inline callback, do not prove a bound and are reported for governed
-tests rather than read as a three-argument registration. Arbitrary higher-order passing
-(such as callbacks, or promisifying through a computed/aliased expression), reflection,
-dynamic dispatch, computed method names, object-literal methods, third-party module
-internals, imported/modifier test aliases, and assignments after declaration remain out
-of reach. The rest of the suite keeps Vitest's 5 s default.
+tests rather than read as a three-argument registration. Todo-marked registrations
+(`it.todo(...)` and inline options objects with a statically provable `todo: true`,
+including bodyless options calls) are exempt because Vitest does not run them;
+`it.skip(...)` and `{ skip: true }` still require an explicit bound. Arbitrary
+higher-order passing (such as callbacks, or promisifying through a computed/aliased
+expression), reflection, dynamic dispatch, computed method names, object-literal
+methods, third-party module internals, imported/modifier test aliases, and assignments
+after declaration remain out of reach. The rest of the suite keeps Vitest's 5 s default.
 
 Permission assertions use `modeOf()` from `src/server/test/tmp.ts`; `src/server/test/tmp.test.ts`
 rejects local copies of that helper and inline `mode & 0o777` masks.

@@ -43,6 +43,7 @@ interface Registration {
   title: string;
   callback: ts.Expression | undefined;
   timeout: ts.Expression | undefined;
+  todo: boolean;
 }
 
 export interface TimeoutOffender {
@@ -64,7 +65,10 @@ export interface TimeoutOffender {
  * aliases such as `const posixIt = it.skipIf(...)` and recognize inline options objects
  * such as `it(name, { timeout }, fn)`. Spread-only options, or options-style calls with
  * a nonliteral options expression and an inline callback, do not prove a timeout and are
- * reported as unbounded rather than read as a three-argument registration.
+ * reported as unbounded rather than read as a three-argument registration. Registrations
+ * marked todo (`it.todo(...)` or an inline options object with a statically provable
+ * `todo: true`, including bodyless options calls) are exempt because Vitest does not run
+ * them; `skip` forms still require an explicit bound.
  *
  * Arbitrary higher-order passing (callbacks passed to a helper or promisifying an API
  * through a computed/aliased expression), reflection/dynamic dispatch, computed method
@@ -550,12 +554,21 @@ function isFunctionLiteral(expression: ts.Expression): boolean {
   return ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped);
 }
 
-/** Whether an object-literal property name is the static string `timeout`. */
-function isTimeoutPropertyName(name: ts.PropertyName): boolean {
-  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text === 'timeout';
-  if (!ts.isComputedPropertyName(name)) return false;
+/** The statically known string name of an object-literal property, if any. */
+function staticPropertyName(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  if (ts.isNumericLiteral(name)) return name.text;
+  if (!ts.isComputedPropertyName(name)) return undefined;
   const expression = unwrapExpression(name.expression);
-  return ts.isStringLiteralLike(expression) && expression.text === 'timeout';
+  return ts.isStringLiteralLike(expression) ? expression.text : undefined;
+}
+
+function isPropertyNamed(name: ts.PropertyName, expected: string): boolean {
+  return staticPropertyName(name) === expected;
+}
+
+function isTrueBooleanLiteral(expression: ts.Expression): boolean {
+  return unwrapExpression(expression).kind === ts.SyntaxKind.TrueKeyword;
 }
 
 /**
@@ -566,16 +579,41 @@ function isTimeoutPropertyName(name: ts.PropertyName): boolean {
 function optionsTimeout(options: ts.ObjectLiteralExpression): ts.Expression | undefined {
   let timeout: ts.Expression | undefined;
   for (const property of options.properties) {
-    if (ts.isPropertyAssignment(property) && isTimeoutPropertyName(property.name)) {
+    if (ts.isPropertyAssignment(property) && isPropertyNamed(property.name, 'timeout')) {
       timeout = unwrapExpression(property.initializer);
     } else if (
       ts.isShorthandPropertyAssignment(property) &&
-      isTimeoutPropertyName(property.name)
+      isPropertyNamed(property.name, 'timeout')
     ) {
       timeout = property.name;
     }
   }
   return timeout;
+}
+
+/**
+ * Whether an inline options object statically proves `todo: true`. Properties are
+ * evaluated left to right: the last explicit `todo` wins, while spreads, accessors,
+ * shorthand values, and unknown computed keys that could overwrite `todo` make the
+ * final value unprovable and therefore not exempt.
+ */
+function optionsTodo(options: ts.ObjectLiteralExpression): boolean {
+  let todo = false;
+  for (const property of options.properties) {
+    if (ts.isSpreadAssignment(property)) {
+      todo = false;
+      continue;
+    }
+    const name = staticPropertyName(property.name);
+    if (name === undefined) {
+      // An unknown computed key could overwrite `todo`.
+      todo = false;
+      continue;
+    }
+    if (name !== 'todo') continue;
+    todo = ts.isPropertyAssignment(property) && isTrueBooleanLiteral(property.initializer);
+  }
+  return todo;
 }
 
 function buildRegistration(
@@ -588,6 +626,7 @@ function buildRegistration(
     titleArg !== undefined && ts.isStringLiteralLike(titleArg)
       ? titleArg.text
       : (titleArg?.getText() ?? '<unknown>');
+  const methodTodo = name.endsWith('.todo');
   const second = args[1] === undefined ? undefined : unwrapExpression(args[1]);
   const third = args[2] === undefined ? undefined : unwrapExpression(args[2]);
 
@@ -598,13 +637,14 @@ function buildRegistration(
       title,
       callback: args[2],
       timeout: optionsTimeout(second),
+      todo: methodTodo || optionsTodo(second),
     };
   }
 
   if (second !== undefined && third !== undefined && isFunctionLiteral(third)) {
     // An options-style call whose options are not an inline literal. Do not read the
     // callback as the timeout: without a provable inline timeout the test is unbounded.
-    return { node, name, title, callback: args[2], timeout: undefined };
+    return { node, name, title, callback: args[2], timeout: undefined, todo: methodTodo };
   }
 
   return {
@@ -613,6 +653,7 @@ function buildRegistration(
     title,
     callback: args[1],
     timeout: args[2],
+    todo: methodTodo,
   };
 }
 
@@ -743,7 +784,7 @@ function scanProgram(
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node)) {
         const test = registration(node, aliases);
-        if (test !== null && !test.name.endsWith('.todo')) {
+        if (test !== null && !test.todo) {
           const integration = INTEGRATION_FILES.has(file);
           const spawns = bodySpawns(test.callback, analysis);
           if ((integration || spawns) && !hasExplicitTimeout(test.timeout)) {
@@ -1250,6 +1291,82 @@ describe('server test timeout source guard', () => {
       'fourth ignored',
       'nonliteral options',
       'curried no bound',
+    ]);
+    expect(
+      integrationOffenders.every((offender) => offender.reason === 'integration file'),
+    ).toBe(true);
+  });
+
+  it('exempts todo options registrations but still requires bounds on skip and non-todo options', () => {
+    const fixtureOffenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { runProcess } from './run-process.js';",
+        "import { it } from 'vitest';",
+        'const base = { todo: false };',
+        'const options = { todo: true };',
+        "it('todo spawn', { todo: true }, () => { runProcess('node', ['-v']); });",
+        "it('todo bodyless spawn', { todo: true });",
+        "it('todo zero timeout', { todo: true, timeout: 0 }, () => { runProcess('node', ['-v']); });",
+        "it('skip spawn', { skip: true }, () => { runProcess('node', ['-v']); });",
+        "it('todo false spawn', { todo: false }, () => { runProcess('node', ['-v']); });",
+        "it('todo true then spread spawn', { todo: true, ...base }, () => { runProcess('node', ['-v']); });",
+        "it('nonliteral todo spawn', options, () => { runProcess('node', ['-v']); });",
+      ].join('\n'),
+    );
+
+    expect(fixtureOffenders.map((offender) => offender.title)).toEqual([
+      'skip spawn',
+      'todo false spawn',
+      'todo true then spread spawn',
+      'nonliteral todo spawn',
+    ]);
+    expect(
+      fixtureOffenders.every((offender) => offender.reason.includes('spawns a process')),
+    ).toBe(true);
+
+    const integrationOffenders = scanSource(
+      'cutover.test.ts',
+      [
+        "import { it, test } from 'vitest';",
+        'const base = { todo: false };',
+        "const key: string = 'todo';",
+        'const options = { todo: true };',
+        'const plainIt = it;',
+        "it('options todo', { todo: true }, async () => {});",
+        "it('options todo bodyless', { todo: true });",
+        "test('options todo test root', { todo: true }, async () => {});",
+        "it('options todo bounded', { todo: true, timeout: 30_000 }, async () => {});",
+        "it('options todo zero timeout', { todo: true, timeout: 0 }, async () => {});",
+        "it('string todo key', { 'todo': true }, async () => {});",
+        "it('computed todo key', { ['todo']: true }, async () => {});",
+        "it('wrapped todo value', { todo: true as const }, async () => {});",
+        "it('last todo wins true', { todo: false, todo: true }, async () => {});",
+        "it('spread before todo', { ...base, todo: true }, async () => {});",
+        "it.skipIf(process.platform === 'win32')('curried options todo', { todo: true }, async () => {});",
+        "plainIt('alias options todo', { todo: true }, async () => {});",
+        "it.todo('method todo');",
+        "plainIt.todo('alias method todo');",
+        "it('todo false', { todo: false }, async () => {});",
+        "it('todo missing skip', { skip: true }, async () => {});",
+        "it('skip bodyless', { skip: true });",
+        "it.skip('method skip', async () => {});",
+        "it('last todo wins false', { todo: true, todo: false }, async () => {});",
+        "it('spread after todo', { todo: true, ...base }, async () => {});",
+        "it('unknown computed after todo', { todo: true, [key]: false }, async () => {});",
+        "it('nonliteral todo options', options, async () => {});",
+      ].join('\n'),
+    );
+
+    expect(integrationOffenders.map((offender) => offender.title)).toEqual([
+      'todo false',
+      'todo missing skip',
+      'skip bodyless',
+      'method skip',
+      'last todo wins false',
+      'spread after todo',
+      'unknown computed after todo',
+      'nonliteral todo options',
     ]);
     expect(
       integrationOffenders.every((offender) => offender.reason === 'integration file'),

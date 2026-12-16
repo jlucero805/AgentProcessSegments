@@ -46,7 +46,7 @@ digests.
 ## State at handoff
 
 - `main` is deployed to the remote; every unit below was committed as it passed.
-- 2213 vitest cases: 1425 server across 72 files (one environmental root-skip) and 788 web across 50 files, all green.
+- 2214 vitest cases: 1426 server across 72 files (one environmental root-skip) and 788 web across 50 files, all green.
 - Seven proof scripts: `scripts/smoke.sh` (built brain over a socket),
   `scripts/mcp-smoke.mjs` (built brain plus built MCP server over real stdio),
   `scripts/claude-mock-smoke.mjs` (real Claude binary against a mock Anthropic API),
@@ -134,7 +134,7 @@ npm run lint                   # eslint + web static guards + shell + actionlint
 npm run probe:sandbox           # manual: boot the brain under one candidate systemd
                                # directive and exercise PTY/turns/worktrees; needs a
                                # user manager and agent CLI, never part of lint or CI
-npm test                       # 1425 server + 788 web, the umask 077 re-run, and the e2e env guard
+npm test                       # 1426 server + 788 web, the umask 077 re-run, and the e2e env guard
                                # both suites cap vitest at 4 workers by default; set
                                # APS_TEST_MAX_WORKERS=<n> to change it, or 0/off to uncap
 npm run check:test-counts      # verify the quoted Vitest totals against a real run (CI step);
@@ -311,7 +311,10 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   local `util.promisify(<spawn API>)` binding as spawning. Options supplied through a
   spread without their own `timeout`, or through a nonliteral expression with an inline
   callback, do not prove a bound and are reported for governed tests rather than read as
-  a three-argument registration. Arbitrary higher-order passing (such as callbacks, or
+  a three-argument registration. Todo-marked registrations (`it.todo(...)` and inline
+  options objects with a statically provable `todo: true`, including bodyless options
+  calls) are exempt because Vitest does not run them; `it.skip(...)` and `{ skip: true }`
+  still require an explicit bound. Arbitrary higher-order passing (such as callbacks, or
   promisifying through a computed/aliased expression), reflection/dynamic dispatch,
   computed method names, object-literal methods, third-party module internals,
   imported/modifier test aliases, and assignments after declaration remain out of reach.

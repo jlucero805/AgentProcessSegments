@@ -640,7 +640,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2213 vitest cases (one environmental root-skip): 1425 server across 72 files and 788 web across 50 files.
+- 2214 vitest cases (one environmental root-skip): 1426 server across 72 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child
@@ -686,7 +686,10 @@ built and vended by the brain; real-CLI verification is still pending.
   local `util.promisify(<spawn API>)` binding as spawning. Options supplied through a
   spread without their own `timeout`, or through a nonliteral expression with an inline
   callback, do not prove a bound and are reported for governed tests rather than read as
-  a three-argument registration. Arbitrary higher-order passing (such as callbacks, or
+  a three-argument registration. Todo-marked registrations (`it.todo(...)` and inline
+  options objects with a statically provable `todo: true`, including bodyless options
+  calls) are exempt because Vitest does not run them; `it.skip(...)` and `{ skip: true }`
+  still require an explicit bound. Arbitrary higher-order passing (such as callbacks, or
   promisifying through a computed/aliased expression), reflection/dynamic dispatch,
   computed method names, object-literal methods, third-party module internals,
   imported/modifier test aliases, and assignments after declaration remain out of reach.

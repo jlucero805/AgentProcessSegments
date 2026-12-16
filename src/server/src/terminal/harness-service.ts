@@ -231,8 +231,11 @@ export class HarnessTerminalService {
       if (!session) return;
 
       // Only real human input refreshes the lease. Presence, attach, focus,
-      // resize, and replay frames leave `lastInputAt` alone; `ensure` seeds it
-      // once so a freshly opened pane gets the idle window before a takeover.
+      // resize, replay, and ensure/re-ensure leave `lastInputAt` alone; a new
+      // or re-ensured pane starts at 0 and is immediately preemptible until
+      // the first real input starts the idle window. The `lastActivityAt`
+      // fallback is only for legacy sessions that omit `lastInputAt`; 0 is
+      // not missing.
       const lastInputAt = session.lastInputAt ?? session.lastActivityAt;
       if (
         options.preempt !== true &&

@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { buildMcpSmokeClientPins, buildMcpSmokePins, buildPinnedEnv } from './e2e/env.mjs';
 import { freePort } from './e2e/free-port.mjs';
+import { sleep } from './e2e/sleep.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const work = mkdtempSync(path.join(os.tmpdir(), 'sbox-mcp-'));
@@ -33,8 +34,6 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     process.exit(1);
   });
 }
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitForBrain() {
   for (let attempt = 0; attempt < 60; attempt += 1) {

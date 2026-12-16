@@ -29,6 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
+import { sleep } from './e2e/sleep.mjs';
 import { parseArgs, USAGE, UsageError } from './web-stress/args.mjs';
 import { buildStressEnv, resolveStressMaxWorkers } from './web-stress/env.mjs';
 import { checkHogs, startHogs, stopHogs } from './web-stress/hogs.mjs';
@@ -40,10 +41,6 @@ const SUITE_SUPERVISOR = path.join(root, 'scripts', 'web-stress', 'suite-supervi
 const HOG_WARMUP_MS = 300;
 const SUITE_STOP_MS = 5000;
 const OUTPUT_TAIL_LINES = 20;
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function npmCommand() {
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';

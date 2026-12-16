@@ -5,6 +5,7 @@
 // the hog exit by itself when this process disappears, including after SIGKILL,
 // which no handler in the parent can catch.
 import { spawn as nodeSpawn } from 'node:child_process';
+import { sleep } from '../e2e/sleep.mjs';
 
 export const HOG_MARKER = 'aps-web-stress-hog';
 
@@ -21,10 +22,6 @@ for (;;) {
   }
 }
 `;
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**

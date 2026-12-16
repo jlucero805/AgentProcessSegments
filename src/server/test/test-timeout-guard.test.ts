@@ -61,10 +61,12 @@ export interface TimeoutOffender {
  * aliases, and direct `util.promisify(<spawn API>)` bindings. A function that
  * constructs a class with spawn-capable methods is also treated as spawn-capable, so a
  * test using a daemon or store factory is covered. Test registrations resolve same-file
- * aliases such as `const posixIt = it.skipIf(...)` and recognize inline options objects
- * such as `it(name, { timeout }, fn)`. Spread-only options, or options-style calls with
- * a nonliteral options expression and an inline callback, do not prove a timeout and
- * are reported as unbounded rather than read as a three-argument registration.
+ * aliases such as `const posixIt = it.skipIf(...)`, recognize inline options objects such
+ * as `it(name, { timeout }, fn)`, and resolve identifier/alias callbacks in the third
+ * argument when attributing an options-style call. Spread-only options, or options-style
+ * calls with a nonliteral options expression and a callback-shaped third argument (a
+ * function literal or identifier/alias resolving to a function), do not prove a timeout
+ * and are reported as unbounded rather than read as a three-argument registration.
  *
  * Arbitrary higher-order passing (callbacks passed to a helper or promisifying an API
  * through a computed/aliased expression), reflection/dynamic dispatch, computed method
@@ -550,6 +552,25 @@ function isFunctionLiteral(expression: ts.Expression): boolean {
   return ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped);
 }
 
+/** Whether an expression is a function literal or resolves to a function declaration. */
+function isCallbackShaped(expression: ts.Expression, analysis: Analysis): boolean {
+  const unwrapped = unwrapExpression(expression);
+  if (isFunctionLiteral(unwrapped)) return true;
+  const target = targetForExpression(analysis, unwrapped);
+  if (target === undefined) return false;
+  return (
+    target.declarations?.some((declaration) => {
+      if (ts.isFunctionDeclaration(declaration)) return declaration.body !== undefined;
+      return (
+        ts.isVariableDeclaration(declaration) &&
+        ts.isIdentifier(declaration.name) &&
+        declaration.initializer !== undefined &&
+        isFunctionLiteral(declaration.initializer)
+      );
+    }) ?? false
+  );
+}
+
 /** Whether an object-literal property name is the static string `timeout`. */
 function isTimeoutPropertyName(name: ts.PropertyName): boolean {
   if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text === 'timeout';
@@ -582,6 +603,7 @@ function buildRegistration(
   node: ts.CallExpression,
   name: string,
   args: ts.NodeArray<ts.Expression>,
+  analysis: Analysis,
 ): Registration {
   const titleArg = args[0];
   const title =
@@ -601,7 +623,12 @@ function buildRegistration(
     };
   }
 
-  if (second !== undefined && third !== undefined && isFunctionLiteral(third)) {
+  if (
+    second !== undefined &&
+    third !== undefined &&
+    !isCallbackShaped(second, analysis) &&
+    isCallbackShaped(third, analysis)
+  ) {
     // An options-style call whose options are not an inline literal. Do not read the
     // callback as the timeout: without a provable inline timeout the test is unbounded.
     return { node, name, title, callback: args[2], timeout: undefined };
@@ -667,12 +694,13 @@ function testAliases(sourceFile: ts.SourceFile): Set<string> {
 function registration(
   node: ts.CallExpression,
   aliases: Set<string>,
+  analysis: Analysis,
 ): Registration | null {
   const parts = calleeParts(node.expression);
   if (parts !== null && isTestRoot(parts[0] ?? '', aliases)) {
     const method = parts[parts.length - 1] ?? '';
     if (parts.length > 1 && FACTORY_METHODS.has(method)) return null;
-    return buildRegistration(node, parts.join('.'), node.arguments);
+    return buildRegistration(node, parts.join('.'), node.arguments, analysis);
   }
 
   if (!ts.isCallExpression(node.expression)) return null;
@@ -680,7 +708,7 @@ function registration(
   if (inner === null || !isTestRoot(inner[0] ?? '', aliases)) return null;
   const method = inner[inner.length - 1] ?? '';
   if (inner.length === 1 || !FACTORY_METHODS.has(method)) return null;
-  return buildRegistration(node, `${inner.join('.')}(...)`, node.arguments);
+  return buildRegistration(node, `${inner.join('.')}(...)`, node.arguments, analysis);
 }
 
 function hasExplicitTimeout(expression: ts.Expression | undefined): boolean {
@@ -742,7 +770,7 @@ function scanProgram(
 
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node)) {
-        const test = registration(node, aliases);
+        const test = registration(node, aliases, analysis);
         if (test !== null && !test.name.endsWith('.todo')) {
           const integration = INTEGRATION_FILES.has(file);
           const spawns = bodySpawns(test.callback, analysis);
@@ -1214,6 +1242,63 @@ describe('server test timeout source guard', () => {
     ).toBe(true);
   });
 
+  it('recognizes identifier callbacks in options-style registrations', () => {
+    const offenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { spawn } from 'node:child_process';",
+        "import { it } from 'vitest';",
+        'const opts = { skip: true };',
+        'const boundedOpts = { timeout: 30_000 };',
+        'const fn = () => { spawn(\'node\', [\'-v\']); };',
+        "function declared() { spawn('node', ['-v']); }",
+        "const expression = function () { spawn('node', ['-v']); };",
+        'const alias = fn;',
+        "const noop = () => { expect(1).toBe(1); };",
+        "it('x', opts, fn);",
+        "it('declared callback', opts, declared);",
+        "it('function expression callback', opts, expression);",
+        "it('alias callback', opts, alias);",
+        "it('non-spawning callback', opts, noop);",
+        "it('fourth argument ignored', opts, fn, 30_000);",
+        "it('nonliteral timeout ignored', boundedOpts, fn);",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'x',
+      'declared callback',
+      'function expression callback',
+      'alias callback',
+      'fourth argument ignored',
+      'nonliteral timeout ignored',
+    ]);
+    expect(
+      offenders.every((offender) => offender.reason.includes('spawns a process')),
+    ).toBe(true);
+  });
+
+  it('keeps three-argument mapping for callback identifiers', () => {
+    const offenders = scanSource(
+      'fixture.test.ts',
+      [
+        "import { spawn } from 'node:child_process';",
+        "import { it } from 'vitest';",
+        'const timeout = 30_000;',
+        'const fn = () => { spawn(\'node\', [\'-v\']); };',
+        'const wrapper = () => { fn(); };',
+        "it('identifier bounded', fn, timeout);",
+        "it('identifier literal bounded', fn, 30_000);",
+        "it('alias bounded', wrapper, 30_000);",
+        "it('non-spawning bounded callback', () => { expect(1).toBe(1); }, 30_000);",
+        "it('identifier missing', fn);",
+      ].join('\n'),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual(['identifier missing']);
+    expect(offenders[0]?.reason).toContain('spawns a process');
+  });
+
   it('treats nonliteral and integration options registrations conservatively', () => {
     const fixtureOffenders = scanSource(
       'fixture.test.ts',
@@ -1236,10 +1321,13 @@ describe('server test timeout source guard', () => {
       [
         "import { it } from 'vitest';",
         'const options = { timeout: 30_000 };',
+        'const callback = async () => {};',
         "it('inline no bound', { skip: true }, async () => {});",
         "it('inline bound', { timeout: 30_000, skip: true }, async () => {});",
         "it('fourth ignored', { skip: true }, async () => {}, 30_000);",
         "it('nonliteral options', options, async () => {});",
+        "it('identifier options no bound', options, callback);",
+        "it('identifier options fourth ignored', options, callback, 30_000);",
         "it.skipIf(process.platform === 'win32')('curried no bound', { skip: true }, async () => {});",
         "it.skipIf(process.platform === 'win32')('curried bound', { timeout: 30_000 }, async () => {});",
       ].join('\n'),
@@ -1249,6 +1337,8 @@ describe('server test timeout source guard', () => {
       'inline no bound',
       'fourth ignored',
       'nonliteral options',
+      'identifier options no bound',
+      'identifier options fourth ignored',
       'curried no bound',
     ]);
     expect(

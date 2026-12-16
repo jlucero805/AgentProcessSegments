@@ -1636,6 +1636,14 @@ a legacy branch; canonical rows do no git work. A persistent divergence logs onc
 hourly sweep until a human resolves it. Orphan `sbox/*` refs have a separate opt-in
 `--prune-orphans` path, and canonical-branch pruning remains separate work.
 
+**Update (2026-12-16).** Production rows never populated `requests.branch`, leaving it
+NULL everywhere and making the stored-branch guard inert. Candidate discovery now reads
+`refs/heads/sbox/<id>` from the repository and matches exact request ids; a NULL-branch
+row is a candidate only when its legacy ref exists, while rows storing a different
+non-null branch are still ignored. `migrateLegacyBranch` accepts a NULL old branch for a
+terminal row, preserving the terminal-state guard and `updated_at`. Only legacy `sbox/*`
+refs are retired; `aps/*`/`impl/*` remain out of scope.
+
 ## D73. SQLite database and sidecars are owner-only
 
 **Context.** `openDb` created the database parent with the default mode and let SQLite

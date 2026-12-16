@@ -229,10 +229,13 @@ built and vended by the brain; real-CLI verification is still pending.
 - Worktrees: `aps/<id>` branch per request (legacy `sbox/<id>` reused when it is the
   only ref), reuse of an existing checkout, branch kept on removal, scratch fallback
   when git is unavailable. A terminal transition retires a legacy `sbox/<id>` after the
-  checkout is removed; a startup/hourly sweep catches older terminal rows. Both rename
-  a lone legacy ref, delete one already contained in `aps/<id>`, repair a stored branch
-  whose legacy ref is gone, and never touch live, checked-out, or diverged branches.
-  `npm run migrate:branches` remains the dry-run/manual recovery command. It opens the
+  checkout is removed; a startup/hourly sweep catches older terminal rows. Both discover
+  legacy refs from `refs/heads/sbox/<id>` on disk and match exact request ids, including
+  rows with `branch = NULL`; they rename a lone legacy ref, delete one already contained
+  in `aps/<id>`, repair a stored-legacy row whose legacy ref is gone, ignore rows storing
+  a different non-null branch, and never touch live, checked-out, or diverged branches or
+  canonical `aps/*`/`impl/*` refs. `npm run migrate:branches` remains the
+  dry-run/manual recovery command. It opens the
   live database through `openExistingDb` without migrating or reconciling it. A dry run
   opens read-only, never checkpoints or recovers the WAL, and skips the owner-only mode
   repair so a readable database owned by another user can be inspected; `--apply` opens

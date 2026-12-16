@@ -20,6 +20,7 @@ import {
   parseWorktreeBranches,
   PRUNE_ACTIONS,
   retireLegacyBranch,
+  retireLegacyBranchForRequest,
   ROW_MIGRATION_ACTIONS,
   type GitRunner,
   type LegacyBranchRow,
@@ -129,6 +130,106 @@ describe('legacy branch migration', () => {
       expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
       expect(branchTip(repo, branchName(id))).toBeNull();
     }
+  }, 30_000);
+
+  it('renames a lone legacy branch for a NULL-branch row only under --apply', async () => {
+    const repo = makeRepo();
+    const id = 'req-null-rename';
+    createBranch(repo, legacyBranchName(id));
+    const tip = commitFile(repo, legacyBranchName(id), 'work.txt', 'legacy');
+
+    const dry = await migrateRepo({
+      repoPath: repo,
+      rows: [row(id, 'done', repo, null)],
+      apply: false,
+    });
+    expect(dry).toEqual([expect.objectContaining({ action: 'rename', applied: false })]);
+    expect(branchTip(repo, legacyBranchName(id))).toBe(tip);
+    expect(branchTip(repo, branchName(id))).toBeNull();
+
+    const applied = await migrateRepo({
+      repoPath: repo,
+      rows: [row(id, 'done', repo, null)],
+      apply: true,
+    });
+    expect(applied).toEqual([expect.objectContaining({ action: 'rename', applied: true })]);
+    expect(branchTip(repo, legacyBranchName(id))).toBeNull();
+    expect(branchTip(repo, branchName(id))).toBe(tip);
+  }, 30_000);
+
+  it('keeps containment, divergence, and checkout safety for NULL-branch rows', async () => {
+    const repo = makeRepo();
+    const contained = 'req-null-contained';
+    const diverged = 'req-null-diverged';
+    const checkedOut = 'req-null-checkout';
+
+    createBranch(repo, legacyBranchName(contained));
+    commitFile(repo, legacyBranchName(contained), 'legacy.txt', 'legacy');
+    createBranch(repo, branchName(contained), legacyBranchName(contained));
+    const canonicalTip = commitFile(repo, branchName(contained), 'canonical.txt', 'canonical');
+
+    createBranch(repo, legacyBranchName(diverged));
+    const legacyTip = commitFile(repo, legacyBranchName(diverged), 'legacy.txt', 'legacy');
+    createBranch(repo, branchName(diverged));
+    const divergedTip = commitFile(repo, branchName(diverged), 'canonical.txt', 'canonical');
+
+    createBranch(repo, legacyBranchName(checkedOut));
+    const linked = path.join(tempDir(), 'linked');
+    git(repo, ['worktree', 'add', '-q', linked, legacyBranchName(checkedOut)]);
+
+    const entries = await migrateRepo({
+      repoPath: repo,
+      rows: [
+        row(contained, 'dropped', repo, null),
+        row(diverged, 'done', repo, null),
+        row(checkedOut, 'done', repo, null),
+      ],
+      apply: true,
+    });
+
+    expect(entries.map((entry) => [entry.requestId, entry.action])).toEqual([
+      [contained, 'delete-contained'],
+      [diverged, 'skip-diverged'],
+      [checkedOut, 'skip-checked-out'],
+    ]);
+    expect(branchTip(repo, legacyBranchName(contained))).toBeNull();
+    expect(branchTip(repo, branchName(contained))).toBe(canonicalTip);
+    expect(branchTip(repo, legacyBranchName(diverged))).toBe(legacyTip);
+    expect(branchTip(repo, branchName(diverged))).toBe(divergedTip);
+    expect(branchTip(repo, legacyBranchName(checkedOut))).not.toBeNull();
+    expect(branchTip(repo, branchName(checkedOut))).toBeNull();
+  }, 30_000);
+
+  it('skips a non-terminal NULL-branch row with a matching ref', async () => {
+    const repo = makeRepo();
+    const id = 'req-null-inflight';
+    createBranch(repo, legacyBranchName(id));
+
+    const entries = await migrateRepo({
+      repoPath: repo,
+      rows: [row(id, 'dispatch', repo, null)],
+      apply: true,
+    });
+
+    expect(entries).toEqual([expect.objectContaining({ action: 'skip-inflight' })]);
+    expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
+    expect(branchTip(repo, branchName(id))).toBeNull();
+  }, 30_000);
+
+  it('ignores a NULL-branch row that has no legacy ref', async () => {
+    const repo = makeRepo();
+    const canonicalOnly = 'req-null-canonical';
+    const absent = 'req-null-missing';
+    createBranch(repo, branchName(canonicalOnly));
+
+    const entries = await migrateRepo({
+      repoPath: repo,
+      rows: [row(canonicalOnly, 'done', repo, null), row(absent, 'done', repo, null)],
+      apply: true,
+    });
+
+    expect(entries).toEqual([]);
+    expect(branchTip(repo, branchName(canonicalOnly))).not.toBeNull();
   }, 30_000);
 
   it('renames a lone legacy branch only under --apply', async () => {
@@ -475,6 +576,38 @@ describe('single-row legacy branch retirement', () => {
     expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
   }, 30_000);
 
+  it('renames a lone legacy ref for a terminal NULL-branch row', async () => {
+    const repo = makeRepo();
+    const id = 'req-single-null';
+    createBranch(repo, legacyBranchName(id));
+    const tip = commitFile(repo, legacyBranchName(id), 'work.txt', 'legacy');
+
+    const entry = await retireLegacyBranch({
+      repoPath: repo,
+      row: row(id, 'done', repo, null),
+      apply: true,
+    });
+
+    expect(entry).toMatchObject({ action: 'rename', applied: true });
+    expect(branchTip(repo, legacyBranchName(id))).toBeNull();
+    expect(branchTip(repo, branchName(id))).toBe(tip);
+  }, 30_000);
+
+  it('returns null for a NULL-branch row with no legacy ref', async () => {
+    const repo = makeRepo();
+    const id = 'req-single-null-canonical';
+    createBranch(repo, branchName(id));
+
+    const entry = await retireLegacyBranch({
+      repoPath: repo,
+      row: row(id, 'done', repo, null),
+      apply: true,
+    });
+
+    expect(entry).toBeNull();
+    expect(branchTip(repo, branchName(id))).not.toBeNull();
+  }, 30_000);
+
   // retireLegacyBranch defaults to a spawning git runner, but a missing repo returns early.
   it('reports a missing repo without throwing', async () => {
     const absent = path.join(tempDir(), 'missing');
@@ -485,6 +618,64 @@ describe('single-row legacy branch retirement', () => {
     });
 
     expect(entry).toMatchObject({ action: 'skip-no-repo', requestId: 'req-absent' });
+  }, 30_000);
+});
+
+describe('inline legacy branch retirement', () => {
+  it('retires a terminal NULL-branch row and stores the canonical branch', async () => {
+    const repoDir = makeRepo();
+    const db = openDb(':memory:');
+    try {
+      const requests = new RequestRepository(db);
+      const request = requests.create({ title: 'null inline', targetRepo: repoDir });
+      requests.transition(request.id, 'dropped');
+      createBranch(repoDir, legacyBranchName(request.id));
+      const tip = commitFile(repoDir, legacyBranchName(request.id), 'work.txt', 'legacy');
+
+      const entry = await retireLegacyBranchForRequest({
+        repo: requests,
+        row: {
+          id: request.id,
+          state: 'dropped',
+          targetRepo: repoDir,
+          branch: null,
+        },
+      });
+
+      expect(entry).toMatchObject({ action: 'rename', applied: true });
+      expect(requests.require(request.id).branch).toBe(branchName(request.id));
+      expect(branchTip(repoDir, legacyBranchName(request.id))).toBeNull();
+      expect(branchTip(repoDir, branchName(request.id))).toBe(tip);
+    } finally {
+      db.close();
+    }
+  }, 30_000);
+
+  it('does nothing for a non-terminal NULL-branch row', async () => {
+    const repoDir = makeRepo();
+    const db = openDb(':memory:');
+    try {
+      const requests = new RequestRepository(db);
+      const request = requests.create({ title: 'live inline', targetRepo: repoDir });
+      createBranch(repoDir, legacyBranchName(request.id));
+
+      const entry = await retireLegacyBranchForRequest({
+        repo: requests,
+        row: {
+          id: request.id,
+          state: 'clarify',
+          targetRepo: repoDir,
+          branch: null,
+        },
+      });
+
+      expect(entry).toBeNull();
+      expect(requests.require(request.id).branch).toBeNull();
+      expect(branchTip(repoDir, legacyBranchName(request.id))).not.toBeNull();
+      expect(branchTip(repoDir, branchName(request.id))).toBeNull();
+    } finally {
+      db.close();
+    }
   }, 30_000);
 });
 
@@ -529,6 +720,37 @@ describe('request repository branch backfill', () => {
 
       expect(repo.migrateLegacyBranch(request.id, legacyBranchName(request.id), branchName(request.id))).toBe(false);
       expect(repo.require(request.id).branch).toBe(legacyBranchName(request.id));
+    } finally {
+      db.close();
+    }
+  });
+
+  it('accepts a NULL stored branch for a terminal row without touching updated_at', () => {
+    const db = openDb(':memory:');
+    try {
+      const repo = new RequestRepository(db);
+      const request = repo.create({ title: 'null branch' });
+      repo.transition(request.id, 'dropped');
+      const before = repo.require(request.id);
+
+      expect(repo.migrateLegacyBranch(request.id, legacyBranchName(request.id), branchName(request.id))).toBe(true);
+      const stored = repo.require(request.id);
+      expect(stored.branch).toBe(branchName(request.id));
+      expect(stored.updatedAt).toBe(before.updatedAt);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('refuses to rewrite a non-terminal NULL-branch row', () => {
+    const db = openDb(':memory:');
+    try {
+      const repo = new RequestRepository(db);
+      const request = repo.create({ title: 'null live' });
+      repo.transition(request.id, 'dispatch');
+
+      expect(repo.migrateLegacyBranch(request.id, legacyBranchName(request.id), branchName(request.id))).toBe(false);
+      expect(repo.require(request.id).branch).toBeNull();
     } finally {
       db.close();
     }
@@ -730,6 +952,34 @@ describe('legacy branch CLI helpers', () => {
     expect(code).toBe(0);
     expect(branchTip(repoDir, 'sbox/no-such-request')).toBeNull();
     expect(refTip(repoDir, `refs/sbox-pruned/no-such-request-${tip}`)).toBe(tip);
+  }, 30_000);
+
+  it('migrates a terminal NULL-branch row discovered from its ref', async () => {
+    const repoDir = makeRepo();
+    const dbPath = path.join(tempDir(), 'brain.sqlite');
+    const seed = openDb(dbPath);
+    const requests = new RequestRepository(seed);
+    const request = requests.create({ title: 'null legacy work', targetRepo: repoDir });
+    requests.transition(request.id, 'dropped');
+    seed.close();
+    createBranch(repoDir, legacyBranchName(request.id));
+    const tip = commitFile(repoDir, legacyBranchName(request.id), 'work.txt', 'legacy');
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const code = await main(['--apply', '--db', dbPath]);
+    log.mockRestore();
+
+    expect(code).toBe(0);
+    const check = openExistingDb(dbPath);
+    try {
+      expect(check.prepare('SELECT branch FROM requests WHERE id = ?').get(request.id)).toEqual({
+        branch: branchName(request.id),
+      });
+    } finally {
+      check.close();
+    }
+    expect(branchTip(repoDir, legacyBranchName(request.id))).toBeNull();
+    expect(branchTip(repoDir, branchName(request.id))).toBe(tip);
   }, 30_000);
 
   it('opens a dry run read-only and leaves a pending WAL untouched', async () => {

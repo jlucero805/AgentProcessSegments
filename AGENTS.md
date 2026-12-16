@@ -207,7 +207,8 @@ node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to del
 npm run migrate:paths           # move legacy paths; refuses while a brain unit, process,
                                 # answering health endpoint, or fresh brain lock is present
 npm run migrate:branches        # dry-run/manual recovery for legacy sbox/* refs;
-                                # terminal transitions retire them automatically.
+                                # terminal transitions retire them automatically;
+                                # discovers refs on disk (NULL branch rows included).
                                 # --prune-orphans also retires refs with no request row
 npm run repair:permissions      # tighten old request workdirs (dry run first);
                                 # refuses a symlinked requests/ root
@@ -725,9 +726,12 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
    which kills the child, removes the worktree, and then retires a legacy `sbox/<id>`
    ref once the checkout is gone. A startup/hourly sweep catches terminal rows left by
    older builds or a transient git failure; cleanup is best-effort and must never fail
-   the transition. `npm run migrate:branches` remains the dry-run/manual recovery
-   command. Orphan `sbox/*` refs require `--prune-orphans`, are archived under
-   `refs/sbox-pruned/` before deletion, and are never touched while checked out.
+   the transition. Legacy candidates come from exact `refs/heads/sbox/<id>` refs on
+   disk, so rows with a NULL `branch` still retire; only legacy `sbox/*` refs are
+   touched (`aps/*`/`impl/*` are out of scope). `npm run migrate:branches` remains the
+   dry-run/manual recovery command. Orphan `sbox/*` refs require `--prune-orphans`, are
+   archived under `refs/sbox-pruned/` before deletion, and are never touched while
+   checked out.
 8. **Plugins contribute skills and commands only.** `install` strips `hooks`,
    `mcpServers`, `hooks/`, and `.mcp.json`. Never re-add them.
 9. **Guards at the boundary.** zod validates HTTP and MCP input. Repositories trust

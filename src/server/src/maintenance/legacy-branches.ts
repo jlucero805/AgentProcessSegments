@@ -346,14 +346,14 @@ export async function migrateRepo(input: MigrateRepoInput): Promise<MigrationEnt
   const git = input.git ?? runGit;
   const prepared = await prepareRepo(input.repoPath, git);
   const knownIds = new Set(input.knownRequestIds ?? input.rows.map((row) => row.id));
-  const candidates = input.rows.filter((row) => row.branch === legacyBranchName(row.id));
+  const storedLegacy = input.rows.filter((row) => row.branch === legacyBranchName(row.id));
 
   if (!prepared.checkedOut) {
     const failure = prepared.failure ?? {
       action: 'skip-no-repo' as const,
       detail: `${prepared.repo} is not a readable git work tree`,
     };
-    if (candidates.length === 0) {
+    if (storedLegacy.length === 0) {
       // A named repo with no candidates still reports a missing work tree so an
       // operator can see the `--repo` they asked about. An unreadable worktree
       // list only matters when there is a row to act on.
@@ -371,70 +371,90 @@ export async function migrateRepo(input: MigrateRepoInput): Promise<MigrationEnt
           ]
         : [];
     }
-    return candidates.map((row) => entry(prepared.repo, row, failure.action, false, failure.detail));
+    return storedLegacy.map((row) => entry(prepared.repo, row, failure.action, false, failure.detail));
   }
 
   const checkedOut = prepared.checkedOut;
+  let listed: string | null = null;
+  try {
+    listed = await git(prepared.repo, [
+      'for-each-ref',
+      '--format=%(refname)',
+      'refs/heads/sbox/',
+    ]);
+  } catch {
+    // Orphan reporting is informational; a repo without the ref namespace is fine.
+  }
+
+  const legacyRefs = new Set<string>();
+  if (listed !== null) {
+    for (const fullRef of listed.split('\n').map((line) => line.trim())) {
+      if (!fullRef.startsWith('refs/heads/sbox/')) continue;
+      legacyRefs.add(fullRef.slice('refs/heads/'.length));
+    }
+  }
+
+  // `requests.branch` is a hint, not the source of truth: production rows can
+  // have it NULL. A NULL-branch row is a candidate only when its legacy ref is
+  // actually present, so missing rows do not produce a skip entry every sweep.
+  const seen = new Set<string>();
+  const candidates = input.rows.filter((row) => {
+    if (row.branch !== null && row.branch !== legacyBranchName(row.id)) return false;
+    if (row.branch === null && !legacyRefs.has(legacyBranchName(row.id))) return false;
+    if (seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
+
   const entries: MigrationEntry[] = [];
   for (const row of candidates) {
     entries.push(await decideLegacyRow({ repo: prepared, row, apply: input.apply, git }));
   }
 
-  try {
-    const listed = await git(prepared.repo, [
-      'for-each-ref',
-      '--format=%(refname)',
-      'refs/heads/sbox/',
-    ]);
-    for (const fullRef of listed.split('\n').map((line) => line.trim())) {
-      if (!fullRef.startsWith('refs/heads/sbox/')) continue;
-      const branch = fullRef.slice('refs/heads/'.length);
-      const suffix = branch.slice('sbox/'.length);
-      if (knownIds.has(suffix)) continue;
+  for (const branch of legacyRefs) {
+    const suffix = branch.slice('sbox/'.length);
+    if (knownIds.has(suffix)) continue;
 
-      const entryBase = {
-        requestId: null,
-        repo: prepared.repo,
-        legacyBranch: branch,
-        canonicalBranch: null,
-      } as const;
+    const entryBase = {
+      requestId: null,
+      repo: prepared.repo,
+      legacyBranch: branch,
+      canonicalBranch: null,
+    } as const;
 
-      if (!input.pruneOrphans) {
-        entries.push({ ...entryBase, action: 'skip-orphan', applied: false });
-        continue;
-      }
-
-      if (checkedOut.has(branch)) {
-        entries.push({ ...entryBase, action: 'skip-orphan-checked-out', applied: false });
-        continue;
-      }
-
-      let backupRef: string | undefined;
-      try {
-        const tip = await git(prepared.repo, ['rev-parse', `refs/heads/${branch}`]);
-        backupRef = `refs/sbox-pruned/${suffix}-${tip}`;
-        if (input.apply) {
-          await archiveOrphan(git, prepared.repo, backupRef, tip);
-          await git(prepared.repo, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
-        }
-        entries.push({
-          ...entryBase,
-          action: 'prune-orphan',
-          applied: input.apply,
-          backupRef,
-        });
-      } catch (error) {
-        entries.push({
-          ...entryBase,
-          action: 'error',
-          applied: false,
-          ...(backupRef === undefined ? {} : { backupRef }),
-          detail: message(error),
-        });
-      }
+    if (!input.pruneOrphans) {
+      entries.push({ ...entryBase, action: 'skip-orphan', applied: false });
+      continue;
     }
-  } catch {
-    // Orphan reporting is informational; a repo without the ref namespace is fine.
+
+    if (checkedOut.has(branch)) {
+      entries.push({ ...entryBase, action: 'skip-orphan-checked-out', applied: false });
+      continue;
+    }
+
+    let backupRef: string | undefined;
+    try {
+      const tip = await git(prepared.repo, ['rev-parse', `refs/heads/${branch}`]);
+      backupRef = `refs/sbox-pruned/${suffix}-${tip}`;
+      if (input.apply) {
+        await archiveOrphan(git, prepared.repo, backupRef, tip);
+        await git(prepared.repo, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
+      }
+      entries.push({
+        ...entryBase,
+        action: 'prune-orphan',
+        applied: input.apply,
+        backupRef,
+      });
+    } catch (error) {
+      entries.push({
+        ...entryBase,
+        action: 'error',
+        applied: false,
+        ...(backupRef === undefined ? {} : { backupRef }),
+        detail: message(error),
+      });
+    }
   }
 
   return entries;
@@ -479,17 +499,25 @@ export function logActionableEntry(
 }
 
 /**
- * Retire one row without a repo-wide batch. Returns null for a row that does
- * not store `sbox/<id>`, so callers can invoke this unconditionally.
+ * Retire one row without a repo-wide batch. Returns null for a row that stores
+ * a different non-null branch or a NULL-branch row with no legacy ref on disk,
+ * so callers can invoke this unconditionally.
  */
 export async function retireLegacyBranch(
   input: RetireLegacyBranchInput,
 ): Promise<MigrationEntry | null> {
-  if (input.row.branch !== legacyBranchName(input.row.id)) return null;
+  const { row } = input;
+  if (row.branch !== null && row.branch !== legacyBranchName(row.id)) return null;
 
   const git = input.git ?? runGit;
   const prepared = await prepareRepo(input.repoPath, git);
-  return decideLegacyRow({ repo: prepared, row: input.row, apply: input.apply, git });
+  const result = await decideLegacyRow({ repo: prepared, row, apply: input.apply, git });
+  // A NULL-branch row is legacy-only when its `sbox/<id>` ref exists. Missing
+  // refs keep the old silent no-op instead of claiming a repair or skip.
+  if (row.branch === null && (result.action === 'skip-missing' || result.action === 'repair-db')) {
+    return null;
+  }
+  return result;
 }
 
 /**
@@ -503,7 +531,7 @@ export async function retireLegacyBranchForRequest(
   if (
     row.targetRepo === null ||
     !isTerminal(row.state) ||
-    row.branch !== legacyBranchName(row.id)
+    (row.branch !== null && row.branch !== legacyBranchName(row.id))
   ) {
     return null;
   }

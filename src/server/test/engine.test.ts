@@ -2282,6 +2282,20 @@ describe('terminal legacy branch cleanup', () => {
     expect(stored.updatedAt).toBe(updatedAt);
   }, 30_000);
 
+  it('retires a legacy branch on dispose when the terminal row has no stored branch', async () => {
+    const h = fresh(defaultScript);
+    const repo = gitRepo();
+    const request = h.repo.create({ title: 'Finish null-branch work', targetRepo: repo });
+    execFileSync('git', ['-C', repo, 'branch', `sbox/${request.id}`]);
+
+    h.repo.transition(request.id, 'dropped');
+    await h.engine.dispose(request.id);
+
+    expect(gitBranches(repo)).not.toContain(`sbox/${request.id}`);
+    expect(gitBranches(repo)).toContain(`aps/${request.id}`);
+    expect(h.repo.require(request.id).branch).toBe(`aps/${request.id}`);
+  }, 30_000);
+
   it('leaves a legacy branch alone when dispose is not terminal', async () => {
     const h = fresh(defaultScript);
     const repo = gitRepo();

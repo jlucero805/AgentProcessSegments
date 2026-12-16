@@ -339,13 +339,15 @@ export class RequestRepository {
    *
    * Bypasses `write` so `updated_at` does not move: a maintenance backfill must
    * not reorder request history or reset the master's idle clock. The state and
-   * old-value guards make the update a no-op if the row moved underneath us.
+   * old-value guards make the update a no-op if the row moved underneath us;
+   * NULL is accepted because production rows never stored the legacy string and
+   * legacy ownership is established from the ref on disk.
    */
   migrateLegacyBranch(id: string, from: string, to: string): boolean {
     const terminals = TERMINAL_STATES.map(() => '?').join(', ');
     const result = this.db
       .prepare(
-        `UPDATE requests SET branch = ? WHERE id = ? AND branch = ? AND state IN (${terminals})`,
+        `UPDATE requests SET branch = ? WHERE id = ? AND (branch = ? OR branch IS NULL) AND state IN (${terminals})`,
       )
       .run(to, id, from, ...TERMINAL_STATES);
     return result.changes === 1;

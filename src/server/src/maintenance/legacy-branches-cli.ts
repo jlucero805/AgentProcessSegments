@@ -28,7 +28,9 @@ export function usage(): string {
     'Usage: npm run migrate:branches -- [--apply] [--prune-orphans] [--repo DIR]... [--db FILE]',
     '',
     'Migrates legacy sbox/<request-id> branches to aps/<request-id> once the',
-    'request is done or dropped. Dry run by default; nothing changes without --apply.',
+    'request is done or dropped. Legacy refs are discovered from the target',
+    'repository and matched to request ids, including rows with no stored branch.',
+    'Dry run by default; nothing changes without --apply.',
     '',
     '  --apply          rename/delete refs and rewrite requests.branch',
     '  --prune-orphans  with --apply, archive and delete local sbox/* refs that have',
@@ -40,8 +42,10 @@ export function usage(): string {
     '  --help, -h       show this text',
     '',
     'Safety: non-terminal requests, checked-out branches, and diverged',
-    'aps/sbox pairs are always skipped. Orphan refs are pruned only with',
-    '--prune-orphans, and checked-out orphans are never touched. The database is',
+    'aps/sbox pairs are always skipped. Rows storing a different non-null branch',
+    'are ignored; a NULL-branch row is matched by an exact sbox/<id> ref on disk.',
+    'Orphan refs are pruned only with --prune-orphans, and checked-out orphans',
+    'are never touched. The database is',
     'the source of truth: point --db at the live brain database. A dry run opens',
     'it read-only, never checkpoints or recovers the WAL, and does not repair file',
     'modes, so it can inspect a database you can read but do not own; --apply',
@@ -176,7 +180,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     const repo = new RequestRepository(db);
     const allRows = repo.list();
     const rows: LegacyBranchRow[] = allRows
-      .filter((request) => request.targetRepo !== null && request.branch === legacyBranchName(request.id))
+      .filter(
+        (request) =>
+          request.targetRepo !== null &&
+          (request.branch === legacyBranchName(request.id) || request.branch === null),
+      )
       .map((request) => ({
         id: request.id,
         state: request.state,

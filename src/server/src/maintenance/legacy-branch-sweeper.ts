@@ -100,7 +100,7 @@ export class LegacyBranchSweeper {
           (request) =>
             isTerminal(request.state) &&
             request.targetRepo !== null &&
-            request.branch === legacyBranchName(request.id) &&
+            (request.branch === legacyBranchName(request.id) || request.branch === null) &&
             !this.busy(request.id),
         )
         .map((request) => ({

@@ -1079,8 +1079,12 @@ defaults.
   row-less requests; it never touches a non-terminal request and keeps the branch. A
   startup/hourly sweeper catches terminal rows left by older builds or a transient git
   failure. The transition hook, the sweeper, and `npm run migrate:branches` share the
-  conservative rules in `src/server/src/maintenance/legacy-branches.ts`; the CLI remains
-  the dry-run/manual recovery command. It opens the live database through
+  conservative rules in `src/server/src/maintenance/legacy-branches.ts`; legacy
+  candidates are discovered from `refs/heads/sbox/<id>` on disk and matched by exact
+  request id, including rows whose stored `branch` is NULL. Rows storing a different
+  non-null branch are ignored, and only legacy `sbox/*` refs are retired (`aps/*` and
+  `impl/*` are untouched). The CLI remains the dry-run/manual recovery command. It opens
+  the live database through
   `openExistingDb` without migrating or reconciling it. Its dry run opens read-only,
   never checkpoints or recovers the WAL, and skips the owner-only mode repair so a
   readable database owned by another user can be inspected; `--apply` opens it
@@ -1403,7 +1407,7 @@ interface Request {
   agentStatus: AgentStatus;
   unchecked: boolean;            // agent finished, human has not opened it since
   hcRunIds: string[];            // provenance (dormant)
-  branch: string | null;         // aps/<id>; legacy sbox/<id> until a terminal cleanup
+  branch: string | null;         // aps/<id>; legacy sbox/<id> or NULL until terminal cleanup
   crUrl: string | null;
   cellId: string | null;         // at most one cell; null means the unfiltered floor
   harness: HarnessId | null;     // explicit override; null inherits cell then brain

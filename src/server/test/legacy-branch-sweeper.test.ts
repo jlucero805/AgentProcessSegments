@@ -95,6 +95,31 @@ describe('legacy branch sweeper', () => {
     }
   }, 30_000);
 
+  it('migrates a terminal NULL-branch row from its legacy ref and leaves live ones alone', async () => {
+    const repoDir = makeRepo();
+    const db = openDb(':memory:');
+    try {
+      const requests = new RequestRepository(db);
+      const done = makeRequest(requests, 'dropped', repoDir, false);
+      const live = makeRequest(requests, 'dispatch', repoDir, false);
+      git(repoDir, ['branch', legacyBranchName(done.id)]);
+      git(repoDir, ['branch', legacyBranchName(live.id)]);
+
+      const sweeper = new LegacyBranchSweeper({ repo: requests });
+      const result = await sweeper.runOnce();
+
+      expect(result.migrated).toBe(1);
+      expect(branchTip(repoDir, legacyBranchName(done.id))).toBeNull();
+      expect(branchTip(repoDir, branchName(done.id))).not.toBeNull();
+      expect(requests.require(done.id).branch).toBe(branchName(done.id));
+
+      expect(branchTip(repoDir, legacyBranchName(live.id))).not.toBeNull();
+      expect(requests.require(live.id).branch).toBeNull();
+    } finally {
+      db.close();
+    }
+  }, 30_000);
+
   it('skips a row with a live turn', async () => {
     const repoDir = makeRepo();
     const db = openDb(':memory:');

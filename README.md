@@ -540,13 +540,16 @@ To move an existing install to the new names:
 Worktree branches created before the rebrand are named `sbox/<id>`. They stay valid
 until the request finishes. The brain retires them automatically when a request reaches
 `done`/`dropped` (after removing its worktree), and its startup/hourly sweep catches
-terminal rows left by an older build, so an upgrade needs no operator run. The sweep
-renames a lone `sbox/<id>` to `aps/<id>`, deletes the legacy ref when it is already
-contained in `aps/<id>`, and repairs a stored branch whose legacy ref is gone. It never
-touches a branch for a request that is not `done`/`dropped`, a branch checked out in any
-worktree, or a diverged `sbox`/`aps` pair (those are logged for manual review). Orphan
-`sbox/*` refs with no request row are reported but kept by default; the CLI can prune
-them on request.
+terminal rows left by an older build, so an upgrade needs no operator run. Legacy
+candidates are discovered from `refs/heads/sbox/<id>` on disk and matched to request ids,
+including rows whose stored `branch` is NULL (the production shape). The sweep renames a
+lone `sbox/<id>` to `aps/<id>`, deletes the legacy ref when it is already contained in
+`aps/<id>`, and repairs a stored-legacy row whose legacy ref is gone. It never touches a
+branch for a request that is not `done`/`dropped`, a branch checked out in any worktree,
+or a diverged `sbox`/`aps` pair (those are logged for manual review); rows storing a
+different non-null branch are ignored. Orphan `sbox/*` refs with no request row are
+reported but kept by default; the CLI can prune them on request. Only legacy `sbox/*`
+refs are retired this way; canonical `aps/*` and `impl/*` branches are untouched.
 
 The same rules are available as a manual dry run or recovery command:
 
@@ -559,11 +562,14 @@ npm run migrate:branches -- --prune-orphans --dry-run
 npm run migrate:branches -- --apply --prune-orphans
 ```
 
-The command renames a lone `sbox/<id>` to `aps/<id>`, deletes the legacy ref when it is
-already contained in `aps/<id>`, and repairs a stored branch whose legacy ref is gone.
-It never touches a branch for a request that is not `done`/`dropped`, a branch checked
-out in any worktree, or a diverged `sbox`/`aps` pair (those are reported for manual
-review). Orphan `sbox/*` refs with no request row are reported but kept by default; add
+The command discovers `sbox/<id>` refs from the target repository and matches them to
+request ids, including rows with `branch = NULL`. It renames a lone `sbox/<id>` to
+`aps/<id>`, deletes the legacy ref when it is already contained in `aps/<id>`, and
+repairs a stored-legacy row whose legacy ref is gone. It never touches a branch for a
+request that is not `done`/`dropped`, a branch checked out in any worktree, or a diverged
+`sbox`/`aps` pair (those are reported for manual review); rows storing a different
+non-null branch are ignored, and canonical `aps/*`/`impl/*` refs are untouched. Orphan
+`sbox/*` refs with no request row are reported but kept by default; add
 `--prune-orphans` to retire them. With `--apply`, the orphan tip is first archived as
 `refs/sbox-pruned/<suffix>-<sha>`, then the branch is deleted, so no commits are lost.
 Checked-out orphans are skipped, and a ref is orphaned only when its id has no request

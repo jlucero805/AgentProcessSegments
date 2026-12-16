@@ -576,6 +576,25 @@ sidecars to `0600`, and is the only path that writes the branch rows. List backu
 `git branch <name> <ref>`. Pass `--repo DIR` to limit the run and `--db FILE` to point
 at a non-default database.
 
+Remote `aps/*`, `impl/*`, and `sbox/*` heads are classified separately by
+`npm run prune:branches`:
+
+```bash
+npm run build
+npm run prune:branches -- --dry-run
+npm run prune:branches -- --apply
+```
+
+The default dry run prints every candidate with its linked request, terminal state,
+ancestry proof against `origin/main`, unique-commit count, and decision, followed by a
+JSON summary. It opens the database read-only and never writes request rows. `--apply`
+deletes only heads linked to a `done`/`dropped` request and proven merged into
+`origin/main`; it rechecks the local worktree, open PRs, request state, remote head, and
+`origin/main` immediately before each normal non-force `git push origin --delete`. It
+never deletes `main`, uses no force or wildcard deletion, and retains unlinked,
+non-terminal, unmerged, ambiguous, or errored heads. `--repo DIR` selects the checkout
+and `--db FILE` selects a non-default database.
+
 Request workdirs created before the owner-only change keep their old modes until they
 are written again. After upgrading and restarting, preview and apply the one-time repair:
 
@@ -932,7 +951,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2211 vitest cases: 1423 server cases across 72 files (state machine,
+`npm test` runs 2226 vitest cases: 1438 server cases across 73 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

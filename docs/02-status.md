@@ -238,7 +238,12 @@ built and vended by the brain; real-CLI verification is still pending.
   repair so a readable database owned by another user can be inspected; `--apply` opens
   read-write, tightens the database and sidecars, and writes the row updates. With
   `--prune-orphans` it also archives orphan `sbox/*` refs under `refs/sbox-pruned/`
-  before deleting them; checked-out orphans are skipped.
+  before deleting them; checked-out orphans are skipped. Remote `aps/*`, `impl/*`, and
+  `sbox/*` heads are classified by `npm run prune:branches`: dry-run by default, it
+  links branch names to request rows, proves ancestry against `origin/main`, and prints
+  a table plus JSON summary without writing the database. With `--apply` it deletes only
+  merged heads linked to `done`/`dropped` requests, after rechecking worktree, open PR,
+  request state, remote head, and `origin/main` and using a normal non-force push.
 - Request workdirs: `npm run repair:permissions` tightens existing `requests/` dirs to
   `0700` and session/transcript/harness config files to `0600` (dry run by default;
   `--apply` to change). It never recurses into `cwd/` checkouts and refuses a symlinked
@@ -640,7 +645,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2226 vitest cases (one environmental root-skip): 1438 server across 73 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

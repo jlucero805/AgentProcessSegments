@@ -1087,7 +1087,11 @@ defaults.
   read-write, tightens the database and sidecars to `0600`, and writes the row updates.
   The same command also reports orphan
   `sbox/*` refs with no request row, and with `--prune-orphans` archives their tips under
-  `refs/sbox-pruned/` before deleting the branch.
+  `refs/sbox-pruned/` before deleting the branch. Remote `aps/*`, `impl/*`, and `sbox/*`
+  heads are handled separately by `npm run prune:branches`: its dry-run inventory links
+  names to request rows and proves containment in `origin/main` while reading the
+  database read-only, and `--apply` deletes only merged terminal-linked heads after
+  re-proving each branch's safety gate.
 - **Workdirs:** `~/.agent-process-segments/requests/<id>/` holds `transcript.json`,
   `session.json` (`{harness, sessionId}`), and the harness-specific config
   (`mcp-config.json` or `opencode/opencode.json`). The `requests/` parent and each

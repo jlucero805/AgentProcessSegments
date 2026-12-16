@@ -58,16 +58,24 @@ export interface TimeoutOffender {
  * Spawn detection follows direct `node:child_process`/`node-pty`/`runProcess`/`makeApp`
  * calls, same-file wrappers, relative imports/re-exports under `src/server`, class
  * constructors and methods reached through constructed instances, local helper
- * aliases, and direct `util.promisify(<spawn API>)` bindings. A function that
- * constructs a class with spawn-capable methods is also treated as spawn-capable, so a
- * test using a daemon or store factory is covered. Test registrations resolve same-file
- * aliases such as `const posixIt = it.skipIf(...)`.
+ * aliases, and direct `util.promisify(<spawn API>)` bindings. It also follows callback
+ * defaults and nullish aliases (`git = runGit`, `input.git ?? runGit`) through local
+ * positional or object-property forwarding at each call site, using the default for
+ * omitted/undefined values and not attributing it when a known non-spawning callback
+ * is supplied. Unresolved callbacks remain conservative when they may select a
+ * spawning default. A function that constructs a class with spawn-capable methods is
+ * also treated as spawn-capable, so a test using a daemon or store factory is covered.
+ * Test registrations resolve same-file aliases such as
+ * `const posixIt = it.skipIf(...)`.
  *
- * Arbitrary higher-order passing (callbacks passed to a helper or promisifying an API
- * through a computed/aliased expression), reflection/dynamic dispatch, computed method
- * names, object-literal methods, third-party module internals, imported/modifier
+ * Resolving higher-order callback flows beyond those local chains (callbacks returned
+ * from calls or passed through third-party wrappers, or promisifying through a
+ * computed/aliased expression), reflection/dynamic dispatch, computed method names,
+ * object-literal methods, third-party module internals, imported/modifier
  * test-registration aliases, and assignments after declaration stay out of static
- * reach. The four integration files are covered wholesale regardless of body.
+ * reach; an unresolved callback can still be treated conservatively when a spawning
+ * default may apply. The four integration files are covered wholesale regardless of
+ * body.
  */
 const PTY_MODULES = new Set(['node-pty']);
 const PTY_SPAWN_APIS = new Set(['spawn']);
@@ -221,6 +229,8 @@ interface Analysis {
   capable: Set<ts.Symbol>;
   /** Class symbols whose own constructor body reaches a spawn. */
   constructorCapable: Set<ts.Symbol>;
+  /** Callables that invoke or forward a callback parameter and need call-site analysis. */
+  callDependent: Set<ts.Symbol>;
 }
 
 interface Callables {
@@ -451,7 +461,7 @@ function collectCallables(program: ts.Program, checker: ts.TypeChecker): Callabl
 }
 
 /** Whether a node calls a spawn API, constructs a spawning class, or reaches a capable wrapper. */
-function nodeReachesSpawn(
+function nodeReachesSpawnBase(
   node: ts.Node,
   analysis: Analysis,
   constructCapableClasses: boolean,
@@ -505,6 +515,7 @@ function analyzeProgram(program: ts.Program, checker: ts.TypeChecker): Analysis 
     spawnNames: spawnNamesByFile,
     capable: new Set(),
     constructorCapable: new Set(),
+    callDependent: new Set(),
   };
 
   let changed = true;
@@ -512,7 +523,7 @@ function analyzeProgram(program: ts.Program, checker: ts.TypeChecker): Analysis 
     changed = false;
     for (const [symbol, nodes] of bodies) {
       if (analysis.capable.has(symbol)) continue;
-      if (nodes.some((body) => nodeReachesSpawn(body, analysis, true))) {
+      if (nodes.some((body) => nodeReachesSpawnBase(body, analysis, true))) {
         analysis.capable.add(symbol);
         if (classes.has(symbol)) analysis.constructorCapable.add(symbol);
         changed = true;
@@ -526,7 +537,623 @@ function analyzeProgram(program: ts.Program, checker: ts.TypeChecker): Analysis 
       }
     }
   }
+
+  let dependentChanged = true;
+  while (dependentChanged) {
+    dependentChanged = false;
+    for (const [symbol, nodes] of bodies) {
+      if (analysis.callDependent.has(symbol)) continue;
+      if (nodes.some((body) => bodyNeedsCallAnalysis(body, analysis))) {
+        analysis.callDependent.add(symbol);
+        dependentChanged = true;
+      }
+    }
+  }
   return analysis;
+}
+
+function bodyContent(node: ts.Node): ts.Node {
+  if (
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isConstructorDeclaration(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node)
+  ) {
+    return node.body ?? node;
+  }
+  return node;
+}
+
+function collectBindingSymbols(
+  name: ts.BindingName,
+  checker: ts.TypeChecker,
+  symbols: Set<ts.Symbol>,
+): void {
+  if (ts.isIdentifier(name)) {
+    const symbol = checker.getSymbolAtLocation(name);
+    if (symbol !== undefined) symbols.add(symbol);
+    return;
+  }
+  for (const element of name.elements) {
+    if (ts.isBindingElement(element)) {
+      collectBindingSymbols(element.name, checker, symbols);
+    } else if (ts.isOmittedExpression(element)) {
+      continue;
+    }
+  }
+}
+
+function expressionMentionsSymbols(
+  expression: ts.Node,
+  symbols: ReadonlySet<ts.Symbol>,
+  checker: ts.TypeChecker,
+): boolean {
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (ts.isIdentifier(node)) {
+      const symbol = checker.getSymbolAtLocation(node);
+      if (symbol !== undefined && symbols.has(symbol)) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(expression);
+  return found;
+}
+
+function isPropertyLikeSymbol(symbol: ts.Symbol | undefined): boolean {
+  if (symbol === undefined) return false;
+  const declarations = symbol.declarations ?? [];
+  if (declarations.length === 0) return false;
+  return declarations.some(
+    (declaration) =>
+      ts.isPropertySignature(declaration) ||
+      ts.isPropertyDeclaration(declaration) ||
+      ts.isPropertyAssignment(declaration) ||
+      ts.isShorthandPropertyAssignment(declaration),
+  );
+}
+
+function calleeRootedInSymbols(
+  expression: ts.Expression,
+  symbols: ReadonlySet<ts.Symbol>,
+  checker: ts.TypeChecker,
+): boolean {
+  const unwrapped = unwrapExpression(expression);
+  if (ts.isIdentifier(unwrapped)) {
+    const symbol = checker.getSymbolAtLocation(unwrapped);
+    return symbol !== undefined && symbols.has(symbol);
+  }
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    if (!isPropertyLikeSymbol(checker.getSymbolAtLocation(unwrapped.name))) return false;
+    return calleeRootedInSymbols(unwrapped.expression, symbols, checker);
+  }
+  if (ts.isElementAccessExpression(unwrapped)) {
+    return calleeRootedInSymbols(unwrapped.expression, symbols, checker);
+  }
+  if (ts.isBinaryExpression(unwrapped)) {
+    return (
+      calleeRootedInSymbols(unwrapped.left, symbols, checker) ||
+      calleeRootedInSymbols(unwrapped.right, symbols, checker)
+    );
+  }
+  if (ts.isConditionalExpression(unwrapped)) {
+    return (
+      calleeRootedInSymbols(unwrapped.condition, symbols, checker) ||
+      calleeRootedInSymbols(unwrapped.whenTrue, symbols, checker) ||
+      calleeRootedInSymbols(unwrapped.whenFalse, symbols, checker)
+    );
+  }
+  return false;
+}
+
+/** Whether a callable directly invokes a callback parameter or calls a callback-dependent helper. */
+function bodyNeedsCallAnalysis(body: ts.Node, analysis: Analysis): boolean {
+  const content = bodyContent(body);
+  const callbackSymbols = new Set<ts.Symbol>();
+  const parameters = functionParameters(body) ?? [];
+  for (const parameter of parameters) {
+    collectBindingSymbols(parameter.name, analysis.checker, callbackSymbols);
+  }
+  if (callbackSymbols.size === 0) return false;
+
+  const declarations: ts.VariableDeclaration[] = [];
+  const collectDeclarations = (node: ts.Node): void => {
+    if (
+      node !== content &&
+      (ts.isFunctionDeclaration(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isArrowFunction(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isClassLike(node))
+    ) {
+      return;
+    }
+    if (ts.isVariableDeclaration(node)) declarations.push(node);
+    ts.forEachChild(node, collectDeclarations);
+  };
+  collectDeclarations(content);
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const declaration of declarations) {
+      if (
+        declaration.initializer === undefined ||
+        !expressionMentionsSymbols(declaration.initializer, callbackSymbols, analysis.checker)
+      ) {
+        continue;
+      }
+      const before = callbackSymbols.size;
+      collectBindingSymbols(declaration.name, analysis.checker, callbackSymbols);
+      if (callbackSymbols.size !== before) changed = true;
+    }
+  }
+
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (
+      (node !== content &&
+        (ts.isFunctionDeclaration(node) ||
+          ts.isFunctionExpression(node) ||
+          ts.isArrowFunction(node) ||
+          ts.isMethodDeclaration(node) ||
+          ts.isClassLike(node))) ||
+      ts.isClassLike(node)
+    ) {
+      return;
+    }
+    if (ts.isCallExpression(node)) {
+      const target = targetForExpression(analysis, node.expression);
+      if (target !== undefined && analysis.callDependent.has(target)) {
+        found = true;
+        return;
+      }
+      if (
+        (target === undefined || !analysis.bodies.has(target)) &&
+        calleeRootedInSymbols(node.expression, callbackSymbols, analysis.checker)
+      ) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(content);
+  return found;
+}
+
+interface AbstractValue {
+  /** Local/imported function symbols this value may name. */
+  symbols: Set<ts.Symbol>;
+  /** Inline functions or other values known to spawn when invoked. */
+  spawnCapable: boolean;
+  /** A value whose callback identity cannot be resolved. */
+  unknown: boolean;
+  /** An unresolved non-callback value such as a call result or opaque object. */
+  opaque: boolean;
+  mayBeUndefined: boolean;
+  /** Whether this is a known object shape whose missing properties are undefined. */
+  object: boolean;
+  props: Map<string, AbstractValue>;
+}
+
+type CallbackEnv = Map<ts.Symbol, AbstractValue>;
+
+interface CallAnalysisState {
+  activeNodes: Set<ts.Node>;
+}
+
+function abstractValue(overrides: Partial<AbstractValue> = {}): AbstractValue {
+  return {
+    symbols: overrides.symbols ?? new Set(),
+    spawnCapable: overrides.spawnCapable ?? false,
+    unknown: overrides.unknown ?? false,
+    opaque: overrides.opaque ?? false,
+    mayBeUndefined: overrides.mayBeUndefined ?? false,
+    object: overrides.object ?? false,
+    props: overrides.props ?? new Map(),
+  };
+}
+
+function undefinedValue(): AbstractValue {
+  return abstractValue({ mayBeUndefined: true });
+}
+
+function unknownCallbackValue(): AbstractValue {
+  return abstractValue({ unknown: true, mayBeUndefined: true });
+}
+
+function opaqueValue(): AbstractValue {
+  return abstractValue({ opaque: true, mayBeUndefined: true });
+}
+
+function symbolValue(symbol: ts.Symbol): AbstractValue {
+  return abstractValue({ symbols: new Set([symbol]) });
+}
+
+function unionValues(values: readonly AbstractValue[]): AbstractValue {
+  const result = abstractValue();
+  for (const value of values) {
+    for (const symbol of value.symbols) result.symbols.add(symbol);
+    result.spawnCapable ||= value.spawnCapable;
+    result.unknown ||= value.unknown;
+    result.opaque ||= value.opaque;
+    result.mayBeUndefined ||= value.mayBeUndefined;
+    result.object ||= value.object;
+    for (const [key, prop] of value.props) {
+      const existing = result.props.get(key);
+      result.props.set(key, existing === undefined ? prop : unionValues([existing, prop]));
+    }
+  }
+  return result;
+}
+
+function propertyNameText(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) {
+    return name.text;
+  }
+  return undefined;
+}
+
+function propertyValue(value: AbstractValue, key: string): AbstractValue {
+  const known = value.props.get(key);
+  if (known !== undefined) {
+    return value.unknown ? unionValues([known, unknownCallbackValue()]) : known;
+  }
+  if (value.object && !value.unknown && !value.opaque) return undefinedValue();
+  if (value.unknown) return unknownCallbackValue();
+  return abstractValue();
+}
+
+function evaluateExpression(
+  expression: ts.Expression,
+  env: CallbackEnv,
+  analysis: Analysis,
+): AbstractValue {
+  const unwrapped = unwrapExpression(expression);
+
+  if (ts.isIdentifier(unwrapped)) {
+    if (unwrapped.text === 'undefined') return undefinedValue();
+    const symbol = analysis.checker.getSymbolAtLocation(unwrapped);
+    if (symbol !== undefined && env.has(symbol)) return env.get(symbol)!;
+    const target = targetForExpression(analysis, unwrapped);
+    if (
+      target !== undefined &&
+      (analysis.bodies.has(target) || analysis.capable.has(target))
+    ) {
+      return symbolValue(target);
+    }
+    return abstractValue();
+  }
+
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    return propertyValue(
+      evaluateExpression(unwrapped.expression, env, analysis),
+      unwrapped.name.text,
+    );
+  }
+
+  if (ts.isElementAccessExpression(unwrapped)) {
+    const argument = unwrapped.argumentExpression;
+    if (argument !== undefined && ts.isStringLiteralLike(argument)) {
+      return propertyValue(
+        evaluateExpression(unwrapped.expression, env, analysis),
+        argument.text,
+      );
+    }
+    return unknownCallbackValue();
+  }
+
+  if (ts.isObjectLiteralExpression(unwrapped)) {
+    let unknown = false;
+    const props = new Map<string, AbstractValue>();
+    for (const property of unwrapped.properties) {
+      if (ts.isPropertyAssignment(property)) {
+        const key = propertyNameText(property.name);
+        if (key === undefined) unknown = true;
+        else props.set(key, evaluateExpression(property.initializer, env, analysis));
+      } else if (ts.isShorthandPropertyAssignment(property)) {
+        const valueSymbol = analysis.checker.getShorthandAssignmentValueSymbol(property);
+        props.set(
+          property.name.text,
+          valueSymbol !== undefined && env.has(valueSymbol)
+            ? env.get(valueSymbol)!
+            : evaluateExpression(property.name, env, analysis),
+        );
+      } else if (ts.isSpreadAssignment(property)) {
+        unknown = true;
+      } else if (ts.isMethodDeclaration(property) && property.body !== undefined) {
+        const key = propertyNameText(property.name);
+        if (key === undefined) unknown = true;
+        else {
+          props.set(
+            key,
+            abstractValue({
+              spawnCapable: nodeReachesSpawnBase(property.body, analysis, false),
+            }),
+          );
+        }
+      }
+    }
+    return abstractValue({ object: true, unknown, props });
+  }
+
+  if (ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)) {
+    return abstractValue({
+      spawnCapable: nodeReachesSpawnBase(unwrapped.body, analysis, false),
+    });
+  }
+
+  if (ts.isBinaryExpression(unwrapped)) {
+    const operator = unwrapped.operatorToken.kind;
+    if (
+      operator === ts.SyntaxKind.QuestionQuestionToken ||
+      operator === ts.SyntaxKind.BarBarToken
+    ) {
+      const left = evaluateExpression(unwrapped.left, env, analysis);
+      const right = evaluateExpression(unwrapped.right, env, analysis);
+      if (operator === ts.SyntaxKind.QuestionQuestionToken) {
+        return left.mayBeUndefined ? unionValues([left, right]) : left;
+      }
+      const knownTruthy =
+        left.symbols.size > 0 || left.spawnCapable || left.object;
+      return left.mayBeUndefined || left.unknown || !knownTruthy
+        ? unionValues([left, right])
+        : left;
+    }
+  }
+
+  if (ts.isConditionalExpression(unwrapped)) {
+    return unionValues([
+      evaluateExpression(unwrapped.whenTrue, env, analysis),
+      evaluateExpression(unwrapped.whenFalse, env, analysis),
+    ]);
+  }
+
+  if (
+    ts.isNumericLiteral(unwrapped) ||
+    ts.isStringLiteralLike(unwrapped) ||
+    unwrapped.kind === ts.SyntaxKind.TrueKeyword ||
+    unwrapped.kind === ts.SyntaxKind.FalseKeyword ||
+    unwrapped.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isPrefixUnaryExpression(unwrapped) &&
+      ts.isNumericLiteral(unwrapped.operand))
+  ) {
+    return abstractValue();
+  }
+
+  if (ts.isCallExpression(unwrapped) || ts.isNewExpression(unwrapped)) {
+    return opaqueValue();
+  }
+
+  return opaqueValue();
+}
+
+function bindPattern(
+  pattern: ts.BindingName,
+  value: AbstractValue,
+  env: CallbackEnv,
+  analysis: Analysis,
+): void {
+  if (ts.isIdentifier(pattern)) {
+    const symbol = analysis.checker.getSymbolAtLocation(pattern);
+    if (symbol !== undefined) env.set(symbol, value);
+    return;
+  }
+  if (!ts.isObjectBindingPattern(pattern)) return;
+
+  for (const element of pattern.elements) {
+    if (element.dotDotDotToken !== undefined) continue;
+    const key =
+      element.propertyName !== undefined
+        ? propertyNameText(element.propertyName)
+        : ts.isIdentifier(element.name) ||
+            ts.isStringLiteralLike(element.name) ||
+            ts.isNumericLiteral(element.name)
+          ? element.name.text
+          : undefined;
+    let prop = key === undefined ? unknownCallbackValue() : propertyValue(value, key);
+    if (element.initializer !== undefined && prop.mayBeUndefined) {
+      prop = unionValues([prop, evaluateExpression(element.initializer, env, analysis)]);
+    }
+    bindPattern(element.name, prop, env, analysis);
+  }
+}
+
+function functionParameters(node: ts.Node): readonly ts.ParameterDeclaration[] | undefined {
+  if (
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isConstructorDeclaration(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node)
+  ) {
+    return node.parameters;
+  }
+  return undefined;
+}
+
+function bindCallParameters(
+  bodyNode: ts.Node,
+  args: readonly AbstractValue[],
+  analysis: Analysis,
+): CallbackEnv {
+  const env: CallbackEnv = new Map();
+  const parameters = functionParameters(bodyNode) ?? [];
+  parameters.forEach((parameter, index) => {
+    let value: AbstractValue;
+    if (parameter.dotDotDotToken !== undefined) {
+      value = unknownCallbackValue();
+    } else if (index < args.length) {
+      value = args[index]!;
+    } else {
+      value = undefinedValue();
+    }
+    if (parameter.initializer !== undefined && value.mayBeUndefined) {
+      value = unionValues([
+        value,
+        evaluateExpression(parameter.initializer, env, analysis),
+      ]);
+    }
+    bindPattern(parameter.name, value, env, analysis);
+  });
+  return env;
+}
+
+function expressionRootedInEnv(
+  expression: ts.Expression,
+  env: CallbackEnv,
+  analysis: Analysis,
+): boolean {
+  const unwrapped = unwrapExpression(expression);
+  if (ts.isIdentifier(unwrapped)) {
+    const symbol = analysis.checker.getSymbolAtLocation(unwrapped);
+    return symbol !== undefined && env.has(symbol);
+  }
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    if (
+      !isPropertyLikeSymbol(analysis.checker.getSymbolAtLocation(unwrapped.name))
+    ) {
+      return false;
+    }
+    return expressionRootedInEnv(unwrapped.expression, env, analysis);
+  }
+  if (ts.isElementAccessExpression(unwrapped)) {
+    return expressionRootedInEnv(unwrapped.expression, env, analysis);
+  }
+  if (ts.isBinaryExpression(unwrapped)) {
+    return (
+      expressionRootedInEnv(unwrapped.left, env, analysis) ||
+      expressionRootedInEnv(unwrapped.right, env, analysis)
+    );
+  }
+  if (ts.isConditionalExpression(unwrapped)) {
+    return (
+      expressionRootedInEnv(unwrapped.condition, env, analysis) ||
+      expressionRootedInEnv(unwrapped.whenTrue, env, analysis) ||
+      expressionRootedInEnv(unwrapped.whenFalse, env, analysis)
+    );
+  }
+  return false;
+}
+
+function callableReachesSpawn(
+  symbol: ts.Symbol,
+  args: readonly AbstractValue[],
+  callNode: ts.Node,
+  analysis: Analysis,
+  state: CallAnalysisState,
+): boolean {
+  if (analysis.capable.has(symbol)) return true;
+  if (!analysis.callDependent.has(symbol)) return false;
+  const bodies = analysis.bodies.get(symbol);
+  if (bodies === undefined || state.activeNodes.has(callNode)) return false;
+  state.activeNodes.add(callNode);
+  try {
+    for (const body of bodies) {
+      const env = bindCallParameters(body, args, analysis);
+      if (nodeWithEnvReachesSpawn(body, env, analysis, state, false)) return true;
+    }
+    return false;
+  } finally {
+    state.activeNodes.delete(callNode);
+  }
+}
+
+function callValueReachesSpawn(
+  value: AbstractValue,
+  args: readonly AbstractValue[],
+  callNode: ts.CallExpression,
+  analysis: Analysis,
+  state: CallAnalysisState,
+): boolean {
+  if (value.unknown || value.spawnCapable) return true;
+  for (const symbol of value.symbols) {
+    if (callableReachesSpawn(symbol, args, callNode, analysis, state)) return true;
+  }
+  return false;
+}
+
+function callReachesSpawn(
+  call: ts.CallExpression,
+  env: CallbackEnv,
+  analysis: Analysis,
+  state: CallAnalysisState,
+): boolean {
+  const names = analysis.spawnNames.get(call.getSourceFile());
+  if (names !== undefined && isSpawnCall(call, names)) return true;
+
+  const args = call.arguments.map((argument) =>
+    evaluateExpression(argument, env, analysis),
+  );
+  const target = targetForExpression(analysis, call.expression);
+  if (target !== undefined) {
+    if (analysis.capable.has(target)) return true;
+    if (analysis.bodies.has(target)) {
+      return callableReachesSpawn(target, args, call, analysis, state);
+    }
+  }
+
+  if (expressionRootedInEnv(call.expression, env, analysis)) {
+    const value = evaluateExpression(call.expression, env, analysis);
+    if (callValueReachesSpawn(value, args, call, analysis, state)) return true;
+  }
+  return false;
+}
+
+/** Call-site-aware spawn check used for test bodies and resolved helper invocations. */
+function nodeWithEnvReachesSpawn(
+  node: ts.Node,
+  env: CallbackEnv,
+  analysis: Analysis,
+  state: CallAnalysisState,
+  constructCapableClasses: boolean,
+): boolean {
+  if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
+    const initializer = unwrapExpression(node.initializer);
+    let value = evaluateExpression(initializer, env, analysis);
+    if (
+      ts.isIdentifier(node.name) &&
+      (ts.isArrowFunction(initializer) ||
+        ts.isFunctionExpression(initializer) ||
+        ts.isClassExpression(initializer))
+    ) {
+      const symbol = analysis.checker.getSymbolAtLocation(node.name);
+      if (symbol !== undefined) value = unionValues([value, symbolValue(symbol)]);
+    }
+    bindPattern(node.name, value, env, analysis);
+  }
+
+  if (ts.isCallExpression(node)) {
+    if (callReachesSpawn(node, env, analysis, state)) return true;
+  } else if (ts.isNewExpression(node)) {
+    const target = targetForExpression(analysis, node.expression);
+    if (
+      target !== undefined &&
+      (analysis.constructorCapable.has(target) ||
+        (constructCapableClasses && analysis.capable.has(target)))
+    ) {
+      return true;
+    }
+  }
+
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (!found && nodeWithEnvReachesSpawn(child, env, analysis, state, constructCapableClasses)) {
+      found = true;
+    }
+  });
+  return found;
 }
 
 function bodySpawns(
@@ -535,11 +1162,17 @@ function bodySpawns(
 ): boolean {
   if (expression === undefined) return false;
   const unwrapped = unwrapExpression(expression);
+  const state: CallAnalysisState = { activeNodes: new Set() };
   if (!ts.isArrowFunction(unwrapped) && !ts.isFunctionExpression(unwrapped)) {
     const target = targetForExpression(analysis, unwrapped);
-    if (target !== undefined && analysis.capable.has(target)) return true;
+    if (target !== undefined) {
+      if (analysis.capable.has(target)) return true;
+      if (analysis.bodies.has(target)) {
+        return callableReachesSpawn(target, [], unwrapped, analysis, state);
+      }
+    }
   }
-  return nodeReachesSpawn(unwrapped, analysis, false);
+  return nodeWithEnvReachesSpawn(unwrapped, new Map(), analysis, state, false);
 }
 
 function buildRegistration(
@@ -1093,6 +1726,78 @@ describe('server test timeout source guard', () => {
     );
 
     expect(offenders).toEqual([]);
+  });
+
+  it('attributes defaulted and forwarded callback parameters without flagging fake runners', () => {
+    const offenders = scanSources(
+      new Map([
+        [
+          'fixture.test.ts',
+          [
+            "import { runProcess } from './run-process.js';",
+            "import { it } from 'vitest';",
+            'type Runner = (repo: string) => Promise<unknown>;',
+            "async function defaultRunner() { await runProcess('git', ['status']); }",
+            'async function fakeGit() { return ""; }',
+            'function prepareRepo(repo: string, git: Runner = defaultRunner) { return git(repo); }',
+            'function decideLegacyRow(input: { repo: string; git?: Runner }) {',
+            '  const git = input.git ?? defaultRunner;',
+            '  return git(input.repo);',
+            '}',
+            'function migrateRepo(input: { repo: string; git?: Runner }) {',
+            '  const git = input.git ?? defaultRunner;',
+            '  return decideLegacyRow({ repo: input.repo, git });',
+            '}',
+            'function retireLegacyBranch(input: { repo: string; git?: Runner }) {',
+            '  const git = input.git ?? defaultRunner;',
+            '  return prepareRepo(input.repo, git);',
+            '}',
+            'function positional(input: { repo: string; git?: Runner }) {',
+            '  const git = input.git || defaultRunner;',
+            '  return prepareRepo(input.repo, git);',
+            '}',
+            'function migrateHop(input: { repo: string; git?: Runner }) { return migrateRepo(input); }',
+            'function unknownGit(): Runner { return JSON.parse("null") as Runner; }',
+            'function cycleA(input: { repo: string; git?: Runner }): Promise<unknown> {',
+            '  return cycleB(input);',
+            '}',
+            'function cycleB(input: { repo: string; git?: Runner }): Promise<unknown> {',
+            '  return input.git === undefined ? cycleA(input) : input.git(input.repo);',
+            '}',
+            "it('default positional', () => prepareRepo('r'));",
+            "it('explicit undefined positional', () => prepareRepo('r', undefined));",
+            "it('default object property', () => migrateRepo({ repo: 'r' }));",
+            "it('explicit undefined property', () => decideLegacyRow({ repo: 'r', git: undefined }));",
+            "it('or fallback', () => positional({ repo: 'r' }));",
+            "it('multi hop', () => migrateHop({ repo: 'r' }));",
+            "it('default retire helper', () => retireLegacyBranch({ repo: 'r' }));",
+            "it('unresolved value', () => prepareRepo('r', unknownGit()));",
+            "it('fake object property', () => migrateRepo({ repo: 'r', git: fakeGit }));",
+            "it('fake positional', () => prepareRepo('r', fakeGit));",
+            "it('fake or fallback', () => positional({ repo: 'r', git: fakeGit }));",
+            "it('fake through helper', () => migrateHop({ repo: 'r', git: fakeGit }));",
+            "it('fake retire helper', () => retireLegacyBranch({ repo: 'r', git: fakeGit }));",
+            "it('fake cycle', () => cycleA({ repo: 'r', git: fakeGit }));",
+            "it('bounded default', () => prepareRepo('r'), 30_000);",
+          ].join('\n'),
+        ],
+        [
+          'run-process.ts',
+          'export async function runProcess() { return ""; }',
+        ],
+      ]),
+    );
+
+    expect(offenders.map((offender) => offender.title)).toEqual([
+      'default positional',
+      'explicit undefined positional',
+      'default object property',
+      'explicit undefined property',
+      'or fallback',
+      'multi hop',
+      'default retire helper',
+      'unresolved value',
+    ]);
   });
 
   it('accepts positive literals and constants but rejects non-bounds', () => {

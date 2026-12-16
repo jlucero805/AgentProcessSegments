@@ -204,7 +204,6 @@ describe('legacy branch migration', () => {
     expect(branchTip(repo, branchName(id))).not.toBeNull();
   }, 30_000);
 
-  // migrateRepo defaults to a spawning git runner, but a missing repo returns before using it.
   it('reports a missing repo without aborting other repositories', async () => {
     const absent = path.join(tempDir(), 'missing');
     const entries = await migrateRepo({
@@ -475,7 +474,6 @@ describe('single-row legacy branch retirement', () => {
     expect(branchTip(repo, legacyBranchName(id))).not.toBeNull();
   }, 30_000);
 
-  // retireLegacyBranch defaults to a spawning git runner, but a missing repo returns early.
   it('reports a missing repo without throwing', async () => {
     const absent = path.join(tempDir(), 'missing');
     const entry = await retireLegacyBranch({
@@ -801,6 +799,7 @@ describe('legacy branch CLI helpers', () => {
         check.close();
       }
     },
+    30_000,
   );
 
   it.skipIf(process.platform === 'win32')(
@@ -830,6 +829,7 @@ describe('legacy branch CLI helpers', () => {
         check.close();
       }
     },
+    30_000,
   );
 });
 

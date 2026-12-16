@@ -306,11 +306,17 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   test. It resolves same-file test-registration aliases such as
   `const posixIt = it.skipIf(...)` and follows local `src/server` imports/re-exports and
   class wrappers transitively. It also treats a direct local
-  `util.promisify(<spawn API>)` binding as spawning. Arbitrary higher-order passing
-  (such as callbacks, or promisifying through a computed/aliased expression),
-  reflection/dynamic dispatch, computed method names, object-literal methods,
-  third-party module internals, imported/modifier test aliases, and assignments after
-  declaration remain out of reach.
+  `util.promisify(<spawn API>)` binding as spawning. Callback defaults and nullish
+  aliases (`git = runGit`, `input.git ?? runGit`) are followed through local positional
+  or object-property forwarding at each call site: omitted/undefined values use the
+  default, while a known non-spawning callback such as an injected fake runner does not
+  inherit it. Unresolved callbacks remain conservative when they may select a spawning
+  default. Resolving higher-order callback flows beyond those local chains (callbacks
+  returned from calls or passed through third-party wrappers, or promisifying through a
+  computed/aliased expression), reflection/dynamic dispatch, computed method names,
+  object-literal methods, third-party module internals, imported/modifier test aliases,
+  and assignments after declaration remain out of reach; an unresolved callback can
+  still be treated conservatively when a spawning default may apply.
 - **A host may run `umask 0077`.** Test fixtures must not rely on `mkdirSync` defaults:
   force every directory and file mode with an explicit `chmod` so the suite passes under
   both `022` and `077`. `src/server/test/repair-fixtures.ts` owns the shared repair

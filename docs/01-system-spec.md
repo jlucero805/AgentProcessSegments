@@ -1087,7 +1087,11 @@ defaults.
   read-write, tightens the database and sidecars to `0600`, and writes the row updates.
   The same command also reports orphan
   `sbox/*` refs with no request row, and with `--prune-orphans` archives their tips under
-  `refs/sbox-pruned/` before deleting the branch.
+  `refs/sbox-pruned/` before deleting the branch. Automatic retirement and the CLI only
+  match terminal rows whose stored branch is the exact legacy `sbox/<id>` name, plus
+  local orphan `sbox/*` refs; they do not enumerate or prune `aps/*`, `impl/*`, or remote
+  heads. The 2026-12-14 survey found `requests.branch` was NULL for every row. Canonical
+  and task-branch pruning is manual and follows `docs/16-branch-lifecycle.md`.
 - **Workdirs:** `~/.agent-process-segments/requests/<id>/` holds `transcript.json`,
   `session.json` (`{harness, sessionId}`), and the harness-specific config
   (`mcp-config.json` or `opencode/opencode.json`). The `requests/` parent and each
@@ -1403,7 +1407,7 @@ interface Request {
   agentStatus: AgentStatus;
   unchecked: boolean;            // agent finished, human has not opened it since
   hcRunIds: string[];            // provenance (dormant)
-  branch: string | null;         // aps/<id>; legacy sbox/<id> until a terminal cleanup
+  branch: string | null;         // aps/<id>, legacy sbox/<id>, or null; cleanup only matches sbox/<id>
   crUrl: string | null;
   cellId: string | null;         // at most one cell; null means the unfiltered floor
   harness: HarnessId | null;     // explicit override; null inherits cell then brain

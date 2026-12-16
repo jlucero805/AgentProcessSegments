@@ -6,6 +6,12 @@ import { branchName, legacyBranchName } from '../clarify/worktree.js';
 import { isTerminal, type State } from '../domain/request.js';
 import type { ErrorSink } from '../logging/errors.js';
 
+/**
+ * Legacy-only maintenance: terminal rows whose stored branch is exactly
+ * `sbox/<id>`, plus local orphan `sbox/*` refs. This module never enumerates
+ * or prunes `aps/*`, `impl/*`, or remote heads; see `docs/16-branch-lifecycle.md`.
+ */
+
 const exec = promisify(execFile);
 
 /** A request row with only the fields the migration decides on. */

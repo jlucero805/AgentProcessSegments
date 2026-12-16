@@ -576,6 +576,14 @@ sidecars to `0600`, and is the only path that writes the branch rows. List backu
 `git branch <name> <ref>`. Pass `--repo DIR` to limit the run and `--db FILE` to point
 at a non-default database.
 
+That maintenance path operates on local refs only and covers only terminal rows whose
+stored branch is the exact legacy `sbox/<id>` name and local orphan `sbox/*` refs. It
+does not enumerate or prune `aps/*`, `impl/*`, or remote heads; a stored `aps/<id>` row
+or a NULL `requests.branch` is not a candidate. The 2026-12-14 survey found
+`requests.branch` was NULL for every row. Canonical and task-branch pruning is manual:
+see `docs/16-branch-lifecycle.md` for the required ancestry or tree-equality proof and
+audit commands.
+
 Request workdirs created before the owner-only change keep their old modes until they
 are written again. After upgrading and restarting, preview and apply the one-time repair:
 
@@ -823,6 +831,8 @@ internal-only notes below stay out of Help.
 - `docs/14-webhook-payloads.md` receiver-facing webhook bodies, discriminators, and ids
 - `docs/15-security-model.md` the delegated-authentication decision, the exact Host
   allowlist, the same-origin guard, and the threat model
+- `docs/16-branch-lifecycle.md` branch prefix ownership, the legacy `sbox/*` maintenance
+  boundary, and the terminal-head pruning gate
 - `deploy/vps.md` VPS, systemd, and Tailscale runbook
 - `AGENTS.md` handoff: environment traps, invariants, extension recipes, next units
 
@@ -851,9 +861,9 @@ src/server/src
   clarify/stream.ts   pure claude stream-json parser (no process, no disk)
   clarify/transport.ts  the AgentProcess interface harnesses implement
   clarify/prompts.ts  seed, dispatch, finalize, and KB briefs
-  clarify/worktree.ts per-request git worktree on branch aps/<id> (legacy sbox/<id> reused)
+  clarify/worktree.ts per-request git worktree on branch aps/<id> (legacy sbox/<id> reused; only aps/sbox refs are runtime-created)
   clarify/models.ts   model catalog with a cached probe and harness fallback
-  maintenance/legacy-branches.ts  safe sbox -> aps decisions shared by dispose, sweep, CLI
+  maintenance/legacy-branches.ts  legacy sbox -> aps decisions and local orphan sbox cleanup only (no aps/impl prune)
   maintenance/legacy-branch-sweeper.ts  startup/hourly cleanup for leftover terminal refs
   settings.ts         XDG scheduler settings, zod validation, atomic write
   docs/assets.ts      screenshot MIME types shared with the docs link gate

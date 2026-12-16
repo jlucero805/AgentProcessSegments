@@ -238,7 +238,11 @@ built and vended by the brain; real-CLI verification is still pending.
   repair so a readable database owned by another user can be inspected; `--apply` opens
   read-write, tightens the database and sidecars, and writes the row updates. With
   `--prune-orphans` it also archives orphan `sbox/*` refs under `refs/sbox-pruned/`
-  before deleting them; checked-out orphans are skipped.
+  before deleting them; checked-out orphans are skipped. This maintenance path matches
+  only terminal rows whose stored branch is the exact legacy `sbox/<id>` and local
+  orphan `sbox/*` refs; it does not enumerate or prune `aps/*`, `impl/*`, or remote
+  heads. The 2026-12-14 survey found `requests.branch` was NULL for every row.
+  Canonical/task-branch pruning is manual; see `docs/16-branch-lifecycle.md`.
 - Request workdirs: `npm run repair:permissions` tightens existing `requests/` dirs to
   `0700` and session/transcript/harness config files to `0600` (dry run by default;
   `--apply` to change). It never recurses into `cwd/` checkouts and refuses a symlinked

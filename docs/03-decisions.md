@@ -107,8 +107,12 @@ history and reset the master's idle clock). Non-terminal requests, checked-out b
 and diverged pairs are always skipped. Orphan `sbox/*` refs are reported but kept by
 default; `--prune-orphans` archives their tips under `refs/sbox-pruned/` and then deletes
 the branch, and a ref whose id still has any request row is never treated as an orphan.
-A human resolves a diverged pair because committing to either disposition could
-lose work.
+This maintenance path matches only rows whose stored branch is the exact legacy
+`sbox/<id>` and local orphan `sbox/*` refs; it does not enumerate or prune `aps/*`,
+`impl/*`, or remote heads. The 2026-12-14 survey found `requests.branch` was NULL for
+every row. Canonical/task-branch pruning is manual and follows
+`docs/16-branch-lifecycle.md`. A human resolves a diverged pair because committing to
+either disposition could lose work.
 
 ## D8. The user turn is pushed into the parser's transcript
 
@@ -1634,7 +1638,12 @@ pairs are logged, never resolved automatically, and there is no disable setting.
 **Cost.** A terminal transition now performs a few git probes when the row still stores
 a legacy branch; canonical rows do no git work. A persistent divergence logs once per
 hourly sweep until a human resolves it. Orphan `sbox/*` refs have a separate opt-in
-`--prune-orphans` path, and canonical-branch pruning remains separate work.
+`--prune-orphans` path, and canonical-branch pruning remains separate work. The sweeper
+and CLI match only rows whose stored branch is the exact legacy `sbox/<id>` and local
+orphan `sbox/*` refs; `aps/<id>`, `impl/*`, and NULL-branch rows are not candidates, and
+remote heads are never touched. The 2026-12-14 survey found `requests.branch` was NULL
+for every row. Canonical/task-branch pruning is manual and follows
+`docs/16-branch-lifecycle.md`.
 
 ## D73. SQLite database and sidecars are owner-only
 

@@ -42,6 +42,9 @@ digests.
     exact Host allowlist, and the same-origin guard. The orchestration layer does not
     authenticate operators; each harness owns its provider credentials.
     `docs/02-status.md` is the built/not-built authority.
+16. `docs/16-branch-lifecycle.md` is the operator runbook for branch prefix ownership,
+    the legacy `sbox/*` maintenance boundary, and the proof gate for pruning terminal
+    heads.
 
 ## State at handoff
 
@@ -206,9 +209,10 @@ node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs 
 node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to delete
 npm run migrate:paths           # move legacy paths; refuses while a brain unit, process,
                                 # answering health endpoint, or fresh brain lock is present
-npm run migrate:branches        # dry-run/manual recovery for legacy sbox/* refs;
-                                # terminal transitions retire them automatically.
-                                # --prune-orphans also retires refs with no request row
+npm run migrate:branches        # dry-run/manual local recovery for stored legacy
+                                # sbox/<id> rows and local orphan sbox/* refs only;
+                                # never aps/impl or remote heads. Terminal transitions
+                                # retire legacy refs; --prune-orphans includes orphans
 npm run repair:permissions      # tighten old request workdirs (dry run first);
                                 # refuses a symlinked requests/ root
 npm run repair:upgrades         # tighten old upgrade run dirs/snapshots (dry run first)
@@ -727,7 +731,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
    older builds or a transient git failure; cleanup is best-effort and must never fail
    the transition. `npm run migrate:branches` remains the dry-run/manual recovery
    command. Orphan `sbox/*` refs require `--prune-orphans`, are archived under
-   `refs/sbox-pruned/` before deletion, and are never touched while checked out.
+   `refs/sbox-pruned/` before deletion, and are never touched while checked out. This
+   path only matches rows whose stored branch is exactly `sbox/<id>` and local orphan
+   `sbox/*` refs; it does not enumerate or prune `aps/*`, `impl/*`, or remote heads.
+   Canonical/task-branch pruning is manual and follows the proof gate in the
+   [branch lifecycle runbook](docs/16-branch-lifecycle.md).
 8. **Plugins contribute skills and commands only.** `install` strips `hooks`,
    `mcpServers`, `hooks/`, and `.mcp.json`. Never re-add them.
 9. **Guards at the boundary.** zod validates HTTP and MCP input. Repositories trust

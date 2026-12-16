@@ -95,7 +95,6 @@ import { BOARD_COLUMN_LANES, BOARD_COLUMN_SELECTOR } from './e2e/board-columns.m
 import { checkBuildFreshness } from './e2e/build-freshness.mjs';
 import {
   CAPTURE_BROWSER_ARGS,
-  CAPTURE_ENVIRONMENT_FILE_LABEL,
   chromeInstallCommand,
   compareCaptureFingerprints,
   createCaptureFingerprint,
@@ -106,11 +105,11 @@ import {
 } from './e2e/capture-environment.mjs';
 import {
   CHROME_PATH_ENV,
-  DEFAULT_ENVIRONMENT_FILE,
   describeApprovedEnvironmentFailure,
   describeChromeResolutionFailure,
   loadApprovedEnvironment,
   readHostExtras,
+  resolveApprovedEnvironmentFile,
   resolveCaptureChrome,
   writeApprovedEnvironment,
 } from './e2e/capture-chrome.mjs';
@@ -236,8 +235,16 @@ const PLUGIN_SEEDS = Object.freeze([
 
 // The approved environment record names the exact browser this tool pins. It is
 // read before the Puppeteer guard so a first-run install hint names the pinned
-// build instead of "latest".
-const approvedEnvironment = loadApprovedEnvironment();
+// build instead of "latest". APS_CAPTURE_ENVIRONMENT_FILE is a test seam that
+// may select another record file inside the repository, never leave it.
+let recordPath;
+try {
+  recordPath = resolveApprovedEnvironmentFile({ root });
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}
+const approvedEnvironment = loadApprovedEnvironment({ file: recordPath.file });
 const approvedRecord = approvedEnvironment.ok ? approvedEnvironment.record : null;
 
 // The guard runs before the build check so --allow-missing-puppeteer also works
@@ -266,7 +273,9 @@ if (!approvedEnvironment.ok) {
   const bootstrapable =
     guard.acceptEnvironmentChange && approvedEnvironment.reason === 'missing';
   if (!bootstrapable) {
-    for (const line of describeApprovedEnvironmentFailure(approvedEnvironment)) {
+    for (const line of describeApprovedEnvironmentFailure(approvedEnvironment, {
+      label: recordPath.label,
+    })) {
       console.error(line);
     }
     process.exit(1);
@@ -2025,10 +2034,10 @@ async function capture() {
   const mismatches = approvedRecord ? compareCaptureFingerprints(approvedRecord, fingerprint) : [];
   if (!approvedRecord) {
     console.log(
-      `screenshots: no approved environment record yet; this run will create ${CAPTURE_ENVIRONMENT_FILE_LABEL}`,
+      `screenshots: no approved environment record yet; this run will create ${recordPath.label}`,
     );
   } else if (mismatches.length === 0) {
-    console.log(`screenshots: capture environment matches ${CAPTURE_ENVIRONMENT_FILE_LABEL}`);
+    console.log(`screenshots: capture environment matches ${recordPath.label}`);
   } else if (!guard.acceptEnvironmentChange) {
     for (const line of describeEnvironmentMismatches({ approved: approvedRecord, mismatches })) {
       console.error(line);
@@ -2135,11 +2144,11 @@ try {
       if (guard.acceptEnvironmentChange) {
         if (approvedRecord && outcome.mismatches.length === 0) {
           console.log(
-            `screenshots: ${CAPTURE_ENVIRONMENT_FILE_LABEL} already matches this environment`,
+            `screenshots: ${recordPath.label} already matches this environment`,
           );
         } else {
-          writeApprovedEnvironment(outcome.fingerprint);
-          console.log(`updated ${path.relative(root, DEFAULT_ENVIRONMENT_FILE)}`);
+          writeApprovedEnvironment(outcome.fingerprint, { file: recordPath.file });
+          console.log(`updated ${recordPath.label}`);
           console.log(
             '  update README.md with the new pinned archive URL, revision, and sha256 before committing',
           );

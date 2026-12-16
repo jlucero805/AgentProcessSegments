@@ -3,11 +3,20 @@
 // The approved environment record names one exact Chrome for Testing build. This
 // module resolves that build from the Puppeteer cache (or an explicit
 // APS_SCREENSHOT_CHROME_PATH), reads the small set of host details that are
-// recorded for reproduction, and reads/writes the committed JSON. It is the only
-// environment module that touches the filesystem or spawns a command, and it
-// imports @puppeteer/browsers lazily so its tests never load a browser.
+// recorded for reproduction, and reads/writes the committed JSON (or an
+// in-repo file selected by APS_CAPTURE_ENVIRONMENT_FILE for tests). It is the
+// only environment module that touches the filesystem or spawns a command, and
+// it imports @puppeteer/browsers lazily so its tests never load a browser.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +36,7 @@ export const DEFAULT_ENVIRONMENT_FILE = fileURLToPath(
   new URL('./capture-environment.json', import.meta.url),
 );
 export const CHROME_PATH_ENV = 'APS_SCREENSHOT_CHROME_PATH';
+export const ENVIRONMENT_FILE_ENV = 'APS_CAPTURE_ENVIRONMENT_FILE';
 // Every captured glyph is served by a bundled face now, so the record must not
 // claim a host font package. Keep the export so the empty pin is explicit and
 // the fixed record schema still has one place to read it from.
@@ -38,6 +48,105 @@ const require = createRequire(import.meta.url);
 
 function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim() !== '';
+}
+
+function isInsideOrEqual(base, target) {
+  const relative = path.relative(base, target);
+  return (
+    relative === '' ||
+    (relative !== '..' &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative))
+  );
+}
+
+function findExistingAncestor(target, lstat) {
+  let ancestor = target;
+  const suffix = [];
+  for (;;) {
+    try {
+      lstat(ancestor);
+      return { ancestor, suffix };
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) throw error;
+      suffix.unshift(path.basename(ancestor));
+      ancestor = parent;
+    }
+  }
+}
+
+/**
+ * Resolve the approved-environment record path for one capture. The default
+ * stays the committed record; APS_CAPTURE_ENVIRONMENT_FILE is a narrow test
+ * seam that may select another file inside the repository but can never escape
+ * it or name a directory. Existing ancestors are canonicalized so a symlink
+ * cannot redirect the read/write outside the checkout.
+ */
+export function resolveApprovedEnvironmentFile({
+  root,
+  env = process.env,
+  lstat = lstatSync,
+  realpath = realpathSync,
+} = {}) {
+  if (typeof root !== 'string' || root === '') {
+    throw new TypeError('resolveApprovedEnvironmentFile needs a repository root');
+  }
+  let canonicalRoot;
+  try {
+    canonicalRoot = realpath(path.resolve(root));
+  } catch (error) {
+    throw new Error(`screenshots: cannot resolve repository root ${root}: ${error.message}`, {
+      cause: error,
+    });
+  }
+  const configured = env?.[ENVIRONMENT_FILE_ENV];
+  if (configured === undefined) {
+    return { file: DEFAULT_ENVIRONMENT_FILE, label: CAPTURE_ENVIRONMENT_FILE_LABEL };
+  }
+  if (!isNonEmptyString(configured)) {
+    throw new Error(`screenshots: ${ENVIRONMENT_FILE_ENV} must name a file inside the repository`);
+  }
+  const raw = configured.trim();
+  const resolved = path.resolve(canonicalRoot, raw);
+  let found;
+  try {
+    found = findExistingAncestor(resolved, lstat);
+  } catch (error) {
+    throw new Error(`screenshots: ${ENVIRONMENT_FILE_ENV} cannot be resolved: ${error.message}`, {
+      cause: error,
+    });
+  }
+  let canonicalAncestor;
+  try {
+    canonicalAncestor = realpath(found.ancestor);
+  } catch (error) {
+    throw new Error(
+      `screenshots: ${ENVIRONMENT_FILE_ENV} cannot be resolved at ${found.ancestor}: ${error.message}`,
+      { cause: error },
+    );
+  }
+  const canonical = path.join(canonicalAncestor, ...found.suffix);
+  if (!isInsideOrEqual(canonicalRoot, canonical)) {
+    throw new Error(`screenshots: ${ENVIRONMENT_FILE_ENV} must stay inside the repository: ${raw}`);
+  }
+  let stat = null;
+  try {
+    stat = lstat(canonical);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  if (stat?.isDirectory()) {
+    throw new Error(
+      `screenshots: ${ENVIRONMENT_FILE_ENV} must name a file, not a directory: ${raw}`,
+    );
+  }
+  const relative = path.relative(canonicalRoot, canonical);
+  return {
+    file: canonical,
+    label: relative.split(path.sep).join('/'),
+  };
 }
 
 export function defaultCacheDir() {
@@ -148,11 +257,14 @@ export function writeApprovedEnvironment(
  * bootstrapped, so its hint prints the full accept command with both archive
  * flags; an unreadable or invalid record is always a restore.
  */
-export function describeApprovedEnvironmentFailure(result) {
+export function describeApprovedEnvironmentFailure(
+  result,
+  { label = CAPTURE_ENVIRONMENT_FILE_LABEL } = {},
+) {
   if (result.reason === 'missing') {
     return [
-      `screenshots: ${CAPTURE_ENVIRONMENT_FILE_LABEL} is missing`,
-      `  restore the committed record: git checkout -- ${CAPTURE_ENVIRONMENT_FILE_LABEL}`,
+      `screenshots: ${label} is missing`,
+      `  restore the committed record: git checkout -- ${label}`,
       '  or bootstrap a new record on this host deliberately (recaptures every image),',
       "  supplying the new browser's archive revision and checksum:",
       `    ${formatAcceptEnvironmentCommand({ archiveFlags: true })}`,
@@ -160,15 +272,15 @@ export function describeApprovedEnvironmentFailure(result) {
   }
   if (result.reason === 'invalid') {
     return [
-      `screenshots: ${CAPTURE_ENVIRONMENT_FILE_LABEL} is not a usable approved environment`,
+      `screenshots: ${label} is not a usable approved environment`,
       `  ${result.error?.message ?? 'unknown validation error'}`,
       '  restore the committed record; --accept-environment-change will not overwrite it',
     ];
   }
   return [
-    `screenshots: could not read ${CAPTURE_ENVIRONMENT_FILE_LABEL}`,
+    `screenshots: could not read ${label}`,
     `  ${result.error?.code ?? 'unknown read error'}`,
-    `  restore the committed record: git checkout -- ${CAPTURE_ENVIRONMENT_FILE_LABEL}`,
+    `  restore the committed record: git checkout -- ${label}`,
   ];
 }
 

@@ -173,6 +173,63 @@ describe('Board', () => {
     window.localStorage.clear();
   });
 
+  it('still applies lane reorders for the mount when saving the order throws', async () => {
+    installFetch([]);
+    const onError = vi.fn();
+    window.localStorage.clear();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+
+    try {
+      render(<Board cellId={null} onOpen={() => {}} onError={onError} />);
+      await screen.findByTestId('column-intake');
+      const handle = screen.getByTestId('column-handle-review');
+
+      const transfer = fakeDataTransfer();
+      fireEvent.dragStart(handle, { dataTransfer: transfer });
+      fireEvent.drop(screen.getByTestId('column-intake'), { dataTransfer: transfer });
+
+      await waitFor(() =>
+        expect(readOrder()).toEqual([
+          'review',
+          'intake',
+          'clarify',
+          'dispatch',
+          'merge',
+          'finalize',
+        ]),
+      );
+      expect(setItem).toHaveBeenLastCalledWith(
+        'aps-board-column-order:v1',
+        JSON.stringify(['review', 'intake', 'clarify', 'dispatch', 'merge', 'finalize']),
+      );
+
+      handle.focus();
+      fireEvent.keyDown(handle, { key: 'ArrowRight' });
+
+      expect(readOrder()).toEqual([
+        'intake',
+        'review',
+        'clarify',
+        'dispatch',
+        'merge',
+        'finalize',
+      ]);
+      expect(setItem).toHaveBeenLastCalledWith(
+        'aps-board-column-order:v1',
+        JSON.stringify(['intake', 'review', 'clarify', 'dispatch', 'merge', 'finalize']),
+      );
+      expect(screen.getByRole('status')).toHaveTextContent('Moved Review to position 2 of 6.');
+    } finally {
+      setItem.mockRestore();
+    }
+
+    expect(window.localStorage.getItem('aps-board-column-order:v1')).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+    window.localStorage.clear();
+  });
+
   it('moves a lane past its immediate right neighbor when it is dropped on it', async () => {
     installFetch([]);
     window.localStorage.clear();

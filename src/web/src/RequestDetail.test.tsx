@@ -10,6 +10,23 @@ import type { CellDetail, Request, TranscriptMsg, UsageResponse, UsageTotals } f
 const ASYNC_TIMEOUT_MS = 10_000;
 const REQUEST_DETAIL_TEST_TIMEOUT_MS = 30_000;
 
+/** Keep the terminal header on its connected label while a case checks the branch. */
+function stubQuietWebSocket(): void {
+  class QuietWebSocket {
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: ((event: { code: number }) => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+
+    send(): void {}
+    close(): void {
+      this.readyState = 3;
+    }
+  }
+  vi.stubGlobal('WebSocket', QuietWebSocket);
+}
+
 const cell: CellDetail = {
   id: 'c1',
   name: 'Alpha',
@@ -359,6 +376,107 @@ describe('RequestDetail harness override', () => {
     expect(screen.getAllByText('aps/req-1').some((node) => !pane.contains(node))).toBe(true);
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
+  it('keeps a learned branch when a workflow stream done carries a null branch', async () => {
+    stubQuietWebSocket();
+    const live = controllableNdjson();
+    const row = makeRequest({
+      id: 'req-1',
+      cellId: cell.id,
+      model: 'claude-opus-5-5',
+      title: 'Before dispatch',
+      branch: null,
+    });
+    installSwitchingFetch({
+      rows: { 'req-1': row },
+      terminalBranch: 'aps/req-1',
+      workflow: (url) => (url === '/api/requests/req-1/dispatch' ? live.response : undefined),
+    });
+
+    render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    const pane = await screen.findByTestId('request-harness-terminal', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    await waitFor(
+      () =>
+        expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent(
+          'aps/req-1',
+        ),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(screen.getAllByText('aps/req-1')).toHaveLength(2);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Dispatch' }, { timeout: ASYNC_TIMEOUT_MS }),
+    );
+
+    await act(async () => {
+      live.push({
+        t: 'done',
+        request: { ...row, title: 'Renamed by dispatch', state: 'dispatch', branch: null },
+        transcript: [{ role: 'agent', kind: 'text', text: 'Dispatched.', ts: 1 }],
+      });
+      live.close();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByDisplayValue('Renamed by dispatch')).toBeInTheDocument();
+    expect(screen.getAllByText('aps/req-1')).toHaveLength(2);
+    expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-1');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps a learned branch when a save response carries a null branch', async () => {
+    stubQuietWebSocket();
+    installFetch(
+      makeRequest({
+        id: 'req-1',
+        cellId: cell.id,
+        model: 'claude-opus-5-5',
+        title: 'Before save',
+        branch: null,
+      }),
+      cell,
+      undefined,
+      { terminalBranch: 'aps/req-1' },
+    );
+
+    render(
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+
+    const pane = await screen.findByTestId('request-harness-terminal', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    await waitFor(
+      () =>
+        expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent(
+          'aps/req-1',
+        ),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    const title = await screen.findByLabelText('Title', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    fireEvent.change(title, { target: { value: 'After save' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('Saved', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    expect(screen.getAllByText('aps/req-1')).toHaveLength(2);
+    expect(within(pane).getByTestId('request-terminal-context')).toHaveTextContent('aps/req-1');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
   it('shows an inherited OpenCode cell harness and disables effort', async () => {
     installFetch(
       makeRequest({
@@ -696,6 +814,8 @@ function installSwitchingFetch(options: {
   workflow?: (url: string) => Response | undefined;
   /** Serve a GET (for example the clarify NDJSON stream) instead of JSON. */
   stream?: (url: string) => Response | undefined;
+  /** Branch the harness-terminal status read reports, as after a first ensure. */
+  terminalBranch?: string | null;
 }) {
   const pending: PendingFetch[] = [];
   const patched: Record<string, unknown>[] = [];
@@ -739,6 +859,21 @@ function installSwitchingFetch(options: {
         return jsonResponse({
           started: false,
           transcript: options.transcripts?.[requestId] ?? [],
+        });
+      }
+      const harnessStatus = /^\/api\/requests\/([^/?]+)\/harness-terminal$/.exec(url);
+      if (harnessStatus && method === 'GET') {
+        const requestId = harnessStatus[1]!;
+        return jsonResponse({
+          available: true,
+          owner: 'human',
+          humanHeld: false,
+          session: null,
+          agentStatus: 'idle',
+          branch:
+            options.terminalBranch === undefined
+              ? (options.rows[requestId]?.branch ?? null)
+              : options.terminalBranch,
         });
       }
       const ensure = /^\/api\/requests\/([^/?]+)\/harness-terminal\/ensure$/.exec(url);

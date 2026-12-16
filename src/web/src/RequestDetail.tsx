@@ -464,7 +464,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     try {
       const saveForm = missingFormCell ? { ...form, cellId: '' } : form;
       const updated = await api.patchRequest(id, patchFromForm(saveForm, digest));
-      setRequest(updated);
+      setRequest(withLearnedBranch(updated));
       setForm(formFromRequest(updated));
       setSaved(true);
       onChanged?.();
@@ -493,7 +493,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
             // drawer moved on, so the shell still refreshes its feeds.
             if (!superseded()) {
               if (event.request) {
-                setRequest(event.request);
+                setRequest(withLearnedBranch(event.request));
                 setForm(formFromRequest(event.request));
               }
               setTranscript(event.transcript);
@@ -534,7 +534,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setPending(null);
     try {
       const updated = await api.transition(id, to);
-      setRequest(updated);
+      setRequest(withLearnedBranch(updated));
       setForm(formFromRequest(updated));
       onChanged?.();
     } catch (error) {
@@ -549,7 +549,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setPending(null);
     try {
       const updated = await api.drop(id);
-      setRequest(updated);
+      setRequest(withLearnedBranch(updated));
       setForm(formFromRequest(updated));
       onChanged?.();
     } catch (error) {
@@ -564,7 +564,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setPending(null);
     try {
       const updated = await api.indexAndFinalize(id, digest.trim() === '' ? null : digest, true);
-      setRequest(updated);
+      setRequest(withLearnedBranch(updated));
       setForm(formFromRequest(updated));
       onChanged?.();
     } catch (error) {
@@ -969,7 +969,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                   onError={onError}
                   layoutControls
                   onRequest={(updated) => {
-                    setRequest(updated);
+                    setRequest(withLearnedBranch(updated));
                     setForm(formFromRequest(updated));
                   }}
                   onDone={() => setUsageRefreshToken((value) => value + 1)}

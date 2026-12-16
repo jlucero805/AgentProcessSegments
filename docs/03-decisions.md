@@ -5205,3 +5205,39 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D192. Reclaiming the pinned fixture root takes the capture's sibling lock
+
+**Context.** D189 serializes captures on `/tmp/aps-screenshots-demo.lock`, and the capture
+removes the root before releasing that lock. `scripts/clean-test-tmp.mjs` still reclaimed
+the pinned root by exact name after only an age check, without inspecting or taking the
+lock. `--older-than 0` or `1` during a live capture, or the default hour after a suspended
+capture, therefore let `--apply` delete `plugins/` and `repo/` while the capture was still
+rendering. The separate ownership-marker policy (D191) prevents deleting an unowned
+directory, but a live capture's own marker still looks reclaimable to an age-only sweep.
+
+**Decision.** `scripts/clean-test-tmp.mjs` uses `SCREENSHOT_FIXTURE_LOCK` and the shared
+policy in `scripts/e2e/screenshot-lock.mjs`. A new read-only
+`readScreenshotLockStatus()` reports absent, live, stale, or unknown without creating,
+recovering, or removing the lock. Dry-run prints a pinned root as skipped instead of
+"would remove" when the lock is live or unreadable, and leaves stale locks untouched.
+`--apply` acquires the lock before re-inspecting the pinned candidate's type and age and
+before deleting it, releases the lock in `finally` on every path, and skips the pinned root
+with the holder and lock path when acquisition finds a live lock, an unreadable lock, or an
+error. A stale lock is recovered through the existing `acquireScreenshotLock()` path, so a
+dead holder cannot strand the root; unknown status always fails closed. The lock is held
+only around the pinned root's final check and removal, not while deleting unrelated
+`aps-*`/`sbox-*` directories. On a base that also carries D191's ownership marker, its
+marker/empty classification stays inside this same locked recheck; this decision does not
+change that policy.
+
+**Alternatives.** Reading the lock and then deleting without holding it would race with a
+capture acquiring the lock between the check and `rmSync`. Holding the lock for the whole
+sweep would make a capture refuse while unrelated temp directories are cleaned. A separate
+cleanup lock would not coordinate with captures. Letting dry-run acquire the lock would
+recover stale locks and create a file during a preview.
+
+**Cost.** A reclaim holds the capture lock briefly, so a capture starting in that window
+refuses through D189 and must be retried. A dry-run cannot list a pinned root while a live
+or unreadable lock exists, and the marker, age gate, and mkdtemp rules are otherwise
+unchanged.

@@ -143,7 +143,9 @@ relocates the root: `TMPDIR` cannot move it, and moving it is a recapture under
 `--output-dir`, or a capture spawned by
 `scripts/screenshot-byte-stability.mjs`) exits non-zero naming the holder instead of
 deleting the live run's fixtures. A lock left by a killed run is recovered once it is past
-the lock's bounded age, with a visible `recovering stale lock` line. The capture removes
+the lock's bounded age, with a visible `recovering stale lock` line. The cleanup sweep
+takes that same lock around the pinned root's final check and removal, so it skips the
+root while a capture holds it. The capture removes
 that root on every exit — a successful run, a failed run, and a `SIGINT`/`SIGTERM`
 interrupt — and the removal before each run repairs a hard kill. Before it
 removes or stages the demo board, it checks that the pinned environment requires the
@@ -1061,7 +1063,10 @@ when the file finishes, including after a failing assertion.
 A crashed or killed run can still leave a root behind; run
 `node scripts/clean-test-tmp.mjs` to preview stale `sbox-*`/`aps-*` temp dirs older than
 an hour, plus the pinned `/tmp/aps-screenshots-demo` screenshot fixture root, which is
-matched by exact name only, and add `--apply` to delete them.
+matched by exact name only, and add `--apply` to delete them. The sweep skips the pinned
+root while `/tmp/aps-screenshots-demo.lock` is live or unreadable, and `--apply` takes that
+same lock around the final check and removal; a dry run only reads the lock status and
+never creates, recovers, or removes a lock.
 
 `npm run lint` runs ESLint 10 from one flat config (`eslint.config.mjs`) over the
 TypeScript sources, `scripts/**/*.mjs`, the root and web config files, and `.opencode`

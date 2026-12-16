@@ -29,7 +29,13 @@ export const LOCK_WRITE_GRACE_MS = 10_000;
 
 const LOCK_MODE = 0o644;
 
-function formatAge(ageMs) {
+/**
+ * Human-readable age of a lock file.
+ *
+ * @param {number} ageMs
+ * @returns {string}
+ */
+export function formatLockAge(ageMs) {
   const seconds = Math.max(0, Math.round(ageMs / 1000));
   if (seconds < 120) return `${seconds}s`;
   const minutes = Math.round(seconds / 60);
@@ -104,6 +110,65 @@ export function classifyScreenshotLock({ holder, ageMs, host, isPidAlive }) {
   if (ageMs >= LOCK_MAX_AGE_MS) return 'stale';
   if (holder.host !== host) return 'live';
   return isPidAlive(holder.pid) ? 'live' : 'stale';
+}
+
+/**
+ * Read the capture lock without creating, recovering, or removing it.
+ *
+ * @param {object} options
+ * @param {string} options.lockPath
+ * @param {() => number} [options.now]
+ * @param {typeof nodeFs} [options.fs]
+ * @param {string} [options.host]
+ * @param {(pid: number) => boolean} [options.isPidAlive]
+ * @returns {{
+ *   state: 'absent',
+ *   lockPath: string,
+ * } | {
+ *   state: 'live' | 'stale',
+ *   lockPath: string,
+ *   holder: ReturnType<typeof parseScreenshotLock>,
+ *   ageMs: number,
+ * } | {
+ *   state: 'unknown',
+ *   lockPath: string,
+ *   error: { code: string | null, message: string },
+ * }}
+ */
+export function readScreenshotLockStatus({
+  lockPath,
+  now = Date.now,
+  fs = nodeFs,
+  host = os.hostname(),
+  isPidAlive = defaultIsPidAlive,
+} = {}) {
+  if (typeof lockPath !== 'string' || lockPath === '') {
+    throw new TypeError('readScreenshotLockStatus needs a lockPath');
+  }
+
+  let existing;
+  try {
+    existing = readLock(lockPath, fs);
+  } catch (error) {
+    return {
+      state: 'unknown',
+      lockPath,
+      error: {
+        code: error?.code ?? null,
+        message: error?.message ?? String(error),
+      },
+    };
+  }
+  if (!existing) return { state: 'absent', lockPath };
+
+  const holder = parseScreenshotLock(existing.raw);
+  const ageMs = Math.max(0, now() - existing.mtimeMs);
+  return {
+    state: classifyScreenshotLock({ holder, ageMs, host, isPidAlive }),
+    lockPath,
+    holder,
+    ageMs,
+  };
 }
 
 /**
@@ -186,8 +251,8 @@ export function acquireScreenshotLock({
   }
 
   const who = holder
-    ? `${holder.host === host ? `pid ${holder.pid}` : `host ${holder.host}`}, age ${formatAge(ageMs)}`
-    : `unknown holder, age ${formatAge(ageMs)}`;
+    ? `${holder.host === host ? `pid ${holder.pid}` : `host ${holder.host}`}, age ${formatLockAge(ageMs)}`
+    : `unknown holder, age ${formatLockAge(ageMs)}`;
   log(`screenshots: recovering stale lock ${lockPath} (${who})`);
 
   try {
@@ -247,10 +312,10 @@ export function formatLockHeldLines({ lockPath, holder, ageMs, reason }) {
   if (holder) {
     lines.push(
       `  holder: pid ${holder.pid} on host ${holder.host}, ` +
-        `started ${holder.startedAt} (${formatAge(ageMs)} ago)`,
+        `started ${holder.startedAt} (${formatLockAge(ageMs)} ago)`,
     );
   } else {
-    lines.push(`  holder: unknown (lock written ${formatAge(ageMs)} ago)`);
+    lines.push(`  holder: unknown (lock written ${formatLockAge(ageMs)} ago)`);
   }
   if (reason === 'race') {
     lines.push('  another capture claimed the lock while this run was starting');

@@ -14,10 +14,12 @@ import {
   acquireScreenshotLock,
   classifyScreenshotLock,
   defaultIsPidAlive,
+  formatLockAge,
   formatLockHeldLines,
   LOCK_MAX_AGE_MS,
   LOCK_WRITE_GRACE_MS,
   parseScreenshotLock,
+  readScreenshotLockStatus,
   releaseScreenshotLock,
   SCREENSHOT_LOCK_TOOL,
 } from './screenshot-lock.mjs';
@@ -240,6 +242,90 @@ test('a mtime in the future cannot make a live lock look stale', () => {
     }),
     'live',
   );
+});
+
+test('lock status reads absent without creating the file', (t) => {
+  const lockPath = tempLock(t);
+
+  assert.deepEqual(
+    readScreenshotLockStatus({
+      lockPath,
+      now: () => NOW,
+      host: SAME_HOST,
+      isPidAlive: () => false,
+    }),
+    { state: 'absent', lockPath },
+  );
+  assert.equal(existsSync(lockPath), false);
+});
+
+test('lock status reports a live holder without modifying the lock', (t) => {
+  const lockPath = tempLock(t);
+  writeLock(lockPath, payload({ pid: 1234 }), NOW - 41_000);
+  const before = readFileSync(lockPath, 'utf8');
+
+  const status = readScreenshotLockStatus({
+    lockPath,
+    now: () => NOW,
+    host: SAME_HOST,
+    isPidAlive: (pid) => pid === 1234,
+  });
+
+  assert.deepEqual(status, {
+    state: 'live',
+    lockPath,
+    holder: payload({ pid: 1234 }),
+    ageMs: 41_000,
+  });
+  assert.equal(readFileSync(lockPath, 'utf8'), before);
+});
+
+test('lock status reports stale without recovering or removing the lock', (t) => {
+  const lockPath = tempLock(t);
+  writeLock(lockPath, payload({ pid: 9999 }), NOW - 60_000);
+  const before = readFileSync(lockPath, 'utf8');
+
+  const status = readScreenshotLockStatus({
+    lockPath,
+    now: () => NOW,
+    host: SAME_HOST,
+    isPidAlive: () => false,
+  });
+
+  assert.equal(status.state, 'stale');
+  assert.equal(status.holder.pid, 9999);
+  assert.equal(status.ageMs, 60_000);
+  assert.equal(readFileSync(lockPath, 'utf8'), before);
+  assert.equal(existsSync(lockPath), true);
+});
+
+test('lock status reports unknown for an unreadable lock path', (t) => {
+  const lockPath = tempLock(t);
+  const error = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+
+  const status = readScreenshotLockStatus({
+    lockPath,
+    now: () => NOW,
+    host: SAME_HOST,
+    isPidAlive: () => false,
+    fs: {
+      readFileSync: () => {
+        throw error;
+      },
+    },
+  });
+
+  assert.deepEqual(status, {
+    state: 'unknown',
+    lockPath,
+    error: { code: 'EACCES', message: 'permission denied' },
+  });
+});
+
+test('formatLockAge renders compact seconds, minutes, and hours', () => {
+  assert.equal(formatLockAge(41_000), '41s');
+  assert.equal(formatLockAge(120_000), '2m');
+  assert.equal(formatLockAge(120 * 60_000), '2h');
 });
 
 test('the default pid probe accepts this process and rejects unusable pids', () => {

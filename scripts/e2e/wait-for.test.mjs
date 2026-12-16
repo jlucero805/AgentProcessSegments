@@ -204,7 +204,7 @@ test('timeoutDetail appends late context after the last error', async () => {
   assert.equal(details, 1);
 });
 
-test('one waitFor declaration remains and all five drivers import it', () => {
+test('one waitFor declaration remains and all six drivers import it', () => {
   assert.deepEqual(scanOffenders(scriptsRoot, { skip: [guardName] }).sort(), [
     path.join('e2e', 'wait-for.mjs'),
   ]);
@@ -216,6 +216,7 @@ test('one waitFor declaration remains and all five drivers import it', () => {
     'systemd-sandbox-probe.mjs',
     'claude-mock-smoke.mjs',
     'web-stress.test.mjs',
+    'mcp-smoke.mjs',
   ]) {
     const source = readFileSync(path.join(scriptsRoot, driver), 'utf8');
     assert.match(

@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { buildMcpSmokeClientPins, buildMcpSmokePins, buildPinnedEnv } from './e2e/env.mjs';
 import { freePort } from './e2e/free-port.mjs';
+import { waitFor } from './e2e/wait-for.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const work = mkdtempSync(path.join(os.tmpdir(), 'sbox-mcp-'));
@@ -36,26 +37,22 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitForBrain() {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    try {
-      const response = await fetch(`${brainUrl}/health`);
-      if (response.ok) return;
-    } catch {
-      // not up yet
-    }
-    await sleep(100);
-  }
-  throw new Error('brain did not start');
-}
-
 function textOf(result) {
   const block = result.content?.[0];
   return block?.type === 'text' ? block.text : '';
 }
 
 try {
-  await waitForBrain();
+  await waitFor(
+    async () => {
+      try {
+        return (await fetch(`${brainUrl}/health`)).ok;
+      } catch {
+        return false;
+      }
+    },
+    { label: 'the brain to start', timeout: 6_000, interval: 100 },
+  );
 
   const created = await fetch(`${brainUrl}/api/requests`, {
     method: 'POST',

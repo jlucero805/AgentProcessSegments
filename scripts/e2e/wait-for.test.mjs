@@ -204,6 +204,27 @@ test('timeoutDetail appends late context after the last error', async () => {
   assert.equal(details, 1);
 });
 
+test('timeoutDetail accepts a string and appends it after the last error', async () => {
+  const clock = fakeClock();
+
+  await assert.rejects(
+    waitFor(
+      () => {
+        throw new Error('boom');
+      },
+      {
+        label: 'the brain',
+        timeout: 200,
+        interval: 100,
+        timeoutDetail: 'child log line',
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+    ),
+    { message: 'timed out waiting for the brain: boom\nchild log line' },
+  );
+});
+
 test('one waitFor declaration remains and all five drivers import it', () => {
   assert.deepEqual(scanOffenders(scriptsRoot, { skip: [guardName] }).sort(), [
     path.join('e2e', 'wait-for.mjs'),

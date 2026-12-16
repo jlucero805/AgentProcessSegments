@@ -8,8 +8,12 @@ import {
   effectiveDirectiveValue,
   HARDENING_REQUIRED,
   hardeningProblems,
+  isBlockedSystemdHome,
+  selectTempHome,
   serviceAssignments,
   systemdVersion,
+  tempHomeCandidates,
+  tempHomeFailureLines,
   unitDiagnostics,
 } from './verify-systemd-unit.mjs';
 import { testTmpDir } from './test-tmp.mjs';
@@ -294,4 +298,193 @@ test('parses the systemd major version', () => {
   assert.equal(systemdVersion('systemd 249 (249.11-0ubuntu3.12)'), 249);
   assert.equal(systemdVersion('not a version'), null);
   assert.equal(systemdVersion(''), null);
+});
+
+test('rejects temp homes at or below /dev, /proc, and /sys', () => {
+  for (const candidate of [
+    '/dev',
+    '/dev/',
+    '/dev/shm',
+    '/dev/shm/aps-systemd-unit-1',
+    '/proc',
+    '/proc/self',
+    '/sys',
+    '/sys/fs/cgroup/',
+    '/systemd/../dev/shm',
+  ]) {
+    assert.equal(isBlockedSystemdHome(candidate), true, candidate);
+  }
+
+  for (const candidate of [
+    '/',
+    '/developer',
+    '/dev-other/shm',
+    '/procfs',
+    '/systems',
+    '/dev/../developer',
+    '/var/tmp/aps-systemd-unit-1',
+    '/tmp/aps-systemd-unit-1',
+  ]) {
+    assert.equal(isBlockedSystemdHome(candidate), false, candidate);
+  }
+});
+
+test('orders temp-home candidates with safe fallbacks and removes duplicates', () => {
+  assert.deepEqual(tempHomeCandidates('/dev/shm/work'), [
+    '/dev/shm/work',
+    '/var/tmp',
+    '/tmp',
+  ]);
+  assert.deepEqual(tempHomeCandidates('/tmp/', ['/var/tmp', '/tmp']), [
+    '/tmp',
+    '/var/tmp',
+  ]);
+  assert.deepEqual(tempHomeCandidates('/var/tmp', ['/var/tmp/', '/tmp', '/tmp/']), [
+    '/var/tmp',
+    '/tmp',
+  ]);
+  assert.deepEqual(
+    tempHomeCandidates('/dev/shm/../shm/work', ['/dev/shm/work', '/var/tmp']),
+    ['/dev/shm/work', '/var/tmp'],
+  );
+});
+
+test('skips a temp base whose canonical path is blocked before creating a directory', () => {
+  const made = [];
+  const removed = [];
+  const lines = [];
+
+  const selected = selectTempHome({
+    candidates: ['/safe/link', '/var/tmp'],
+    tmpdir: '/safe/link',
+    effectiveTmpdir: '/safe/link',
+    canonicalize: (target) => {
+      if (target === '/safe/link') return '/dev/shm';
+      if (target === '/var/tmp') return '/var/tmp';
+      if (target === '/var/tmp/aps-systemd-unit-1') return target;
+      throw new Error(`unexpected canonicalize: ${target}`);
+    },
+    makeTemp: (base) => {
+      made.push(base);
+      return `${base}/aps-systemd-unit-1`;
+    },
+    remove: (target) => removed.push(target),
+    report: (line) => lines.push(line),
+  });
+
+  assert.equal(selected, '/var/tmp/aps-systemd-unit-1');
+  assert.deepEqual(made, ['/var/tmp']);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(lines, []);
+});
+
+test('removes a created directory that canonicalizes into a blocked root', () => {
+  let created = 0;
+  const removed = [];
+  const lines = [];
+
+  const selected = selectTempHome({
+    candidates: ['/tmp', '/var/tmp'],
+    tmpdir: '/tmp',
+    effectiveTmpdir: '/tmp',
+    canonicalize: (target) => {
+      if (target === '/tmp' || target === '/var/tmp') return target;
+      if (target === '/tmp/aps-systemd-unit-1') {
+        return '/dev/shm/aps-systemd-unit-1';
+      }
+      if (target === '/var/tmp/aps-systemd-unit-2') return target;
+      throw new Error(`unexpected canonicalize: ${target}`);
+    },
+    makeTemp: (base) => {
+      created += 1;
+      return `${base}/aps-systemd-unit-${created}`;
+    },
+    remove: (target) => removed.push(target),
+    report: (line) => lines.push(line),
+  });
+
+  assert.equal(selected, '/var/tmp/aps-systemd-unit-2');
+  assert.deepEqual(removed, ['/tmp/aps-systemd-unit-1']);
+  assert.deepEqual(lines, []);
+});
+
+test('removes a created directory that cannot be canonicalized and tries the next base', () => {
+  let created = 0;
+  const removed = [];
+
+  const selected = selectTempHome({
+    candidates: ['/tmp', '/var/tmp'],
+    tmpdir: '/tmp',
+    effectiveTmpdir: '/tmp',
+    canonicalize: (target) => {
+      if (target === '/tmp' || target === '/var/tmp') return target;
+      if (target === '/tmp/aps-systemd-unit-1') {
+        throw new Error('EACCES: permission denied');
+      }
+      if (target === '/var/tmp/aps-systemd-unit-2') return target;
+      throw new Error(`unexpected canonicalize: ${target}`);
+    },
+    makeTemp: (base) => {
+      created += 1;
+      return `${base}/aps-systemd-unit-${created}`;
+    },
+    remove: (target) => removed.push(target),
+    report: () => assert.fail('a later candidate should succeed'),
+  });
+
+  assert.equal(selected, '/var/tmp/aps-systemd-unit-2');
+  assert.deepEqual(removed, ['/tmp/aps-systemd-unit-1']);
+});
+
+test('fails with a TMPDIR diagnostic when no candidate provides a safe HOME', () => {
+  const made = [];
+  const lines = [];
+
+  const selected = selectTempHome({
+    candidates: ['/dev/shm/work', '/missing', '/readonly'],
+    tmpdir: '/dev/shm/work',
+    effectiveTmpdir: '/dev/shm/work',
+    canonicalize: (target) => {
+      if (target === '/dev/shm/work') return '/dev/shm/work';
+      if (target === '/missing') throw new Error('ENOENT: no such file or directory');
+      if (target === '/readonly') return '/readonly';
+      throw new Error(`unexpected canonicalize: ${target}`);
+    },
+    makeTemp: (base) => {
+      made.push(base);
+      throw new Error('EACCES: permission denied');
+    },
+    remove: () => assert.fail('no directory was created'),
+    report: (line) => lines.push(line),
+  });
+
+  assert.equal(selected, null);
+  assert.deepEqual(made, ['/readonly']);
+  assert.deepEqual(lines, [
+    'verify-systemd-unit: cannot create a safe temporary HOME for systemd-analyze',
+    'verify-systemd-unit: TMPDIR=/dev/shm/work; a temp HOME must resolve outside /dev, /proc, and /sys',
+    'verify-systemd-unit: tried /dev/shm/work: resolves at or below /dev',
+    'verify-systemd-unit: tried /missing: cannot resolve base: ENOENT: no such file or directory',
+    'verify-systemd-unit: tried /readonly: cannot create directory: EACCES: permission denied',
+  ]);
+
+  const output = lines.join('\n');
+  assert.doesNotMatch(output, /systemd-analyze verify failed for/);
+  assert.doesNotMatch(output, /deploy\/|\.service\b/);
+  assert.doesNotMatch(output, /\bOK\b/);
+});
+
+test('names unset TMPDIR and the effective temp directory in the failure diagnostic', () => {
+  assert.deepEqual(
+    tempHomeFailureLines({
+      tmpdir: undefined,
+      effectiveTmpdir: '/tmp',
+      attempts: [{ base: '/tmp', reason: 'cannot create directory: EACCES' }],
+    }),
+    [
+      'verify-systemd-unit: cannot create a safe temporary HOME for systemd-analyze',
+      'verify-systemd-unit: TMPDIR is unset (os.tmpdir()=/tmp); a temp HOME must resolve outside /dev, /proc, and /sys',
+      'verify-systemd-unit: tried /tmp: cannot create directory: EACCES',
+    ],
+  );
 });

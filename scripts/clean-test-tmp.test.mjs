@@ -233,6 +233,64 @@ test('main lists an aged pinned root and removes it only with --apply', () => {
   assert.deepEqual(removed, ['/fake-tmp/aps-screenshots-demo']);
 });
 
+test('main keeps sweeping after a removal failure and returns non-zero', () => {
+  const out = [];
+  const err = [];
+  const attempted = [];
+  const dirs = [
+    '/fake-tmp/aps-test-AAAAAA',
+    '/fake-tmp/aps-test-BBBBBB',
+    '/fake-tmp/aps-test-CCCCCC',
+  ];
+  const times = Object.fromEntries(dirs.map((dir) => [path.basename(dir), OLD]));
+  const failure = Object.assign(new Error('permission denied'), {
+    code: 'EACCES',
+    stack: 'Error: permission denied\n    at rmSync (node:fs:1:1)',
+  });
+
+  const code = main(['--older-than', '30', '--apply'], {
+    root: '/fake-tmp',
+    now: () => NOW,
+    readdir: () => dirs.map((dir) => entry(path.basename(dir))),
+    stat: statMap(times),
+    remove: (dir) => {
+      attempted.push(dir);
+      if (dir === dirs[1]) throw failure;
+    },
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+  });
+
+  assert.equal(code, 1);
+  assert.deepEqual(attempted, dirs, 'every later candidate is still attempted');
+  assert.deepEqual(out, ['removed 2 temp dir(s) older than 30 min in /fake-tmp']);
+  assert.deepEqual(err, [
+    'clean-test-tmp: failed to remove /fake-tmp/aps-test-BBBBBB: EACCES: permission denied',
+  ]);
+  assert.equal(err[0].includes('\n'), false, 'the failure is reported as one line');
+  assert.equal(err[0].includes('    at '), false, 'no stack frame is printed');
+});
+
+test('main reports a message-only multi-line failure on one line', () => {
+  const out = [];
+  const err = [];
+  const code = main(['--older-than', '30', '--apply'], {
+    root: '/fake-tmp',
+    now: () => NOW,
+    readdir: () => [entry('aps-test-AAAAAA')],
+    stat: statMap({ 'aps-test-AAAAAA': OLD }),
+    remove: () => {
+      throw new Error('busy\nsecond line');
+    },
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+  });
+
+  assert.equal(code, 1);
+  assert.deepEqual(out, ['removed 0 temp dir(s) older than 30 min in /fake-tmp']);
+  assert.deepEqual(err, ['clean-test-tmp: failed to remove /fake-tmp/aps-test-AAAAAA: busy']);
+});
+
 test('importing the module never runs the sweep', () => {
   const source = readFileSync(modulePath, 'utf8');
 

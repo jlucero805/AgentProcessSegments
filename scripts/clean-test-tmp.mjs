@@ -83,6 +83,21 @@ export function selectCandidates({ root, entries, cutoff, now, stat = lstatSync 
   return candidates;
 }
 
+function failureReason(error) {
+  if (error && typeof error === 'object') {
+    const code = typeof error.code === 'string' ? error.code : '';
+    const message = typeof error.message === 'string' ? error.message : '';
+    const firstLine = message.split(/\r?\n/, 1)[0].trim();
+    if (code && firstLine) {
+      return firstLine.includes(code) ? firstLine : `${code}: ${firstLine}`;
+    }
+    if (code) return code;
+    if (firstLine) return firstLine;
+  }
+  const text = String(error).split(/\r?\n/, 1)[0].trim();
+  return text || 'unknown error';
+}
+
 export function main(
   argv,
   {
@@ -130,12 +145,18 @@ export function main(
   }
 
   let removed = 0;
+  let failed = 0;
   for (const candidate of candidates) {
-    remove(candidate.dir);
-    removed += 1;
+    try {
+      remove(candidate.dir);
+      removed += 1;
+    } catch (error) {
+      failed += 1;
+      err(`clean-test-tmp: failed to remove ${candidate.dir}: ${failureReason(error)}`);
+    }
   }
   out(`removed ${removed} temp dir(s) older than ${olderThan} min in ${root}`);
-  return 0;
+  return failed === 0 ? 0 : 1;
 }
 
 const invokedDirectly =

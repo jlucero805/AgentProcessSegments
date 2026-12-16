@@ -890,6 +890,7 @@ export class Engine {
     }).harness;
     const cellEffective = cell?.harness ?? this.deps.harnesses.defaultId;
     const inheritsCell = cellEffective === harnessId;
+    const cellModel = inheritsCell ? (cell?.model ?? null) : null;
     return {
       scope,
       requestId,
@@ -897,7 +898,7 @@ export class Engine {
       harnessId,
       model:
         request?.model ??
-        (inheritsCell ? cell?.model ?? null : null) ??
+        cellModel ??
         this.config.defaultModels[harnessId] ??
         null,
       effort:

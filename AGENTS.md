@@ -268,10 +268,14 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   reports its assertion. Keep the wait strictly below; long flows use the
   30 s/60 s per-case convention. `npm run check:web-wait-budgets` (run by
   `npm run lint`, so CI covers it) scans `src/web/src/**/*.test.{ts,tsx}`. It
-  does not follow helper calls (a wait in a module/describe-level helper is
-  outside any case), imported/reexported/computed budgets, or aliased
-  `it`/`test`/`vi`, so keep a helper caller's case budget above the helper's
-  internal waits.
+  follows direct same-file helper calls (including helper-to-helper calls, with
+  cycle protection) and resolves numeric literals, `+ - * /`, and same-file or
+  relative TS/TSX named constants/imports/reexports, plus direct named import
+  aliases from `vitest`. Present-but-unresolved budgets and unsupported forms
+  are skipped: cross-file helpers, callback/property helper dispatch, dynamic
+  budgets, package/tsconfig path imports, default/namespace imports, and
+  local/namespace/re-exported framework aliases. Keep helper callers' case and
+  hook budgets above the waits in their helper chains.
 - **The terminal toolbar `+` is disabled until the initial ensure settles.**
   `src/web/src/TerminalPanel.tsx` renders it with `disabled={loading || creating}`,
   and `newTerminal()` returns early while `loading` is true, so a test that clicks

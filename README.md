@@ -1061,7 +1061,10 @@ when the file finishes, including after a failing assertion.
 A crashed or killed run can still leave a root behind; run
 `node scripts/clean-test-tmp.mjs` to preview stale `sbox-*`/`aps-*` temp dirs older than
 an hour, plus the pinned `/tmp/aps-screenshots-demo` screenshot fixture root, which is
-matched by exact name only, and add `--apply` to delete them.
+matched by exact name only, and add `--apply` to delete them. When `TMPDIR` resolves
+inside the checkout, the same command also scans the external fallback bases (`/tmp`,
+`/var/tmp`, and the repository parent) and prints a hint to point `TMPDIR` outside the
+checkout; no extra flags are needed.
 
 `npm run lint` runs ESLint 10 from one flat config (`eslint.config.mjs`) over the
 TypeScript sources, `scripts/**/*.mjs`, the root and web config files, and `.opencode`

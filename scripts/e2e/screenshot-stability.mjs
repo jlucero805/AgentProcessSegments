@@ -67,8 +67,15 @@ export async function stabilizePage(page) {
 
 import { waitForCaptureFonts } from './screenshot-fonts.mjs';
 
-/** The sole screenshot entry point: fonts, then paint freeze, then capture. */
-export async function captureStableShot(page, target, { fontTimeoutMs } = {}) {
+/**
+ * The sole screenshot entry point: fonts, paint freeze, the optional pre-shot
+ * gate, then capture. A failing gate throws before `page.screenshot` runs.
+ */
+export async function captureStableShot(
+  page,
+  target,
+  { fontTimeoutMs, beforeScreenshot } = {},
+) {
   // Every shot follows a navigation, so the document is new each time and the
   // bundled faces have to be proven loaded again before these bytes are frozen.
   await waitForCaptureFonts(
@@ -76,5 +83,6 @@ export async function captureStableShot(page, target, { fontTimeoutMs } = {}) {
     fontTimeoutMs === undefined ? {} : { timeoutMs: fontTimeoutMs },
   );
   await stabilizePage(page);
+  if (typeof beforeScreenshot === 'function') await beforeScreenshot();
   await page.screenshot({ path: target, captureBeyondViewport: false });
 }

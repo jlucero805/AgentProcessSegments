@@ -136,7 +136,14 @@ removes or stages the demo board, it checks that the pinned environment requires
 daemon backend and keeps the socket inside the throwaway data dir, so a host service or
 an inherited setting cannot silently satisfy the capture. Before every shot it blurs the
 active element, clears any selection, and disables carets, animations, and transitions,
-so interactive paint state cannot leak into the committed PNGs. Reruns are byte-compared
+so interactive paint state cannot leak into the committed PNGs. It also rasterizes every
+distinct code point of visible DOM/SVG/xterm text, form values/placeholders, and selected
+option labels twice: once with the exact bundled font families and once with an absent
+family. Missing bundled glyphs fall through to the same host or default face in both
+renders, so their pixels match even on a DejaVu host; the capture then refuses before
+staging the shot, naming the route, character, and `U+XXXX`, and pointing at the subset /
+`font-coverage.json` workflow. Pseudo-element content and text painted directly into a
+canvas are outside this DOM-text gate. Reruns are byte-compared
 by SHA-256 across every committed capture, including Help.
 
 The script refuses to run when either build is missing, corrupt, or no longer matches the

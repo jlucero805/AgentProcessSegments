@@ -122,7 +122,13 @@ import {
   resolveCaptureOutputDir,
   screenshotHashProblems,
 } from './e2e/screenshot-output.mjs';
-import { waitForCaptureFonts } from './e2e/screenshot-fonts.mjs';
+import { CAPTURE_FONT_FACES, waitForCaptureFonts } from './e2e/screenshot-fonts.mjs';
+import {
+  collectVisibleGlyphSources,
+  findUncoveredGlyphs,
+  formatGlyphRefusal,
+  glyphRecordsFromSources,
+} from './e2e/capture-glyphs.mjs';
 import { sweepStaleScreenshotSiblings } from './e2e/screenshot-siblings.mjs';
 import { captureStableShot } from './e2e/screenshot-stability.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
@@ -1408,14 +1414,16 @@ async function fitHelpViewport(page) {
 }
 
 const FONT_PROBE_ATTRIBUTE = 'data-aps-font-probe';
+const CAPTURE_GLYPH_FAMILIES = Object.freeze([
+  ...new Set(CAPTURE_FONT_FACES.map((family) => family.family)),
+]);
 
 /**
- * Tag every element that owns visible text so CDP can report the fonts behind
- * it. Kept self-contained because Puppeteer serializes this function for
- * `page.evaluate`; it must not read module-scope bindings. `CSS.getPlatformFontsForNode`
- * reports only the text a node owns, so containers and test-id wrappers are not
- * enough. Form values and placeholders are painted but are not text nodes, so
- * visible controls are tagged explicitly.
+ * Tag every element that owns laid-out text for the diagnostic platform-font
+ * probe. Kept separate from the painted-glyph collector: the fingerprint is
+ * deliberately broader than one screenshot (it includes transparency-hidden
+ * controls such as desktop hover icons), and the glyph gate must not change
+ * that approved font-union contract.
  */
 function markFontProbeTextOwners(marker) {
   const doc = globalThis.document;
@@ -1458,6 +1466,27 @@ function clearFontProbeMarkers(marker) {
   if (!doc) return;
   for (const element of doc.querySelectorAll(`[${marker}]`)) {
     element.removeAttribute(marker);
+  }
+}
+
+/**
+ * Prove every painted code point has a bundled-glyph raster before this route
+ * can become a committed image. This is deliberately outside the diagnostic
+ * platform-font probe: an unavailable canvas or a refused glyph must abort the
+ * capture, never become an empty font sample.
+ */
+async function assertCaptureGlyphs(page, routeName) {
+  const url = typeof page.url === 'function' ? page.url() : '';
+  const sources = await page.evaluate(collectVisibleGlyphSources);
+  if (!Array.isArray(sources)) {
+    throw new Error('screenshots: the visible-glyph scan returned no text sources');
+  }
+  const records = glyphRecordsFromSources(sources);
+  const uncovered = await page.evaluate(findUncoveredGlyphs, records, {
+    families: [...CAPTURE_GLYPH_FAMILIES],
+  });
+  if (uncovered.length > 0) {
+    throw new Error(formatGlyphRefusal({ route: routeName, url, uncovered }));
   }
 }
 
@@ -2006,7 +2035,9 @@ async function capture() {
     await route.prepare(page, context);
     if (route.log) console.log(route.log);
     await settle(route.settleMs);
-    await captureStableShot(page, staged[route.name]);
+    await captureStableShot(page, staged[route.name], {
+      beforeScreenshot: () => assertCaptureGlyphs(page, route.name),
+    });
   }
 
   if (pageErrors.length > 0) throw new Error(`browser errors:\n${pageErrors.join('\n')}`);

@@ -156,7 +156,7 @@ test('a skipped run leaves no staging directory under docs/screenshots', (t) => 
 test('screenshots capture writes only staged paths, then validates and publishes', () => {
   const source = readFileSync(script, 'utf8');
   const capturePaths = [
-    ...source.matchAll(/captureStableShot\(page, ([^)]+)\)/g),
+    ...source.matchAll(/captureStableShot\(page, ([^,\n]+)/g),
   ].map((match) => match[1].trim());
 
   assert.deepEqual(capturePaths, ['staged[route.name]']);
@@ -206,6 +206,64 @@ test('screenshots capture pins and reports its browser environment', () => {
   assert.ok(probeIndex < environmentIndex, 'the font probe must finish before the environment is read');
   assert.ok(environmentIndex > 0, 'the capture must print its environment block');
   assert.ok(firstShotIndex > environmentIndex, 'the environment block must print before the first shot');
+});
+
+test('screenshots capture proves every visible glyph before a shot and fails closed', () => {
+  const source = readFileSync(script, 'utf8');
+
+  assert.match(
+    source,
+    /CAPTURE_GLYPH_FAMILIES = Object\.freeze\(\[\s*\.\.\.new Set\(CAPTURE_FONT_FACES\.map/,
+    'the glyph probe must use the bundled CSS families from the capture font record',
+  );
+  assert.match(source, /page\.evaluate\(collectVisibleGlyphSources\)/);
+  assert.match(source, /glyphRecordsFromSources\(sources\)/);
+  assert.match(
+    source,
+    /page\.evaluate\(findUncoveredGlyphs, records, \{/,
+    'the probe payload must keep records and options as separate evaluate arguments',
+  );
+  assert.match(source, /formatGlyphRefusal\(\{ route: routeName, url, uncovered \}\)/);
+
+  const gateStart = source.indexOf('async function assertCaptureGlyphs(');
+  const platformStart = source.indexOf('async function platformFontsForPage(');
+  assert.ok(gateStart > 0, 'the capture must define a per-route glyph gate');
+  assert.ok(platformStart > gateStart, 'the glyph gate must stay separate from the font probe');
+  const gate = source.slice(gateStart, platformStart);
+  assert.doesNotMatch(
+    gate,
+    /setAttribute|clearFontProbeMarkers|FONT_PROBE_ATTRIBUTE/,
+    'the glyph scan must not mutate the DOM before the shot',
+  );
+  assert.doesNotMatch(
+    gate,
+    /catch\s*\{/,
+    'a glyph probe failure must refuse instead of being converted into a pass',
+  );
+  assert.doesNotMatch(
+    gate,
+    /platformFontsForPage/,
+    'the fail-closed glyph gate must not share the diagnostic font probe catch',
+  );
+  assert.match(
+    source,
+    /const marked = await page\.evaluate\(markFontProbeTextOwners, FONT_PROBE_ATTRIBUTE\)/,
+    'the diagnostic platform-font probe must keep its broader owner scan',
+  );
+});
+
+test('the capture docs explain the runtime glyph gate and its limits', () => {
+  const readme = readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
+  const agents = readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
+  const decisions = readFileSync(path.join(repoRoot, 'docs', '03-decisions.md'), 'utf8');
+
+  assert.match(readme, /rasterizes every[\s\S]*distinct code point/i);
+  assert.match(readme, /pseudo-element content and text painted directly[\s\S]*outside/i);
+  assert.match(readme, /font-coverage\.json/);
+  assert.match(agents, /capture-time visible-glyph raster gate/);
+  assert.match(agents, /never launches a browser/);
+  assert.match(decisions, /supplementary runtime gate in `capture-glyphs\.mjs`/);
+  assert.match(decisions, /exact bundled-only canvas/);
 });
 
 test('the font preflight covers every committed capture route', () => {
@@ -813,8 +871,8 @@ test('screenshots capture freezes paint before every shot through one wrapper', 
   const body = source.slice(start, end);
   assert.match(
     body,
-    /for \(const route of CAPTURE_ROUTES\) \{[\s\S]*?await captureStableShot\(page, staged\[route\.name\]\);/,
-    'every committed capture must go through the wrapper from the route table',
+    /for \(const route of CAPTURE_ROUTES\) \{[\s\S]*?await captureStableShot\(page, staged\[route\.name\], \{[\s\S]*?beforeScreenshot: \(\) => assertCaptureGlyphs\(page, route\.name\),[\s\S]*?\}\);/,
+    'every committed capture must run through the wrapper and glyph gate from the route table',
   );
   assert.equal(
     [...body.matchAll(/await captureStableShot\(/g)].length,
@@ -853,7 +911,7 @@ test('screenshots capture starts its own daemon and proves the persistent backen
   );
   const terminalStatus = source.indexOf('terminal-persistence');
   const proofWrite = source.indexOf('if (route.log) console.log(route.log);');
-  const terminalShot = source.indexOf('captureStableShot(page, staged[route.name])');
+  const terminalShot = source.indexOf('captureStableShot(page, staged[route.name]');
   assert.ok(persistentProof > terminalStatus, 'the proof must follow the persistent status');
   assert.ok(proofWrite > persistentProof, 'the route log must be emitted by the capture loop');
   assert.ok(terminalShot > proofWrite, 'the proof must precede the terminal capture');

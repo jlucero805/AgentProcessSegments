@@ -5001,16 +5001,27 @@ UI instead of its font dependency. Bundling DejaVu itself (a subset of the same 
 have kept the bytes identical but keeps the older rasterization and makes the record keep
 naming a "host" family; the product would still own nothing but a copy. Replacing the icon
 glyphs with inline SVG is a larger UI change and belongs to its own request. A browser-side
-tofu probe was rejected as the primary gate: on a machine that still has DejaVu installed, a
-missing bundled glyph is filled in by the host, so the probe would pass; the committed cmap
-plus source guard runs everywhere and the capture's family-union probe remains the
-end-to-end check.
+glyph-presence probe was rejected as the primary gate: on a machine that still has DejaVu
+installed, a missing bundled glyph is filled in by the host, so a presence check would pass;
+the committed cmap plus source guard runs everywhere. It also cannot replace the static
+guard because fixture and seeded strings are absent from the source scan. The capture now
+adds a supplementary runtime gate in `capture-glyphs.mjs`: it gathers the visible DOM/SVG/
+xterm text, form values, placeholders, and selected option labels, applies CSS text
+transforms, then rasterizes each distinct code point with the exact bundled-only canvas
+stack and again with an unresolvable family. When no bundled face has the glyph, both
+renders take the same host/default fallback (DejaVu when installed, tofu/default otherwise),
+so their pixels match and the capture refuses before staging anything, naming the route,
+character, and `U+XXXX`. A glyph supplied by a bundled face differs and passes. Generated
+pseudo-element content and text painted directly into a canvas/WebGL surface are outside
+this DOM-text gate; current routes expose their text through DOM/SVG/xterm rows.
 
 **Cost.** The two subsets add about 7 KB to the repository and every `dist`, and the
 committed images change once for the symbols that moved from DejaVu to Noto; the app no
 longer needs any host font package to capture. Regenerating a subset is a manual,
 documented step, and adding a new icon requires updating `symbol-glyphs.mjs`, regenerating
-`font-coverage.json`, and extending a subset when no bundled face covers it.
+`font-coverage.json`, and extending a subset when no bundled face covers it. The runtime
+probe has no extra dependency: its pure pixel comparison is unit-tested with a fake canvas,
+and its real chromium pass runs only during capture, outside `npm test`.
 `font-coverage.json` is a generated dump: read each committed face with
 `fontTools.ttLib.TTFont(path).getBestCmap()`, merge the faces of a family, and serialize
 sorted inclusive ranges; it is committed so the guard runs without fonttools. Keep

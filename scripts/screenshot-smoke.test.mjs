@@ -184,7 +184,7 @@ test('the capture logs the persistent proof before the terminal screenshot', () 
   const status = source.indexOf('terminal-persistence');
   const proof = source.indexOf("log: 'terminal screenshot: persistent daemon backend'");
   const proofWrite = source.indexOf('if (route.log) console.log(route.log);');
-  const terminalShot = source.indexOf('captureStableShot(page, staged[route.name])');
+  const terminalShot = source.indexOf('captureStableShot(page, staged[route.name]');
 
   assert.ok(status >= 0, 'the capture must assert the persistent status line');
   assert.ok(proof > status, 'the proof must follow the persistent status');

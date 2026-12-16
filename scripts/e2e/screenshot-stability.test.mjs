@@ -155,6 +155,46 @@ test('captureStableShot waits for the bundled font, stabilizes, then captures', 
   });
 });
 
+test('captureStableShot runs the pre-shot gate after the paint freeze, then captures', async () => {
+  const page = fakePage();
+  let seen = null;
+
+  await captureStableShot(page, '/tmp/board.png', {
+    beforeScreenshot: () => {
+      seen = page.events.map((event) => event.type);
+      page.events.push({ type: 'glyph-gate' });
+    },
+  });
+
+  assert.deepEqual(seen, [
+    'load',
+    ...Array(CAPTURE_FONT_FACES.length).fill('font'),
+    'evaluate',
+    'evaluate',
+  ]);
+  assert.equal(page.events.at(-2).type, 'glyph-gate');
+  assert.equal(page.events.at(-1).type, 'screenshot');
+});
+
+test('a failing pre-shot gate prevents capture', async () => {
+  const page = fakePage();
+
+  await assert.rejects(
+    () =>
+      captureStableShot(page, '/tmp/board.png', {
+        beforeScreenshot: () => {
+          throw new Error('U+2660 has no bundled glyph');
+        },
+      }),
+    /U\+2660/,
+  );
+  assert.equal(
+    page.events.some((event) => event.type === 'screenshot'),
+    false,
+    'a refused glyph must stop the screenshot',
+  );
+});
+
 test('captureStableShot never screenshots while a bundled font is not ready', async () => {
   const fontStates = readyFontStates();
   fontStates['JetBrains Mono'] = {

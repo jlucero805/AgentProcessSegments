@@ -156,7 +156,9 @@ npm run test:e2e-env           # node:test guards auto-discovered from scripts/*
                                # for the screenshot and ui-smoke waits, screenshot
                                # and ui-smoke selector contract (exact matchers,
                                # single-owner hooks, pinned thread phase/view),
-                               # screenshot paint freeze and bundled-font wait, stale
+                               # screenshot paint freeze and bundled-font wait,
+                               # capture-time visible-glyph raster gate (fake-canvas
+                               # units only; never launches a browser), stale
                                # screenshot artifacts, pinned visible fixture root,
                                # screenshot environment/hash-report and --check-unchanged guards,
                                # verified Chrome archive install helper,
@@ -188,7 +190,8 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # mismatched manifest) and optional Puppeteer
                                # (--allow-missing-puppeteer skips deliberately)
                                # starts its own brain and terminal daemon;
-                               # stages every capture, validates, then replaces
+                               # refuses a visible glyph with no bundled face before
+                               # staging; stages every capture, validates, then replaces
                                # SIGINT/SIGTERM close the browser, brain, daemon,
                                # and temp dir
 node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without

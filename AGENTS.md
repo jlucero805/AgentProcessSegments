@@ -193,9 +193,10 @@ node scripts/screenshots.mjs   # refresh README/Help screenshots; needs a fresh
                                # stages every capture, validates, then replaces;
                                # holds /tmp/aps-screenshots-demo.lock, so a second
                                # run exits non-zero naming the holder
+                               # refuses an unmarked non-empty fixture root
                                # refuses when /tmp has under 256 MiB free
                                # SIGINT/SIGTERM close the browser, brain, daemon,
-                               # temp dir, and release the lock
+                               # owned temp dir, and release the lock
 node scripts/screenshots.mjs --check-unchanged  # verify committed bytes without
                                # writing; exits non-zero on any difference
 node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs with
@@ -204,6 +205,7 @@ node scripts/screenshot-byte-stability.mjs  # capture twice into throwaway dirs 
                                # fails on an active terminal unit and requires the
                                # persistent-daemon proof plus a fresh terminal.png
 node scripts/clean-test-tmp.mjs  # dry-run: stale test temp dirs; --apply to delete
+                               # safe ones (pinned root needs its marker or emptiness)
 npm run migrate:paths           # move legacy paths; refuses while a brain unit, process,
                                 # answering health endpoint, or fresh brain lock is present
 npm run migrate:branches        # dry-run/manual recovery for legacy sbox/* refs;
@@ -571,10 +573,18 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   holds the sibling lock `/tmp/aps-screenshots-demo.lock` while it runs, so a second capture
   on the host exits non-zero naming the holder instead of deleting the live run's fixtures;
   a lock left by a killed run is recovered once it is older than
-  `LOCK_MAX_AGE_MS` (15 minutes), with a visible `recovering stale lock` line. The capture
-  also removes that root best-effort on every exit, including the forced second signal, and
-  the removal before staging repairs a hard kill; `scripts/clean-test-tmp.mjs` reaps a
-  leftover root by exact name when the OS temp dir is its parent.
+  `LOCK_MAX_AGE_MS` (15 minutes), with a visible `recovering stale lock` line. After taking
+  the lock it claims the root through the hidden marker `.aps-screenshots-fixture` (a
+  regular JSON file naming `scripts/screenshots.mjs` version 1): a missing root is created,
+  an empty directory is marked without being replaced, and a valid-marker stale root is
+  removed and recreated. A non-empty directory without the valid marker, a malformed or
+  symlinked marker, a symlink root, or an unreadable path is refused untouched, naming the
+  root, marker, and manual recovery. Ownership is tracked separately from the lock: the
+  capture removes the claimed root best-effort on every exit, including the forced second
+  signal, and a refused run's cleanup removes nothing. `scripts/clean-test-tmp.mjs` reaps a
+  leftover root by exact name when the OS temp dir is its parent, but only when it is empty
+  or carries that marker; unowned, malformed, and symlinked roots are reported as skipped
+  and left untouched.
   The interactive capture pins the same exact build and font set in that record
   (`chrome@159.0.8154.59` with the bundled `Inter`, `JetBrains Mono`, `Noto Sans
   Symbols 2`, and `Noto Sans Math` families the SPA serves, and an empty host font

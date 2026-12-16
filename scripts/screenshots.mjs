@@ -53,11 +53,14 @@
 // Every capture on a host shares the pinned visible fixture root, so the script
 // takes an exclusive lock beside it (scripts/e2e/screenshot-lock.mjs). A second
 // run exits before removing or staging anything and names the holder; a lock
-// left by a killed run is recovered after a bounded age. Before it sweeps
-// stale staging dirs, creates the hidden temp tree, or takes that lock, the
-// capture checks the root's filesystem has 256 MiB free, and refuses with the
-// pinned path, the requirement, and what is available; TMPDIR cannot relocate
-// the root.
+// left by a killed run is recovered after a bounded age. After taking the lock
+// it claims the root through the ownership marker in
+// scripts/e2e/screenshot-fixtures.mjs: only a missing root, an empty directory,
+// or a valid-marker directory may be used, and an unowned directory is refused
+// untouched. Before it sweeps stale staging dirs, creates the hidden temp tree,
+// or takes that lock, the capture checks the root's filesystem has 256 MiB
+// free, and refuses with the pinned path, the requirement, and what is
+// available; TMPDIR cannot relocate the root.
 //
 // Everything runs against a throwaway database, data dir, and config. The
 // script starts its own brain and terminal daemon on that temp socket, so no
@@ -67,9 +70,9 @@
 // and Terminal fixture root comes from scripts/e2e/screenshot-fixtures.mjs and
 // is independent of TMPDIR: only the hidden throwaway database/data/config tree
 // may follow the host temp dir. That pinned root lives on /tmp, so the capture
-// host needs free space there even when TMPDIR points at another disk. It is
-// removed on every exit, and the removal before each run repairs a hard kill.
-// Before every shot
+// host needs free space there even when TMPDIR points at another disk. An owned
+// root is removed on every exit, and a valid-marker root left by a hard kill is
+// reclaimed before the next run stages anything. Before every shot
 // the capture blurs the active element, clears the selection, and disables
 // carets, animations, and transitions, so interactive paint state cannot leak
 // into the committed PNGs. No agent turn starts: the master timer is longer
@@ -125,7 +128,9 @@ import { freePort } from './e2e/free-port.mjs';
 import { installPinnedDate, PINNED_NOW } from './e2e/pinned-clock.mjs';
 import { parseScreenshotArgs, resolvePuppeteer } from './e2e/puppeteer.mjs';
 import {
+  claimFixtureRoot,
   describeFixtureRootSpace,
+  formatFixtureRootRefusalLines,
   readFixtureRootSpace,
   SCREENSHOT_FIXTURE_LOCK,
   SCREENSHOT_FIXTURE_PATHS,
@@ -376,6 +381,7 @@ let daemon = null;
 let browser = null;
 let stage = null;
 let fixtureLock = null;
+let fixtureOwned = false;
 let helpCaptureHeight = 0;
 const serverLogs = [];
 const daemonLogs = [];
@@ -469,11 +475,15 @@ function removeTemp() {
 
 // The pinned visible fixture root is shared and not mkdtemp output, so it needs
 // its own step instead of riding along with the hidden temp tree. Only the run
-// that holds the capture lock may remove it: a refused run found the root
-// already owned by another capture and must leave that capture's fixtures alone.
+// that successfully claimed the root may remove it: holding the lock or refusing
+// an unowned directory must leave whatever is at that path alone.
 function removeDemoRoot() {
-  if (!fixtureLock) return;
-  removeTree(demoRoot);
+  if (!fixtureOwned) return;
+  try {
+    removeTree(demoRoot);
+  } finally {
+    fixtureOwned = false;
+  }
 }
 
 function removeStage() {
@@ -1924,7 +1934,14 @@ async function capture() {
   assertScreenshotTerminalPins(pins, dataDir);
   const childEnv = buildPinnedEnv(process.env, pins);
 
-  rmSync(demoRoot, { recursive: true, force: true });
+  const claimed = claimFixtureRoot({ root: demoRoot });
+  if (!claimed.ok) {
+    for (const line of formatFixtureRootRefusalLines(claimed)) console.error(line);
+    process.exitCode = 1;
+    releaseFixtureLock();
+    return { refused: true };
+  }
+  fixtureOwned = true;
   mkdirSync(terminalCwd, { recursive: true });
   mkdirSync(pluginsDir, { recursive: true });
   const seeded = seed();

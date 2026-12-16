@@ -4833,9 +4833,10 @@ accidental recapture likely, and `--check-unchanged` failed on such a host.
 
 **Decision.** `scripts/e2e/screenshot-fixtures.mjs` owns the literal visible root
 `/tmp/aps-screenshots-demo` and its `plugins` and `repo` children. `scripts/screenshots.mjs`
-imports those paths instead of calling `os.tmpdir()` for anything visible, removes that root
-in its ordered cleanup and in the forced second-signal path, and keeps the removal before
-staging as the hard-kill repair. The hidden
+imports those paths instead of calling `os.tmpdir()` for anything visible, claims that root
+through the ownership marker in D191 before removing or staging into it, removes an owned
+root in its ordered cleanup and in the forced second-signal path, and reclaims a
+valid-marker root left by a hard kill before staging. The hidden
 database, data, config, log, and XDG root still comes from
 `mkdtempSync(os.tmpdir(), 'aps-screenshots-')`, so `TMPDIR` may choose that throwaway
 location but cannot change a pixel. `scripts/e2e/screenshot-fixtures.test.mjs` and a source
@@ -4856,8 +4857,10 @@ exit removes it best-effort — a successful run, a failed run, a `SIGINT`/`SIGT
 and the forced second signal — and the removal before staging repairs a hard kill, so a
 capture that stops running cannot leave a seeded repository behind. Since D189 the capture
 also serializes that shared root with a sibling lock, so overlapping runs fail fast instead
-of deleting each other's fixtures. `scripts/clean-test-tmp.mjs` also reaps a leftover by
-exact name when the OS temp dir is the root's parent. A platform other than the approved
+of deleting each other's fixtures, and D191 gates cleanup and reaping on the ownership
+marker or an empty directory so an unowned directory at that name survives. `scripts/clean-test-tmp.mjs` reaps a
+leftover only when it is empty or marker-owned when the OS temp dir is the root's parent. A
+platform other than the approved
 linux-x64 baseline still needs a deliberate `--accept-environment-change` recapture, and
 changing the literal root remains a two-image recapture rather than a routine refresh.
 
@@ -5139,7 +5142,9 @@ capture was rendering, delete its fixtures, and leave the first run failing
 nondeterministically or publishing an image missing the fixture text.
 
 **Decision.** `scripts/screenshots.mjs` acquires `/tmp/aps-screenshots-demo.lock` as the
-first statement of `capture()`, before it removes the root. `scripts/e2e/screenshot-lock.mjs`
+first statement of `capture()`, before it removes the root. Holding the lock serializes
+captures but does not establish ownership of a pre-existing directory; the marker claim in
+D191 gates removal and cleanup separately. `scripts/e2e/screenshot-lock.mjs`
 owns the policy: `writeFileSync(..., { flag: 'wx' })` for exclusive creation, a JSON
 payload naming the tool, pid, host, and start time, and a held-lock exit that prints the
 path and holder and returns through the existing `{ refused: true }` path. A lock is stale
@@ -5205,3 +5210,48 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. The capture and reclaimer require a marker before touching the fixture root
+
+**Context.** D181 pinned the visible fixture root to `/tmp/aps-screenshots-demo`, and D189
+added a sibling lock for overlapping captures. The lock serializes runs but says nothing
+about a directory that already existed at that path: `capture()` still removed the root
+recursively after taking the lock, and `scripts/clean-test-tmp.mjs --apply` removed the
+exact name without inspecting it. A stray non-empty directory, another checkout's data, or
+a symlink at that predictable `/tmp` path could therefore be deleted, especially on a host
+where the capture runs as root. A successful run and a killed run also left the same
+unmarked tree.
+
+**Decision.** `scripts/e2e/screenshot-fixtures.mjs` owns the marker
+`.aps-screenshots-fixture`, which must be a regular file containing a JSON object with
+`tool: "scripts/screenshots.mjs"` and `version: 1`. After taking the lock, the capture
+classifies the root without following a symlink: a missing root is created and marked, an
+empty directory is marked without being replaced, and a valid-marker directory is treated
+as owned stale state, removed, and recreated with a fresh marker. A non-empty directory
+without a valid marker, a malformed or symlink marker, a symlink root, or an unreadable
+path is refused untouched with a non-zero exit naming the root, marker, reason, and manual
+recovery. Ownership is tracked separately from the lock and set only after a successful
+claim, so normal and forced cleanup remove the root only for a run that claimed it;
+release remains last in cleanup. `scripts/clean-test-tmp.mjs` keeps its exact-name
+allowance, mkdtemp pattern, and age gate, but after the age gate reclaims only an empty or
+valid-marker owned root; unowned, malformed, and symlinked pinned roots are reported as
+skipped and rechecked immediately before removal. The policy is pure over injected
+filesystem observations, and the tests use throwaway paths rather than the real pinned
+root.
+
+**Alternatives.** Relying on the D189 lock alone was rejected because it only excludes other
+captures, not a stray directory or a non-capture process. Refusing every markerless root,
+including an empty one, was rejected because a crash between creating the root and writing
+its marker would wedge the next run. Using a marker outside the root was rejected because
+the root and marker could then disappear independently. Removing the exact-name reclaim
+from `clean-test-tmp.mjs` was rejected because a killed capture would otherwise leave its
+marked tree forever; the shared classifier makes the reclaim safe instead. Following a
+symlink marker or root was rejected because deletion must stay confined to the literal
+directory.
+
+**Cost.** A non-empty directory or malformed marker at the pinned path now requires manual
+inspection and removal before the capture can run, and `clean-test-tmp.mjs` reports such a
+root as skipped while still exiting zero. An empty directory at that name is adopted by
+writing the marker, so an operator who deliberately created an empty directory there loses
+only its emptiness. The root gains one hidden marker file that is removed with the root and
+is not rendered by the capture.

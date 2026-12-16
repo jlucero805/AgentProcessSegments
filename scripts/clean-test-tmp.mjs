@@ -4,11 +4,18 @@
 // src/web/src/test/setup.ts); this only looks at direct children of the OS temp
 // dir whose names look like mkdtemp output, plus the pinned screenshot fixture
 // root, which is matched by exact name because it is a literal, not mkdtemp.
+// The pinned root is removed only when it is empty or carries the screenshot
+// ownership marker; anything else at that name is reported and left alone.
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { SCREENSHOT_FIXTURE_ROOT } from './e2e/screenshot-fixtures.mjs';
+import {
+  describeFixtureRootReason,
+  inspectFixtureRoot,
+  SCREENSHOT_FIXTURE_MARKER_NAME,
+  SCREENSHOT_FIXTURE_ROOT,
+} from './e2e/screenshot-fixtures.mjs';
 
 export const MKDTEMP_NAME = /^(?:aps|sbox)-[a-z0-9][a-z0-9-]*-[A-Za-z0-9]{6}$/;
 // scripts/screenshots.mjs pins its visible fixture root to a literal, so the
@@ -28,6 +35,8 @@ export function usage(out = (line) => console.log(line)) {
 
 Lists test temp dirs in ${os.tmpdir()} matching aps-* / sbox-* mkdtemp names,
 plus the pinned ${PINNED_FIXTURE_NAME} screenshot fixture root.
+The pinned root is removed only when it is empty or carries its ownership marker;
+unowned, malformed, or symlinked roots are reported and left for manual inspection.
 Dry-run by default; --apply removes them. --older-than defaults to ${DEFAULT_OLDER_THAN_MINUTES}.`);
 }
 
@@ -60,27 +69,57 @@ export function parseArgs(argv) {
 
 /**
  * Pick the reclaimable entries in one scanned root. Pure: the caller injects the
- * directory listing, the clock, and `lstat`, so the age gate and the
- * directory-only rule are provable without touching the filesystem.
+ * directory listing, the clock, `lstat`, and the pinned-root inspector, so the
+ * age gate, marker rule, and skip reporting are provable without touching the
+ * filesystem.
  */
-export function selectCandidates({ root, entries, cutoff, now, stat = lstatSync }) {
+export function selectCandidates({
+  root,
+  entries,
+  cutoff,
+  now,
+  stat = lstatSync,
+  inspect = inspectFixtureRoot,
+}) {
   const candidates = [];
+  const skipped = [];
 
   for (const entry of entries) {
-    if (!entry.isDirectory() || !isReclaimableName(entry.name)) continue;
+    if (!isReclaimableName(entry.name)) continue;
+    const pinned = entry.name === PINNED_FIXTURE_NAME;
+    if (!pinned && !entry.isDirectory()) continue;
     const dir = path.join(root, entry.name);
+    let stats;
     try {
-      const stats = stat(dir);
-      if (stats.mtimeMs <= cutoff) {
-        candidates.push({ dir, ageMinutes: Math.floor((now - stats.mtimeMs) / 60_000) });
-      }
+      stats = stat(dir);
     } catch {
       // The directory vanished between readdir and lstat; nothing to do.
+      continue;
+    }
+    if (stats.mtimeMs > cutoff) continue;
+    const ageMinutes = Math.floor((now - stats.mtimeMs) / 60_000);
+
+    if (!pinned) {
+      candidates.push({ dir, ageMinutes });
+      continue;
+    }
+
+    const verdict = inspect({
+      root: dir,
+      markerPath: path.join(dir, SCREENSHOT_FIXTURE_MARKER_NAME),
+    });
+    if (verdict.ok && (verdict.state === 'owned' || verdict.state === 'empty')) {
+      candidates.push({ dir, ageMinutes, pinned: true });
+    } else if (verdict.ok && verdict.state === 'missing') {
+      // The root vanished after lstat; there is nothing left to reclaim.
+    } else {
+      skipped.push({ dir, reason: describeFixtureRootReason(verdict) });
     }
   }
 
   candidates.sort((left, right) => left.dir.localeCompare(right.dir));
-  return candidates;
+  skipped.sort((left, right) => left.dir.localeCompare(right.dir));
+  return { candidates, skipped };
 }
 
 export function main(
@@ -90,6 +129,7 @@ export function main(
     now = Date.now,
     stat = lstatSync,
     readdir = readdirSync,
+    inspect = inspectFixtureRoot,
     remove = (dir) => rmSync(dir, { recursive: true, force: true }),
     out = (line) => console.log(line),
     err = (line) => console.error(line),
@@ -114,27 +154,45 @@ export function main(
 
   const at = now();
   const cutoff = at - olderThan * 60_000;
-  const candidates = selectCandidates({
+  const { candidates, skipped } = selectCandidates({
     root,
     entries: readdir(root, { withFileTypes: true }),
     cutoff,
     now: at,
     stat,
+    inspect,
   });
 
   if (!apply) {
     out(`would remove ${candidates.length} temp dir(s) older than ${olderThan} min in ${root}`);
     for (const candidate of candidates) out(`  ${candidate.dir} (${candidate.ageMinutes}m)`);
     if (candidates.length === 0) out('nothing to prune');
+    for (const entry of skipped) out(`skipped ${entry.dir}: ${entry.reason}`);
     return 0;
   }
 
   let removed = 0;
   for (const candidate of candidates) {
+    if (candidate.pinned) {
+      const verdict = inspect({
+        root: candidate.dir,
+        markerPath: path.join(candidate.dir, SCREENSHOT_FIXTURE_MARKER_NAME),
+      });
+      if (verdict.ok && verdict.state === 'missing') continue;
+      if (!verdict.ok || (verdict.state !== 'owned' && verdict.state !== 'empty')) {
+        skipped.push({
+          dir: candidate.dir,
+          reason: describeFixtureRootReason(verdict),
+        });
+        continue;
+      }
+    }
     remove(candidate.dir);
     removed += 1;
   }
+  skipped.sort((left, right) => left.dir.localeCompare(right.dir));
   out(`removed ${removed} temp dir(s) older than ${olderThan} min in ${root}`);
+  for (const entry of skipped) out(`skipped ${entry.dir}: ${entry.reason}`);
   return 0;
 }
 

@@ -196,8 +196,8 @@ test('screenshots capture removes the pinned fixture root on every exit', () => 
   );
   assert.match(
     source,
-    /function removeDemoRoot\(\) \{\s*if \(!fixtureLock\) return;\s*removeTree\(demoRoot\);/,
-    'removeDemoRoot must only remove the root this run owns',
+    /function removeDemoRoot\(\) \{\s*if \(!fixtureOwned\) return;\s*try \{\s*removeTree\(demoRoot\);\s*\} finally \{\s*fixtureOwned = false;\s*\}\s*\}/,
+    'removeDemoRoot must only remove the root this run successfully claimed',
   );
   assert.ok(
     (source.match(/removeDemoRoot\(\)/g) ?? []).length >= 2,
@@ -905,7 +905,7 @@ test('screenshots capture validates daemon pins before staging and shares one en
   const guard = source.indexOf('assertScreenshotTerminalPins(pins, dataDir)');
   assert.ok(guard >= 0, 'the capture must validate the daemon pins before staging');
   for (const marker of [
-    'rmSync(demoRoot, { recursive: true, force: true });',
+    'const claimed = claimFixtureRoot({ root: demoRoot });',
     'mkdirSync(terminalCwd, { recursive: true });',
     'const seeded = seed();',
     '  writeConfig();',
@@ -968,24 +968,66 @@ test('the capture lock is acquired before the shared fixture root is removed', (
   );
   assert.doesNotMatch(source, /unlinkSync\(/, 'only the lock module may remove a lock file');
 
+  assert.match(
+    source,
+    /import \{[^}]*claimFixtureRoot[^}]*\} from '\.\/e2e\/screenshot-fixtures\.mjs';/,
+    'the capture must import the ownership policy',
+  );
+  assert.match(source, /claimFixtureRoot\(\{ root: demoRoot \}\)/);
+  assert.doesNotMatch(
+    source,
+    /rmSync\(demoRoot/,
+    'the capture must remove the root only through the ownership-gated helper',
+  );
+
   const captureStart = source.indexOf('async function capture()');
   const acquireIndex = source.indexOf('acquireScreenshotLock({');
-  const removalIndex = source.indexOf('rmSync(demoRoot');
+  const claimIndex = source.indexOf('claimFixtureRoot({ root: demoRoot })');
   assert.ok(captureStart >= 0, 'the script must define capture()');
   assert.ok(acquireIndex >= 0, 'the capture must acquire the fixture lock');
-  assert.ok(removalIndex >= 0, 'the capture must remove the shared fixture root');
+  assert.ok(claimIndex >= 0, 'the capture must claim the shared fixture root');
   assert.ok(acquireIndex > captureStart, 'the lock must be acquired inside capture()');
-  assert.ok(acquireIndex < removalIndex, 'the lock must be acquired before rmSync(demoRoot)');
+  assert.ok(acquireIndex < claimIndex, 'the lock must be acquired before inspecting the fixture root');
   assert.equal(
     (source.match(/acquireScreenshotLock\(/g) ?? []).length,
     1,
     'only capture() may acquire the lock',
   );
+  assert.equal(
+    (source.match(/claimFixtureRoot\(/g) ?? []).length,
+    1,
+    'only capture() may claim the fixture root',
+  );
 
   const refusalIndex = source.indexOf('for (const line of formatLockHeldLines(acquired))');
   assert.ok(refusalIndex > acquireIndex, 'a held lock must print its holder');
-  assert.ok(refusalIndex < removalIndex, 'a held lock must refuse before the fixture root changes');
+  assert.ok(refusalIndex < claimIndex, 'a held lock must refuse before the fixture root is inspected');
   assert.match(source, /return \{ refused: true \};/);
+
+  const ownershipRefusal = source.indexOf(
+    'for (const line of formatFixtureRootRefusalLines(claimed))',
+  );
+  const ownedIndex = source.indexOf('fixtureOwned = true;');
+  assert.ok(ownershipRefusal > claimIndex, 'a refused claim must print its reason');
+  assert.ok(
+    ownershipRefusal < ownedIndex,
+    'a refused claim must return before this run records ownership',
+  );
+  assert.match(
+    source.slice(ownershipRefusal, ownedIndex),
+    /process\.exitCode = 1;[\s\S]*releaseFixtureLock\(\);[\s\S]*return \{ refused: true \};/,
+    'a refused claim must release its lock and publish nothing',
+  );
+  assert.equal(
+    (source.match(/fixtureOwned = true;/g) ?? []).length,
+    1,
+    'ownership is recorded only once, after the claim succeeds',
+  );
+  assert.match(
+    source.slice(ownedIndex, ownedIndex + 100),
+    /fixtureOwned = true;\s*mkdirSync\(terminalCwd/,
+    'the claim must create the root before staging directories are made',
+  );
 
   const cleanupBlock = source.match(/const steps = \[([\s\S]*?)\n {2}\];/);
   assert.ok(cleanupBlock, 'cleanup() must list its steps');
@@ -1010,7 +1052,7 @@ test('the capture checks fixture root space before any staging, lock, or sweep',
   const temp = source.indexOf("mkdtempSync(path.join(os.tmpdir(), 'aps-screenshots-'))");
   const captureStart = source.indexOf('async function capture()');
   const acquire = source.indexOf('acquireScreenshotLock({');
-  const destructive = source.indexOf('rmSync(demoRoot');
+  const claim = source.indexOf('claimFixtureRoot({ root: demoRoot })');
 
   assert.ok(read >= 0, 'the capture must read the fixture root space');
   assert.ok(describe > read, 'the refusal lines must follow the space read');
@@ -1019,7 +1061,7 @@ test('the capture checks fixture root space before any staging, lock, or sweep',
     ['the hidden temp tree', temp],
     ['capture()', captureStart],
     ['the shared-root lock', acquire],
-    ['rmSync(demoRoot)', destructive],
+    ['the ownership claim', claim],
   ]) {
     assert.ok(index >= 0, `expected ${label}`);
     assert.ok(read < index, `the space check must run before ${label}`);
@@ -1030,9 +1072,9 @@ test('the capture checks fixture root space before any staging, lock, or sweep',
     'only one read may own the fixture-space check',
   );
   assert.equal(
-    (source.match(/rmSync\(demoRoot/g) ?? []).length,
+    (source.match(/claimFixtureRoot\(/g) ?? []).length,
     1,
-    'the destructive removal must stay single',
+    'the ownership claim must stay single',
   );
   const refusal = source.slice(read, sweep);
   assert.match(refusal, /for \(const line of spaceProblems\) console\.error\(line\);/);

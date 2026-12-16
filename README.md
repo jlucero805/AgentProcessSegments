@@ -143,9 +143,14 @@ relocates the root: `TMPDIR` cannot move it, and moving it is a recapture under
 `--output-dir`, or a capture spawned by
 `scripts/screenshot-byte-stability.mjs`) exits non-zero naming the holder instead of
 deleting the live run's fixtures. A lock left by a killed run is recovered once it is past
-the lock's bounded age, with a visible `recovering stale lock` line. The capture removes
-that root on every exit — a successful run, a failed run, and a `SIGINT`/`SIGTERM`
-interrupt — and the removal before each run repairs a hard kill. Before it
+the lock's bounded age, with a visible `recovering stale lock` line. After taking the lock
+it claims the root with the ownership marker `/tmp/aps-screenshots-demo/.aps-screenshots-fixture`:
+a missing root is created and marked, an empty directory is marked without being replaced,
+and a valid-marker stale root is removed and recreated. A non-empty directory without a
+valid marker, a malformed or symlink marker, or a symlink root is refused untouched with a
+non-zero exit naming the root, marker, and recovery step. The capture removes an owned root
+on every exit — a successful run, a failed run, and a `SIGINT`/`SIGTERM` interrupt — while a
+refused run's cleanup removes nothing. Before it
 removes or stages the demo board, it checks that the pinned environment requires the
 daemon backend and keeps the socket inside the throwaway data dir, so a host service or
 an inherited setting cannot silently satisfy the capture. Before every shot it blurs the
@@ -1061,7 +1066,9 @@ when the file finishes, including after a failing assertion.
 A crashed or killed run can still leave a root behind; run
 `node scripts/clean-test-tmp.mjs` to preview stale `sbox-*`/`aps-*` temp dirs older than
 an hour, plus the pinned `/tmp/aps-screenshots-demo` screenshot fixture root, which is
-matched by exact name only, and add `--apply` to delete them.
+matched by exact name and reclaimed only when it is empty or carries the capture ownership
+marker; an unowned, malformed, or symlinked root is reported and left untouched. Add
+`--apply` to delete the safe candidates.
 
 `npm run lint` runs ESLint 10 from one flat config (`eslint.config.mjs`) over the
 TypeScript sources, `scripts/**/*.mjs`, the root and web config files, and `.opencode`
@@ -1239,8 +1246,8 @@ it after the build and before the publishing capture. Pass `--allow-missing-pupp
 only to skip a host without the browser; the skip is loud and is not a pass.
 
 `npm run test:e2e-env` guards the pins, the report/check helpers, and the two-run driver.
-Interrupting the run with `SIGINT` or `SIGTERM` closes the capture browser, stops the
-spawned brain and daemon, removes the temp board and the pinned visible fixture root, and
+Interrupting an owned run with `SIGINT` or `SIGTERM` closes the capture browser, stops the
+spawned brain and daemon, removes the temp board and the claimed visible fixture root, and
 releases the capture lock. The
 `deploy/screenshot-smoke-workflow.yml` source template runs the same capture through
 `scripts/screenshot-smoke.sh` on a clean host once published, after the two-run

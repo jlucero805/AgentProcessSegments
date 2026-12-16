@@ -1,8 +1,8 @@
-// Offline guard for scripts/clean-test-tmp.mjs. Every case injects the directory
-// listing, clock, lstat, and removal, so no test scans or deletes a real temp
-// directory. The only filesystem contact is reading this script's own source.
+// Offline guard for scripts/clean-test-tmp.mjs. Most cases inject the directory
+// listing, clock, lstat, and removal; the reclaim integration cases use a
+// throwaway `testTmpDir` parent, never the real pinned `/tmp` path.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,13 @@ import {
   parseArgs,
   selectCandidates,
 } from './clean-test-tmp.mjs';
-import { SCREENSHOT_FIXTURE_ROOT } from './e2e/screenshot-fixtures.mjs';
+import {
+  describeFixtureRootReason,
+  fixtureMarkerPayload,
+  SCREENSHOT_FIXTURE_MARKER_NAME,
+  SCREENSHOT_FIXTURE_ROOT,
+} from './e2e/screenshot-fixtures.mjs';
+import { testTmpDir } from './test-tmp.mjs';
 
 const modulePath = fileURLToPath(new URL('./clean-test-tmp.mjs', import.meta.url));
 const MINUTE = 60_000;
@@ -37,6 +43,13 @@ function statMap(times) {
     return { mtimeMs };
   };
 }
+
+function inspectVerdict(verdict) {
+  return () => verdict;
+}
+
+const OWNED = { ok: true, state: 'owned' };
+const EMPTY = { ok: true, state: 'empty' };
 
 test('parseArgs defaults to a 60-minute dry run', () => {
   assert.deepEqual(parseArgs([]), { apply: false, olderThan: 60, help: false });
@@ -106,7 +119,7 @@ test('isReclaimableName accepts mkdtemp names plus the exact pinned root', () =>
 });
 
 test('selectCandidates applies the age gate, the directory rule, and a stable order', () => {
-  const candidates = selectCandidates({
+  const selected = selectCandidates({
     root: '/fake-tmp',
     cutoff: CUTOFF,
     now: NOW,
@@ -117,6 +130,7 @@ test('selectCandidates applies the age gate, the directory rule, and a stable or
       'aps-test-CCCCCC': OLD,
       'aps-web-stress-AbC123': FRESH,
     }),
+    inspect: inspectVerdict(OWNED),
     entries: [
       entry('aps-test-AAAAAA'),
       entry('aps-screenshots-demo'),
@@ -127,26 +141,32 @@ test('selectCandidates applies the age gate, the directory rule, and a stable or
     ],
   });
 
-  assert.deepEqual(candidates, [
-    { dir: '/fake-tmp/aps-screenshots-demo', ageMinutes: 90 },
-    { dir: '/fake-tmp/aps-test-AAAAAA', ageMinutes: 90 },
-  ]);
+  assert.deepEqual(selected, {
+    candidates: [
+      { dir: '/fake-tmp/aps-screenshots-demo', ageMinutes: 90, pinned: true },
+      { dir: '/fake-tmp/aps-test-AAAAAA', ageMinutes: 90 },
+    ],
+    skipped: [],
+  });
 });
 
 test('the pinned root obeys the same age gate as every mkdtemp name', () => {
-  const candidates = selectCandidates({
+  const selected = selectCandidates({
     root: '/fake-tmp',
     cutoff: CUTOFF,
     now: NOW,
     stat: statMap({ 'aps-screenshots-demo': FRESH }),
+    inspect: () => {
+      throw new Error('a fresh pinned root must not be inspected for reclaim');
+    },
     entries: [entry('aps-screenshots-demo')],
   });
 
-  assert.deepEqual(candidates, [], 'a live capture must never lose its fixture root');
+  assert.deepEqual(selected, { candidates: [], skipped: [] });
 });
 
 test('a directory that vanishes between readdir and lstat is skipped', () => {
-  const candidates = selectCandidates({
+  const selected = selectCandidates({
     root: '/fake-tmp',
     cutoff: CUTOFF,
     now: NOW,
@@ -156,7 +176,7 @@ test('a directory that vanishes between readdir and lstat is skipped', () => {
     entries: [entry('aps-test-AAAAAA')],
   });
 
-  assert.deepEqual(candidates, []);
+  assert.deepEqual(selected, { candidates: [], skipped: [] });
 });
 
 test('main prints usage and exits 0 for --help', () => {
@@ -207,7 +227,7 @@ test('main dry-runs without statting or removing anything', () => {
   ]);
 });
 
-test('main lists an aged pinned root and removes it only with --apply', () => {
+test('main lists an aged marked pinned root and removes it only with --apply', () => {
   const out = [];
   const removed = [];
   const options = {
@@ -215,6 +235,7 @@ test('main lists an aged pinned root and removes it only with --apply', () => {
     now: () => NOW,
     readdir: () => [entry('aps-screenshots-demo')],
     stat: statMap({ 'aps-screenshots-demo': OLD }),
+    inspect: inspectVerdict(OWNED),
     remove: (dir) => removed.push(dir),
     out: (line) => out.push(line),
     err: () => {},
@@ -233,6 +254,127 @@ test('main lists an aged pinned root and removes it only with --apply', () => {
   assert.deepEqual(removed, ['/fake-tmp/aps-screenshots-demo']);
 });
 
+test('selectCandidates reclaims an empty pinned root and skips unsafe ones', () => {
+  const base = {
+    root: '/fake-tmp',
+    cutoff: CUTOFF,
+    now: NOW,
+    stat: statMap({ 'aps-screenshots-demo': OLD }),
+    entries: [entry('aps-screenshots-demo')],
+  };
+
+  assert.deepEqual(selectCandidates({ ...base, inspect: inspectVerdict(EMPTY) }), {
+    candidates: [{ dir: '/fake-tmp/aps-screenshots-demo', ageMinutes: 90, pinned: true }],
+    skipped: [],
+  });
+
+  for (const verdict of [
+    { ok: false, state: 'refused', reason: 'unowned' },
+    { ok: false, state: 'refused', reason: 'invalid-marker' },
+    { ok: false, state: 'refused', reason: 'symlink-root' },
+    { ok: false, state: 'refused', reason: 'not-directory' },
+  ]) {
+    assert.deepEqual(selectCandidates({ ...base, inspect: inspectVerdict(verdict) }), {
+      candidates: [],
+      skipped: [
+        {
+          dir: '/fake-tmp/aps-screenshots-demo',
+          reason: describeFixtureRootReason(verdict),
+        },
+      ],
+    }, verdict.reason);
+  }
+});
+
+test('a non-directory pinned entry is inspected and reported instead of silently ignored', () => {
+  const selected = selectCandidates({
+    root: '/fake-tmp',
+    cutoff: CUTOFF,
+    now: NOW,
+    stat: statMap({ 'aps-screenshots-demo': OLD }),
+    inspect: inspectVerdict({ ok: false, state: 'refused', reason: 'symlink-root' }),
+    entries: [entry('aps-screenshots-demo', { directory: false })],
+  });
+
+  assert.deepEqual(selected.candidates, []);
+  assert.equal(selected.skipped.length, 1);
+  assert.match(selected.skipped[0].reason, /symlink/);
+});
+
+test('main dry-run excludes and reports an unowned pinned root', () => {
+  const out = [];
+  const removed = [];
+  const verdict = { ok: false, state: 'refused', reason: 'unowned' };
+  const code = main([], {
+    root: '/fake-tmp',
+    now: () => NOW,
+    readdir: () => [entry('aps-screenshots-demo')],
+    stat: statMap({ 'aps-screenshots-demo': OLD }),
+    inspect: inspectVerdict(verdict),
+    remove: (dir) => removed.push(dir),
+    out: (line) => out.push(line),
+    err: () => {},
+  });
+
+  assert.equal(code, 0);
+  assert.deepEqual(out, [
+    'would remove 0 temp dir(s) older than 60 min in /fake-tmp',
+    'nothing to prune',
+    `skipped /fake-tmp/aps-screenshots-demo: ${describeFixtureRootReason(verdict)}`,
+  ]);
+  assert.deepEqual(removed, []);
+});
+
+test('main --apply never removes an unowned, malformed, or symlinked pinned root', () => {
+  for (const verdict of [
+    { ok: false, state: 'refused', reason: 'unowned' },
+    { ok: false, state: 'refused', reason: 'invalid-marker' },
+    { ok: false, state: 'refused', reason: 'symlink-root' },
+  ]) {
+    const out = [];
+    const removed = [];
+    const code = main(['--apply'], {
+      root: '/fake-tmp',
+      now: () => NOW,
+      readdir: () => [entry('aps-screenshots-demo')],
+      stat: statMap({ 'aps-screenshots-demo': OLD }),
+      inspect: inspectVerdict(verdict),
+      remove: (dir) => removed.push(dir),
+      out: (line) => out.push(line),
+      err: () => {},
+    });
+
+    assert.equal(code, 0, verdict.reason);
+    assert.deepEqual(removed, [], verdict.reason);
+    assert.match(out[0], /^removed 0 temp dir/);
+    assert.equal(
+      out[1],
+      `skipped /fake-tmp/aps-screenshots-demo: ${describeFixtureRootReason(verdict)}`,
+    );
+  }
+});
+
+test('main rechecks a pinned root immediately before removal', () => {
+  const out = [];
+  const removed = [];
+  const verdicts = [OWNED, { ok: false, state: 'refused', reason: 'unowned' }];
+  const code = main(['--apply'], {
+    root: '/fake-tmp',
+    now: () => NOW,
+    readdir: () => [entry('aps-screenshots-demo')],
+    stat: statMap({ 'aps-screenshots-demo': OLD }),
+    inspect: () => verdicts.shift() ?? verdicts.at(-1),
+    remove: (dir) => removed.push(dir),
+    out: (line) => out.push(line),
+    err: () => {},
+  });
+
+  assert.equal(code, 0);
+  assert.deepEqual(removed, [], 'the root changed after selection and must be left alone');
+  assert.match(out[0], /^removed 0 temp dir/);
+  assert.match(out[1], /aps-screenshots-demo: .*no valid ownership marker/);
+});
+
 test('importing the module never runs the sweep', () => {
   const source = readFileSync(modulePath, 'utf8');
 
@@ -243,4 +385,54 @@ test('importing the module never runs the sweep', () => {
     1,
     'the entry point must be the only top-level main call',
   );
+});
+
+test('main reclaims real marker-owned and empty pinned roots under a throwaway parent', (t) => {
+  for (const kind of ['owned', 'empty']) {
+    const base = testTmpDir('aps-clean-fixture-');
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const release = path.join(base, 'aps-screenshots-demo');
+    mkdirSync(release);
+    if (kind === 'owned') {
+      writeFileSync(path.join(release, SCREENSHOT_FIXTURE_MARKER_NAME), fixtureMarkerPayload());
+    }
+    const old = new Date(NOW - 90 * MINUTE);
+    utimesSync(release, old, old);
+
+    const out = [];
+    const code = main(['--apply'], {
+      root: base,
+      now: () => NOW,
+      out: (line) => out.push(line),
+      err: () => {},
+    });
+
+    assert.equal(code, 0, kind);
+    assert.equal(existsSync(release), false, kind);
+    assert.match(out[0], /^removed 1 temp dir/);
+  }
+});
+
+test('main leaves a real unowned pinned root and its contents in place', (t) => {
+  const base = testTmpDir('aps-clean-fixture-');
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const stray = path.join(base, 'aps-screenshots-demo');
+  mkdirSync(stray);
+  writeFileSync(path.join(stray, 'notes.txt'), 'not a fixture');
+  const old = new Date(NOW - 90 * MINUTE);
+  utimesSync(stray, old, old);
+
+  const out = [];
+  const code = main(['--apply'], {
+    root: base,
+    now: () => NOW,
+    out: (line) => out.push(line),
+    err: () => {},
+  });
+
+  assert.equal(code, 0);
+  assert.equal(readFileSync(path.join(stray, 'notes.txt'), 'utf8'), 'not a fixture');
+  assert.equal(existsSync(path.join(stray, SCREENSHOT_FIXTURE_MARKER_NAME)), false);
+  assert.match(out[0], /^removed 0 temp dir/);
+  assert.match(out[1], /^skipped .*aps-screenshots-demo: .*no valid ownership marker/);
 });

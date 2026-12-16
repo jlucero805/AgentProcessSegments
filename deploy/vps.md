@@ -974,9 +974,13 @@ keep working.
   output. On Python 3.14, gyp itself crashes unless npm is 11.7 or newer (bundled node-gyp
   12): run `npm install -g npm@latest`. `npm run check:native` names the failing module.
 - A gyp `write` error usually means the disk is full: check `df -h`, then retry.
-- npm prints `install-scripts ... not yet covered by allowScripts` for `node-pty`/`esbuild`:
-  review them with `npm install-scripts ls` and approve (or deny) them; a denied native
-  build leaves the module without its binary, which `npm run check:native` catches.
+- npm prints `install-scripts ... not yet covered by allowScripts` or `... blocked`
+  warnings for unapproved install scripts: npm 11 warns and still runs them, while npm 12
+  blocks them by default. The root `allowScripts` policy covers the locked native packages;
+  if a dependency bump leaves a stale pin, follow the native-modules recovery in
+  `AGENTS.md` ("Environment facts that will bite") and run `npm run check:native`. A
+  blocked or denied native build leaves the module without its binary, which
+  `npm run check:native` catches.
 - `GET /api/models` returns `source: "fallback"`: the selected agent binary is not on the
   service `PATH`. Install `claude`/`opencode`, add its directory to
   `Environment=PATH=...`, and restart.

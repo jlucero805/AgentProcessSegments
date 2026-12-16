@@ -126,6 +126,12 @@ node scripts/e2e/install-capture-chrome.mjs
 node scripts/screenshots.mjs
 ```
 
+On npm 12, `npm install --no-save puppeteer` may warn that Puppeteer's postinstall was
+blocked and skip its browser download. That does not affect this flow: the
+`install-capture-chrome.mjs` command above installs and verifies the pinned Chrome build,
+and Puppeteer is intentionally not in the root `allowScripts` policy. See the
+`AGENTS.md` "Environment facts that will bite" section for the install-scripts behavior.
+
 The script starts its own brain and terminal daemon on a throwaway Unix socket, so no app
 server or terminal service needs to be running first; it never attaches to the host's.
 The daemon keeps the terminal capture on the default persistent backend. The Skills and
@@ -354,6 +360,12 @@ workspace `test`/`typecheck`/`build`/`dev`/`preview` invocations, root `dev`, an
 `npm ci --include=dev` hint if they are missing; root `typecheck`, `test`, `build`, and
 `e2e` inherit that check from their workspace scripts. See the `AGENTS.md`
 environment-facts bullet for the sibling failures and the `npm config get omit` check.
+
+The root `package.json` `allowScripts` policy approves the locked install scripts for
+`better-sqlite3`, `esbuild`, and `node-pty`, so `npm ci --include=dev` builds the complete
+tree on npm 11.16+ and npm 12. If npm prints an `install-scripts` warning after a dependency
+bump or for another package, see the `AGENTS.md` "Environment facts that will bite"
+native-modules bullet for what each npm major does and the approve/rebuild recovery.
 
 The brain binds `127.0.0.1:7391` unless `APS_HOST` / `APS_PORT` say otherwise. A
 non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`; the authenticated tunnel or
@@ -1171,6 +1183,10 @@ fails without Puppeteer. `UI_MOBILE=1` runs the same flow at
 390×844 with the off-canvas menu checks. It fails when Puppeteer is absent; pass
 `--allow-missing-puppeteer` to skip it deliberately (the skip prints `SKIPPED` and is
 not a pass).
+
+If npm 12 warns that Puppeteer's postinstall was blocked, the explicit
+`npx puppeteer browsers install chrome` command above supplies the browser, as in the
+[Screens setup](#screens); Puppeteer is intentionally not in the root `allowScripts` policy.
 
 `node scripts/screenshots.mjs` uses the same optional Puppeteer install to rebuild every
 committed capture under `docs/screenshots/` — `board.png`, `master.png`, `request.png`,

@@ -687,7 +687,24 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   even though it ships a prebuild, so `make`, `g++`, and `python3` are required on Linux.
   Python 3.14 needs npm >= 11.7 (bundled node-gyp >= 12); upgrade with
   `npm install -g npm@latest`. A full disk (`ENOSPC`) surfaces as a gyp `write` error, not
-  as a disk error. `npm run check:native` reports both halves.
+  as a disk error. `npm run check:native` reports both halves. npm 12 blocks dependency
+  install scripts by default; npm 11.16+ warns by default (the warning title is
+  `allow-scripts` through 11.18 and `install-scripts` from 11.19). The root `package.json`
+  `allowScripts` policy pins `better-sqlite3@13.2.0`, `esbuild@0.28.2`, and
+  `node-pty@1.1.0`, so a clean `npm ci --include=dev` runs their scripts on both majors.
+  Bumping one of those packages changes its pinned key: update the matching
+  `allowScripts` entry in the same change, or npm 11 warns and npm 12 skips the script.
+  npm 11.19.1 prints
+  `npm warn install-scripts 3 packages have install scripts not yet covered by allowScripts:`
+  (advisory; the scripts still ran). npm 12 prints
+  `npm warn install-scripts 3 packages had install scripts blocked because they are not covered by allowScripts:`
+  and skips them. Recover with `npm install-scripts ls`, then
+  `npm install-scripts approve <pkg>` to write the pinned entry, then `npm rebuild <pkg>`
+  for the current tree or `rm -rf node_modules && npm ci --include=dev`, and confirm with
+  `npm run check:native`. Approval alone does not execute the script. Do not pass
+  `--allow-scripts` to a project-scoped install, which rejects it; the policy belongs in
+  `package.json`. Puppeteer is intentionally not in the policy: it is installed with
+  `--no-save`, and the screenshot/UI-smoke flows install the browser explicitly.
 - **systemd user units need a user manager.** In a non-login shell set
   `XDG_RUNTIME_DIR=/run/user/<uid>` before `systemctl --user`. Linger starts the user
   manager at boot; the brain's unit is in `deploy/`.

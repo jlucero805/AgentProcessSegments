@@ -50,6 +50,11 @@ function errorSink() {
   return { error: vi.fn() };
 }
 
+/** Long CLI flags that mention cache; path and model values are not flags. */
+function cacheFlags(args: readonly string[]): string[] {
+  return args.filter((arg) => arg.startsWith('--') && arg.toLowerCase().includes('cache'));
+}
+
 /**
  * Warnings caused by this file's fixtures.
  *
@@ -116,7 +121,8 @@ describe('LineProcess', () => {
 
 describe('ClaudeHarness', () => {
   it('merges user, local, and project MCP servers into the generated config', async () => {
-    const { home, cwd, dir } = workspace();
+    const { base, home, cwd } = workspace();
+    const dir = path.join(base, '.cache', 'request');
     writeFileSync(
       path.join(home, '.claude.json'),
       JSON.stringify({
@@ -180,7 +186,7 @@ describe('ClaudeHarness', () => {
     expect(command.cwd).toBe(cwd);
     expect(command.env).toMatchObject({ CLAUDE_CODE_FORCE_SESSION_PERSISTENCE: '1' });
     // Claude Code owns cache breakpoints; the harness must not invent a flag.
-    expect(command.args.join(' ')).not.toContain('cache');
+    expect(cacheFlags(command.args)).toEqual([]);
   });
 
   it('keeps the bundled aps server when the user also defines one', async () => {
@@ -1181,7 +1187,7 @@ describe('OpencodeHarness', () => {
     // OpenCode places cache breakpoints itself; the harness adds no cache knob.
     expect(config.provider).toBeUndefined();
     expect(config.providers).toBeUndefined();
-    expect(command.args.join(' ')).not.toContain('cache');
+    expect(cacheFlags(command.args)).toEqual([]);
   });
 
   it('disables project config for every harness scope', async () => {

@@ -331,7 +331,9 @@ export class RequestRepository {
   }
 
   setBranch(id: string, branch: string | null): void {
-    this.write(id, [['branch', branch]]);
+    // A learned branch is bookkeeping, not activity: writing it must not reorder
+    // request history or reset the master's idle clock.
+    this.write(id, [['branch', branch]], false);
   }
 
   /**

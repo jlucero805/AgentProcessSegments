@@ -140,4 +140,22 @@ describe('request repository', () => {
       clock.mockRestore();
     }
   }, 30_000);
+
+  it('does not count branch discovery as activity', () => {
+    const { repo } = fresh();
+    const request = repo.create({ title: 't' });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(request.updatedAt + 60_000);
+
+    try {
+      repo.setBranch(request.id, 'aps/abc');
+      expect(repo.require(request.id).branch).toBe('aps/abc');
+      expect(repo.require(request.id).updatedAt).toBe(request.updatedAt);
+
+      repo.setBranch(request.id, null);
+      expect(repo.require(request.id).branch).toBeNull();
+      expect(repo.require(request.id).updatedAt).toBe(request.updatedAt);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 30_000);
 });

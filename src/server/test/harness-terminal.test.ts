@@ -220,7 +220,7 @@ describe('HarnessTerminalService', () => {
     await expect(service.beforeTurn('req-1')).rejects.toBeInstanceOf(HandoffError);
   }, 30_000);
 
-  it('lets a human lane move preempt an actively used terminal', async () => {
+  it('lets an explicit turn start preempt an actively used terminal', async () => {
     const active = session({ attached: 1, lastActivityAt: Date.now(), lastInputAt: Date.now() });
     const { service, terminal } = setup({ sessions: [active] });
 
@@ -261,7 +261,7 @@ describe('HarnessTerminalService', () => {
     await service.beforeTurn('req-1');
   }, 30_000);
 
-  it('a human lane move preempts a manual hold', async () => {
+  it('an explicit turn start preempts a manual hold', async () => {
     const active = session({ attached: 1, lastInputAt: Date.now() });
     const { service } = setup({ sessions: [active] });
 

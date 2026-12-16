@@ -517,13 +517,16 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   (keystroke/paste) refreshes it; attach/focus/resize/replay do not. Opening or
   re-ensuring never invents input, so an unused pane is immediately eligible for a
   takeover (`APS_TERMINAL_IDLE_MS`, default 60 s after the last real input). A master turn defers while fresh
-  input is inside that window and preempts an idle TUI; a human lane move always preempts,
-  losing half-typed input. Never run the TUI and a headless turn against one harness
+  input is inside that window and preempts an idle TUI; an explicit turn start (Start
+  clarify, first clarify message, Dispatch, Finalize) always preempts, losing half-typed
+  input. A lane move starts no turn: between active lanes it leaves an attached TUI and
+  any manual hold alone; a move to a terminal lane (`done` or `dropped`) disposes the
+  request and closes it. Never run the TUI and a headless turn against one harness
   session at once; a failed stop is `409 handoff_failed` and starts no turn.
   While the master holds the lease the pane is a live read-only structured view with
   **Take over**: it cancels the turn, sets a 30-minute human hold, and re-ensures the TUI;
-  **Hand to master** clears it. Lane moves clear the hold. Keep the hold in-process and
-  expiring, not a persisted credential. Request
+  **Hand to master** clears it; an explicit turn start also clears it, while a move between
+  active lanes does not. Keep the hold in-process and expiring, not a persisted credential. Request
   terminals are tagged `kind: harness` with a request key and config fingerprint, live in
   their own cap of four, and stay out of the desktop shell list, badge, and cap. Human TUI
   turns are not mirrored into the APS transcript/agent log and do not set `agentStatus`;

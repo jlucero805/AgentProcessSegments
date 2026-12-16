@@ -4400,20 +4400,25 @@ idle window lets a later master turn preempt it. The daemon protocol was bumped 
 command-bearing harness create, so an older daemon must be restarted and reports
 `terminal_unavailable` until then.
 
-## D169. Human lane moves preempt the request TUI; the master waits for real input
+## D169. Master turns wait for real input; explicit turn starts preempt the request TUI (lane-move part superseded by D170)
+
+**Superseded in part (D170).** D170 removed lane-move turn starts: a board drag sets the
+lane directly and starts no turn, leaves an attached TUI and manual hold alone between
+active lanes, and disposes the request on a terminal lane. The real-input lease, explicit
+turn start preemption, and master deferral below remain current.
 
 **Context.** D168 gave each request one driver: the native harness TUI or the structured
 headless turn. The lease used the generic activity timestamp, which presence, attach,
 focus, resize, and replay all refreshed, and it treated any attached session inside the
-60-second window as busy. A lane move to Plan, Implement, or Finalize starts a turn, so
-dragging an open request returned a bare 409 lease error instead of moving it, and an
-open pane could keep the master deferring every cycle.
+60-second window as busy. Before D170, a lane move to Plan, Implement, or Finalize
+started a turn, so dragging an open request returned a bare 409 lease error instead of
+moving it, and an open pane could keep the master deferring every cycle.
 
 **Decision.** Separate real human input from presence. `TerminalSessionInfo.lastInputAt`
 advances only on a keystroke or paste; opening or re-ensuring a pane never invents
 input, and attach/focus/resize/replay never touch it. The quiet window stays 60
 seconds by default and is exposed as `APS_TERMINAL_IDLE_MS` (integer 1000–3600000). Turn
-entry carries an explicit initiator: human lane moves (`dispatch`, `finalize`,
+entry carries an explicit initiator: explicit turn starts (`dispatch`, `finalize`,
 `clarify/start`, and first-message clarify) pass `preempt: true` and always stop the TUI;
 a master turn leaves it false and defers only while real input is inside the window. The
 stop sequence stays Ctrl-C → SIGTERM → SIGKILL with its bounded budget, and a stop that
@@ -4421,10 +4426,10 @@ cannot clear the PTY returns `handoff_failed` instead of starting a turn. The pa
 its existing master-working poll and re-ensures the same harness session id after the
 turn.
 
-**Cost.** A drag discards half-typed TUI input and is documented as explicit consent. A
-pane that has never been typed in is immediately preemptible; after the first real input
-it is protected for 60 seconds. The terminal protocol carries one extra informational field, and the
-idle window adds one validated environment setting.
+**Cost.** An explicit turn start discards half-typed TUI input and is documented as
+explicit consent. A pane that has never been typed in is immediately preemptible; after
+the first real input it is protected for 60 seconds. The terminal protocol carries one
+extra informational field, and the idle window adds one validated environment setting.
 
 ## D170. Board drag is an operator move and docked panes are drag-resizable
 
@@ -4489,8 +4494,8 @@ negative.
 ## D172. A master-held request terminal is observable and take-over-able
 
 **Context.** D168/D169 make the structured master turn own the conversation and the
-request pane show only “master working”. An operator who moves a request into an
-automatic lane therefore cannot see the master's work or reclaim the terminal without
+request pane show only “master working”. An operator whose request is running an
+automatic turn therefore cannot see the master's work or reclaim the terminal without
 waiting for the turn to end.
 
 **Decision.** While the master holds the lease, the pane renders the same live structured
@@ -4498,9 +4503,11 @@ chat/stream read-only and exposes **Take over**. Take over calls
 `POST /api/requests/:id/harness-terminal/takeover`: it cancels the live master turn and
 sets a 30-minute human hold; the master's `beforeTurn` defers while the hold is live, and
 the pane re-ensures the same harness session once the turn settles. A **Hand to master**
-control calls `/handback` and clears the hold immediately. A human lane move
-(`preempt: true`) also clears the hold and runs the turn. Closing the pane or disposing the
-request releases the hold. Typing in the reattached TUI keeps the normal real-input lease.
+control calls `/handback` and clears the hold immediately. An explicit turn start
+(`preempt: true`) also clears the hold and runs the turn. A move between active lanes
+neither clears the hold nor starts a turn; a move to a terminal lane releases the hold by
+disposing the request. Closing the pane also releases the hold. Typing in the reattached
+TUI keeps the normal real-input lease.
 
 **Cost.** One hold map and two routes; a taken-over master turn is cancelled and retried
 on a later cycle. The live view is the existing structured stream, so human TUI turns

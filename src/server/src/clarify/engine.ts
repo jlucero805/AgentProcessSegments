@@ -205,8 +205,9 @@ export interface EngineDeps {
   onTurnFailure?: (event: TurnFailureNotification) => void;
   /**
    * Acquire exclusive use of a request conversation before a structured turn.
-   * Throws when a master turn must defer to active human input; a human lane
-   * move passes `preempt` so the TUI is stopped instead.
+   * Throws when a master turn must defer to active human input; an explicit
+   * turn start passes `preempt` so the TUI is stopped and any manual hold is
+   * cleared instead.
    */
   beforeTurn?: (id: string, options?: { preempt?: boolean }) => Promise<void>;
   /** Release the request conversation after a turn (including failure/timeout). */
@@ -219,7 +220,7 @@ export interface EngineDeps {
 
 /** How a turn should treat an attached request terminal. */
 export interface TurnStartOptions {
-  /** A human lane move wins over the TUI; the master leaves this false. */
+  /** An explicit turn start wins over the TUI; the master leaves this false. */
   preemptTerminal?: boolean;
 }
 

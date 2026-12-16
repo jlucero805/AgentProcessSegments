@@ -58,7 +58,8 @@ function requestKey(id: string): string {
  * turn's worktree and generated MCP config. Before a structured turn, the engine
  * calls `beforeTurn`: an attached terminal that has been quiet for `idleMs` is
  * stopped and removed; an actively used one refuses the turn so the master can
- * skip this cycle instead of interrupting a human.
+ * skip this cycle instead of interrupting a human. An explicit turn start
+ * (`preempt: true`) overrides that deferral and stops the TUI.
  */
 export class HarnessTerminalService {
   private static readonly HUMAN_HOLD_MS = 30 * 60_000;
@@ -207,8 +208,8 @@ export class HarnessTerminalService {
 
   /**
    * Called by the engine before a structured turn starts. A master turn may
-   * defer when real human input is inside the idle window; a human lane move
-   * (`preempt: true`) always wins and stops the TUI.
+   * defer when real human input is inside the idle window; an explicit turn
+   * start (`preempt: true`) always stops the TUI and clears a manual hold.
    */
   async beforeTurn(id: string, options: { preempt?: boolean } = {}): Promise<void> {
     if (this.deps.repo.get(id) === null) return;

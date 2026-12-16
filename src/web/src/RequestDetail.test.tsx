@@ -776,6 +776,37 @@ function installSwitchingFetch(options: {
   return { pending, patched, urls };
 }
 
+// Request ids also travel in query strings (usage, skills), so match by exact
+// path or requestId parameter rather than a substring that could miss queries
+// or catch a longer id with the same prefix.
+function requestUrlsSince(urls: string[], start: number, requestId: string): string[] {
+  const prefix = `/api/requests/${encodeURIComponent(requestId)}`;
+  return urls.slice(start).filter((value) => {
+    const url = new URL(value, 'http://aps.test');
+    return (
+      url.pathname === prefix ||
+      url.pathname.startsWith(`${prefix}/`) ||
+      url.searchParams.get('requestId') === requestId
+    );
+  });
+}
+
+// The drawer's initial `load` group for the current id: row and clarify reads
+// plus the shared command list and that id's skills. All four resolve before
+// the card paints its title, so any later copy of this group is a resync.
+function requestLoadUrlsSince(urls: string[], start: number, requestId: string): string[] {
+  const prefix = `/api/requests/${encodeURIComponent(requestId)}`;
+  return urls.slice(start).filter((value) => {
+    const url = new URL(value, 'http://aps.test');
+    return (
+      url.pathname === '/api/commands' ||
+      (url.pathname === '/api/skills' && url.searchParams.get('requestId') === requestId) ||
+      url.pathname === prefix ||
+      url.pathname === `${prefix}/clarify`
+    );
+  });
+}
+
 function controllableNdjson() {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const stream = new ReadableStream<Uint8Array>({
@@ -1027,18 +1058,22 @@ describe('RequestDetail card switching', () => {
     const view = render(drawer('req-1'));
     fireEvent.click(await screen.findByRole('button', { name: 'Dispatch' }, { timeout: ASYNC_TIMEOUT_MS }));
 
+    const switchedAt = urls.length;
     view.rerender(drawer('req-2'));
     expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
-    const before = urls.length;
+    const beforeClose = urls.length;
 
     await act(async () => {
       live.close();
       await Promise.resolve();
     });
     // The newly shown card's own startup traffic (model discovery, the pane's
-    // ensure, its status read) may still be in flight; what this case forbids is
-    // the finished req-1 stream resyncing req-1 after the drawer moved on.
-    expect(urls.slice(before).filter((url) => url.includes('/req-1'))).toEqual([]);
+    // ensure, its status read, usage) is allowed. From the switch onward no
+    // path or requestId query for req-1 may be fetched, and once req-2 has its
+    // title the old stream must not trigger another load of the current card.
+    expect(requestUrlsSince(urls, switchedAt, 'req-1')).toEqual([]);
+    expect(requestLoadUrlsSince(urls, beforeClose, 'req-2')).toEqual([]);
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 
   it('opens a clean drawer when the shell switches requests', async () => {

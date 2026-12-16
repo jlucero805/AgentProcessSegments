@@ -233,6 +233,155 @@ export function systemdVersion(output) {
   return match === null ? null : Number(match[1]);
 }
 
+/** Roots systemd refuses for WorkingDirectory= when mount namespacing is active. */
+export const BLOCKED_SYSTEMD_HOME_ROOTS = Object.freeze(['/dev', '/proc', '/sys']);
+
+/** Fallbacks for a throwaway HOME when the current temp base is unsafe or unusable. */
+export const SYSTEMD_HOME_FALLBACKS = Object.freeze(['/var/tmp', '/tmp']);
+
+function normalizePosixPath(value) {
+  const normalized = path.posix.normalize(value);
+  return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
+}
+
+/** True when a canonical POSIX path is one of systemd's blocked roots or below one. */
+export function isBlockedSystemdHome(candidate, roots = BLOCKED_SYSTEMD_HOME_ROOTS) {
+  const normalized = normalizePosixPath(candidate);
+  return roots.some((root) => {
+    const normalizedRoot = normalizePosixPath(root);
+    return (
+      normalized === normalizedRoot ||
+      normalized.startsWith(`${normalizedRoot === '/' ? '' : normalizedRoot}/`)
+    );
+  });
+}
+
+function blockedSystemdRoot(candidate) {
+  return BLOCKED_SYSTEMD_HOME_ROOTS.find((root) => isBlockedSystemdHome(candidate, [root]));
+}
+
+/** Distinct temp-home bases in preference order: current temp, then /var/tmp and /tmp. */
+export function tempHomeCandidates(
+  tmpdir = os.tmpdir(),
+  fallbacks = SYSTEMD_HOME_FALLBACKS,
+) {
+  const seen = new Set();
+  const candidates = [];
+
+  for (const base of [tmpdir, ...fallbacks]) {
+    if (typeof base !== 'string' || base === '') continue;
+    const normalized = normalizePosixPath(base);
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    candidates.push(normalized);
+  }
+
+  return candidates;
+}
+
+/** User-visible lines when no temp home outside systemd's blocked roots can be made. */
+export function tempHomeFailureLines({ tmpdir, effectiveTmpdir, attempts }) {
+  const tmpdirDescription =
+    typeof tmpdir === 'string' && tmpdir !== ''
+      ? `TMPDIR=${tmpdir}`
+      : `TMPDIR is unset (os.tmpdir()=${effectiveTmpdir})`;
+
+  return [
+    'verify-systemd-unit: cannot create a safe temporary HOME for systemd-analyze',
+    `verify-systemd-unit: ${tmpdirDescription}; a temp HOME must resolve outside /dev, /proc, and /sys`,
+    ...attempts.map(
+      ({ base, reason }) => `verify-systemd-unit: tried ${base}: ${reason}`,
+    ),
+  ];
+}
+
+function errorReason(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function cleanupDirectory(target, remove) {
+  try {
+    remove(target);
+    return '';
+  } catch (error) {
+    return `; cleanup failed: ${errorReason(error)}`;
+  }
+}
+
+/**
+ * Create a throwaway directory usable as HOME without tripping systemd's
+ * WorkingDirectory= restriction. Every operation that touches the filesystem is
+ * injectable so the path rules stay testable on non-Linux hosts.
+ */
+export function selectTempHome({
+  candidates = tempHomeCandidates(),
+  tmpdir = process.env.TMPDIR,
+  effectiveTmpdir = os.tmpdir(),
+  canonicalize = (target) => realpathSync(target),
+  makeTemp = (base) => mkdtempSync(path.join(base, 'aps-systemd-unit-')),
+  remove = (target) => rmSync(target, { recursive: true, force: true }),
+  report = (line) => console.error(line),
+} = {}) {
+  const attempts = [];
+
+  for (const base of candidates) {
+    let canonicalBase;
+    try {
+      canonicalBase = canonicalize(base);
+    } catch (error) {
+      attempts.push({ base, reason: `cannot resolve base: ${errorReason(error)}` });
+      continue;
+    }
+
+    if (isBlockedSystemdHome(canonicalBase)) {
+      attempts.push({
+        base,
+        reason: `resolves at or below ${blockedSystemdRoot(canonicalBase)}`,
+      });
+      continue;
+    }
+
+    let created;
+    try {
+      created = makeTemp(canonicalBase);
+    } catch (error) {
+      attempts.push({
+        base,
+        reason: `cannot create directory: ${errorReason(error)}`,
+      });
+      continue;
+    }
+
+    let canonicalCreated;
+    try {
+      canonicalCreated = canonicalize(created);
+    } catch (error) {
+      const cleanup = cleanupDirectory(created, remove);
+      attempts.push({
+        base,
+        reason: `cannot resolve created directory ${created}: ${errorReason(error)}${cleanup}`,
+      });
+      continue;
+    }
+
+    if (isBlockedSystemdHome(canonicalCreated)) {
+      const cleanup = cleanupDirectory(created, remove);
+      attempts.push({
+        base,
+        reason: `created directory resolves at or below ${blockedSystemdRoot(canonicalCreated)}${cleanup}`,
+      });
+      continue;
+    }
+
+    return canonicalCreated;
+  }
+
+  for (const line of tempHomeFailureLines({ tmpdir, effectiveTmpdir, attempts })) {
+    report(line);
+  }
+  return null;
+}
+
 function displayPath(unitPath) {
   const relative = path.relative(repoRoot, unitPath);
   return relative.startsWith('..') ? unitPath : relative;
@@ -327,7 +476,9 @@ function securityReview(target, display, env) {
 }
 
 function verify(target, display) {
-  const temp = mkdtempSync(path.join(os.tmpdir(), 'aps-systemd-unit-'));
+  const temp = selectTempHome();
+  if (temp === null) return 1;
+
   try {
     const runtimeDir = path.join(temp, 'run');
     mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });

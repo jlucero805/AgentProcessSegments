@@ -162,7 +162,7 @@ describe('legacy branch sweeper', () => {
     } finally {
       db.close();
     }
-  });
+  }, 30_000);
 
   it('stops scheduling passes after stop()', async () => {
     vi.useFakeTimers();
@@ -179,5 +179,5 @@ describe('legacy branch sweeper', () => {
     await vi.advanceTimersByTimeAsync(5000);
 
     expect(list).toHaveBeenCalledTimes(1);
-  });
+  }, 30_000);
 });

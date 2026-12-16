@@ -661,7 +661,6 @@ function bodyNeedsCallAnalysis(body: ts.Node, analysis: Analysis): boolean {
   for (const parameter of parameters) {
     collectBindingSymbols(parameter.name, analysis.checker, callbackSymbols);
   }
-  if (callbackSymbols.size === 0) return false;
 
   const declarations: ts.VariableDeclaration[] = [];
   const collectDeclarations = (node: ts.Node): void => {
@@ -717,6 +716,7 @@ function bodyNeedsCallAnalysis(body: ts.Node, analysis: Analysis): boolean {
         return;
       }
       if (
+        callbackSymbols.size > 0 &&
         (target === undefined || !analysis.bodies.has(target)) &&
         calleeRootedInSymbols(node.expression, callbackSymbols, analysis.checker)
       ) {
@@ -1757,6 +1757,8 @@ describe('server test timeout source guard', () => {
             '  return prepareRepo(input.repo, git);',
             '}',
             'function migrateHop(input: { repo: string; git?: Runner }) { return migrateRepo(input); }',
+            'function runDefault() { return prepareRepo("r"); }',
+            'function runFake() { return prepareRepo("r", fakeGit); }',
             'function unknownGit(): Runner { return JSON.parse("null") as Runner; }',
             'function cycleA(input: { repo: string; git?: Runner }): Promise<unknown> {',
             '  return cycleB(input);',
@@ -1771,12 +1773,14 @@ describe('server test timeout source guard', () => {
             "it('or fallback', () => positional({ repo: 'r' }));",
             "it('multi hop', () => migrateHop({ repo: 'r' }));",
             "it('default retire helper', () => retireLegacyBranch({ repo: 'r' }));",
+            "it('zero-param default helper', () => runDefault());",
             "it('unresolved value', () => prepareRepo('r', unknownGit()));",
             "it('fake object property', () => migrateRepo({ repo: 'r', git: fakeGit }));",
             "it('fake positional', () => prepareRepo('r', fakeGit));",
             "it('fake or fallback', () => positional({ repo: 'r', git: fakeGit }));",
             "it('fake through helper', () => migrateHop({ repo: 'r', git: fakeGit }));",
             "it('fake retire helper', () => retireLegacyBranch({ repo: 'r', git: fakeGit }));",
+            "it('zero-param fake helper', () => runFake());",
             "it('fake cycle', () => cycleA({ repo: 'r', git: fakeGit }));",
             "it('bounded default', () => prepareRepo('r'), 30_000);",
           ].join('\n'),
@@ -1796,6 +1800,7 @@ describe('server test timeout source guard', () => {
       'or fallback',
       'multi hop',
       'default retire helper',
+      'zero-param default helper',
       'unresolved value',
     ]);
   });

@@ -48,6 +48,16 @@ function isColumn(value: string): value is Column {
   return (COLUMNS as readonly string[]).includes(value);
 }
 
+// Mirror `reorderColumn`: a rightward drop lands after its target and a leftward drop
+// lands before it, so the hover cue must show that same edge.
+function columnDropSide(order: Column[], from: Column, to: Column): 'left' | 'right' | null {
+  if (from === to) return null;
+  const fromIndex = order.indexOf(from);
+  const target = order.indexOf(to);
+  if (fromIndex === -1 || target === -1) return null;
+  return fromIndex < target ? 'right' : 'left';
+}
+
 function readColumnOrder(): Column[] {
   try {
     const raw = window.localStorage.getItem(COLUMN_ORDER_KEY);
@@ -276,6 +286,11 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
     setOrderNotice(`Moved ${label} to position ${position + 1} of ${columnOrder.length}.`);
   }
 
+  function clearColumnDrag() {
+    setDraggingColumn(null);
+    setOver(null);
+  }
+
   function drop(event: DragEvent<HTMLDivElement>, column: Column): void {
     // Only a drag this board started may change it. An external drag keeps the browser's
     // own drop behaviour: no preventDefault, no lane highlight, no request moved.
@@ -284,8 +299,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
       if (movedColumn !== '') {
         event.preventDefault();
         event.stopPropagation();
-        setDraggingColumn(null);
-        setOver(null);
+        clearColumnDrag();
         if (!isColumn(movedColumn)) return;
         reorderColumn(movedColumn, column);
         return;
@@ -333,10 +347,16 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
       </p>
       {columnOrder.map((column) => {
         const cards = byColumn(column);
+        const dropSide =
+          draggingColumn !== null && over === column
+            ? columnDropSide(columnOrder, draggingColumn, column)
+            : null;
+        const highlighted = over === column && (dragging !== null || dropSide !== null);
         return (
           <div
             key={column}
             data-testid={`column-${column}`}
+            data-drop-side={dropSide ?? undefined}
             onDragOver={(event) => {
               // A foreign drag gets no drop affordance and keeps its default handling.
               if (dragging === null && draggingColumn === null) return;
@@ -347,11 +367,20 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
             onDragLeave={() => setOver((current) => (current === column ? null : current))}
             onDrop={(event) => drop(event, column)}
             className={cn(
-              'flex min-h-0 min-w-[85vw] snap-start flex-col rounded-xl border border-transparent bg-zinc-900/20 p-2 transition-colors md:min-w-0',
-              over === column && 'border-zinc-700 bg-zinc-900/50',
+              'relative flex min-h-0 min-w-[85vw] snap-start flex-col rounded-xl border border-transparent bg-zinc-900/20 p-2 transition-colors md:min-w-0',
+              highlighted && 'border-zinc-700 bg-zinc-900/50',
               draggingColumn !== null && 'border-dashed border-zinc-600',
             )}
           >
+            {dropSide !== null ? (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute inset-y-2 z-10 w-1 rounded-full bg-sky-400',
+                  dropSide === 'left' ? 'left-0' : 'right-0',
+                )}
+              />
+            ) : null}
             <header className="flex flex-wrap items-center justify-between gap-1 px-1 pb-2 pt-1">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <button
@@ -368,7 +397,7 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
                     event.dataTransfer.effectAllowed = 'move';
                     event.dataTransfer.setData('application/x-aps-column', column);
                   }}
-                  onDragEnd={() => setDraggingColumn(null)}
+                  onDragEnd={clearColumnDrag}
                   className="cursor-grab text-[11px] font-semibold uppercase tracking-widest text-zinc-500 hover:text-zinc-300"
                 >
                   {COLUMN_LABELS[column]}

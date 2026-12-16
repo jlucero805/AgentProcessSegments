@@ -76,7 +76,10 @@ order, and closed requests leave the board.
 
 Drag a lane header (the uppercase lane label) onto another column to reorder the lanes.
 The dragged lane lands in the dropped column's position, so dropping it on the lane to its
-right moves it one place right and dropping it on **Finalize** puts it last. The header is
+right moves it one place right and dropping it on **Finalize** puts it last. While a lane
+header is being dragged, a vertical bar on the hovered column's left or right edge shows
+where it will land: the left edge when the lane will go before that column and the right
+edge when it will go after it. Hovering the lane being dragged shows no bar. The header is
 also a button: focus it with Tab and press Left or Right to move that lane one position.
 The move is announced to screen readers. Only an unmodified Left or Right moves a lane. At
 either end the lane stays put, the announcement says it is already the first or last

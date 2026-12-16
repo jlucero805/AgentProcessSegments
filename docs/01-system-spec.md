@@ -1261,10 +1261,12 @@ carried in the `done` event:
   board. Reorder the columns by dragging a lane header, or focus the header button and
   press Left/Right to move that lane; a dropped lane takes the target column's position,
   so the last slot is reachable, the new position is announced, and the order persists in
-  this browser, with an invalid saved order falling back to the default. A lane drop is
-  checked against the same six ids, so an unknown payload is ignored, and a drop is
-  honoured only when this board saw the matching drag start: a foreign payload is
-  ignored and keeps the browser's default drop handling.
+  this browser, with an invalid saved order falling back to the default. While a lane
+  header is dragged, the hovered target shows a left- or right-edge insertion bar for the
+  side the lane will land on (left before the target, right after it); hovering the dragged
+  lane shows no cue. A lane drop is checked against the same six ids, so an unknown
+  payload is ignored, and a drop is honoured only when this board saw the matching drag
+  start: a foreign payload is ignored and keeps the browser's default drop handling.
   Dragging a card moves it directly to that lane, starts no turn, and is refused while
   its agent is working. Only an in-app card drag can move a request; external drag data is
   never read as a request id, and a card id travels on the drag's private type rather than

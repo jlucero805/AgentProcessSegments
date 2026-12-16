@@ -65,6 +65,12 @@ function readOrder(): Array<string | undefined> {
     .map((element) => element.getAttribute('data-testid')?.replace('column-', ''));
 }
 
+function lanesWithDropSide(): HTMLElement[] {
+  return screen
+    .getAllByTestId(/^column-(intake|clarify|dispatch|review|merge|finalize)$/)
+    .filter((element) => element.hasAttribute('data-drop-side'));
+}
+
 describe('Board', () => {
   it('renders intake and started clarify requests in their own columns', async () => {
     installFetch([
@@ -259,6 +265,125 @@ describe('Board', () => {
     window.localStorage.clear();
   });
 
+  it('shows a right-edge insertion cue when a lane is dragged over a later column', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const transfer = fakeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId('column-handle-intake'), { dataTransfer: transfer });
+    const target = screen.getByTestId('column-review');
+
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+
+    expect(target).toHaveAttribute('data-drop-side', 'right');
+    expect(lanesWithDropSide()).toEqual([target]);
+    expect(target.className).toContain('bg-zinc-900/50');
+    const cue = target.querySelector('[aria-hidden="true"].pointer-events-none');
+    expect(cue).not.toBeNull();
+    expect(cue).toHaveClass('bg-sky-400', 'right-0');
+    expect(cue).not.toHaveAttribute('data-testid');
+    window.localStorage.clear();
+  });
+
+  it('shows a left-edge insertion cue when a lane is dragged over an earlier column', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const transfer = fakeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId('column-handle-finalize'), { dataTransfer: transfer });
+    const target = screen.getByTestId('column-review');
+
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+
+    expect(target).toHaveAttribute('data-drop-side', 'left');
+    expect(lanesWithDropSide()).toEqual([target]);
+    expect(target.querySelector('[aria-hidden="true"].pointer-events-none')).toHaveClass('left-0');
+    window.localStorage.clear();
+  });
+
+  it('moves the lane insertion cue with the hovered column and clears it on drag leave', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const transfer = fakeDataTransfer();
+    fireEvent.dragStart(screen.getByTestId('column-handle-review'), { dataTransfer: transfer });
+    const earlier = screen.getByTestId('column-intake');
+    const later = screen.getByTestId('column-finalize');
+
+    fireEvent.dragOver(earlier, { dataTransfer: transfer });
+    expect(earlier).toHaveAttribute('data-drop-side', 'left');
+    fireEvent.dragOver(later, { dataTransfer: transfer });
+    expect(earlier).not.toHaveAttribute('data-drop-side');
+    expect(later).toHaveAttribute('data-drop-side', 'right');
+    expect(lanesWithDropSide()).toEqual([later]);
+
+    fireEvent.dragLeave(later);
+
+    expect(lanesWithDropSide()).toEqual([]);
+    expect(later.className).not.toContain('bg-zinc-900/50');
+    expect(later.className).not.toContain('border-zinc-700');
+    window.localStorage.clear();
+  });
+
+  it('shows no insertion cue or highlight while hovering the dragged lane', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const transfer = fakeDataTransfer();
+    const target = screen.getByTestId('column-review');
+
+    fireEvent.dragStart(screen.getByTestId('column-handle-review'), { dataTransfer: transfer });
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+
+    expect(lanesWithDropSide()).toEqual([]);
+    expect(target).not.toHaveAttribute('data-drop-side');
+    expect(target.className).not.toContain('bg-zinc-900/50');
+    expect(target.className).not.toContain('border-zinc-700');
+    window.localStorage.clear();
+  });
+
+  it('clears the lane insertion cue and highlight when a drag ends without a drop', async () => {
+    installFetch([]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await screen.findByTestId('column-intake');
+    const handle = screen.getByTestId('column-handle-intake');
+    const transfer = fakeDataTransfer();
+    const target = screen.getByTestId('column-review');
+
+    fireEvent.dragStart(handle, { dataTransfer: transfer });
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+    expect(target).toHaveAttribute('data-drop-side', 'right');
+    fireEvent.dragEnd(handle);
+
+    expect(lanesWithDropSide()).toEqual([]);
+    expect(target.className).not.toContain('bg-zinc-900/50');
+    expect(target.className).not.toContain('border-zinc-700');
+    window.localStorage.clear();
+  });
+
+  it('keeps card drags on the whole-column highlight without a lane insertion cue', async () => {
+    installFetch([makeRequest({ id: 'a', title: 'Drag this card' })]);
+    window.localStorage.clear();
+    render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    const card = (await screen.findByText('Drag this card')).closest('button');
+    expect(card).not.toBeNull();
+    const transfer = fakeDataTransfer();
+    fireEvent.dragStart(card as HTMLElement, { dataTransfer: transfer });
+    const target = screen.getByTestId('column-review');
+
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+
+    expect(lanesWithDropSide()).toEqual([]);
+    expect(target).not.toHaveAttribute('data-drop-side');
+    expect(target.className).toContain('bg-zinc-900/50');
+    window.localStorage.clear();
+  });
+
   it('keeps the lane order when an arrow key is pressed at either end', async () => {
     installFetch([]);
     window.localStorage.clear();
@@ -410,6 +535,7 @@ describe('Board', () => {
 
     expect(handled).toBe(true);
     expect(lane.className).not.toContain('border-zinc-700');
+    expect(lanesWithDropSide()).toEqual([]);
     window.localStorage.clear();
   });
 

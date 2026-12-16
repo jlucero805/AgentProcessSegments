@@ -695,7 +695,7 @@ function installSwitchingFetch(options: {
   gateClarify?: string[];
   workflow?: (url: string) => Response | undefined;
   /** Serve a GET (for example the clarify NDJSON stream) instead of JSON. */
-  stream?: (url: string) => Response | undefined;
+  stream?: (url: string) => Response | Promise<Response> | undefined;
 }) {
   const pending: PendingFetch[] = [];
   const patched: Record<string, unknown>[] = [];
@@ -1317,5 +1317,379 @@ describe('RequestDetail master turn', () => {
 
     expect(screen.getByTestId('request-title')).toHaveTextContent('Renamed by the master');
     expect(screen.getByDisplayValue('Unsaved master edit')).toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+});
+
+// Workflow streams started by the drawer carry their own `done` row and
+// transcript. When the stream dies early (EOF without `done`, or a failed POST)
+// the drawer still has to pick up server-side changes without reloading the
+// editable form or digest.
+describe('RequestDetail workflow stream resync', () => {
+  const baseRow = makeRequest({
+    id: 'req-1',
+    cellId: cell.id,
+    model: 'claude-opus-5-5',
+    title: 'Workflow request',
+    state: 'clarify',
+    clarifyStarted: false,
+    agentStatus: 'idle',
+    updatedAt: 1_000,
+  });
+
+  function drawer(onError: (message: string) => void = () => {}) {
+    return (
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={onError}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />
+    );
+  }
+
+  function showTranscript() {
+    fireEvent.click(screen.getByTestId('request-transcript-toggle'));
+    expect(screen.getByTestId('request-harness-terminal')).toHaveAttribute(
+      'data-view',
+      'transcript',
+    );
+  }
+
+  async function readyTitle() {
+    return screen.findByLabelText('Title', undefined, { timeout: ASYNC_TIMEOUT_MS });
+  }
+
+  async function clickStartClarify() {
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start clarify' }, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+  }
+
+  it('keeps unsaved form and digest edits when the stream closes without done', async () => {
+    const live = controllableNdjson();
+    const rows: Record<string, Request> = { 'req-1': baseRow };
+    const transcripts: Record<string, TranscriptMsg[]> = { 'req-1': [] };
+    const { urls } = installSwitchingFetch({
+      rows,
+      transcripts,
+      workflow: (url) =>
+        url === '/api/requests/req-1/clarify/start' ? live.response : undefined,
+    });
+
+    render(drawer());
+    const title = await readyTitle();
+    const body = screen.getByLabelText('Body');
+    const digest = screen.getByPlaceholderText('The finalize turn proposes a digest here.');
+    fireEvent.change(title, { target: { value: 'Unsaved title' } });
+    fireEvent.change(body, { target: { value: 'Unsaved body' } });
+    fireEvent.change(digest, { target: { value: 'Unsaved digest' } });
+    showTranscript();
+    await clickStartClarify();
+    await waitFor(() => expect(urls).toContain('/api/requests/req-1/clarify/start'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    rows['req-1'] = {
+      ...baseRow,
+      state: 'dispatch',
+      clarifyStarted: true,
+      title: 'Renamed by the stream',
+      updatedAt: 2_000,
+    };
+    transcripts['req-1'] = [
+      { role: 'agent', kind: 'text', text: 'Recovered workflow thread', ts: 6 },
+    ];
+    await act(async () => {
+      live.close();
+      await Promise.resolve();
+    });
+
+    await waitFor(
+      () => expect(screen.getByTestId('request-title')).toHaveTextContent('Renamed by the stream'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(
+      await screen.findByText('Recovered workflow thread', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'Send to review' })).toBeEnabled(),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(screen.getByLabelText('Title')).toHaveValue('Unsaved title');
+    expect(screen.getByLabelText('Body')).toHaveValue('Unsaved body');
+    expect(screen.getByPlaceholderText('The finalize turn proposes a digest here.')).toHaveValue(
+      'Unsaved digest',
+    );
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps unsaved edits and reports the fetch error when the stream fails', async () => {
+    const onError = vi.fn();
+    const rows: Record<string, Request> = { 'req-1': baseRow };
+    const transcripts: Record<string, TranscriptMsg[]> = { 'req-1': [] };
+    installSwitchingFetch({
+      rows,
+      transcripts,
+      workflow: (url) =>
+        url === '/api/requests/req-1/clarify/start'
+          ? jsonResponse({ error: 'boom', message: 'workflow stream failed' }, 500)
+          : undefined,
+    });
+
+    render(drawer(onError));
+    const title = await readyTitle();
+    const digest = screen.getByPlaceholderText('The finalize turn proposes a digest here.');
+    fireEvent.change(title, { target: { value: 'Unsaved failed title' } });
+    fireEvent.change(digest, { target: { value: 'Unsaved failed digest' } });
+    showTranscript();
+
+    rows['req-1'] = {
+      ...baseRow,
+      state: 'dispatch',
+      clarifyStarted: true,
+      title: 'Renamed after failure',
+      updatedAt: 2_000,
+    };
+    transcripts['req-1'] = [
+      { role: 'agent', kind: 'text', text: 'Thread after failure', ts: 7 },
+    ];
+    await clickStartClarify();
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith('workflow stream failed'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    await waitFor(
+      () => expect(screen.getByTestId('request-title')).toHaveTextContent('Renamed after failure'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(
+      await screen.findByText('Thread after failure', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'Send to review' })).toBeEnabled(),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(screen.getByLabelText('Title')).toHaveValue('Unsaved failed title');
+    expect(screen.getByPlaceholderText('The finalize turn proposes a digest here.')).toHaveValue(
+      'Unsaved failed digest',
+    );
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps the current row, thread, and edits when resync reads fail', async () => {
+    const live = controllableNdjson();
+    const onError = vi.fn();
+    const rows: Record<string, Request> = { 'req-1': baseRow };
+    const transcripts: Record<string, TranscriptMsg[]> = {
+      'req-1': [{ role: 'agent', kind: 'text', text: 'Existing thread', ts: 3 }],
+    };
+    let rowReads = 0;
+    let clarifyReads = 0;
+    const { urls } = installSwitchingFetch({
+      rows,
+      transcripts,
+      workflow: (url) =>
+        url === '/api/requests/req-1/clarify/start' ? live.response : undefined,
+      stream: (url) => {
+        if (url === '/api/requests/req-1' && ++rowReads === 2) {
+          return jsonResponse({ error: 'boom', message: 'row resync failed' }, 500);
+        }
+        if (url === '/api/requests/req-1/clarify' && ++clarifyReads === 2) {
+          return jsonResponse({ error: 'boom', message: 'clarify resync failed' }, 500);
+        }
+        return undefined;
+      },
+    });
+
+    render(drawer(onError));
+    const title = await readyTitle();
+    fireEvent.change(title, { target: { value: 'Unsaved during failed resync' } });
+    showTranscript();
+    expect(
+      await screen.findByText('Existing thread', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    await clickStartClarify();
+    await waitFor(() => expect(urls).toContain('/api/requests/req-1/clarify/start'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    rows['req-1'] = { ...baseRow, title: 'Must not land', updatedAt: 2_000 };
+    transcripts['req-1'] = [
+      { role: 'agent', kind: 'text', text: 'Must not replace thread', ts: 8 },
+    ];
+    await act(async () => {
+      live.close();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith('row resync failed'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Workflow request');
+    expect(screen.getByLabelText('Title')).toHaveValue('Unsaved during failed resync');
+    expect(screen.getByText('Existing thread')).toBeInTheDocument();
+    expect(screen.queryByText('Must not replace thread')).not.toBeInTheDocument();
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'Start clarify' })).toBeEnabled(),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('keeps the current transcript when only the clarify resync read fails', async () => {
+    const live = controllableNdjson();
+    const rows: Record<string, Request> = { 'req-1': baseRow };
+    const transcripts: Record<string, TranscriptMsg[]> = {
+      'req-1': [{ role: 'agent', kind: 'text', text: 'Existing thread', ts: 3 }],
+    };
+    let clarifyReads = 0;
+    const { urls } = installSwitchingFetch({
+      rows,
+      transcripts,
+      workflow: (url) =>
+        url === '/api/requests/req-1/clarify/start' ? live.response : undefined,
+      stream: (url) => {
+        if (url === '/api/requests/req-1/clarify' && ++clarifyReads === 2) {
+          return jsonResponse({ error: 'boom', message: 'clarify resync failed' }, 500);
+        }
+        return undefined;
+      },
+    });
+
+    render(drawer());
+    const title = await readyTitle();
+    fireEvent.change(title, { target: { value: 'Kept title' } });
+    showTranscript();
+    expect(
+      await screen.findByText('Existing thread', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    await clickStartClarify();
+    await waitFor(() => expect(urls).toContain('/api/requests/req-1/clarify/start'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    rows['req-1'] = {
+      ...baseRow,
+      state: 'dispatch',
+      clarifyStarted: true,
+      title: 'Row updated while clarify failed',
+      updatedAt: 2_000,
+    };
+    transcripts['req-1'] = [
+      { role: 'agent', kind: 'text', text: 'New thread that must wait', ts: 9 },
+    ];
+    await act(async () => {
+      live.close();
+      await Promise.resolve();
+    });
+
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('request-title')).toHaveTextContent(
+          'Row updated while clarify failed',
+        ),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(screen.getByText('Existing thread')).toBeInTheDocument();
+    expect(screen.queryByText('New thread that must wait')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Kept title');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('discards a resync response that lands after switching requests', async () => {
+    const live = controllableNdjson();
+    const second = makeRequest({
+      id: 'req-2',
+      cellId: cell.id,
+      model: 'claude-opus-5-5',
+      title: 'Second request',
+    });
+    const rows: Record<string, Request> = { 'req-1': baseRow, 'req-2': second };
+    const held = deferredFetch('/api/requests/req-1');
+    let rowReads = 0;
+    const { urls } = installSwitchingFetch({
+      rows,
+      workflow: (url) =>
+        url === '/api/requests/req-1/clarify/start' ? live.response : undefined,
+      stream: (url) => {
+        if (url === '/api/requests/req-1' && ++rowReads === 2) return held.promise;
+        return undefined;
+      },
+    });
+
+    const view = render(drawer());
+    await readyTitle();
+    await clickStartClarify();
+    await waitFor(() => expect(urls).toContain('/api/requests/req-1/clarify/start'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    await act(async () => {
+      live.close();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(rowReads).toBe(2), { timeout: ASYNC_TIMEOUT_MS });
+
+    view.rerender(
+      <RequestDetail
+        id="req-2"
+        onClose={() => {}}
+        onError={() => {}}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Second request');
+
+    await act(async () => {
+      held.pending.respond({ ...baseRow, title: 'Stale resync row', updatedAt: 3_000 });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second request');
+    expect(screen.queryByText('Stale resync row')).not.toBeInTheDocument();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('does not issue an extra resync fetch after a clean done', async () => {
+    const live = controllableNdjson();
+    const rows: Record<string, Request> = { 'req-1': baseRow };
+    const { urls } = installSwitchingFetch({
+      rows,
+      workflow: (url) =>
+        url === '/api/requests/req-1/clarify/start' ? live.response : undefined,
+    });
+
+    render(drawer());
+    await readyTitle();
+    await clickStartClarify();
+    await waitFor(() => expect(urls).toContain('/api/requests/req-1/clarify/start'), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    const rowReads = () => urls.filter((url) => url === '/api/requests/req-1').length;
+    const clarifyReads = () => urls.filter((url) => url === '/api/requests/req-1/clarify').length;
+    const rowsBefore = rowReads();
+    const clarifiesBefore = clarifyReads();
+
+    const doneRow = {
+      ...baseRow,
+      state: 'dispatch' as const,
+      clarifyStarted: true,
+      title: 'Done row',
+      updatedAt: 2_000,
+    };
+    await act(async () => {
+      live.push({
+        t: 'done',
+        request: doneRow,
+        transcript: [{ role: 'agent', kind: 'text', text: 'Done thread', ts: 10 }],
+      });
+      live.close();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByTestId('request-title')).toHaveTextContent('Done row');
+    expect(rowReads()).toBe(rowsBefore);
+    expect(clarifyReads()).toBe(clarifiesBefore);
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });

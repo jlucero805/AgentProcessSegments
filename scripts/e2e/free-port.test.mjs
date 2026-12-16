@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { freePort } from './free-port.mjs';
+import { testTmpDir } from '../test-tmp.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const scriptsRoot = path.join(repoRoot, 'scripts');
 const helperPath = path.join(scriptsRoot, 'e2e', 'free-port.mjs');
+const guardPath = path.join(scriptsRoot, 'e2e', 'free-port.test.mjs');
 const drivers = [
   'screenshots.mjs',
   'e2e.mjs',
@@ -18,11 +20,17 @@ const drivers = [
   'systemd-sandbox-probe.mjs',
 ];
 
-// Every way a script could redeclare the helper, not just the current
-// `export async function` form, so a `const` or reassignment copy cannot slip
-// past the guard.
-const FREEPORT_DECLARATION =
-  /(?:^|\n)[ \t]*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+freePort\s*\(|(?:^|\n)[ \t]*(?:export\s+(?:default\s+)?)?(?:const|let|var)\s+freePort\s*=|(?:^|\n)[ \t]*freePort\s*=/;
+// Any local binding named `freePort` re-splits the helper, whatever shape it
+// takes: a function declaration (optionally async/exported or default-exported),
+// a const/let/var binding, a bare assignment, or a re-export alias. The
+// line-start anchor keeps comments, strings, and call sites out, and the name
+// boundary keeps longer names such as freePortGuard from matching.
+const DECLARATIONS = [
+  /^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+freePort\s*\(/,
+  /^\s*(?:export\s+)?(?:const|let|var)\s+freePort\s*=/,
+  /^\s*freePort\s*=/,
+  /^\s*export\s*\{[^}]*\bas\s+freePort\b/,
+];
 
 // The primitive a renamed copy would use: bind an ephemeral port and read it
 // back. This scan is deliberately textual and conservative; the only allowed
@@ -39,6 +47,31 @@ function walkScripts(dir) {
     }
   }
   return files;
+}
+
+function mjsFiles(dir) {
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...mjsFiles(full));
+    else if (entry.isFile() && full.endsWith('.mjs')) files.push(full);
+  }
+  return files;
+}
+
+function scanOffenders(root, { skip = [] } = {}) {
+  const skipped = new Set(skip.map((file) => path.resolve(file)));
+  const offenders = [];
+  for (const file of mjsFiles(root)) {
+    const resolved = path.resolve(file);
+    if (skipped.has(resolved)) continue;
+    const source = readFileSync(resolved, 'utf8');
+    const declares = source
+      .split(/\r?\n/)
+      .some((line) => DECLARATIONS.some((rx) => rx.test(line)));
+    if (declares) offenders.push(path.relative(root, resolved));
+  }
+  return offenders;
 }
 
 test('resolves an integer TCP port', async () => {
@@ -136,15 +169,12 @@ test('binds port 0 on loopback by default', async (t) => {
 });
 
 test('no script redeclares freePort or probes an ephemeral port directly', () => {
-  const scripts = walkScripts(scriptsRoot);
-
-  const definitions = scripts
-    .filter((file) => FREEPORT_DECLARATION.test(readFileSync(file, 'utf8')))
-    .map((file) => path.relative(repoRoot, file))
+  const definitions = scanOffenders(scriptsRoot, { skip: [guardPath] })
+    .map((file) => path.join('scripts', file))
     .sort();
   assert.deepEqual(definitions, [path.join('scripts', 'e2e', 'free-port.mjs')]);
 
-  const probes = scripts
+  const probes = walkScripts(scriptsRoot)
     .filter((file) => file !== helperPath && EPHEMERAL_LISTEN.test(readFileSync(file, 'utf8')))
     .map((file) => path.relative(repoRoot, file))
     .sort();
@@ -168,33 +198,48 @@ test('no script redeclares freePort or probes an ephemeral port directly', () =>
   assert.doesNotMatch(helper, /\.on\('error'/);
 });
 
-test('the guard patterns match every declaration and probe form', () => {
-  const declarations = [
-    'function freePort() {}',
-    'async function freePort({ host }) {}',
-    'export function freePort() {}',
-    'export default function freePort() {}',
-    'export async function freePort({ host = "127.0.0.1" } = {}) {}',
-    'const freePort = async () => 1;',
-    'export const freePort = async () => 1;',
-    'let freePort = () => 1;',
-    'var freePort = () => 1;',
-    'freePort = () => 1;',
-  ];
-  for (const source of declarations) {
-    assert.ok(FREEPORT_DECLARATION.test(source), `declaration not matched: ${source}`);
+test('the declaration guard catches every local freePort binding shape', (t) => {
+  const dir = testTmpDir('aps-freeport-guard-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const fixtures = {
+    'plain-function.mjs': 'function freePort() {}\n',
+    'exported-async-function.mjs': 'export async function freePort({ host }) {}\n',
+    'default-export-function.mjs': 'export default function freePort() {}\n',
+    'arrow-const.mjs': 'const freePort = async () => 1;\n',
+    'exported-const.mjs': 'export const freePort = async () => 1;\n',
+    'exported-let.mjs': 'export let freePort = make();\n',
+    'var-binding.mjs': 'var freePort = make();\n',
+    'assignment.mjs': 'freePort = () => 1;\n',
+    'reexport-alias.mjs': "export { openPort as freePort } from './open-port.mjs';\n",
+    'plain-reexport.mjs': 'export { freePort };\n',
+    'longer-names.mjs':
+      'function freePortGuard() {}\n' +
+      'const myFreePort = () => 1;\n' +
+      '// freePort = () => {};\n',
+    'comments-and-calls.mjs':
+      '// freePort stays in the helper\n' +
+      'await freePort();\n' +
+      'client.freePort = 1;\n',
+  };
+  for (const [name, source] of Object.entries(fixtures)) {
+    writeFileSync(path.join(dir, name), source);
   }
 
-  const lookalikes = [
-    'function freePortGuard() {}',
-    'const myFreePort = () => 1;',
-    'client.freePort = 1;',
-    '// freePort stays in the helper',
-  ];
-  for (const source of lookalikes) {
-    assert.ok(!FREEPORT_DECLARATION.test(source), `lookalike matched: ${source}`);
-  }
+  assert.deepEqual(scanOffenders(dir).sort(), [
+    'arrow-const.mjs',
+    'assignment.mjs',
+    'default-export-function.mjs',
+    'exported-async-function.mjs',
+    'exported-const.mjs',
+    'exported-let.mjs',
+    'plain-function.mjs',
+    'reexport-alias.mjs',
+    'var-binding.mjs',
+  ]);
+});
 
+test('the probe guard pattern matches every probe form', () => {
   const probes = ['probe.listen(0, host, cb)', 'probe.listen(0)', 'probe.listen(\n  0,\n)'];
   for (const source of probes) {
     assert.ok(EPHEMERAL_LISTEN.test(source), `probe form not matched: ${source}`);

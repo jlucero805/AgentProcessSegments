@@ -219,7 +219,11 @@ or the default install path. The clean-host smoke remains the fresh-install-plus
 proof. The direct `npx puppeteer browsers install chrome@...` command installs the build
 without checking the record's hash. The run resolves the exact build
 from the Puppeteer cache, or from `APS_SCREENSHOT_CHROME_PATH` when you point it at an
-existing copy. If that build is missing or unresolvable, the refusal prints the record's
+existing copy. The approved record defaults to `scripts/e2e/capture-environment.json`.
+`APS_CAPTURE_ENVIRONMENT_FILE` may select another file inside the repository for the
+capture's record reads and writes (a test seam), but it must resolve inside the checkout
+and name a file rather than a directory. If that build is missing or unresolvable, the
+refusal prints the record's
 archive URL, revision, and SHA-256; the host triple is used only for a bootstrap run that
 has no record yet, whose refusal prints the full accept command with both archive flags.
 Before the first shot

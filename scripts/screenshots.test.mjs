@@ -11,11 +11,12 @@
 // capture cannot leave the docs stale.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BOARD_COLUMN_LANES, BOARD_COLUMN_SELECTOR } from './e2e/board-columns.mjs';
+import { CHROME_PATH_ENV, ENVIRONMENT_FILE_ENV } from './e2e/capture-chrome.mjs';
 import {
   chromeDownloadUrl,
   parseCaptureEnvironmentRecord,
@@ -29,6 +30,7 @@ import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const script = path.join(repoRoot, 'scripts', 'screenshots.mjs');
+const committedRecordFile = path.join(repoRoot, 'scripts', 'e2e', 'capture-environment.json');
 
 function captureLabelsFromScript() {
   const source = readFileSync(script, 'utf8');
@@ -71,7 +73,35 @@ export async function resolve(specifier, context, nextResolve) {
 }
 `;
 
-function runScreenshots(t, hook, args = []) {
+const FAKE_PUPPETEER_HOOK = `
+export async function resolve(specifier, context, nextResolve) {
+  if (specifier === 'puppeteer') {
+    const source = 'export default { executablePath() {' +
+      ' throw new Error("simulated bootstrap browser failure"); } };';
+    return {
+      url: 'data:text/javascript,' + encodeURIComponent(source),
+      shortCircuit: true,
+    };
+  }
+  return nextResolve(specifier, context);
+}
+`;
+
+let missingRecordSerial = 0;
+function missingEnvironmentFile(t) {
+  missingRecordSerial += 1;
+  const file = path.join(
+    repoRoot,
+    'scripts',
+    'e2e',
+    `.missing-capture-environment-${process.pid}-${Date.now()}-${missingRecordSerial}.json`,
+  );
+  rmSync(file, { force: true });
+  t.after(() => rmSync(file, { force: true }));
+  return file;
+}
+
+function runScreenshots(t, hook, args = [], { env = {} } = {}) {
   const temp = testTmpDir('aps-screenshots-test-');
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   writeFileSync(path.join(temp, 'hooks.mjs'), hook);
@@ -81,9 +111,16 @@ function runScreenshots(t, hook, args = []) {
       "register(new URL('./hooks.mjs', import.meta.url));\n",
   );
   const register = pathToFileURL(path.join(temp, 'register.mjs')).href;
+  const childEnv = { ...process.env };
+  delete childEnv[ENVIRONMENT_FILE_ENV];
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete childEnv[key];
+    else childEnv[key] = value;
+  }
   const result = spawnSync(process.execPath, ['--import', register, script, ...args], {
     cwd: repoRoot,
     encoding: 'utf8',
+    env: childEnv,
   });
   assert.equal(result.error, undefined, `spawn failed: ${result.error?.message}`);
   return result;
@@ -129,6 +166,75 @@ test('a broken puppeteer install fails with the underlying error', (t) => {
   assert.match(result.stderr, /simulated broken puppeteer install/);
   assert.match(result.stderr, /npm install --no-save puppeteer/);
   assert.deepEqual(snapshotImages(), before);
+});
+
+test('a missing approved-environment record refuses with the full bootstrap hint', (t) => {
+  const beforeImages = snapshotImages();
+  const missingFile = missingEnvironmentFile(t);
+  const label = path.relative(repoRoot, missingFile).split(path.sep).join('/');
+  const beforeRecord = readFileSync(committedRecordFile, 'utf8');
+  const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, [], {
+    env: { [ENVIRONMENT_FILE_ENV]: missingFile },
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  const lines = result.stderr.split('\n');
+  assert.ok(
+    lines.includes(`screenshots: ${label} is missing`),
+    `stderr must name the selected missing record:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes(`  restore the committed record: git checkout -- ${label}`),
+    `stderr must name the restore command for the selected record:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes(
+      '  or bootstrap a new record on this host deliberately (recaptures every image),',
+    ),
+    result.stderr,
+  );
+  assert.ok(
+    lines.includes(
+      '    node scripts/screenshots.mjs --accept-environment-change ' +
+        '--chrome-archive-revision=<digits> --chrome-archive-sha256=<64 lowercase hex>',
+    ),
+    `stderr must print the exact bootstrap command:\n${result.stderr}`,
+  );
+  assert.equal(existsSync(missingFile), false);
+  assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
+  assert.deepEqual(snapshotImages(), beforeImages);
+});
+
+test('--accept-environment-change lets a missing record reach bootstrap', (t) => {
+  const beforeImages = snapshotImages();
+  const missingFile = missingEnvironmentFile(t);
+  const label = path.relative(repoRoot, missingFile).split(path.sep).join('/');
+  const beforeRecord = readFileSync(committedRecordFile, 'utf8');
+  const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, ['--accept-environment-change'], {
+    env: {
+      [ENVIRONMENT_FILE_ENV]: missingFile,
+      [CHROME_PATH_ENV]: undefined,
+    },
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /cannot bootstrap the environment record without a browser/);
+  assert.match(result.stderr, /simulated bootstrap browser failure/);
+  assert.equal(
+    result.stderr.includes(`${label} is missing`),
+    false,
+    `missing-record refusal must not fire with --accept-environment-change:\n${result.stderr}`,
+  );
+  assert.equal(
+    result.stderr.includes(`git checkout -- ${label}`),
+    false,
+    `missing-record restore hint must not fire with --accept-environment-change:\n${result.stderr}`,
+  );
+  assert.equal(existsSync(missingFile), false);
+  assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
+  assert.deepEqual(snapshotImages(), beforeImages);
 });
 
 test('an unknown argument fails before Puppeteer is loaded', (t) => {
@@ -327,7 +433,8 @@ test('screenshots capture resolves the pinned browser and passes its executableP
   const source = readFileSync(script, 'utf8');
 
   assert.match(source, /from '\.\/e2e\/capture-chrome\.mjs'/);
-  assert.match(source, /loadApprovedEnvironment\(/);
+  assert.match(source, /loadApprovedEnvironment\(\{ file: recordPath\.file \}\)/);
+  assert.match(source, /resolveApprovedEnvironmentFile\(\{ root \}\)/);
   assert.match(source, /resolveCaptureChrome\(/);
   assert.match(source, /process\.env\[CHROME_PATH_ENV\]/);
   assert.match(source, /chromeInstallCommand\(approvedRecord\?\.chromeVersion\)/);
@@ -342,12 +449,20 @@ test('screenshots capture resolves the pinned browser and passes its executableP
 test('screenshots capture rewrites the record only after a successful publish', () => {
   const source = readFileSync(script, 'utf8');
 
-  assert.match(source, /writeApprovedEnvironment\(outcome\.fingerprint\)/);
-  assert.match(source, /CAPTURE_ENVIRONMENT_FILE_LABEL/);
+  assert.match(
+    source,
+    /writeApprovedEnvironment\(outcome\.fingerprint, \{ file: recordPath\.file \}\)/,
+  );
+  assert.match(
+    source,
+    /describeApprovedEnvironmentFailure\(approvedEnvironment, \{\s*label: recordPath\.label,/,
+  );
 
   const commitIndex = source.indexOf('commitScreenshots({');
   const wroteIndex = source.indexOf('for (const shot of COMMITTED_SHOTS)');
-  const writeIndex = source.indexOf('writeApprovedEnvironment(outcome.fingerprint)');
+  const writeIndex = source.indexOf(
+    'writeApprovedEnvironment(outcome.fingerprint, { file: recordPath.file })',
+  );
   assert.ok(commitIndex > 0, 'the capture must publish through commitScreenshots');
   assert.ok(wroteIndex > commitIndex, 'the wrote lines follow the publish');
   assert.ok(writeIndex > wroteIndex, 'the record write follows the published image set');

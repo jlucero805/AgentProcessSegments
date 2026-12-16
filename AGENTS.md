@@ -688,6 +688,20 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   Python 3.14 needs npm >= 11.7 (bundled node-gyp >= 12); upgrade with
   `npm install -g npm@latest`. A full disk (`ENOSPC`) surfaces as a gyp `write` error, not
   as a disk error. `npm run check:native` reports both halves.
+  The root `package.json` `allowScripts` policy pins the three locked packages with
+  install scripts: `better-sqlite3@13.2.0`, `esbuild@0.28.2`, and `node-pty@1.1.0`. npm
+  11.16+ warns (`npm warn install-scripts N packages have install scripts not yet covered
+  by allowScripts`) but still runs unapproved scripts through 11.x; npm 12+ blocks them
+  by default (`npm warn install-scripts N packages had install scripts blocked because
+  they are not covered by allowScripts`) and leaves native builds incomplete. Recover
+  with `npm install-scripts ls`, then `npm install-scripts approve <pkg>` (writes the
+  pinned `pkg@version` entry to `package.json` and does not run the script), then
+  `npm rebuild <pkg>` or `rm -rf node_modules && npm ci --include=dev`, and verify with
+  `npm run check:native`. Bumping one of these packages changes its pinned key: update the
+  `allowScripts` entry in the same change, or a stale pin warns on npm 11 and blocks the
+  script on npm 12. Optional `puppeteer` is intentionally not approved: its postinstall
+  may warn or be blocked on npm 12, and the capture and UI-smoke flows install the browser
+  explicitly.
 - **systemd user units need a user manager.** In a non-login shell set
   `XDG_RUNTIME_DIR=/run/user/<uid>` before `systemctl --user`. Linger starts the user
   manager at boot; the brain's unit is in `deploy/`.

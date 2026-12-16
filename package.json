@@ -9,6 +9,11 @@
   "engines": {
     "node": ">=22.13.0"
   },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true,
+    "esbuild@0.28.2": true,
+    "node-pty@1.1.0": true
+  },
   "scripts": {
     "build": "npm run build --workspace src/web && npm run build --workspace src/server",
     "typecheck": "npm run typecheck --workspace src/server && npm run typecheck --workspace src/web",

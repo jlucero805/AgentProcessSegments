@@ -126,6 +126,12 @@ node scripts/e2e/install-capture-chrome.mjs
 node scripts/screenshots.mjs
 ```
 
+Optional `puppeteer` is not in the root `allowScripts` policy: `npm install --no-save
+puppeteer` may warn on npm 11 or have its postinstall blocked on npm 12, but the explicit
+`node scripts/e2e/install-capture-chrome.mjs` step supplies the browser. See the
+`AGENTS.md` environment-facts section (`#environment-facts-that-will-bite`) for the npm
+policy and recovery.
+
 The script starts its own brain and terminal daemon on a throwaway Unix socket, so no app
 server or terminal service needs to be running first; it never attaches to the host's.
 The daemon keeps the terminal capture on the default persistent backend. The Skills and
@@ -354,6 +360,12 @@ workspace `test`/`typecheck`/`build`/`dev`/`preview` invocations, root `dev`, an
 `npm ci --include=dev` hint if they are missing; root `typecheck`, `test`, `build`, and
 `e2e` inherit that check from their workspace scripts. See the `AGENTS.md`
 environment-facts bullet for the sibling failures and the `npm config get omit` check.
+
+The root `package.json` `allowScripts` policy pins the three locked packages with install
+scripts (`better-sqlite3`, `esbuild`, and `node-pty`), so a clean `npm ci --include=dev`
+needs no extra approval on npm 11.16+ or npm 12+. If npm prints an `install-scripts`
+warning or a dependency bump changes a pinned key, update the entry as described in the
+`AGENTS.md` environment-facts section (`#environment-facts-that-will-bite`).
 
 The brain binds `127.0.0.1:7391` unless `APS_HOST` / `APS_PORT` say otherwise. A
 non-loopback bind is refused unless `APS_ALLOW_REMOTE_BIND=1`; the authenticated tunnel or
@@ -1156,8 +1168,10 @@ env SBOX_HARNESS_BIN=/bin/false APS_HARNESS=opencode APS_CLAUDE_BIN=/bin/false \
 ```
 
 `node scripts/ui-smoke.mjs` is an optional real-browser check. Install Puppeteer first
-(`npm install --no-save puppeteer && npx puppeteer browsers install chrome`), point
-`UI_BASE` at a running brain, then run it. It creates a request and a cell, opens the
+(`npm install --no-save puppeteer && npx puppeteer browsers install chrome`); the
+`npm install` may warn or have its postinstall blocked on npm 12 because Puppeteer is not
+in the root `allowScripts` policy, but the explicit browser install still supplies Chrome.
+Point `UI_BASE` at a running brain, then run it. It creates a request and a cell, opens the
 drawer/chat, confirms the drawer resolved the request's harness and loaded at least one
 model option, opens Help and Config, verifies that the Help Getting started page renders
 its Mermaid diagram as an SVG, removes both artifacts on success, failure, and

@@ -124,10 +124,24 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
     setIndexAllNotice(null);
   }
   const dragRef = useRef<{ id: string } | null>(null);
+  const loadGenerationRef = useRef(0);
+  const boardAliveRef = useRef(true);
+
+  useEffect(() => {
+    boardAliveRef.current = true;
+    return () => {
+      boardAliveRef.current = false;
+      loadGenerationRef.current += 1;
+    };
+  }, []);
 
   const load = useCallback(async () => {
+    const generation = loadGenerationRef.current + 1;
+    loadGenerationRef.current = generation;
+    const isCurrent = () => boardAliveRef.current && loadGenerationRef.current === generation;
     try {
       const lists = await Promise.all(COLUMNS.map((column) => api.getRequests(QUERIES[column])));
+      if (!isCurrent()) return;
       const next = new Map<string, Request>();
       for (const list of lists) for (const request of list) next.set(request.id, request);
       setRequests(next);
@@ -138,9 +152,9 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
         setDragging(null);
       }
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrent()) onError(describeError(error));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [onError]);
 

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it, vi } from 'vitest';
 import { Board } from './Board';
 import { fakeDataTransfer, jsonResponse, makeRequest } from './test/fixtures';
+import { waitForUi } from './test/waitFor';
 import { COLUMNS, type IndexAllResult, type Request } from './types';
 
 // The board transitions cards and runs the Index all confirm flow. Give the slow
@@ -57,6 +58,69 @@ function installFetch(store: Request[], indexAllHandler?: IndexAllHandler) {
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
+}
+
+interface PendingLoad {
+  respond(snapshot: Request[]): void;
+  fail(message: string): void;
+}
+
+async function flushPromises(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+}
+
+function requestsForQuery(url: string, store: Request[]): Request[] {
+  const parsed = new URL(url, 'http://localhost');
+  if (parsed.searchParams.get('view') === 'intake') {
+    return store.filter((request) => request.state === 'clarify' && !request.clarifyStarted);
+  }
+  const state = parsed.searchParams.get('state');
+  return state ? store.filter((request) => request.state === state) : store;
+}
+
+/**
+ * Holds each six-column list load open so a test can resolve or reject batches
+ * in any order. Non-list calls return immediately.
+ */
+function installControllableFetch() {
+  interface Batch {
+    urls: string[];
+    resolve: Array<(response: Response) => void>;
+    reject: Array<(reason?: unknown) => void>;
+  }
+  const batches: PendingLoad[] = [];
+  let open: Batch | null = null;
+
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith('/api/requests?')) {
+      let batch = open;
+      if (batch === null || batch.urls.length === COLUMNS.length) {
+        const next: Batch = { urls: [], resolve: [], reject: [] };
+        batch = next;
+        open = next;
+        batches.push({
+          respond(snapshot) {
+            next.urls.forEach((query, index) => {
+              next.resolve[index]?.(jsonResponse(requestsForQuery(query, snapshot)));
+            });
+          },
+          fail(message) {
+            next.reject.forEach((reject) => reject(new Error(message)));
+          },
+        });
+      }
+      batch.urls.push(url);
+      return new Promise<Response>((resolve, reject) => {
+        batch.resolve.push(resolve);
+        batch.reject.push(reject);
+      });
+    }
+    if (url.endsWith('/move')) return Promise.resolve(jsonResponse(makeRequest()));
+    return Promise.resolve(jsonResponse([]));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return { fetchMock, batches };
 }
 
 function readOrder(): Array<string | undefined> {
@@ -528,6 +592,241 @@ describe('Board', () => {
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/move'));
       expect(call?.[1]?.body).toBe(JSON.stringify({ state: 'finalize' }));
+    });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('ignores an older load that resolves after a newer load', async () => {
+    const { batches } = installControllableFetch();
+    const initial = [
+      makeRequest({ id: 'lane', title: 'Lane card', clarifyStarted: true, state: 'clarify' }),
+    ];
+    const older = [
+      ...initial,
+      makeRequest({ id: 'old', title: 'Only older', state: 'review' }),
+    ];
+    const newer = [
+      makeRequest({ id: 'lane', title: 'Lane card', clarifyStarted: true, state: 'dispatch' }),
+      makeRequest({ id: 'new', title: 'Only newer', state: 'review' }),
+    ];
+    const { rerender } = render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await waitFor(() => expect(batches).toHaveLength(1));
+    await act(async () => {
+      batches[0].respond(initial);
+      await flushPromises();
+    });
+    expect(screen.getByTestId('column-clarify')).toHaveTextContent('Lane card');
+
+    rerender(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await waitFor(() => expect(batches).toHaveLength(2));
+    rerender(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await waitFor(() => expect(batches).toHaveLength(3));
+    await act(async () => {
+      batches[2].respond(newer);
+      await flushPromises();
+    });
+    expect(screen.getByTestId('column-dispatch')).toHaveTextContent('Lane card');
+    expect(screen.getByText('Only newer')).toBeInTheDocument();
+
+    await act(async () => {
+      batches[1].respond(older);
+      await flushPromises();
+    });
+    expect(screen.getByTestId('column-dispatch')).toHaveTextContent('Lane card');
+    expect(screen.getByTestId('column-clarify')).not.toHaveTextContent('Lane card');
+    expect(screen.queryByText('Only older')).not.toBeInTheDocument();
+    expect(screen.getByText('Only newer')).toBeInTheDocument();
+  });
+
+  it('does not let a delayed working poll overwrite a newer move reload', async () => {
+    vi.useFakeTimers();
+    try {
+      const { batches, fetchMock } = installControllableFetch();
+      render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+      await waitForUi(() => expect(batches).toHaveLength(1));
+      const working = makeRequest({
+        id: 'w',
+        title: 'Working card',
+        clarifyStarted: true,
+        agentStatus: 'working',
+      });
+      await act(async () => {
+        batches[0].respond([working]);
+        await flushPromises();
+      });
+      expect(screen.getByTestId('column-clarify')).toHaveTextContent('Working card');
+
+      act(() => vi.advanceTimersByTime(5000));
+      await waitForUi(() => expect(batches).toHaveLength(2));
+
+      const card = screen.getByText('Working card').closest('button');
+      expect(card).not.toBeNull();
+      const transfer = fakeDataTransfer();
+      fireEvent.dragStart(card as HTMLElement, { dataTransfer: transfer });
+      fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: transfer });
+      await waitForUi(() => expect(batches).toHaveLength(3));
+
+      await act(async () => {
+        batches[2].respond([{ ...working, state: 'review' }]);
+        await flushPromises();
+      });
+      expect(screen.getByTestId('column-review')).toHaveTextContent('Working card');
+      expect(screen.getByTestId('column-clarify')).not.toHaveTextContent('Working card');
+
+      await act(async () => {
+        batches[1].respond([
+          working,
+          makeRequest({ id: 'stale', title: 'Stale only', clarifyStarted: true }),
+        ]);
+        await flushPromises();
+      });
+      expect(screen.getByTestId('column-review')).toHaveTextContent('Working card');
+      expect(screen.getByTestId('column-clarify')).not.toHaveTextContent('Working card');
+      expect(screen.queryByText('Stale only')).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not let a stale poll clear an active card drag', async () => {
+    vi.useFakeTimers();
+    try {
+      const { batches, fetchMock } = installControllableFetch();
+      render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+      await waitForUi(() => expect(batches).toHaveLength(1));
+      const working = makeRequest({
+        id: 'w',
+        title: 'Working card',
+        clarifyStarted: true,
+        agentStatus: 'working',
+      });
+      await act(async () => {
+        batches[0].respond([working]);
+        await flushPromises();
+      });
+      const card = screen.getByText('Working card').closest('button');
+      expect(card).not.toBeNull();
+      fireEvent.dragStart(card as HTMLElement, { dataTransfer: fakeDataTransfer() });
+
+      act(() => vi.advanceTimersByTime(5000));
+      await waitForUi(() => expect(batches).toHaveLength(2));
+      act(() => vi.advanceTimersByTime(5000));
+      await waitForUi(() => expect(batches).toHaveLength(3));
+
+      await act(async () => {
+        batches[2].respond([working]);
+        await flushPromises();
+      });
+      await act(async () => {
+        batches[1].respond([]);
+        await flushPromises();
+      });
+      expect(screen.getByText('Working card')).toBeInTheDocument();
+
+      fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: fakeDataTransfer() });
+      await waitForUi(() =>
+        expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(true),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a stale load failure after a newer load succeeds', async () => {
+    const { batches } = installControllableFetch();
+    const firstError = vi.fn();
+    const staleError = vi.fn();
+    const latestError = vi.fn();
+    const { rerender } = render(
+      <Board cellId={null} onOpen={() => {}} onError={firstError} />,
+    );
+    await waitFor(() => expect(batches).toHaveLength(1));
+    await act(async () => {
+      batches[0].respond([
+        makeRequest({ id: 'a', title: 'Settled card', clarifyStarted: true, state: 'clarify' }),
+      ]);
+      await flushPromises();
+    });
+
+    rerender(<Board cellId={null} onOpen={() => {}} onError={staleError} />);
+    await waitFor(() => expect(batches).toHaveLength(2));
+    rerender(<Board cellId={null} onOpen={() => {}} onError={latestError} />);
+    await waitFor(() => expect(batches).toHaveLength(3));
+    await act(async () => {
+      batches[2].respond([
+        makeRequest({ id: 'a', title: 'Settled card', clarifyStarted: true, state: 'review' }),
+      ]);
+      await flushPromises();
+    });
+    await act(async () => {
+      batches[1].fail('stale failure');
+      await flushPromises();
+    });
+
+    expect(staleError).not.toHaveBeenCalled();
+    expect(latestError).not.toHaveBeenCalled();
+    expect(screen.getByTestId('column-review')).toHaveTextContent('Settled card');
+  });
+
+  it('keeps the last snapshot and reports once when the newest load fails', async () => {
+    const { batches } = installControllableFetch();
+    const olderError = vi.fn();
+    const latestError = vi.fn();
+    const { rerender } = render(<Board cellId={null} onOpen={() => {}} onError={() => {}} />);
+    await waitFor(() => expect(batches).toHaveLength(1));
+    await act(async () => {
+      batches[0].respond([
+        makeRequest({ id: 'a', title: 'Last good', clarifyStarted: true, state: 'clarify' }),
+      ]);
+      await flushPromises();
+    });
+
+    rerender(<Board cellId={null} onOpen={() => {}} onError={olderError} />);
+    await waitFor(() => expect(batches).toHaveLength(2));
+    rerender(<Board cellId={null} onOpen={() => {}} onError={latestError} />);
+    await waitFor(() => expect(batches).toHaveLength(3));
+    await act(async () => {
+      batches[2].fail('newest failed');
+      await flushPromises();
+    });
+
+    expect(latestError).toHaveBeenCalledTimes(1);
+    expect(latestError).toHaveBeenCalledWith('newest failed');
+    expect(olderError).not.toHaveBeenCalled();
+    expect(screen.getByTestId('column-clarify')).toHaveTextContent('Last good');
+
+    await act(async () => {
+      batches[1].respond([
+        makeRequest({ id: 'a', title: 'Too old', clarifyStarted: true, state: 'review' }),
+      ]);
+      await flushPromises();
+    });
+    expect(screen.getByTestId('column-clarify')).toHaveTextContent('Last good');
+    expect(screen.queryByText('Too old')).not.toBeInTheDocument();
+    expect(olderError).not.toHaveBeenCalled();
+  });
+
+  it('ignores loads that settle after unmount', async () => {
+    const { batches } = installControllableFetch();
+    const onError = vi.fn();
+    const first = render(<Board cellId={null} onOpen={() => {}} onError={onError} />);
+    await waitFor(() => expect(batches).toHaveLength(1));
+    first.unmount();
+    await act(async () => {
+      batches[0].respond([
+        makeRequest({ id: 'a', title: 'After unmount', clarifyStarted: true }),
+      ]);
+      await flushPromises();
+    });
+    expect(onError).not.toHaveBeenCalled();
+
+    const second = render(<Board cellId={null} onOpen={() => {}} onError={onError} />);
+    await waitFor(() => expect(batches).toHaveLength(2));
+    second.unmount();
+    await act(async () => {
+      batches[1].fail('after unmount');
+      await flushPromises();
     });
     expect(onError).not.toHaveBeenCalled();
   });

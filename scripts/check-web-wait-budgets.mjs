@@ -30,8 +30,17 @@
 // Exit codes: 0 clean, 1 violations, 2 usage or I/O error.
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import {
+  formatLocation,
+  isInvokedAsScript,
+  isTestCall,
+  parseGuardArgs,
+  runGuardMain,
+} from './lib/guard-cli.mjs';
+
+export { UsageError } from './lib/guard-cli.mjs';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 
@@ -44,56 +53,14 @@ literal or module-scope numeric const is skipped.
 
 Exit codes: 0 = clean; 1 = violations; 2 = usage or I/O error.`;
 
-const TEST_NAMES = new Set(['it', 'test']);
 const HOOK_NAMES = new Set(['beforeEach', 'afterEach', 'beforeAll', 'afterAll']);
 const DEFAULT_CASE_TIMEOUT_MS = 5_000;
 const DEFAULT_HOOK_TIMEOUT_MS = 10_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 1_000;
 const DEFAULT_UI_WAIT_TIMEOUT_MS = 3_000;
 
-export class UsageError extends Error {}
-
-function failUsage(message) {
-  throw new UsageError(message);
-}
-
 export function parseArgs(argv) {
-  const options = { root: repoRoot, help: false };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === '--root') {
-      const value = argv[index + 1];
-      index += 1;
-      if (value === undefined || value === '') failUsage('--root needs a directory');
-      options.root = value;
-    } else if (arg.startsWith('--root=')) {
-      const value = arg.slice('--root='.length);
-      if (value === '') failUsage('--root needs a directory');
-      options.root = value;
-    } else if (arg === '--help' || arg === '-h') {
-      options.help = true;
-    } else if (arg.startsWith('-')) {
-      failUsage(`unknown option: ${arg}`);
-    } else {
-      failUsage(`unexpected argument: ${arg}`);
-    }
-  }
-
-  return options;
-}
-
-/** The leftmost identifier of a possibly chained expression (`it.each` -> `it`). */
-function rootName(expression) {
-  let current = expression;
-  while (
-    ts.isPropertyAccessExpression(current) ||
-    ts.isElementAccessExpression(current) ||
-    ts.isCallExpression(current)
-  ) {
-    current = current.expression;
-  }
-  return ts.isIdentifier(current) ? current.text : null;
+  return parseGuardArgs(argv, repoRoot);
 }
 
 /** The member name of a possibly computed property access. */
@@ -273,8 +240,7 @@ function waitBudget(call, name, consts) {
 }
 
 function testContainer(node, sourceFile, consts) {
-  if (!ts.isCallExpression(node)) return null;
-  if (!TEST_NAMES.has(rootName(node.expression) ?? '')) return null;
+  if (!isTestCall(node)) return null;
   if (callbackArgument(node.arguments) === undefined) return null;
   return {
     name: caseName(node.arguments[0]),
@@ -391,48 +357,25 @@ export function scanRepo(root = repoRoot) {
 }
 
 export function formatViolation(violation) {
-  return (
-    `${violation.file}:${violation.line}: ${JSON.stringify(violation.name)}: ` +
-    `wait timeout ${violation.waitTimeout} ms is not below the case timeout ` +
-    `${violation.timeout} ms`
+  return formatLocation(
+    violation,
+    `${JSON.stringify(violation.name)}: ` +
+      `wait timeout ${violation.waitTimeout} ms is not below the case timeout ` +
+      `${violation.timeout} ms`,
   );
 }
 
 export function main(argv) {
-  let options;
-  try {
-    options = parseArgs(argv);
-  } catch (error) {
-    if (error instanceof UsageError) {
-      console.error(`check-web-wait-budgets: ${error.message}`);
-      console.error(USAGE);
-      return 2;
-    }
-    throw error;
-  }
-
-  if (options.help) {
-    console.log(USAGE);
-    return 0;
-  }
-
-  let violations;
-  try {
-    violations = scanRepo(path.resolve(options.root));
-  } catch (error) {
-    console.error(`check-web-wait-budgets: ${error.message}`);
-    return 2;
-  }
-
-  if (violations.length === 0) return 0;
-
-  for (const violation of violations) console.error(formatViolation(violation));
-  return 1;
+  return runGuardMain({
+    name: 'check-web-wait-budgets',
+    usage: USAGE,
+    parseArgs,
+    scanRepo,
+    formatViolation,
+    argv,
+  });
 }
 
-const invoked =
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
-if (invoked) {
+if (isInvokedAsScript(import.meta.url, process.argv[1])) {
   process.exitCode = main(process.argv.slice(2));
 }

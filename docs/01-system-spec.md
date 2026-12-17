@@ -114,7 +114,7 @@ contains merged global user settings) applies.
 
 ## 3. Process layout and config
 
-- **Entry:** `src/server/app.ts` loads config and checks the bind safety, opens the
+- **Entry:** `src/server/src/app.ts` loads config and checks the bind safety, opens the
   database, constructs the repositories/engine, builds the server, and listens. Loopback
   only by default; a non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. There is no
   operator auth. The exact Host allowlist is part of the request guard.
@@ -810,7 +810,7 @@ immediately. When a day is rolled into `usage_daily`, that day's estimate is fro
 aggregate, and later price corrections do not revalue it. An unmatched or future-only
 price stays unknown, never zero.
 
-### Domain (`src/server/domain/request.ts`)
+### Domain (`src/server/src/domain/request.ts`)
 
 - `STATES = clarify | dispatch | review | finalize | done | dropped`.
   `TERMINAL_STATES = done, dropped`.

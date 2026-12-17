@@ -1265,8 +1265,8 @@ calls a repository, then a test in `test/http.test.ts` over the socket. Error ma
 central; throw `RequestError`, `CellNotFoundError`, or `PluginError` rather than sending
 status codes by hand.
 
-**Add an MCP tool.** Register it in `src/mcp/server.ts` with a zod raw shape and an
-annotation, add `mcpTool('<name>')` from `src/mcp/identity.ts` to the engine allowlist,
+**Add an MCP tool.** Register it in `src/server/src/mcp/server.ts` with a zod raw shape and an
+annotation, add `mcpTool('<name>')` from `src/server/src/mcp/identity.ts` to the engine allowlist,
 then a test in `test/mcp.test.ts` asserting the recorded HTTP method, path, and body.
 
 **Add a column.** Add it to `BASE_SCHEMA` and to `COLUMNS` in `db.ts`. Indexes go after

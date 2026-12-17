@@ -1,8 +1,16 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HelpPanel } from './HelpPanel';
 import { jsonResponse } from './test/fixtures';
 import type { DocContent, DocPage } from './types';
+
+const COPY_FAILED_MESSAGE =
+  'Could not copy Markdown. Clipboard access is unavailable or was denied.';
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+
+function setClipboard(value: unknown) {
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value });
+}
 
 const mermaidMock = vi.hoisted(() => ({
   loadMermaid: vi.fn(),
@@ -138,11 +146,16 @@ describe('HelpPanel', () => {
     mermaidMock.loadMermaid.mockResolvedValue({ render: mermaidMock.render });
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalClipboard) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    } else {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
   it('renders the grouped nav, markdown, external links, and screenshot images', async () => {
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: vi.fn().mockResolvedValue(undefined) },
-    });
     const { onNavigate, onClose } = renderPanel();
 
     expect(await screen.findByText('Intro paragraph.', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
@@ -344,20 +357,79 @@ describe('HelpPanel', () => {
     expect(document.querySelector('svg[data-testid="mermaid-svg"]')).toBeNull();
   });
 
-  it('copies the article as Markdown including Mermaid fences', async () => {
+  it('copies the article as Markdown including Mermaid fences and resets the label', async () => {
     const markdown = [gettingStarted.markdown, '', '```mermaid', MERMAID_SOURCE, '```'].join('\n');
     const doc = { ...gettingStarted, markdown };
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    setClipboard({ writeText });
     const { container } = renderPanel('getting-started', { 'getting-started': doc });
 
     await screen.findByText('Intro paragraph.', undefined, { timeout: ASYNC_TIMEOUT_MS });
     await waitFor(() =>
       expect(container.querySelector('svg[data-testid="mermaid-svg"]')).not.toBeNull(), { timeout: ASYNC_TIMEOUT_MS },
     );
+
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy as Markdown' }));
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(markdown);
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(screen.getByRole('button', { name: 'Copy as Markdown' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
+  }, HELP_PANEL_TEST_TIMEOUT_MS);
+
+  it('does not report Copied when the Clipboard API is unavailable', async () => {
+    setClipboard(undefined);
+    renderPanel();
+
+    await screen.findByText('Intro paragraph.', undefined, { timeout: ASYNC_TIMEOUT_MS });
     fireEvent.click(screen.getByRole('button', { name: 'Copy as Markdown' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(markdown), { timeout: ASYNC_TIMEOUT_MS });
-    expect(await screen.findByRole('button', { name: 'Copied' }, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+
+    expect(
+      await screen.findByRole('status', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toHaveTextContent(COPY_FAILED_MESSAGE);
+    expect(screen.getByRole('button', { name: 'Copy as Markdown' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
+  }, HELP_PANEL_TEST_TIMEOUT_MS);
+
+  it('does not report Copied when writing to the clipboard fails', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    setClipboard({ writeText });
+    const { onNavigate, onClose, rerender } = renderPanel('getting-started', {
+      '08-user-workflows': signaturesDoc,
+    });
+
+    await screen.findByText('Intro paragraph.', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy as Markdown' }));
+
+    expect(
+      await screen.findByRole('status', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toHaveTextContent(COPY_FAILED_MESSAGE);
+    expect(writeText).toHaveBeenCalledWith(gettingStarted.markdown);
+    expect(screen.getByRole('button', { name: 'Copy as Markdown' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
+
+    rerender(<HelpPanel slug="08-user-workflows" onNavigate={onNavigate} onClose={onClose} />);
+    await screen.findByText('Configure alert delivery.', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    rerender(<HelpPanel slug="getting-started" onNavigate={onNavigate} onClose={onClose} />);
+    await screen.findByText('Intro paragraph.', undefined, { timeout: ASYNC_TIMEOUT_MS });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    writeText.mockResolvedValueOnce(undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy as Markdown' }));
+    expect(
+      await screen.findByRole('button', { name: 'Copied' }, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   }, HELP_PANEL_TEST_TIMEOUT_MS);
 
   it('swaps pages through the nav rail', async () => {

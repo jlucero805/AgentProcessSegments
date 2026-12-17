@@ -30,6 +30,9 @@ export interface HelpPanelProps {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const COPY_FAILED_MESSAGE =
+  'Could not copy Markdown. Clipboard access is unavailable or was denied.';
+
 function isVisible(element: HTMLElement): boolean {
   return element.offsetParent !== null || element.getClientRects().length > 0;
 }
@@ -51,7 +54,11 @@ export function HelpPanel({ slug, anchor, onNavigate, onClose }: HelpPanelProps)
     doc: null,
   });
   const [navOpen, setNavOpen] = useState(false);
-  const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    slug: string;
+    status: 'copied' | 'failed';
+  } | null>(null);
+  const [seenSlug, setSeenSlug] = useState(slug);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
@@ -63,10 +70,19 @@ export function HelpPanel({ slug, anchor, onNavigate, onClose }: HelpPanelProps)
     onCloseRef.current = onClose;
   }, [onClose]);
 
+  // Clear copy feedback when the page changes so an earlier failure cannot
+  // reappear if the operator returns to this slug.
+  if (seenSlug !== slug) {
+    setSeenSlug(slug);
+    setCopyFeedback(null);
+  }
+
   const current = view.slug === slug ? view : null;
   const page: LoadState = current?.state ?? 'loading';
   const doc = current?.doc ?? null;
-  const copied = copiedSlug === slug;
+  const status = copyFeedback?.slug === slug ? copyFeedback.status : null;
+  const copied = status === 'copied';
+  const copyFailed = status === 'failed';
 
   useEffect(() => {
     let cancelled = false;
@@ -145,10 +161,10 @@ export function HelpPanel({ slug, anchor, onNavigate, onClose }: HelpPanelProps)
   }, []);
 
   useEffect(() => {
-    if (copiedSlug === null) return;
-    const timer = window.setTimeout(() => setCopiedSlug(null), 1500);
+    if (copyFeedback?.status !== 'copied') return;
+    const timer = window.setTimeout(() => setCopyFeedback(null), 1500);
     return () => window.clearTimeout(timer);
-  }, [copiedSlug]);
+  }, [copyFeedback]);
 
   const groups = useMemo(() => groupDocs(pages), [pages]);
   const headings = useMemo(() => extractHeadings(doc?.markdown ?? ''), [doc?.markdown]);
@@ -167,11 +183,16 @@ export function HelpPanel({ slug, anchor, onNavigate, onClose }: HelpPanelProps)
 
   const copyMarkdown = async () => {
     if (!doc) return;
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== 'function') {
+      setCopyFeedback({ slug, status: 'failed' });
+      return;
+    }
     try {
-      await navigator.clipboard?.writeText(doc.markdown);
-      setCopiedSlug(slug);
+      await clipboard.writeText(doc.markdown);
+      setCopyFeedback({ slug, status: 'copied' });
     } catch {
-      setCopiedSlug(null);
+      setCopyFeedback({ slug, status: 'failed' });
     }
   };
 
@@ -462,9 +483,16 @@ export function HelpPanel({ slug, anchor, onNavigate, onClose }: HelpPanelProps)
                       <p className="mt-1 text-xs text-zinc-500">{doc.description}</p>
                     ) : null}
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => void copyMarkdown()}>
-                    {copied ? 'Copied' : 'Copy as Markdown'}
-                  </Button>
+                  <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                    <Button size="sm" variant="outline" onClick={() => void copyMarkdown()}>
+                      {copied ? 'Copied' : 'Copy as Markdown'}
+                    </Button>
+                    {copyFailed ? (
+                      <p role="status" className="min-w-0 text-xs text-red-400">
+                        {COPY_FAILED_MESSAGE}
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="max-w-none">
                   <ReactMarkdown components={components}>{doc.markdown}</ReactMarkdown>

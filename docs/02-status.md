@@ -144,7 +144,9 @@ built and vended by the brain; real-CLI verification is still pending.
   “Copy as Markdown”, in-app doc links, external links in a new tab, and screenshots via
   `GET /api/docs/assets/*`. Mermaid fences render as lazy-loaded, dark-theme SVG diagrams;
   the original fenced source still powers Copy as Markdown and appears as the fallback
-  when Mermaid fails. Diagram labels use the app's own font stack, so a Help capture does
+  when Mermaid fails. Copy as Markdown keeps its label and shows an accessible failure
+  message when clipboard access is unavailable or denied instead of claiming success.
+  Diagram labels use the app's own font stack, so a Help capture does
   not depend on the host's Mermaid fallback. `?help=<slug>` deep-links a page and back/forward move between
   pages. The manifest is an explicit list in `src/server/src/docs/manifest.ts`; docs are
   read from `APS_DOCS_DIR` (default `<cwd>/docs`) and traversal is rejected. A GitHub icon
@@ -640,7 +642,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2213 vitest cases (one environmental root-skip): 1423 server across 72 files and 790 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

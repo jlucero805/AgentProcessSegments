@@ -202,6 +202,155 @@ test('young unreadable locks stay; older ones are recovered', (t) => {
   assert.equal(parseScreenshotLock(readFileSync(old, 'utf8')).pid, 1234);
 });
 
+test('a lock released between read and stat is retried instead of thrown', (t) => {
+  const lockPath = tempLock(t);
+  writeLock(lockPath, payload({ pid: 9999 }), NOW);
+  let writes = 0;
+  let released = false;
+  const fs = {
+    ...nodeFs,
+    readFileSync(...args) {
+      const raw = nodeFs.readFileSync(...args);
+      if (!released) {
+        released = true;
+        nodeFs.unlinkSync(lockPath);
+      }
+      return raw;
+    },
+    writeFileSync(...args) {
+      writes += 1;
+      return nodeFs.writeFileSync(...args);
+    },
+  };
+
+  const state = acquire(lockPath, { fs, pid: 1234, isPidAlive: () => true });
+
+  assert.equal(state.ok, true);
+  assert.equal(state.lock.pid, 1234);
+  assert.equal(writes, 2, 'the released lock is retried once');
+});
+
+test('a lock whose stat changes across the read is refused instead of classified', (t) => {
+  const lockPath = tempLock(t);
+  writeLock(lockPath, payload({ pid: 9999 }), NOW - 60_000);
+  const logs = [];
+  let stats = 0;
+  let writes = 0;
+  let unlinks = 0;
+  const fs = {
+    ...nodeFs,
+    statSync(...args) {
+      stats += 1;
+      const result = nodeFs.statSync(...args);
+      return stats % 2 === 0 ? { ...result, ino: result.ino + 1 } : result;
+    },
+    writeFileSync(...args) {
+      writes += 1;
+      return nodeFs.writeFileSync(...args);
+    },
+    unlinkSync(...args) {
+      unlinks += 1;
+      return nodeFs.unlinkSync(...args);
+    },
+  };
+
+  const state = acquire(lockPath, { fs, pid: 1234, log: (line) => logs.push(line) });
+
+  assert.equal(state.ok, false);
+  assert.equal(state.reason, 'race');
+  assert.equal(state.holder, null);
+  assert.equal(unlinks, 0);
+  assert.equal(writes, 2, 'an incoherent lock is not recovered');
+  assert.equal(parseScreenshotLock(readFileSync(lockPath, 'utf8')).pid, 9999);
+  assert.deepEqual(logs, []);
+});
+
+test('stale recovery refuses when a successor replaces the lock before unlink', (t) => {
+  const lockPath = tempLock(t);
+  writeLock(lockPath, payload({ pid: 9999 }), NOW - 60_000);
+  const logs = [];
+  let stats = 0;
+  let writes = 0;
+  let unlinks = 0;
+  let successor;
+  let successorStat;
+  const fs = {
+    ...nodeFs,
+    statSync(...args) {
+      stats += 1;
+      if (stats === 3) {
+        // The classified stale lock is replaced before recovery revalidates it.
+        nodeFs.unlinkSync(lockPath);
+        successor = payload({ pid: 8888, startedAt: '2026-12-14T09:00:00.000Z' });
+        writeLock(lockPath, successor, NOW);
+        successorStat = nodeFs.statSync(lockPath);
+      }
+      return nodeFs.statSync(...args);
+    },
+    writeFileSync(...args) {
+      writes += 1;
+      return nodeFs.writeFileSync(...args);
+    },
+    unlinkSync(...args) {
+      unlinks += 1;
+      return nodeFs.unlinkSync(...args);
+    },
+  };
+
+  const state = acquire(lockPath, {
+    fs,
+    pid: 1234,
+    isPidAlive: (pid) => pid === 8888,
+    log: (line) => logs.push(line),
+  });
+
+  const afterStat = statSync(lockPath);
+  assert.equal(state.ok, false);
+  assert.equal(state.reason, 'race');
+  assert.equal(state.holder.pid, 8888);
+  assert.deepEqual(JSON.parse(readFileSync(lockPath, 'utf8')), successor);
+  assert.equal(afterStat.ino, successorStat.ino);
+  assert.equal(afterStat.mtimeMs, successorStat.mtimeMs);
+  assert.equal(unlinks, 0);
+  assert.equal(writes, 1, 'recovery must not create after failed revalidation');
+  assert.deepEqual(logs, []);
+});
+
+test('stale recovery refuses when the lock disappears before unlink', (t) => {
+  const lockPath = tempLock(t);
+  writeLock(lockPath, payload({ pid: 9999 }), NOW - 60_000);
+  const logs = [];
+  let stats = 0;
+  let writes = 0;
+  let unlinks = 0;
+  const fs = {
+    ...nodeFs,
+    statSync(...args) {
+      stats += 1;
+      if (stats === 3) nodeFs.unlinkSync(lockPath);
+      return nodeFs.statSync(...args);
+    },
+    writeFileSync(...args) {
+      writes += 1;
+      return nodeFs.writeFileSync(...args);
+    },
+    unlinkSync(...args) {
+      unlinks += 1;
+      return nodeFs.unlinkSync(...args);
+    },
+  };
+
+  const state = acquire(lockPath, { fs, pid: 1234, log: (line) => logs.push(line) });
+
+  assert.equal(state.ok, false);
+  assert.equal(state.reason, 'race');
+  assert.equal(state.holder, null);
+  assert.equal(existsSync(lockPath), false);
+  assert.equal(unlinks, 0);
+  assert.equal(writes, 1);
+  assert.deepEqual(logs, []);
+});
+
 test('a lost recovery race is reported once instead of retried forever', (t) => {
   const lockPath = tempLock(t);
   writeLock(lockPath, payload({ pid: 9999 }), NOW - 60_000);

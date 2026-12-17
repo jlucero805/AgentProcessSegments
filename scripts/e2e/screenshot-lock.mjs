@@ -6,8 +6,11 @@
 // exclusive (O_CREAT|O_EXCL), the payload records who holds it, and a lock is
 // recoverable only when its same-host pid is gone or when it is older than a
 // bounded age. A foreign host cannot have its pid probed, so its lock lives
-// until the same age bound expires. Release compares pid and start time so a
-// stale-recovered successor keeps its lock.
+// until the same age bound expires. Inspection brackets the read between two
+// stats so a changing lock is never classified from mixed metadata, and stale
+// recovery revalidates the classified snapshot immediately before unlinking so
+// a successor keeps its lock. Release compares pid and start time for the same
+// reason.
 //
 // The policy is synchronous and takes every side effect through a seam so
 // scripts/e2e/screenshot-lock.test.mjs can prove it without Puppeteer, Chrome,
@@ -54,15 +57,45 @@ export function defaultIsPidAlive(pid) {
   }
 }
 
-function readLock(lockPath, fs) {
+const SNAPSHOT_CHANGED = Symbol('screenshot-lock-snapshot-changed');
+
+function readLockOnce(lockPath, fs) {
   try {
+    const before = fs.statSync(lockPath);
     const raw = fs.readFileSync(lockPath, 'utf8');
-    const { mtimeMs } = fs.statSync(lockPath);
-    return { raw, mtimeMs };
+    const after = fs.statSync(lockPath);
+    if (before.dev !== after.dev || before.ino !== after.ino || before.mtimeMs !== after.mtimeMs) {
+      return SNAPSHOT_CHANGED;
+    }
+    return { raw, mtimeMs: after.mtimeMs, dev: after.dev, ino: after.ino };
   } catch (error) {
     if (error?.code === 'ENOENT') return null;
     throw error;
   }
+}
+
+// Take a coherent snapshot of the lock, or null when it is gone. A lock whose
+// identity or mtime changes across the read is retried once, then reported as
+// unusable so callers refuse rather than classify mixed metadata.
+function readLockSnapshot(lockPath, fs) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const snapshot = readLockOnce(lockPath, fs);
+    if (snapshot !== SNAPSHOT_CHANGED) return snapshot;
+  }
+  return SNAPSHOT_CHANGED;
+}
+
+function sameLockSnapshot(left, right) {
+  return (
+    left !== null &&
+    left !== SNAPSHOT_CHANGED &&
+    right !== null &&
+    right !== SNAPSHOT_CHANGED &&
+    left.raw === right.raw &&
+    left.mtimeMs === right.mtimeMs &&
+    left.dev === right.dev &&
+    left.ino === right.ino
+  );
 }
 
 /**
@@ -108,7 +141,8 @@ export function classifyScreenshotLock({ holder, ageMs, host, isPidAlive }) {
 
 /**
  * Acquire the capture lock. The lock file is created exclusively and written in
- * one call; an existing lock is reused only when it is provably stale.
+ * one call; an existing lock is reused only when it is provably stale, and
+ * recovery revalidates the classified snapshot before removing it.
  *
  * @param {object} options
  * @param {string} options.lockPath
@@ -157,12 +191,13 @@ export function acquireScreenshotLock({
   };
 
   const held = (existing, reason) => {
-    const holder = existing ? parseScreenshotLock(existing.raw) : null;
+    const snapshot = existing && existing !== SNAPSHOT_CHANGED ? existing : null;
+    const holder = snapshot ? parseScreenshotLock(snapshot.raw) : null;
     return {
       ok: false,
       lockPath,
       holder,
-      ageMs: existing ? Math.max(0, now() - existing.mtimeMs) : 0,
+      ageMs: snapshot ? Math.max(0, now() - snapshot.mtimeMs) : 0,
       reason: reason ?? (holder ? 'held' : 'unreadable'),
     };
   };
@@ -170,19 +205,26 @@ export function acquireScreenshotLock({
   const first = attempt();
   if (first) return first;
 
-  const existing = readLock(lockPath, fs);
-  if (!existing) {
-    // The holder released between our EEXIST and this read. One retry is
-    // enough; a second loss means another run owns the lock now.
+  const existing = readLockSnapshot(lockPath, fs);
+  if (existing === null || existing === SNAPSHOT_CHANGED) {
+    // The holder released or changed between our EEXIST and this read. One
+    // retry is enough; a second loss means another run owns the lock now.
     const retry = attempt();
     if (retry) return retry;
-    return held(readLock(lockPath, fs), 'race');
+    return held(readLockSnapshot(lockPath, fs), 'race');
   }
 
   const holder = parseScreenshotLock(existing.raw);
   const ageMs = Math.max(0, now() - existing.mtimeMs);
   if (classifyScreenshotLock({ holder, ageMs, host, isPidAlive }) === 'live') {
     return held(existing);
+  }
+
+  const current = readLockSnapshot(lockPath, fs);
+  if (!sameLockSnapshot(existing, current)) {
+    // A successor replaced or removed the lock after we classified it stale.
+    // Refuse instead of logging recovery, unlinking, or racing its creator.
+    return held(current, 'race');
   }
 
   const who = holder
@@ -198,7 +240,7 @@ export function acquireScreenshotLock({
 
   const retry = attempt();
   if (retry) return retry;
-  return held(readLock(lockPath, fs), 'race');
+  return held(readLockSnapshot(lockPath, fs), 'race');
 }
 
 /**

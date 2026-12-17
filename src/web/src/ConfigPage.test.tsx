@@ -464,6 +464,23 @@ interface DeferredDeliveryRequest {
   fail: (message?: string) => void;
 }
 
+interface DeferredEndpointRequest {
+  url: string;
+  respond: () => void;
+}
+
+function deferEndpoint(
+  captured: Captured,
+  url: string,
+  hold: boolean,
+  response: Response,
+): Response | Promise<Response> {
+  if (!hold) return response;
+  return new Promise<Response>((resolve) => {
+    captured.pendingEndpoints!.push({ url, respond: () => resolve(response) });
+  });
+}
+
 const event: MasterEvent = {
   id: 'e1',
   cellId: 'c1',
@@ -542,6 +559,11 @@ interface Captured {
   deliveryQuery?: string;
   holdDeliveries?: boolean;
   pendingDeliveries?: DeferredDeliveryRequest[];
+  holdResend?: boolean;
+  holdConfigPatch?: boolean;
+  holdWebhookTest?: boolean;
+  holdEmailTest?: boolean;
+  pendingEndpoints?: DeferredEndpointRequest[];
   resendId?: string;
   override?: { scope: string; cellId?: string; minutes: number; note?: string };
   revokedOverrideId?: string;
@@ -581,7 +603,7 @@ function installFetch(
   },
   historyView: SpendCapOverrideHistoryResponse = overrideHistory,
 ): Captured {
-  const captured: Captured = { pendingDeliveries: [] };
+  const captured: Captured = { pendingDeliveries: [], pendingEndpoints: [] };
   const processResponse = makeProcessResponse();
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -660,7 +682,7 @@ function installFetch(
         coalesceMinutes: eventsPatch?.coalesceMinutes ?? eventSettings.coalesceMinutes,
         routes: eventsPatch?.routes ?? eventSettings.routes,
       };
-      return jsonResponse({
+      const response = jsonResponse({
         master: { ...master, ...captured.config?.master },
         summary: { ...scorecard, ...captured.config?.summary },
         usage: { ...usage, ...captured.config?.usage },
@@ -680,6 +702,7 @@ function installFetch(
         path: '/tmp/agent-process-segments/config.json',
         warnings: [],
       });
+      return deferEndpoint(captured, url, captured.holdConfigPatch === true, response);
     }
     if (url === '/api/config') {
       return jsonResponse({
@@ -705,18 +728,20 @@ function installFetch(
       const rest = url.slice('/api/notifications/deliveries/'.length);
       captured.resendId = decodeURIComponent(rest.endsWith(suffix) ? rest.slice(0, -suffix.length) : rest);
       if (resendStatus >= 400) {
-        return jsonResponse(
+        const response = jsonResponse(
           { error: 'already_delivered', message: 'already delivered' },
           resendStatus,
         );
+        return deferEndpoint(captured, url, captured.holdResend === true, response);
       }
       const row = deliveriesView.deliveries.find((item) => item.id === captured.resendId);
-      return jsonResponse({
+      const response = jsonResponse({
         ...(row ?? deliveryRow),
         status: 'pending',
         attempts: 0,
         canResend: false,
       });
+      return deferEndpoint(captured, url, captured.holdResend === true, response);
     }
     if (url.startsWith('/api/notifications/deliveries')) {
       const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
@@ -734,10 +759,12 @@ function installFetch(
       return jsonResponse(deliveriesView);
     }
     if (url === '/api/notifications/webhook/test' && init?.method === 'POST') {
-      return jsonResponse(webhookTest, webhookTest.ok ? 200 : 502);
+      const response = jsonResponse(webhookTest, webhookTest.ok ? 200 : 502);
+      return deferEndpoint(captured, url, captured.holdWebhookTest === true, response);
     }
     if (url === '/api/notifications/email/test' && init?.method === 'POST') {
-      return jsonResponse(emailTest, emailTest.ok ? 200 : 502);
+      const response = jsonResponse(emailTest, emailTest.ok ? 200 : 502);
+      return deferEndpoint(captured, url, captured.holdEmailTest === true, response);
     }
     if (url === '/api/notifications/slack/test' && init?.method === 'POST') {
       return jsonResponse(slackTest, slackTest.ok ? 200 : 502);
@@ -911,6 +938,78 @@ async function takeDeliveries(
     { timeout: ASYNC_TIMEOUT_MS },
   );
   return captured.pendingDeliveries!.splice(0, count);
+}
+
+async function takeEndpoints(
+  captured: Captured,
+  count: number,
+): Promise<DeferredEndpointRequest[]> {
+  await waitFor(
+    () => expect(captured.pendingEndpoints).toHaveLength(count),
+    { timeout: ASYNC_TIMEOUT_MS },
+  );
+  return captured.pendingEndpoints!.splice(0, count);
+}
+
+async function expectLatestFilterRefreshAfterAwait(options: {
+  cardTestId: string;
+  buttonName: string | RegExp;
+  holdKey: 'holdResend' | 'holdConfigPatch' | 'holdWebhookTest' | 'holdEmailTest';
+  expectedUrl: string;
+}): Promise<void> {
+  const captured = installFetch();
+  render(<ConfigPage onError={() => {}} />);
+  const card = within(
+    await screen.findByTestId(options.cardTestId, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    }),
+  );
+  const historyCard = within(
+    await screen.findByTestId('delivery-history-card', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    }),
+  );
+  await historyCard.findByText(/Overall · warning 80%/, undefined, {
+    timeout: ASYNC_TIMEOUT_MS,
+  });
+
+  captured.holdDeliveries = true;
+  captured[options.holdKey] = true;
+  fireEvent.click(card.getByRole('button', { name: options.buttonName }));
+  const [endpoint] = await takeEndpoints(captured, 1);
+  expect(endpoint!.url).toBe(options.expectedUrl);
+
+  fireEvent.change(historyCard.getByLabelText(/^Channel/), { target: { value: 'email' } });
+  const [filterRequest] = await takeDeliveries(captured, 1);
+  expect(filterRequest!.query).toContain('channel=email');
+  expect(filterRequest!.query).toContain('offset=0');
+
+  await act(async () => {
+    endpoint!.respond();
+  });
+  const [completionRequest] = await takeDeliveries(captured, 1);
+  expect(completionRequest!.query).toContain('channel=email');
+  expect(completionRequest!.query).toContain('offset=0');
+
+  await act(async () => {
+    completionRequest!.respond({
+      deliveries: [eventDeliveryRow],
+      total: 1,
+      limit: 10,
+      offset: 0,
+    });
+  });
+  expect(
+    await historyCard.findByText('Turn failed: Fix the parser', undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    }),
+  ).toBeInTheDocument();
+
+  await act(async () => {
+    filterRequest!.respond(deliveryHistory);
+  });
+  expect(historyCard.getByText('Turn failed: Fix the parser')).toBeInTheDocument();
+  expect(historyCard.queryByText(/Overall · warning 80%/)).not.toBeInTheDocument();
 }
 
 describe('ConfigPage', () => {
@@ -2746,5 +2845,110 @@ describe('ConfigPage', () => {
       rejected!.fail('after unmount');
     });
     expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('refreshes with the latest delivery filter after a resend awaits', async () => {
+    await expectLatestFilterRefreshAfterAwait({
+      cardTestId: 'delivery-history-card',
+      buttonName: /Resend webhook delivery/i,
+      holdKey: 'holdResend',
+      expectedUrl: '/api/notifications/deliveries/d1/resend',
+    });
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('refreshes with the latest delivery filter after a webhook save awaits', async () => {
+    await expectLatestFilterRefreshAfterAwait({
+      cardTestId: 'webhook-delivery-card',
+      buttonName: 'Save delivery',
+      holdKey: 'holdConfigPatch',
+      expectedUrl: '/api/config',
+    });
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('refreshes with the latest delivery filter after a webhook test awaits', async () => {
+    await expectLatestFilterRefreshAfterAwait({
+      cardTestId: 'webhook-delivery-card',
+      buttonName: 'Send test',
+      holdKey: 'holdWebhookTest',
+      expectedUrl: '/api/notifications/webhook/test',
+    });
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('refreshes with the latest delivery filter after an email save awaits', async () => {
+    await expectLatestFilterRefreshAfterAwait({
+      cardTestId: 'email-delivery-card',
+      buttonName: 'Save email delivery',
+      holdKey: 'holdConfigPatch',
+      expectedUrl: '/api/config',
+    });
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('refreshes with the latest delivery filter after an email test awaits', async () => {
+    await expectLatestFilterRefreshAfterAwait({
+      cardTestId: 'email-delivery-card',
+      buttonName: 'Send test email',
+      holdKey: 'holdEmailTest',
+      expectedUrl: '/api/notifications/email/test',
+    });
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('refreshes with the latest delivery offset after a resend awaits', async () => {
+    const captured = installFetch(
+      budgetView,
+      [event],
+      [],
+      undefined,
+      undefined,
+      webhook,
+      email,
+      undefined,
+      { deliveries: [deliveryRow], total: 25, limit: 10, offset: 0 },
+    );
+    render(<ConfigPage onError={() => {}} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    captured.holdDeliveries = true;
+    captured.holdResend = true;
+    fireEvent.click(card.getByRole('button', { name: /Resend webhook delivery/i }));
+    const [endpoint] = await takeEndpoints(captured, 1);
+    expect(endpoint!.url).toBe('/api/notifications/deliveries/d1/resend');
+
+    fireEvent.click(card.getByRole('button', { name: 'Older' }));
+    const [olderRequest] = await takeDeliveries(captured, 1);
+    expect(olderRequest!.query).toContain('offset=10');
+
+    await act(async () => {
+      endpoint!.respond();
+    });
+    const [completionRequest] = await takeDeliveries(captured, 1);
+    expect(completionRequest!.query).toContain('offset=10');
+    expect(completionRequest!.query).not.toContain('channel=');
+
+    await act(async () => {
+      completionRequest!.respond({
+        deliveries: [eventDeliveryRow],
+        total: 25,
+        limit: 10,
+        offset: 10,
+      });
+    });
+    expect(
+      await card.findByText('Showing 11–11 of 25', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      olderRequest!.respond(deliveryHistory);
+    });
+    expect(card.getByText('Showing 11–11 of 25')).toBeInTheDocument();
+    expect(card.getByText('Turn failed: Fix the parser')).toBeInTheDocument();
   }, CONFIG_PAGE_TEST_TIMEOUT_MS);
 });

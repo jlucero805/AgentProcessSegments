@@ -128,6 +128,13 @@ type DeliveryTypeFilter =
   | 'summary.failed'
   | 'spend.override';
 
+interface DeliveryQuery {
+  offset: number;
+  channel: DeliveryChannel | '';
+  status: DeliveryStatus | '';
+  type: DeliveryTypeFilter;
+}
+
 function deliverySubject(item: DeliveryHistoryItem): string {
   if (item.source === 'event') return item.event.title;
   const scope =
@@ -315,6 +322,14 @@ export function ConfigPage({
   const [deliveryLoading, setDeliveryLoading] = useState(false);
   // Only the newest delivery-history load may touch rows, the error toast, or the spinner.
   const deliveryLoadGeneration = useRef(0);
+  // Async save/test/resend handlers must refresh whatever filter and page is current
+  // when they finish, not the values captured when they began.
+  const deliveryQuery = useRef<DeliveryQuery>({
+    offset: 0,
+    channel: '',
+    status: '',
+    type: '',
+  });
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [resendMessage, setResendMessage] = useState<string | null>(null);
   const [prices, setPrices] = useState<ModelPrice[]>([]);
@@ -426,6 +441,7 @@ export function ConfigPage({
           : null,
       );
       setDeliveryOffset(deliveryResponse?.offset ?? 0);
+      deliveryQuery.current.offset = deliveryResponse?.offset ?? 0;
     } catch (error) {
       onError(describeError(error));
     }
@@ -461,11 +477,14 @@ export function ConfigPage({
   }, []);
 
   async function refreshDeliveries(
-    offset = deliveryOffset,
-    channel = deliveryChannel,
-    status = deliveryStatus,
-    type = deliveryType,
+    offset = deliveryQuery.current.offset,
+    channel = deliveryQuery.current.channel,
+    status = deliveryQuery.current.status,
+    type = deliveryQuery.current.type,
   ): Promise<void> {
+    // Record the intended query before awaiting so a pending filter/page change is
+    // what async completion refreshes target, not an earlier render's snapshot.
+    deliveryQuery.current = { offset, channel, status, type };
     // Bump before the await so an older response cannot overwrite newer rows,
     // report its error, or clear the spinner the newest request owns.
     const generation = ++deliveryLoadGeneration.current;
@@ -488,6 +507,7 @@ export function ConfigPage({
       if (generation !== deliveryLoadGeneration.current) return;
       setDeliveries(response);
       setDeliveryOffset(response.offset);
+      deliveryQuery.current = { offset: response.offset, channel, status, type };
     } catch (error) {
       if (generation !== deliveryLoadGeneration.current) return;
       onError(describeError(error));
@@ -2455,7 +2475,8 @@ export function ConfigPage({
               onChange={(event) => {
                 const value = event.target.value as DeliveryTypeFilter;
                 setDeliveryType(value);
-                void refreshDeliveries(0, deliveryChannel, deliveryStatus, value);
+                deliveryQuery.current = { ...deliveryQuery.current, type: value, offset: 0 };
+                void refreshDeliveries(0);
               }}
             >
               <option value="">All types</option>
@@ -2472,7 +2493,8 @@ export function ConfigPage({
               onChange={(event) => {
                 const value = event.target.value as DeliveryChannel | '';
                 setDeliveryChannel(value);
-                void refreshDeliveries(0, value, deliveryStatus, deliveryType);
+                deliveryQuery.current = { ...deliveryQuery.current, channel: value, offset: 0 };
+                void refreshDeliveries(0);
               }}
             >
               <option value="">All channels</option>
@@ -2488,7 +2510,8 @@ export function ConfigPage({
               onChange={(event) => {
                 const value = event.target.value as DeliveryStatus | '';
                 setDeliveryStatus(value);
-                void refreshDeliveries(0, deliveryChannel, value, deliveryType);
+                deliveryQuery.current = { ...deliveryQuery.current, status: value, offset: 0 };
+                void refreshDeliveries(0);
               }}
             >
               <option value="">All statuses</option>

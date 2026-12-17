@@ -10,6 +10,7 @@ import {
   DEFAULT_OLDER_THAN_MINUTES,
   MKDTEMP_NAME,
   PINNED_FIXTURE_NAME,
+  PINNED_FIXTURE_PARENT,
   UsageError,
   isReclaimableName,
   main,
@@ -75,6 +76,8 @@ test('the mkdtemp matcher is unchanged and the pinned root needs its own allowan
   assert.equal(MKDTEMP_NAME.source, '^(?:aps|sbox)-[a-z0-9][a-z0-9-]*-[A-Za-z0-9]{6}$');
   assert.equal(PINNED_FIXTURE_NAME, path.basename(SCREENSHOT_FIXTURE_ROOT));
   assert.equal(PINNED_FIXTURE_NAME, 'aps-screenshots-demo');
+  assert.equal(PINNED_FIXTURE_PARENT, path.dirname(SCREENSHOT_FIXTURE_ROOT));
+  assert.equal(PINNED_FIXTURE_PARENT, '/tmp');
   assert.equal(
     MKDTEMP_NAME.test(PINNED_FIXTURE_NAME),
     false,
@@ -82,15 +85,34 @@ test('the mkdtemp matcher is unchanged and the pinned root needs its own allowan
   );
 });
 
-test('isReclaimableName accepts mkdtemp names plus the exact pinned root', () => {
-  for (const name of [
-    'aps-test-AAAAAA',
-    'sbox-test-BBBBBB',
-    'aps-web-stress-AbC123',
-    'aps-screenshots-demo',
-  ]) {
-    assert.equal(isReclaimableName(name), true, name);
+test('isReclaimableName accepts mkdtemp names from every scanned root', () => {
+  for (const root of ['/tmp', '/var/tmp', '/fake-tmp', '/']) {
+    for (const name of ['aps-test-AAAAAA', 'sbox-test-BBBBBB', 'aps-web-stress-AbC123']) {
+      assert.equal(isReclaimableName(name, { root }), true, `${name} in ${root}`);
+    }
   }
+});
+
+test('isReclaimableName accepts the pinned name only in the pinned parent', () => {
+  for (const root of ['/tmp', '/tmp/', '/tmp/.', '/tmp/../tmp']) {
+    assert.equal(isReclaimableName(PINNED_FIXTURE_NAME, { root }), true, root);
+  }
+  for (const root of ['/var/tmp', '/tmp2', '/private/tmp', '/', '/fake-tmp']) {
+    assert.equal(isReclaimableName(PINNED_FIXTURE_NAME, { root }), false, root);
+  }
+  assert.equal(
+    isReclaimableName(PINNED_FIXTURE_NAME, { root: '/fake-tmp', pinnedParent: '/fake-tmp' }),
+    true,
+    'a fake root can inject its matching parent',
+  );
+  assert.equal(
+    isReclaimableName(PINNED_FIXTURE_NAME, { root: '/fake-tmp', pinnedParent: '/tmp' }),
+    false,
+    'injecting a parent must not widen the fake root',
+  );
+});
+
+test('near-miss pinned names stay rejected even in the pinned parent', () => {
   for (const name of [
     'keep-me',
     'target',
@@ -101,13 +123,14 @@ test('isReclaimableName accepts mkdtemp names plus the exact pinned root', () =>
     'aps-screenshots-demo.lock',
     'aps-screenshots-demo2',
   ]) {
-    assert.equal(isReclaimableName(name), false, name);
+    assert.equal(isReclaimableName(name, { root: '/tmp' }), false, name);
   }
 });
 
 test('selectCandidates applies the age gate, the directory rule, and a stable order', () => {
   const candidates = selectCandidates({
     root: '/fake-tmp',
+    pinnedParent: '/fake-tmp',
     cutoff: CUTOFF,
     now: NOW,
     stat: statMap({
@@ -136,6 +159,7 @@ test('selectCandidates applies the age gate, the directory rule, and a stable or
 test('the pinned root obeys the same age gate as every mkdtemp name', () => {
   const candidates = selectCandidates({
     root: '/fake-tmp',
+    pinnedParent: '/fake-tmp',
     cutoff: CUTOFF,
     now: NOW,
     stat: statMap({ 'aps-screenshots-demo': FRESH }),
@@ -143,6 +167,53 @@ test('the pinned root obeys the same age gate as every mkdtemp name', () => {
   });
 
   assert.deepEqual(candidates, [], 'a live capture must never lose its fixture root');
+});
+
+test('a fresh pinned root under its real parent is also excluded by the age gate', () => {
+  const candidates = selectCandidates({
+    root: '/tmp',
+    cutoff: CUTOFF,
+    now: NOW,
+    stat: statMap({ 'aps-screenshots-demo': FRESH }),
+    entries: [entry('aps-screenshots-demo')],
+  });
+
+  assert.deepEqual(candidates, []);
+});
+
+test('the pinned basename is ignored and never statted outside the pinned parent', () => {
+  const statted = [];
+  const times = statMap({
+    'aps-test-AAAAAA': OLD,
+    'sbox-test-BBBBBB': OLD,
+    'aps-screenshots-demo': OLD,
+    'aps-web-stress-AbC123': FRESH,
+  });
+  const candidates = selectCandidates({
+    root: '/var/tmp',
+    cutoff: CUTOFF,
+    now: NOW,
+    stat: (dir) => {
+      statted.push(dir);
+      return times(dir);
+    },
+    entries: [
+      entry('aps-screenshots-demo'),
+      entry('aps-test-AAAAAA'),
+      entry('sbox-test-BBBBBB'),
+      entry('aps-web-stress-AbC123'),
+    ],
+  });
+
+  assert.deepEqual(candidates, [
+    { dir: '/var/tmp/aps-test-AAAAAA', ageMinutes: 90 },
+    { dir: '/var/tmp/sbox-test-BBBBBB', ageMinutes: 90 },
+  ]);
+  assert.deepEqual(statted, [
+    '/var/tmp/aps-test-AAAAAA',
+    '/var/tmp/sbox-test-BBBBBB',
+    '/var/tmp/aps-web-stress-AbC123',
+  ]);
 });
 
 test('a directory that vanishes between readdir and lstat is skipped', () => {
@@ -166,6 +237,10 @@ test('main prints usage and exits 0 for --help', () => {
   assert.equal(code, 0);
   assert.match(out.join('\n'), /^Usage: node scripts\/clean-test-tmp\.mjs/);
   assert.match(out.join('\n'), /aps-screenshots-demo/);
+  assert.match(
+    out.join('\n'),
+    /pinned aps-screenshots-demo[\s\S]*included only when\s+the scanned dir is its parent \(\/tmp\)/,
+  );
 });
 
 test('main reports a usage error on stderr and exits 2', () => {
@@ -212,6 +287,7 @@ test('main lists an aged pinned root and removes it only with --apply', () => {
   const removed = [];
   const options = {
     root: '/fake-tmp',
+    pinnedParent: '/fake-tmp',
     now: () => NOW,
     readdir: () => [entry('aps-screenshots-demo')],
     stat: statMap({ 'aps-screenshots-demo': OLD }),
@@ -231,6 +307,43 @@ test('main lists an aged pinned root and removes it only with --apply', () => {
   assert.equal(main(['--older-than', '30', '--apply'], options), 0);
   assert.deepEqual(out, ['removed 1 temp dir(s) older than 30 min in /fake-tmp']);
   assert.deepEqual(removed, ['/fake-tmp/aps-screenshots-demo']);
+});
+
+test('main never lists, stats, or removes a pinned-looking directory under another root', () => {
+  const out = [];
+  const removed = [];
+  const statted = [];
+  const times = statMap({
+    'aps-screenshots-demo': OLD,
+    'aps-test-AAAAAA': OLD,
+  });
+  const options = {
+    root: '/var/tmp',
+    now: () => NOW,
+    readdir: () => [entry('aps-screenshots-demo'), entry('aps-test-AAAAAA')],
+    stat: (dir) => {
+      statted.push(dir);
+      return times(dir);
+    },
+    remove: (dir) => removed.push(dir),
+    out: (line) => out.push(line),
+    err: () => {},
+  };
+
+  assert.equal(main(['--older-than', '30'], options), 0);
+  assert.deepEqual(out, [
+    'would remove 1 temp dir(s) older than 30 min in /var/tmp',
+    '  /var/tmp/aps-test-AAAAAA (90m)',
+  ]);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(statted, ['/var/tmp/aps-test-AAAAAA']);
+
+  out.length = 0;
+  statted.length = 0;
+  assert.equal(main(['--older-than', '30', '--apply'], options), 0);
+  assert.deepEqual(out, ['removed 1 temp dir(s) older than 30 min in /var/tmp']);
+  assert.deepEqual(removed, ['/var/tmp/aps-test-AAAAAA']);
+  assert.deepEqual(statted, ['/var/tmp/aps-test-AAAAAA']);
 });
 
 test('importing the module never runs the sweep', () => {

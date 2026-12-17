@@ -4857,9 +4857,10 @@ and the forced second signal — and the removal before staging repairs a hard k
 capture that stops running cannot leave a seeded repository behind. Since D189 the capture
 also serializes that shared root with a sibling lock, so overlapping runs fail fast instead
 of deleting each other's fixtures. `scripts/clean-test-tmp.mjs` also reaps a leftover by
-exact name when the OS temp dir is the root's parent. A platform other than the approved
-linux-x64 baseline still needs a deliberate `--accept-environment-change` recapture, and
-changing the literal root remains a two-image recapture rather than a routine refresh.
+exact name only when the scanned temp dir resolves to the root's parent. A platform other
+than the approved linux-x64 baseline still needs a deliberate
+`--accept-environment-change` recapture, and changing the literal root remains a
+two-image recapture rather than a routine refresh.
 
 ## D182. The capture pins only the DejaVu package that supplies a rendered family
 
@@ -5205,3 +5206,35 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. The temp reaper scopes its pinned fixture allowance to the pinned parent
+
+**Context.** `scripts/clean-test-tmp.mjs` accepted `aps-screenshots-demo` by basename alone,
+even though D181 pins the visible fixture root to `/tmp/aps-screenshots-demo`. With
+`TMPDIR=/var/tmp`, an aged unrelated `/var/tmp/aps-screenshots-demo` was listed and could be
+removed by `--apply`. AGENTS and D181 already described the exact-name allowance as applying
+only when the scanned temp dir is the root's parent, README omitted that qualification, and
+the predicate took only a name.
+
+**Decision.** `PINNED_FIXTURE_PARENT = path.dirname(SCREENSHOT_FIXTURE_ROOT)` is the only
+directory context where the exact basename is reclaimable. `isReclaimableName(name, { root,
+pinnedParent })` accepts mkdtemp names from every root and accepts the pinned name only when
+`path.resolve(root)` equals `path.resolve(pinnedParent)`. `selectCandidates` and `main`
+require the root context and thread the defaulted parent, checking it before `lstat`, so a
+pinned-looking entry outside that parent is never statted or removed. Tests inject
+`pinnedParent` for fake roots; production keeps the real defaults and exposes no CLI or
+environment override. Any future ownership-marker or sibling-lock allowance for the pinned
+root must call the same predicate, so scanning another root cannot act on
+`/tmp/aps-screenshots-demo.lock`.
+
+**Alternatives.** Basename matching was rejected because it makes a user-set `TMPDIR`
+destructive. Filesystem `realpath` matching was rejected because it would resolve a
+symlinked alias of `/tmp` into the pinned parent and broaden deletion; the pure predicate
+fails closed instead. Suffix matching was rejected because it widens the exact exception,
+and duplicating the literal parent was rejected because it could drift from the fixture
+constant.
+
+**Cost.** A `TMPDIR` that is a symlink alias of `/tmp` under-matches: the default invocation
+still reaps a leftover pinned root, while the alias invocation does not. A normal capture
+removes the root on exit and the next capture removes it before staging, so this is an
+intentional safe failure. Mkdtemp cleanup under every `TMPDIR` is unchanged.

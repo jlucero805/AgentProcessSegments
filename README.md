@@ -1060,8 +1060,9 @@ and the checkout, never creating fixtures inside the repository. Both roots are 
 when the file finishes, including after a failing assertion.
 A crashed or killed run can still leave a root behind; run
 `node scripts/clean-test-tmp.mjs` to preview stale `sbox-*`/`aps-*` temp dirs older than
-an hour, plus the pinned `/tmp/aps-screenshots-demo` screenshot fixture root, which is
-matched by exact name only, and add `--apply` to delete them.
+an hour, plus the pinned `/tmp/aps-screenshots-demo` screenshot fixture root when the
+scanned temp dir is its parent (`/tmp`). The pinned name is never matched under another
+`TMPDIR`; those roots reclaim only mkdtemp names. Add `--apply` to delete them.
 
 `npm run lint` runs ESLint 10 from one flat config (`eslint.config.mjs`) over the
 TypeScript sources, `scripts/**/*.mjs`, the root and web config files, and `.opencode`

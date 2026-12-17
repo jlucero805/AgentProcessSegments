@@ -2,8 +2,8 @@
 // Reclaim temp dirs left behind by killed or crashed test runs. Normal runs
 // delete their own per-file root (src/server/test/setup.ts and
 // src/web/src/test/setup.ts); this only looks at direct children of the OS temp
-// dir whose names look like mkdtemp output, plus the pinned screenshot fixture
-// root, which is matched by exact name because it is a literal, not mkdtemp.
+// dir whose names look like mkdtemp output. The pinned screenshot fixture root
+// is the one exact-name exception, and only when scanning its actual parent.
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,22 +12,26 @@ import { SCREENSHOT_FIXTURE_ROOT } from './e2e/screenshot-fixtures.mjs';
 
 export const MKDTEMP_NAME = /^(?:aps|sbox)-[a-z0-9][a-z0-9-]*-[A-Za-z0-9]{6}$/;
 // scripts/screenshots.mjs pins its visible fixture root to a literal, so the
-// mkdtemp pattern can never match it. An exact name is the only extra
-// allowance: a suffix rule would widen what --apply can delete.
+// mkdtemp pattern can never match it. An exact name under its exact parent is
+// the only extra allowance: a suffix rule or basename-only match would widen
+// what --apply can delete.
 export const PINNED_FIXTURE_NAME = path.basename(SCREENSHOT_FIXTURE_ROOT);
+export const PINNED_FIXTURE_PARENT = path.dirname(SCREENSHOT_FIXTURE_ROOT);
 export const DEFAULT_OLDER_THAN_MINUTES = 60;
 
 export class UsageError extends Error {}
 
-export function isReclaimableName(name) {
-  return MKDTEMP_NAME.test(name) || name === PINNED_FIXTURE_NAME;
+export function isReclaimableName(name, { root, pinnedParent = PINNED_FIXTURE_PARENT }) {
+  if (MKDTEMP_NAME.test(name)) return true;
+  return name === PINNED_FIXTURE_NAME && path.resolve(root) === path.resolve(pinnedParent);
 }
 
 export function usage(out = (line) => console.log(line)) {
   out(`Usage: node scripts/clean-test-tmp.mjs [--older-than <minutes>] [--apply]
 
-Lists test temp dirs in ${os.tmpdir()} matching aps-* / sbox-* mkdtemp names,
-plus the pinned ${PINNED_FIXTURE_NAME} screenshot fixture root.
+Lists test temp dirs in ${os.tmpdir()} matching aps-* / sbox-* mkdtemp names.
+The pinned ${PINNED_FIXTURE_NAME} screenshot fixture root is included only when
+the scanned dir is its parent (${PINNED_FIXTURE_PARENT}).
 Dry-run by default; --apply removes them. --older-than defaults to ${DEFAULT_OLDER_THAN_MINUTES}.`);
 }
 
@@ -60,14 +64,22 @@ export function parseArgs(argv) {
 
 /**
  * Pick the reclaimable entries in one scanned root. Pure: the caller injects the
- * directory listing, the clock, and `lstat`, so the age gate and the
+ * directory listing, the clock, and `lstat`, so the age gate, parent check, and
  * directory-only rule are provable without touching the filesystem.
  */
-export function selectCandidates({ root, entries, cutoff, now, stat = lstatSync }) {
+export function selectCandidates({
+  root,
+  pinnedParent = PINNED_FIXTURE_PARENT,
+  entries,
+  cutoff,
+  now,
+  stat = lstatSync,
+}) {
   const candidates = [];
 
   for (const entry of entries) {
-    if (!entry.isDirectory() || !isReclaimableName(entry.name)) continue;
+    if (!entry.isDirectory()) continue;
+    if (!isReclaimableName(entry.name, { root, pinnedParent })) continue;
     const dir = path.join(root, entry.name);
     try {
       const stats = stat(dir);
@@ -87,6 +99,7 @@ export function main(
   argv,
   {
     root = os.tmpdir(),
+    pinnedParent = PINNED_FIXTURE_PARENT,
     now = Date.now,
     stat = lstatSync,
     readdir = readdirSync,
@@ -116,6 +129,7 @@ export function main(
   const cutoff = at - olderThan * 60_000;
   const candidates = selectCandidates({
     root,
+    pinnedParent,
     entries: readdir(root, { withFileTypes: true }),
     cutoff,
     now: at,

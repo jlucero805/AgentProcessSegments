@@ -574,7 +574,8 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `LOCK_MAX_AGE_MS` (15 minutes), with a visible `recovering stale lock` line. The capture
   also removes that root best-effort on every exit, including the forced second signal, and
   the removal before staging repairs a hard kill; `scripts/clean-test-tmp.mjs` reaps a
-  leftover root by exact name when the OS temp dir is its parent.
+  leftover root by exact name only when the OS temp dir resolves to its parent (`/tmp`).
+  Under another `TMPDIR` that script reclaims only `aps-*`/`sbox-*` mkdtemp names.
   The interactive capture pins the same exact build and font set in that record
   (`chrome@159.0.8154.59` with the bundled `Inter`, `JetBrains Mono`, `Noto Sans
   Symbols 2`, and `Noto Sans Math` families the SPA serves, and an empty host font

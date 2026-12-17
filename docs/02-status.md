@@ -1,8 +1,9 @@
 # Status: phase 1 with the SPA
 
-Rebuilt from the system spec (`f849fed` plus the `db.ts` index-ordering fix). Phase 1
-covers everything that runs and can be verified without the `claude` CLI. The SPA is
-built and vended by the brain; real-CLI verification is still pending.
+Rebuilt from the system spec (`f849fed` plus the `db.ts` index-ordering fix). The SPA is
+built and vended by the brain. Both harnesses are verified end to end: Claude's real
+2.1.330 CLI through `scripts/claude-mock-smoke.mjs` against a local mock Anthropic API
+(no live account or paid turn), and OpenCode through its live CLI on this host.
 
 ## Built
 

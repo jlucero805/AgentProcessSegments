@@ -149,7 +149,13 @@ and error-event shape.
   workflow defines what grooming gates.
 - **`fastify.inject` tests.** The documented Node 22 `cookie` issue remains; tests keep
   using a real socket.
-- **CI activation.** Still needs a `workflow`-scoped token; the template is ready.
+- **Clean-host screenshot-smoke workflow publication.** CI itself is active:
+  `.github/workflows/ci.yml` is published byte-for-byte from `deploy/ci-workflow.yml`,
+  covered by `lint:actions`, and guarded against drift by
+  `src/server/test/ci-workflow.test.ts`. Only publishing
+  `deploy/screenshot-smoke-workflow.yml` to `.github/workflows/screenshot-smoke.yml`
+  (request `2005b00e`) remains deferred, because that push still needs a
+  `workflow`-scoped credential.
 
 ## How to repeat this audit
 

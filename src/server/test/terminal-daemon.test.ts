@@ -5,8 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonTerminal, TerminalUnavailableError } from '../src/terminal/client.js';
-import { createFrameDecoder, encodeFrame } from '../src/terminal/protocol.js';
+import {
+  TERMINAL_PROTOCOL_VERSION,
+  createFrameDecoder,
+  encodeFrame,
+  type TerminalRequest,
+} from '../src/terminal/protocol.js';
 import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
+import { TerminalError } from '../src/terminal/store.js';
 import type { TerminalStreamEvent } from '../src/terminal/types.js';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { modeOf, tmpDir } from './tmp.js';
@@ -17,6 +23,25 @@ const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const openDaemons: TerminalDaemon[] = [];
 const openChildren: ChildProcess[] = [];
 let sizeMarker = 0;
+
+interface FakeConnection {
+  socket: net.Socket;
+  closed: boolean;
+  send(message: unknown): void;
+}
+
+interface FakeRequest {
+  frame: TerminalRequest;
+  connection: FakeConnection;
+}
+
+interface FakeDaemon {
+  connections: FakeConnection[];
+  requests: FakeRequest[];
+  close(): Promise<void>;
+}
+
+const openFakeDaemons: FakeDaemon[] = [];
 
 async function expectDaemonSize(
   write: (data: string) => void,
@@ -36,6 +61,7 @@ async function expectDaemonSize(
 }
 
 afterEach(async () => {
+  for (const daemon of openFakeDaemons.splice(0)) await daemon.close();
   for (const daemon of openDaemons.splice(0)) await daemon.close();
   for (const child of openChildren.splice(0)) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -55,6 +81,79 @@ async function start(socketPath: string, cwd: string): Promise<TerminalDaemon> {
   });
   openDaemons.push(daemon);
   return daemon;
+}
+
+async function startFakeDaemon(
+  socketPath: string,
+  onRequest: (request: FakeRequest) => void = () => {},
+): Promise<FakeDaemon> {
+  const connections: FakeConnection[] = [];
+  const requests: FakeRequest[] = [];
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    const connection: FakeConnection = {
+      socket,
+      closed: false,
+      send: (message) => {
+        if (!socket.destroyed) socket.write(encodeFrame(message));
+      },
+    };
+    connections.push(connection);
+    socket.on('close', () => {
+      connection.closed = true;
+      sockets.delete(socket);
+    });
+    socket.on('error', () => {
+      // Client teardown is expected to reset the accepted socket.
+    });
+    const decoder = createFrameDecoder(
+      (message) => {
+        if (typeof message !== 'object' || message === null) return;
+        const frame = message as TerminalRequest;
+        if (typeof frame.id !== 'string') return;
+        if (frame.op === 'hello') {
+          connection.send({
+            id: frame.id,
+            ok: true,
+            protocol: TERMINAL_PROTOCOL_VERSION,
+            result: { protocol: TERMINAL_PROTOCOL_VERSION },
+          });
+          return;
+        }
+        const request = { frame, connection };
+        requests.push(request);
+        onRequest(request);
+      },
+      () => {
+        // The client only sends protocol frames; assertions catch malformed output.
+      },
+    );
+    socket.on('data', decoder);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  let closing: Promise<void> | null = null;
+  return {
+    connections,
+    requests,
+    close: () => {
+      closing ??= new Promise<void>((resolve) => {
+        for (const socket of [...sockets]) socket.destroy();
+        if (!server.listening) {
+          resolve();
+          return;
+        }
+        server.close(() => resolve());
+      });
+      return closing;
+    },
+  };
 }
 
 describe('terminal daemon', () => {
@@ -495,6 +594,132 @@ describe('terminal daemon', () => {
       unavailableReason: 'disabled',
     });
   }, 30_000);
+});
+
+describe('terminal daemon client disposal', () => {
+  it('rejects in-flight RPCs and closes their sockets when disposed', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-fake'), 'terminal.sock');
+    const daemon = await startFakeDaemon(socketPath);
+    openFakeDaemons.push(daemon);
+    const terminal = new DaemonTerminal({
+      socketPath,
+      cwd,
+      enabled: true,
+      timeoutMs: 60_000,
+    });
+
+    const pending = terminal.list();
+    const rejection = pending.then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.waitFor(
+      () => expect(daemon.requests.map((request) => request.frame.op)).toContain('list'),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+    const connection = daemon.connections[0];
+    expect(connection).toBeDefined();
+
+    await terminal.dispose();
+    expect(await rejection).toBeInstanceOf(TerminalUnavailableError);
+    await vi.waitFor(() => expect(connection?.closed).toBe(true), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+    await terminal.dispose();
+  }, WAIT_TIMEOUT_MS * 2);
+
+  it('rejects new requests without connecting after dispose', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-fake'), 'terminal.sock');
+    const daemon = await startFakeDaemon(socketPath);
+    openFakeDaemons.push(daemon);
+    const terminal = client(socketPath, cwd);
+
+    await terminal.dispose();
+    await terminal.dispose();
+    await expect(terminal.list()).rejects.toBeInstanceOf(TerminalUnavailableError);
+    await expect(terminal.create()).rejects.toBeInstanceOf(TerminalUnavailableError);
+    expect(await terminal.status()).toMatchObject({
+      available: false,
+      unavailableReason: 'daemon-unavailable',
+    });
+    expect(daemon.connections).toHaveLength(0);
+  }, WAIT_TIMEOUT_MS * 2);
+
+  it('closes established attachments without delivering an error event', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-fake'), 'terminal.sock');
+    const daemon = await startFakeDaemon(socketPath, (request) => {
+      if (request.frame.op === 'attach') {
+        request.connection.send({
+          t: 'ready',
+          session: { id: 'session-1' },
+        });
+      }
+    });
+    openFakeDaemons.push(daemon);
+    const terminal = client(socketPath, cwd);
+    const events: TerminalStreamEvent[] = [];
+
+    const attachment = await terminal.attach('session-1', (event) => events.push(event), {
+      cols: 80,
+      rows: 24,
+    });
+    expect(attachment).not.toBeNull();
+    expect(events[0]).toMatchObject({ t: 'ready' });
+    const connection = daemon.connections[0];
+    expect(connection).toBeDefined();
+
+    await terminal.dispose();
+    await vi.waitFor(() => expect(connection?.closed).toBe(true), {
+      timeout: WAIT_TIMEOUT_MS,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events.some((event) => event.t === 'error')).toBe(false);
+  }, WAIT_TIMEOUT_MS * 2);
+
+  it('preserves RPC success, error mapping, and timeout handling', async () => {
+    const cwd = tmpDir('terminal-daemon-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-fake'), 'terminal.sock');
+    const daemon = await startFakeDaemon(socketPath, (request) => {
+      const id = request.frame.id;
+      if (request.frame.op === 'list') {
+        request.connection.send({ id, ok: true, result: [] });
+      } else if (request.frame.op === 'create') {
+        request.connection.send({
+          id,
+          ok: false,
+          error: { code: 'terminal', message: 'bad shell' },
+        });
+      } else if (request.frame.op === 'close') {
+        request.connection.send({
+          id,
+          ok: false,
+          error: { code: 'unavailable', message: 'daemon gone' },
+        });
+      }
+      // listHarness is deliberately left unanswered to exercise the timeout.
+    });
+    openFakeDaemons.push(daemon);
+
+    const terminal = client(socketPath, cwd);
+    expect(await terminal.list()).toEqual([]);
+    await expect(terminal.create()).rejects.toBeInstanceOf(TerminalError);
+    await expect(terminal.close('missing')).rejects.toBeInstanceOf(TerminalUnavailableError);
+    await terminal.dispose();
+
+    const timingOut = new DaemonTerminal({
+      socketPath,
+      cwd,
+      enabled: true,
+      timeoutMs: 50,
+    });
+    await expect(timingOut.listHarness()).rejects.toThrow(
+      'terminal daemon did not respond within 50ms',
+    );
+    await timingOut.dispose();
+  }, WAIT_TIMEOUT_MS * 2);
 });
 
 describe('terminal daemon harness sessions', () => {

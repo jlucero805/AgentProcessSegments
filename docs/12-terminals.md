@@ -82,7 +82,8 @@ including after the brain restarts.
   layout. Neither restarts or stops an active daemon. A changed unit, drop-in, or protocol
   needs the explicit daemon restart above; it applies on the next daemon start otherwise.
   The cutover warns without failing when the unit cannot be installed.
-- **Brain shutdown:** in daemon mode the brain only disposes client sockets, so the
+- **Brain shutdown:** in daemon mode the brain disposes its client sockets, cancels
+  in-flight daemon requests, and makes later requests fail fast without dialing, so the
   shells keep running; the explicit in-process fallback still calls `closeAll()`.
 - **Two tabs on one shell:** both attach to the same session, but only the tab in the
   focused browser window owns resizing. Switching tabs or windows transfers ownership on

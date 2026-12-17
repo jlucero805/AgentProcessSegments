@@ -64,6 +64,7 @@ export class DaemonTerminal implements TerminalBackend {
   private readonly errors?: ErrorSink;
   private readonly timeoutMs: number;
   private readonly sockets = new Set<net.Socket>();
+  private readonly pendingRequests = new Map<net.Socket, () => void>();
   private unavailableLogged = false;
   private disposed = false;
 
@@ -421,8 +422,10 @@ export class DaemonTerminal implements TerminalBackend {
 
   async dispose(): Promise<void> {
     this.disposed = true;
-    for (const socket of this.sockets) socket.destroy();
+    for (const cancel of [...this.pendingRequests.values()]) cancel();
+    for (const socket of [...this.sockets]) socket.destroy();
     this.sockets.clear();
+    this.pendingRequests.clear();
   }
 
   private async request<T>(
@@ -430,9 +433,14 @@ export class DaemonTerminal implements TerminalBackend {
     payload: Record<string, unknown> = {},
     timeoutMs = this.timeoutMs,
   ): Promise<T> {
+    if (this.disposed) {
+      throw new TerminalUnavailableError('terminal daemon client is closed');
+    }
+
     const id = randomUUID();
     const helloId = `${id}:hello`;
     const socket = net.createConnection({ path: this.socketPath });
+    this.sockets.add(socket);
 
     return await new Promise<T>((resolve, reject) => {
       let done = false;
@@ -441,6 +449,8 @@ export class DaemonTerminal implements TerminalBackend {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        this.pendingRequests.delete(socket);
+        this.sockets.delete(socket);
         socket.destroy();
         action();
       };
@@ -480,6 +490,11 @@ export class DaemonTerminal implements TerminalBackend {
           ),
         );
       }, timeoutMs);
+      this.pendingRequests.set(socket, () => {
+        finish(() =>
+          reject(new TerminalUnavailableError('terminal daemon client is closed')),
+        );
+      });
 
       socket.on('connect', () => {
         socket.write(

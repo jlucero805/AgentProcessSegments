@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -24,14 +25,29 @@ export function ensurePrivateFile(file: string): void {
  *
  * `writeFileSync`'s `mode` applies only when the file is created, so an
  * existing file is replaced rather than reopened. The explicit `chmod` keeps
- * the result `0600` even under an unusual umask.
+ * the result `0600` even under an unusual umask. A failed write or rename
+ * removes the temp file best-effort and propagates the original error.
  */
 export function writePrivateFile(file: string, contents: string): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(temp, contents, { mode: 0o600 });
-  renameSync(temp, file);
+  try {
+    writeFileSync(temp, contents, { mode: 0o600 });
+    renameSync(temp, file);
+  } catch (error) {
+    cleanupTemp(temp);
+    throw error;
+  }
   chmodSync(file, 0o600);
+}
+
+/** Best-effort temp cleanup whose own failure must not mask the write error. */
+function cleanupTemp(temp: string): void {
+  try {
+    unlinkSync(temp);
+  } catch {
+    // A missing or unremovable temp file must not mask the write failure.
+  }
 }
 
 /** Recursively list files below `dir`, relative to `base`. Missing dirs are empty. */

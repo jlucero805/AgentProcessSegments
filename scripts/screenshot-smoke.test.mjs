@@ -2,10 +2,21 @@
 // opt-in, uses a pinned browser install, and runs the real capture through the
 // shell postconditions without requiring Chrome, Puppeteer, or a built tree.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { testTmpDir } from './test-tmp.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const workflowPath = path.join(repoRoot, 'deploy/screenshot-smoke-workflow.yml');
@@ -179,6 +190,88 @@ test('the smoke fails on a dirty host and proves a fresh persistent terminal cap
   assert.ok(freshCheck > capture, 'check the terminal mtime after the capture');
 
   assert.notEqual(statSync(smokePath).mode & 0o111, 0, 'screenshot-smoke.sh must be executable');
+});
+
+let tempRoot;
+
+before(() => {
+  tempRoot = testTmpDir('aps-screenshot-smoke-');
+});
+
+after(() => {
+  rmSync(tempRoot, { recursive: true, force: true });
+});
+
+function writeStub(binDir, name, body) {
+  const file = path.join(binDir, name);
+  writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+function makeStubBin(prefix, { fcList, node }) {
+  const dir = mkdtempSync(path.join(tempRoot, prefix));
+  const binDir = path.join(dir, 'bin');
+  mkdirSync(binDir);
+  writeStub(binDir, 'systemctl', 'exit 3');
+  writeStub(binDir, 'pgrep', 'exit 1');
+  writeStub(binDir, 'fc-list', fcList);
+  writeStub(binDir, 'node', node);
+  return { dir, binDir };
+}
+
+function runSmoke(binDir, env = {}) {
+  return spawnSync('bash', [smokePath], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: { ...process.env, ...env, PATH: `${binDir}:${process.env.PATH ?? ''}` },
+  });
+}
+
+test('the smoke refuses a host DejaVu font even when fc-list output would fill the pipe', () => {
+  const smoke = read(smokePath);
+  assert.doesNotMatch(
+    smoke,
+    /fc-list[^\n|]*\|[^\n]*\bgrep\b[^\n]*(?:-[A-Za-z]*q|--quiet)/,
+    'the fc-list check must not pipe into grep -q under pipefail',
+  );
+
+  const sentinel = path.join(tempRoot, 'capture-ran-dirty');
+  const { binDir } = makeStubBin('dirty-', {
+    fcList: [
+      "printf '%s\\n' 'DejaVuSans.ttf: DejaVu Sans:style=Book'",
+      "yes 'OtherFont.ttf: Other Font:style=Book' | head -n 20000",
+    ].join('\n'),
+    node: 'printf ran > "$SMOKE_CAPTURE_SENTINEL"\nexit 0',
+  });
+
+  const result = runSmoke(binDir, { SMOKE_CAPTURE_SENTINEL: sentinel });
+
+  assert.notEqual(result.status, 0, 'a host DejaVu font must fail the smoke');
+  assert.match(
+    result.stderr,
+    /screenshot smoke: DejaVu fonts are installed; remove them and rerun on a clean host/,
+  );
+  assert.match(result.stderr, /DejaVuSans\.ttf: DejaVu Sans:style=Book/);
+  assert.equal(existsSync(sentinel), false, 'the capture must not run on a dirty host');
+});
+
+test('the smoke lets a DejaVu-free host reach the capture', () => {
+  const sentinel = path.join(tempRoot, 'capture-ran-clean');
+  const { binDir } = makeStubBin('clean-', {
+    fcList: "printf '%s\\n' 'Inter.ttf: Inter:style=Regular'",
+    node: 'printf ran > "$SMOKE_CAPTURE_SENTINEL"\nexit 1',
+  });
+
+  const result = runSmoke(binDir, { SMOKE_CAPTURE_SENTINEL: sentinel });
+
+  assert.equal(existsSync(sentinel), true, 'a font-free host must reach the capture');
+  assert.doesNotMatch(
+    result.stderr,
+    /DejaVu fonts are installed/,
+    'a host without DejaVu must not trigger the font refusal',
+  );
+  assert.doesNotMatch(result.stderr, /fc-list is unavailable/);
 });
 
 test('the published screenshot workflow matches the deploy template when present', (t) => {

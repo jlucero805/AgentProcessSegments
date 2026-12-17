@@ -30,9 +30,12 @@ fi
 # The capture bundles every glyph. A host DejaVu family could hide a missing
 # bundled face, so this proof only runs when fontconfig can show none remains.
 if command -v fc-list >/dev/null 2>&1; then
-  if fc-list | grep -qi 'DejaVu'; then
+  # Capture the full listing before matching so grep exiting early cannot
+  # SIGPIPE fc-list and trip pipefail into a false negative.
+  fonts="$(fc-list)"
+  if grep -qi 'DejaVu' <<<"$fonts"; then
     echo "screenshot smoke: DejaVu fonts are installed; remove them and rerun on a clean host" >&2
-    fc-list | grep -i 'DejaVu' >&2
+    grep -i 'DejaVu' <<<"$fonts" >&2
     exit 1
   fi
 else

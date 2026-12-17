@@ -869,6 +869,8 @@ export function ConfigPage({
       const status = await api.getNotificationStatus().catch(() => null);
       setNotificationStatus(status);
       void refreshDeliveries();
+    } catch (error) {
+      setWebhookTest({ ok: false, message: describeError(error) });
     } finally {
       setWebhookTesting(false);
     }
@@ -974,6 +976,8 @@ export function ConfigPage({
       const status = await api.getNotificationStatus().catch(() => null);
       setNotificationStatus(status);
       void refreshDeliveries();
+    } catch (error) {
+      setEmailTest({ ok: false, message: describeError(error) });
     } finally {
       setEmailTesting(false);
     }

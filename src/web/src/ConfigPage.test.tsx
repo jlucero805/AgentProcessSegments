@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigPage as ConfigPageComponent } from './ConfigPage';
+import { api } from './api';
 import { jsonResponse, makePrice, makeProcessResponse } from './test/fixtures';
 import type { BudgetFeed } from './useBudgets';
 import type {
@@ -1789,6 +1790,30 @@ describe('ConfigPage', () => {
     expect(await second.findByText('HTTP 500', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
   }, CONFIG_PAGE_TEST_TIMEOUT_MS);
 
+  it('reports a rejected webhook test and resets the button', async () => {
+    installFetch();
+    const onError = vi.fn();
+    let rejectTest: (error: Error) => void = () => {};
+    const pending = new Promise<never>((_, reject) => {
+      rejectTest = reject;
+    });
+    vi.spyOn(api, 'testWebhook').mockReturnValueOnce(pending);
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    );
+    const button = card.getByRole('button', { name: 'Send test' });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    rejectTest(new Error('network down'));
+    expect(
+      await card.findByText('network down', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(button).toHaveTextContent('Send test');
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
   it(
     'configures, routes, saves, and tests a Slack bot',
     async () => {
@@ -2311,6 +2336,30 @@ describe('ConfigPage', () => {
     );
     fireEvent.click(card.getByRole('button', { name: 'Send test email' }));
     expect(await card.findByText('eauth', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('reports a rejected email test and resets the button', async () => {
+    installFetch();
+    const onError = vi.fn();
+    let rejectTest: (error: Error) => void = () => {};
+    const pending = new Promise<never>((_, reject) => {
+      rejectTest = reject;
+    });
+    vi.spyOn(api, 'testEmail').mockReturnValueOnce(pending);
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('email-delivery-card', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    );
+    const button = card.getByRole('button', { name: 'Send test email' });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    rejectTest(new Error('SMTP connection closed'));
+    expect(
+      await card.findByText('SMTP connection closed', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(button).toHaveTextContent('Send test email');
+    expect(onError).not.toHaveBeenCalled();
   }, CONFIG_PAGE_TEST_TIMEOUT_MS);
 
   it('deletes a price after an inline confirmation', async () => {

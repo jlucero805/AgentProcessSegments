@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { walkFiles } from '../src/util/files.js';
+import { EXPECTED_LINT_UNIT_SCRIPT } from './package-script-pins.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const packageJson = JSON.parse(
@@ -33,9 +34,7 @@ describe('zero-warning lint gate', () => {
     expect(packageJson.scripts?.['lint:actions']).toBe(
       'actionlint deploy/ci-workflow.yml .github/workflows/ci.yml deploy/screenshot-smoke-workflow.yml',
     );
-    expect(packageJson.scripts?.['lint:unit']).toBe(
-      'node scripts/verify-systemd-unit.mjs && node scripts/verify-systemd-unit.mjs --unit deploy/agent-process-segments-terminal.service',
-    );
+    expect(packageJson.scripts?.['lint:unit']).toBe(EXPECTED_LINT_UNIT_SCRIPT);
   });
 
   it('keeps the lint toolchain as root devDependencies', () => {

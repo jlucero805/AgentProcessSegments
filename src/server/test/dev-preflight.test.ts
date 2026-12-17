@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { EXPECTED_LINT_UNIT_SCRIPT } from './package-script-pins.js';
 import { runProcess } from './run-process.js';
 import { tmpDir } from './tmp.js';
 
@@ -288,9 +289,7 @@ describe('root dev dependency preflight', () => {
     expect(packageJson.scripts?.['lint']).toBe(
       'npm run --silent lint:js && npm run --silent check:web-timer-waits && npm run --silent check:web-terminal-add && npm run --silent check:web-wait-budgets && npm run --silent lint:sh && npm run --silent lint:actions && npm run --silent lint:unit && npm run --silent lint:md',
     );
-    expect(packageJson.scripts?.['lint:unit']).toBe(
-      'node scripts/verify-systemd-unit.mjs && node scripts/verify-systemd-unit.mjs --unit deploy/agent-process-segments-terminal.service',
-    );
+    expect(packageJson.scripts?.['lint:unit']).toBe(EXPECTED_LINT_UNIT_SCRIPT);
   }, 30_000);
 
   it('rejects an unknown mode with a usage error', async ({ signal }) => {

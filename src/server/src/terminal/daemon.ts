@@ -242,19 +242,20 @@ function handleConnection(
           fail(socket, id, { code: 'bad_request', message: 'invalid harness terminal spec' });
           return;
         }
-        try {
-          ok(socket, id, store.ensureHarness(spec));
-        } catch (error) {
-          if (error instanceof TerminalError) {
-            fail(socket, id, { code: 'terminal', message: error.message });
-          } else {
-            log(`terminal ensureHarness failed: ${String(error)}`);
-            fail(socket, id, {
-              code: 'unavailable',
-              message: 'terminal harness ensure failed',
-            });
-          }
-        }
+        void store
+          .ensureHarness(spec)
+          .then((result) => ok(socket, id, result))
+          .catch((error: unknown) => {
+            if (error instanceof TerminalError) {
+              fail(socket, id, { code: 'terminal', message: error.message });
+            } else {
+              log(`terminal ensureHarness failed: ${String(error)}`);
+              fail(socket, id, {
+                code: 'unavailable',
+                message: 'terminal harness ensure failed',
+              });
+            }
+          });
         return;
       }
       if (frame.op === 'stopHarness') {

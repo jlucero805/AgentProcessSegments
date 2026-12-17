@@ -246,8 +246,11 @@ moment the drawer opened.
   terminal list, sidebar badge, and four-shell cap. They have their own cap of four with
   oldest detached/exited eviction; a create is refused only when all four are attached.
 - **Config changes.** Harness/model/effort/plugin/cwd changes alter the fingerprint, so
-  the next attach recreates the TUI. Changing only the model or effort keeps the session
-  id; changing the harness gets a fresh one.
+  the next attach stops the live TUI with the bounded Ctrl-C → SIGTERM → SIGKILL sequence
+  and starts the replacement only after the old PTY has exited; if the old process cannot
+  be confirmed gone, the ensure fails instead of running two drivers. A live replacement
+  waits for that exit; an already-exited PTY is replaced without waiting. Changing only the
+  model or effort keeps the session id; changing the harness gets a fresh one.
 - **Fallback.** A missing/version-mismatched daemon or `APS_TERMINAL=0` shows an actionable
   notice with Retry and mounts the legacy request text chat, so the request stays usable.
   A missing or crashing harness binary shows the exit plus Reopen.

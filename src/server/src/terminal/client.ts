@@ -164,7 +164,8 @@ export class DaemonTerminal implements TerminalBackend {
   async ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
     if (!this.enabled) throw new TerminalError('terminal is disabled');
     try {
-      const result = await this.request<TerminalEnsureResult>('ensureHarness', { spec }, 5_000);
+      // A live config replacement may run the bounded Ctrl-C/SIGTERM/SIGKILL wait.
+      const result = await this.request<TerminalEnsureResult>('ensureHarness', { spec }, 6_000);
       this.markAvailable();
       return result;
     } catch (error) {

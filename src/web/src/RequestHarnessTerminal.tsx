@@ -82,6 +82,10 @@ function TerminalSurface({
     let intentional = false;
     let attempts = 0;
     let retry: ReturnType<typeof setTimeout> | null = null;
+    // The server replays its full buffer on every attach. Track prior output
+    // for this terminal, not for each socket, so a reconnect clears the old
+    // view before the replay instead of duplicating it.
+    let hasOutput = false;
 
     const send = (value: unknown): void => {
       const socket = socketRef.current;
@@ -140,7 +144,6 @@ function TerminalSurface({
       callbacks.current.onConnection(attempts === 0 ? 'connecting' : 'reconnecting');
       const socket = new WebSocket(wsUrl(sessionId, term.cols, term.rows));
       socketRef.current = socket;
-      let hasOutput = false;
 
       socket.onopen = () => {
         // `ready` confirms the attach; claiming here keeps the focused tab as

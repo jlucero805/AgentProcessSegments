@@ -9,6 +9,8 @@ import type { TranscriptMsg } from './types';
 const xtermMock = vi.hoisted(() => ({
   terminals: [] as Array<{
     writes: string[];
+    resets: number;
+    events: string[];
     options: Record<string, unknown>;
     type: (data: string) => void;
   }>,
@@ -21,6 +23,8 @@ vi.mock('@xterm/xterm', () => ({
     cols = 80;
     rows = 24;
     writes: string[] = [];
+    resets = 0;
+    events: string[] = [];
     options: Record<string, unknown>;
     dataHandler: ((data: string) => void) | null = null;
 
@@ -32,6 +36,11 @@ vi.mock('@xterm/xterm', () => ({
     open(): void {}
     write(data: string): void {
       this.writes.push(data);
+      this.events.push(`write:${data}`);
+    }
+    reset(): void {
+      this.resets += 1;
+      this.events.push('reset');
     }
     focus(): void {}
     dispose(): void {}
@@ -370,6 +379,50 @@ describe('RequestHarnessTerminal', () => {
     act(() => FakeWebSocket.instances[0]?.onclose?.({ code: 1006 }));
 
     expect(context).toHaveTextContent('reconnecting…');
+  });
+
+  it('reuses the terminal and resets it before replaying the reconnect buffer', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    renderPane();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const term = xtermMock.terminals[0];
+
+    act(() => FakeWebSocket.instances[0]?.message({ t: 'buffer', data: 'old output' }));
+    expect(term?.events).toEqual(['write:old output']);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    act(() => FakeWebSocket.instances[0]?.onclose?.({ code: 1006 }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(xtermMock.terminals).toHaveLength(1);
+
+    act(() => FakeWebSocket.instances[1]?.message({ t: 'ready', session: session() }));
+    act(() => FakeWebSocket.instances[1]?.message({ t: 'buffer', data: 'replayed output' }));
+
+    expect(term?.resets).toBe(1);
+    expect(term?.events).toEqual(['write:old output', 'reset', 'write:replayed output']);
+  });
+
+  it('writes a fresh terminal first buffer without resetting', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    stubFetch((url) =>
+      url.endsWith('/harness-terminal/ensure') ? ensureResponse() : undefined,
+    );
+
+    renderPane();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    act(() => FakeWebSocket.instances[0]?.message({ t: 'buffer', data: 'initial output' }));
+
+    const term = xtermMock.terminals[0];
+    expect(term?.resets).toBe(0);
+    expect(term?.events).toEqual(['write:initial output']);
   });
 
   it('creates xterm with the bundled mono stack and publishes the fitted size', async () => {

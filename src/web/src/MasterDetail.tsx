@@ -5,7 +5,7 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
-import { api, describeError } from './api';
+import { api, describeError, isAbortError } from './api';
 import { ClarifyChat } from './ClarifyChat';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { usePanelSize } from './panelSize';
@@ -109,6 +109,7 @@ export function MasterDetail({
     currentRequest.current = { cellId, period: periodKey(range, appliedCustom) };
   }, [appliedCustom, cellId, range]);
   const loadGeneration = useRef(0);
+  const activeLoad = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
     if (!cellReady) return;
@@ -121,6 +122,9 @@ export function MasterDetail({
     }
     const bounds = range === 'custom' ? appliedCustom : presetWindow(range);
     const generation = ++loadGeneration.current;
+    activeLoad.current?.abort();
+    const controller = new AbortController();
+    activeLoad.current = controller;
     try {
       const [
         globalProcess,
@@ -129,11 +133,11 @@ export function MasterDetail({
         history,
         scorecardStatus,
       ] = await Promise.all([
-        api.getProcess(),
-        api.getMasterStatus(cellId),
-        api.getMasterEvents({ cellId, limit: 30 }),
-        api.getSummaries({ cellId, limit: 5, ...bounds }),
-        api.getSummaryStatus(cellId),
+        api.getProcess(controller.signal),
+        api.getMasterStatus(cellId, controller.signal),
+        api.getMasterEvents({ cellId, limit: 30 }, controller.signal),
+        api.getSummaries({ cellId, limit: 5, ...bounds }, controller.signal),
+        api.getSummaryStatus(cellId, controller.signal),
       ]);
       if (generation !== loadGeneration.current) return;
       const effective = selectedCell.process ?? {
@@ -148,10 +152,12 @@ export function MasterDetail({
       setSummaryLoading(false);
       setSummaryStatus(scorecardStatus);
     } catch (error) {
-      if (generation === loadGeneration.current) {
-        setSummaryLoading(false);
-        onError(describeError(error));
-      }
+      if (generation !== loadGeneration.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
+      setSummaryLoading(false);
+      onError(describeError(error));
+    } finally {
+      if (activeLoad.current === controller) activeLoad.current = null;
     }
   }, [appliedCustom, cellId, cellReady, onError, range, selectedCell]);
 
@@ -159,6 +165,11 @@ export function MasterDetail({
     void (async () => {
       await load();
     })();
+    return () => {
+      loadGeneration.current += 1;
+      activeLoad.current?.abort();
+      activeLoad.current = null;
+    };
   }, [load]);
 
   // Keep the live view current while the drawer is open.

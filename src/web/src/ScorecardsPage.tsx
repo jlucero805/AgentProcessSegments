@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, describeError } from './api';
+import { api, describeError, isAbortError } from './api';
 import { DeletedCellState } from './DeletedCellState';
 import { Scorecard } from './Scorecard';
 import {
@@ -138,6 +138,16 @@ export function ScorecardsPage({
   const pageVersion = useRef(0);
   /** Bounds used by the load that produced the visible page; paging reuses them. */
   const pageWindow = useRef<DateWindow>({});
+  const activeLoad = useRef<AbortController | null>(null);
+  const activeOlder = useRef(new Map<string, AbortController>());
+  const activeFeedMore = useRef<AbortController | null>(null);
+
+  const abortPaging = useCallback(() => {
+    for (const controller of activeOlder.current.values()) controller.abort();
+    activeOlder.current.clear();
+    activeFeedMore.current?.abort();
+    activeFeedMore.current = null;
+  }, []);
 
   const cellNames = useMemo(
     () => new Map(cellsFeed.cells.map((cell) => [cell.id, cell.name])),
@@ -148,15 +158,20 @@ export function ScorecardsPage({
   const cellReady = cellId === null || (cellsFeed.loaded && selectedCell !== null);
 
   const load = useCallback(async () => {
-    if (cellId !== null && !cellReady) return;
     const generation = ++loadGeneration.current;
+    activeLoad.current?.abort();
+    activeLoad.current = null;
+    abortPaging();
+    if (cellId !== null && !cellReady) return;
+    const controller = new AbortController();
+    activeLoad.current = controller;
     const bounds = range === 'custom' ? appliedCustom : presetWindow(range);
     try {
-      const statusPromise = api.getSummaryStatus(cellId ?? undefined);
+      const statusPromise = api.getSummaryStatus(cellId ?? undefined, controller.signal);
       if (cellId === null && view === 'flat') {
         const [summaryStatus, page] = await Promise.all([
           statusPromise,
-          api.getSummaryFeed({ limit: FEED_PAGE_SIZE, ...bounds }),
+          api.getSummaryFeed({ limit: FEED_PAGE_SIZE, ...bounds }, controller.signal),
         ]);
         if (generation !== loadGeneration.current) return;
         pageVersion.current += 1;
@@ -176,14 +191,17 @@ export function ScorecardsPage({
       if (cellId) {
         const [status, rows] = await Promise.all([
           statusPromise,
-          api.getSummaries({ cellId, limit: PAGE_SIZE + 1, ...bounds }),
+          api.getSummaries(
+            { cellId, limit: PAGE_SIZE + 1, ...bounds },
+            controller.signal,
+          ),
         ]);
         const page = pageReports(rows);
         summaryStatus = status;
         next = selectedCell ? [{ cell: selectedCell, ...page, loadingMore: false }] : [];
       } else {
         const [latest, status] = await Promise.all([
-          api.getLatestSummariesPerCell(bounds),
+          api.getLatestSummariesPerCell(bounds, controller.signal),
           statusPromise,
         ]);
         summaryStatus = status;
@@ -201,26 +219,34 @@ export function ScorecardsPage({
       setGroups(next);
       setFeed(null);
     } catch (error) {
-      if (generation === loadGeneration.current) {
-        setGroups(
-          (previous) =>
-            previous?.map((item) => ({ ...item, loadingMore: false })) ?? previous,
-        );
-        onError(describeError(error));
-      }
+      if (generation !== loadGeneration.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
+      setGroups(
+        (previous) =>
+          previous?.map((item) => ({ ...item, loadingMore: false })) ?? previous,
+      );
+      onError(describeError(error));
     } finally {
+      if (activeLoad.current === controller) activeLoad.current = null;
       if (generation === loadGeneration.current) {
         setLoading(false);
         setLoadingMoreFeed(false);
       }
     }
-  }, [appliedCustom, cellId, cellReady, onError, range, selectedCell, view]);
+  }, [abortPaging, appliedCustom, cellId, cellReady, onError, range, selectedCell, view]);
 
   useEffect(() => {
     void (async () => {
       await load();
     })();
-  }, [load]);
+    return () => {
+      loadGeneration.current += 1;
+      pageVersion.current += 1;
+      activeLoad.current?.abort();
+      activeLoad.current = null;
+      abortPaging();
+    };
+  }, [abortPaging, load]);
 
   const selectCustom = () => {
     if (range === 'custom') return;
@@ -264,6 +290,9 @@ export function ScorecardsPage({
       if (!group || group.loadingMore || !group.hasMore || !oldest) return;
       const generation = loadGeneration.current;
       const version = pageVersion.current;
+      activeOlder.current.get(targetCellId)?.abort();
+      const controller = new AbortController();
+      activeOlder.current.set(targetCellId, controller);
       setGroups(
         (current) =>
           current?.map((item) =>
@@ -271,14 +300,18 @@ export function ScorecardsPage({
           ) ?? current,
       );
       try {
-        const older = await api.getSummaries({
-          cellId: targetCellId,
-          limit: PAGE_SIZE + 1,
-          ...pageWindow.current,
-          before: oldest.createdAt,
-          beforeId: oldest.id,
-        });
+        const older = await api.getSummaries(
+          {
+            cellId: targetCellId,
+            limit: PAGE_SIZE + 1,
+            ...pageWindow.current,
+            before: oldest.createdAt,
+            beforeId: oldest.id,
+          },
+          controller.signal,
+        );
         if (generation !== loadGeneration.current || version !== pageVersion.current) return;
+        if (activeOlder.current.get(targetCellId) !== controller) return;
         const page = pageReports(older);
         setGroups((current) => {
           if (!current) return current;
@@ -295,9 +328,13 @@ export function ScorecardsPage({
           });
         });
       } catch (error) {
-        if (generation === loadGeneration.current) onError(describeError(error));
+        if (generation !== loadGeneration.current || version !== pageVersion.current) return;
+        if (controller.signal.aborted || isAbortError(error)) return;
+        onError(describeError(error));
       } finally {
-        if (generation === loadGeneration.current) {
+        const owns = activeOlder.current.get(targetCellId) === controller;
+        if (owns) activeOlder.current.delete(targetCellId);
+        if (owns && generation === loadGeneration.current && version === pageVersion.current) {
           setGroups(
             (current) =>
               current?.map((item) =>
@@ -314,15 +351,22 @@ export function ScorecardsPage({
     if (!feed || loadingMoreFeed || !feed.hasMore || !feed.nextCursor) return;
     const generation = loadGeneration.current;
     const version = pageVersion.current;
+    activeFeedMore.current?.abort();
+    const controller = new AbortController();
+    activeFeedMore.current = controller;
     setLoadingMoreFeed(true);
     try {
-      const page = await api.getSummaryFeed({
-        limit: FEED_PAGE_SIZE,
-        ...feed.window,
-        before: feed.nextCursor.before,
-        beforeId: feed.nextCursor.beforeId,
-      });
+      const page = await api.getSummaryFeed(
+        {
+          limit: FEED_PAGE_SIZE,
+          ...feed.window,
+          before: feed.nextCursor.before,
+          beforeId: feed.nextCursor.beforeId,
+        },
+        controller.signal,
+      );
       if (generation !== loadGeneration.current || version !== pageVersion.current) return;
+      if (activeFeedMore.current !== controller) return;
       setFeed((current) => {
         if (!current) return current;
         const seen = new Set(current.reports.map((report) => report.id));
@@ -335,9 +379,15 @@ export function ScorecardsPage({
         };
       });
     } catch (error) {
-      if (generation === loadGeneration.current) onError(describeError(error));
+      if (generation !== loadGeneration.current || version !== pageVersion.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
+      onError(describeError(error));
     } finally {
-      if (generation === loadGeneration.current) setLoadingMoreFeed(false);
+      const owns = activeFeedMore.current === controller;
+      if (owns) activeFeedMore.current = null;
+      if (owns && generation === loadGeneration.current && version === pageVersion.current) {
+        setLoadingMoreFeed(false);
+      }
     }
   }, [feed, loadingMoreFeed, onError]);
 

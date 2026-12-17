@@ -93,6 +93,16 @@ function describe(error: unknown): string {
 
 export { describe as describeError };
 
+/** True for the browser/fetch abort error shape, whether DOMException or Error. */
+export function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 async function toApiError(response: Response): Promise<ApiError> {
   let body: Record<string, unknown> | null = null;
   try {
@@ -190,11 +200,14 @@ export async function streamNdjson(
 }
 
 export const api = {
-  getRequests(query: Record<string, string | undefined> = {}): Promise<Request[]> {
-    return request(withQuery('/api/requests', query));
+  getRequests(
+    query: Record<string, string | undefined> = {},
+    signal?: AbortSignal,
+  ): Promise<Request[]> {
+    return request(withQuery('/api/requests', query), { signal });
   },
-  getRequest(id: string): Promise<Request> {
-    return request(`/api/requests/${encodeURIComponent(id)}`);
+  getRequest(id: string, signal?: AbortSignal): Promise<Request> {
+    return request(`/api/requests/${encodeURIComponent(id)}`, { signal });
   },
   moveRequest(id: string, state: State, clarifyStarted?: boolean): Promise<Request> {
     return request(`/api/requests/${encodeURIComponent(id)}/move`, {
@@ -228,8 +241,8 @@ export const api = {
   markSeen(id: string): Promise<Request> {
     return request(`/api/requests/${encodeURIComponent(id)}/seen`, { method: 'POST' });
   },
-  getClarify(id: string): Promise<ClarifyState> {
-    return request(`/api/requests/${encodeURIComponent(id)}/clarify`);
+  getClarify(id: string, signal?: AbortSignal): Promise<ClarifyState> {
+    return request(`/api/requests/${encodeURIComponent(id)}/clarify`, { signal });
   },
   startClarify(id: string): Promise<{ started: boolean }> {
     return request(`/api/requests/${encodeURIComponent(id)}/clarify/start?detach=1`, {
@@ -293,8 +306,8 @@ export const api = {
   storeKb(input: { requestId: string; title: string; content: string }): Promise<KbEntry> {
     return request('/api/kb', { method: 'POST', body: JSON.stringify(input) });
   },
-  getCells(): Promise<CellDetail[]> {
-    return request('/api/cells');
+  getCells(signal?: AbortSignal): Promise<CellDetail[]> {
+    return request('/api/cells', { signal });
   },
   getCell(id: string): Promise<CellDetail> {
     return request(`/api/cells/${encodeURIComponent(id)}`);
@@ -406,8 +419,8 @@ export const api = {
   }): Promise<ConfigResponse> {
     return request('/api/config', { method: 'PATCH', body: JSON.stringify(patch) });
   },
-  getBudgets(): Promise<BudgetsResponse> {
-    return request('/api/budgets');
+  getBudgets(signal?: AbortSignal): Promise<BudgetsResponse> {
+    return request('/api/budgets', { signal });
   },
   ackBudgetAlert(id: string): Promise<BudgetAlert> {
     return request(`/api/budgets/alerts/${encodeURIComponent(id)}/ack`, { method: 'POST' });
@@ -423,6 +436,7 @@ export const api = {
   },
   getBudgetOverrideHistory(
     query: SpendCapOverrideHistoryQuery = {},
+    signal?: AbortSignal,
   ): Promise<SpendCapOverrideHistoryResponse> {
     return request(
       withQuery('/api/budgets/overrides/history', {
@@ -434,13 +448,15 @@ export const api = {
         limit: query.limit,
         offset: query.offset,
       }),
+      { signal },
     );
   },
-  getNotificationStatus(): Promise<NotificationStatusResponse> {
-    return request('/api/notifications/status');
+  getNotificationStatus(signal?: AbortSignal): Promise<NotificationStatusResponse> {
+    return request('/api/notifications/status', { signal });
   },
   getNotificationDeliveries(
     query: DeliveryHistoryQuery = {},
+    signal?: AbortSignal,
   ): Promise<DeliveryHistoryResponse> {
     return request(
       withQuery('/api/notifications/deliveries', {
@@ -454,6 +470,7 @@ export const api = {
         limit: query.limit,
         offset: query.offset,
       }),
+      { signal },
     );
   },
   resendNotificationDelivery(id: string): Promise<DeliveryHistoryItem> {
@@ -511,14 +528,14 @@ export const api = {
       throw error;
     }
   },
-  getProcess(): Promise<ProcessResponse> {
-    return request('/api/process');
+  getProcess(signal?: AbortSignal): Promise<ProcessResponse> {
+    return request('/api/process', { signal });
   },
-  getTerminalStatus(): Promise<TerminalStatus> {
-    return request('/api/terminal');
+  getTerminalStatus(signal?: AbortSignal): Promise<TerminalStatus> {
+    return request('/api/terminal', { signal });
   },
-  getTerminals(): Promise<TerminalSessionInfo[]> {
-    return request('/api/terminals');
+  getTerminals(signal?: AbortSignal): Promise<TerminalSessionInfo[]> {
+    return request('/api/terminals', { signal });
   },
   createTerminal(input: { cols?: number; rows?: number } = {}): Promise<TerminalSessionInfo> {
     return request('/api/terminals', { method: 'POST', body: JSON.stringify(input) });
@@ -535,8 +552,10 @@ export const api = {
       body: JSON.stringify(input),
     });
   },
-  getRequestTerminal(requestId: string): Promise<RequestTerminalStatus> {
-    return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal`);
+  getRequestTerminal(requestId: string, signal?: AbortSignal): Promise<RequestTerminalStatus> {
+    return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal`, {
+      signal,
+    });
   },
   takeOverRequestTerminal(requestId: string): Promise<RequestTerminalStatus> {
     return request(`/api/requests/${encodeURIComponent(requestId)}/harness-terminal/takeover`, {
@@ -565,14 +584,17 @@ export const api = {
   patchProcess(segments: SegmentConfig[]): Promise<ProcessResponse> {
     return request('/api/process', { method: 'PATCH', body: JSON.stringify({ segments }) });
   },
-  getMasterStatus(cellId?: string): Promise<MasterStatus> {
-    return request(withQuery('/api/master/status', { cellId }));
+  getMasterStatus(cellId?: string, signal?: AbortSignal): Promise<MasterStatus> {
+    return request(withQuery('/api/master/status', { cellId }), { signal });
   },
   runMaster(cellId: string): Promise<MasterResult> {
     return request(withQuery('/api/master/run', { cellId }), { method: 'POST' });
   },
-  getMasterEvents(options: { cellId?: string; limit?: number } = {}): Promise<MasterEvent[]> {
-    return request(withQuery('/api/master/events', options));
+  getMasterEvents(
+    options: { cellId?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<MasterEvent[]> {
+    return request(withQuery('/api/master/events', options), { signal });
   },
   getSummaries(
     options: {
@@ -583,13 +605,15 @@ export const api = {
       before?: number;
       beforeId?: string;
     } = {},
+    signal?: AbortSignal,
   ): Promise<Summary[]> {
-    return request(withQuery('/api/summaries', options));
+    return request(withQuery('/api/summaries', options), { signal });
   },
   getLatestSummariesPerCell(
     options: { since?: number; until?: number } = {},
+    signal?: AbortSignal,
   ): Promise<LatestSummaryGroup[]> {
-    return request(withQuery('/api/summaries/latest-per-cell', options));
+    return request(withQuery('/api/summaries/latest-per-cell', options), { signal });
   },
   getSummaryFeed(
     options: {
@@ -599,19 +623,20 @@ export const api = {
       before?: number;
       beforeId?: string;
     } = {},
+    signal?: AbortSignal,
   ): Promise<SummaryFeedPage> {
-    return request(withQuery('/api/summaries/feed', options));
+    return request(withQuery('/api/summaries/feed', options), { signal });
   },
   getLatestSummary(cellId: string): Promise<Summary | null> {
     return request(withQuery('/api/summaries/latest', { cellId }));
   },
-  getSummaryStatus(cellId?: string): Promise<SummaryStatus> {
-    return request(withQuery('/api/summaries/status', { cellId }));
+  getSummaryStatus(cellId?: string, signal?: AbortSignal): Promise<SummaryStatus> {
+    return request(withQuery('/api/summaries/status', { cellId }), { signal });
   },
   runSummary(cellId: string): Promise<Summary> {
     return request(withQuery('/api/summaries/run', { cellId }), { method: 'POST' });
   },
-  getUsage(filters: UsageFilter = {}): Promise<UsageResponse> {
+  getUsage(filters: UsageFilter = {}, signal?: AbortSignal): Promise<UsageResponse> {
     return request(
       withQuery('/api/usage', {
         cellId: filters.cellId,
@@ -623,6 +648,7 @@ export const api = {
         bucket: filters.bucket,
         limit: filters.limit,
       }),
+      { signal },
     );
   },
   getPricing(): Promise<ModelPricesResponse> {

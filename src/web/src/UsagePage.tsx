@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, describeError } from './api';
+import { api, describeError, isAbortError } from './api';
 import { DeletedCellState } from './DeletedCellState';
 import {
   costBreakdown,
@@ -927,6 +927,7 @@ export function UsagePage({
   const [globalProcess, setGlobalProcess] = useState<ProcessConfig | null>(null);
   // Every load supersedes the one before it, so the newest scope's response wins.
   const loadGeneration = useRef(0);
+  const activeLoad = useRef<AbortController | null>(null);
 
   const selectedCell = cellId ? cellsFeed.cells.find((cell) => cell.id === cellId) ?? null : null;
   // A blank id is malformed caller input, not a cell scope. App normalizes
@@ -992,23 +993,33 @@ export function UsagePage({
     // Bump before the guard: a scope that becomes deferred or deleted must also
     // invalidate a request that is still in flight.
     const generation = ++loadGeneration.current;
+    activeLoad.current?.abort();
+    activeLoad.current = null;
     // A deleted scope has no usage to report; the body renders its own state.
     // A still-pending shared list might prove that next, so wait for it rather
     // than querying an id that may already be gone.
     if (cellsPending || missingCell) return;
+    const controller = new AbortController();
+    activeLoad.current = controller;
     try {
       const query = rangeQuery(range);
-      const result = await api.getUsage({
-        ...query,
-        ...(cellId ? { cellId } : {}),
-        ...(cellId && segment ? { segment } : {}),
-        ...(model !== null ? { model } : {}),
-      });
+      const result = await api.getUsage(
+        {
+          ...query,
+          ...(cellId ? { cellId } : {}),
+          ...(cellId && segment ? { segment } : {}),
+          ...(model !== null ? { model } : {}),
+        },
+        controller.signal,
+      );
       if (generation !== loadGeneration.current) return;
       setData(result);
     } catch (error) {
-      if (generation === loadGeneration.current) onError(describeError(error));
+      if (generation !== loadGeneration.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
+      onError(describeError(error));
     } finally {
+      if (activeLoad.current === controller) activeLoad.current = null;
       if (generation === loadGeneration.current) setLoading(false);
     }
   }, [cellId, cellsPending, missingCell, model, onError, range, segment]);
@@ -1019,6 +1030,11 @@ export function UsagePage({
     void (async () => {
       await load();
     })();
+    return () => {
+      loadGeneration.current += 1;
+      activeLoad.current?.abort();
+      activeLoad.current = null;
+    };
   }, [load, refreshToken]);
 
   return (

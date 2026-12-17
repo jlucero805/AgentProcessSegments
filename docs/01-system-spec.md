@@ -12,21 +12,22 @@ not the *why*. Rationale for choices made during this rebuild lives in
 
 A client-agnostic "brain": a local Node/TS service that orchestrates headless Claude
 Code or OpenCode agent sessions through an ISA-95-style request workflow (Intake → Plan →
-Implement → Review → Finalize), with a streaming chat per request, a knowledge base,
-installable skill/command plugins, and named "cells" (floors). A web SPA is one
-front-end over its HTTP API; the design goal is that any client (for example a
-terminal editor plugin) can drive the same API.
+Implement → Review → Finalize, with an optional Merge step before Finalize), with a
+streaming chat per request, a knowledge base, installable skill/command plugins, and named
+"cells" (floors). A web SPA is one front-end over its HTTP API; the design goal is that
+any client (for example a terminal editor plugin) can drive the same API.
 
-### Hard external dependencies (must be installed)
+### External dependencies
 
-- **`claude` CLI** on `PATH`, the agent substrate. The brain shells out to it; it is
-  not vendored.
+- **`claude` and/or `opencode` CLI** on `PATH` to run real agent turns. `APS_HARNESS`
+  picks the brain default and each cell or request can override it; the brain shells out
+  to the selected adapter and vendors neither CLI. The core (database, workflows, HTTP,
+  stream parsing) runs and is tested without either CLI.
 - **`git`** for per-request worktrees.
-- Nothing else. No cloud SDK, prompt router, or pipeline calls in the logic. The brain
-  only assumes that a `claude` CLI exists and speaks stream-json.
+- Nothing else. No cloud SDK, prompt router, or pipeline calls in the logic.
 - **Dormant:** `src/server/hc/` in the original was a generated client from an earlier
-  design. It was imported nowhere and unused at runtime; the engine drives `claude`
-  directly. It is not reproduced here.
+  design. It was imported nowhere and unused at runtime; the engine drives the selected
+  harness adapter directly. It is not reproduced here.
 
 ### Remote access (operational, not in code)
 
@@ -87,7 +88,7 @@ contains merged global user settings) applies.
 
 ## 2. Tech stack
 
-- **Server** (`src/server`, ESM, Node 20+): `fastify`, `@fastify/static`,
+- **Server** (`src/server`, ESM, Node 22.13+): `fastify`, `@fastify/static`,
   `@fastify/websocket`, `better-sqlite3`, `zod`, `@modelcontextprotocol/sdk`. Tests:
   `vitest`. Build: `tsc`.
 - **Web** (`src/web`, Vite, React 18, TS): `@assistant-ui/react` for chat,
@@ -812,12 +813,13 @@ price stays unknown, never zero.
 
 ### Domain (`src/server/domain/request.ts`)
 
-- `STATES = clarify | dispatch | review | finalize | done | dropped`.
+- `STATES = clarify | dispatch | review | merge | finalize | done | dropped`.
   `TERMINAL_STATES = done, dropped`.
 - `TRANSITIONS`, enforced by the repository:
   - `clarify → dispatch, dropped`
   - `dispatch → review, clarify, dropped`
-  - `review → finalize, clarify, dispatch, dropped`
+  - `review → merge, finalize, clarify, dispatch, dropped`
+  - `merge → finalize, review, dispatch, clarify, dropped`
   - `finalize → done, dropped`
   - `done` and `dropped` have none.
 - `AGENT_STATUSES = none | idle | working | blocked | error`, normalized agent
@@ -1249,9 +1251,9 @@ carried in the `done` event:
 
 ## 8. Web SPA
 
-- `main.tsx` adds `.dark` to `<html>`. `App.tsx` is the shell: a left nav (Floor, board
-  columns, Knowledge base, Skills), a `CellBar` to switch cells, a stacked-table board,
-  a right-side request detail drawer that can maximize, and a create modal.
+- `main.tsx` adds `.dark` to `<html>`. `App.tsx` is the shell: a left nav (Floor, Usage,
+  Scorecards, Knowledge base, Skills, Config), a `CellBar` to switch cells, a stacked-table
+  board, a right-side request detail drawer that can maximize, and a create modal.
 - **URL state:** `readRoute()` restores `page`, `cell`, `request`, `master`, and `help`
   from the query string. The shell merges those keys into the current query with
   `replaceState`, preserving page-owned and unknown parameters; Scorecards period/layout
@@ -1269,8 +1271,9 @@ carried in the `done` event:
   its agent is working. Only an in-app card drag can move a request; external drag data is
   never read as a request id, and a card id travels on the drag's private type rather than
   `text/plain`.
-  `columnOf` and `STATE_LABELS` map state to label; `types.ts` mirrors the server state
-  machine. The Finalize header has a small white **Index all** button. It is scoped to
+  `columnOf` and `STATE_LABELS` map state to label; `types.ts` re-exports the server
+  state machine and other pure contract modules. The Finalize header has a small white
+  **Index all** button. It is scoped to
   the current cell filter, requires a second
   click within four seconds, and shows a status line with indexed/closed/skipped counts
   after the batch.
@@ -1379,12 +1382,13 @@ the KB repo, models, MCP grants parsing, worktree isolation, and an HTTP server 
 
 ## 9a. Canonical data shapes
 
-The server is the source of truth; the SPA mirrors these by hand.
+The server is the source of truth; `src/web/src/types.ts` type-imports and re-exports
+these pure server modules instead of restating them.
 
 ### Domain entities
 
 ```ts
-type State = 'clarify' | 'dispatch' | 'review' | 'finalize' | 'done' | 'dropped';
+type State = 'clarify' | 'dispatch' | 'review' | 'merge' | 'finalize' | 'done' | 'dropped';
 type AgentStatus = 'none' | 'idle' | 'working' | 'blocked' | 'error';
 type HarnessId = 'claude' | 'opencode';
 

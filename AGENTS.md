@@ -9,7 +9,8 @@ against the spec, say so rather than silently following either.
 ## What this is
 
 A local Node/TS service that drives headless agent sessions through
-Intake → Plan → Implement → Review → Finalize. The agent substrate is swappable
+Intake → Plan → Implement → Review → Finalize, with an optional Merge step before
+Finalize. The agent substrate is swappable
 (`APS_HARNESS=claude` is the default; `opencode` is supported). One port serves
 `/api`, `/ws`, and the built SPA. Requests live in SQLite, one persistent agent session
 per request, one git worktree per request, and a knowledge base fed by human-approved

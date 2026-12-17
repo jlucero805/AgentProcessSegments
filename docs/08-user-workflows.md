@@ -24,7 +24,7 @@ scheduler ticks once and applies each cell’s policy to that cell’s requests.
    above its default fall back to that default. The turn timeout applies to this cell's
    request, master, and summary turns; it accepts 1–14400 seconds.
 6. The process editor opens with a full copy of the global default from
-   `process.json`. Adjust the five segments:
+   `process.json`. Adjust the six segments:
    - **Requests** (intake): start clarification for unplanned work.
    - **Plan**: groom tickets and advance to Implement.
    - **Implement**: continue/build work and advance to Review.

@@ -1,5 +1,16 @@
 import { execFile } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { markdownDescription, walkFiles } from '../util/files.js';
@@ -80,18 +91,20 @@ export class PluginManager {
     }
 
     mkdirSync(this.pluginsDir, { recursive: true });
-    const staging = path.join(this.pluginsDir, `.staging-${Date.now()}-${process.pid}`);
+    // Dot-prefixed names fail SLUG, so list() ignores this call's private work area.
+    const work = mkdtempSync(path.join(this.pluginsDir, '.staging-'));
 
     try {
-      await exec('git', ['clone', '--depth', '1', input.url, staging], {
+      const checkout = path.join(work, 'checkout');
+      await exec('git', ['clone', '--depth', '1', input.url, checkout], {
         timeout: 120_000,
         maxBuffer: 16 * 1024 * 1024,
       });
 
-      let source = staging;
+      let source = checkout;
       if (input.subdir) {
-        const candidate = path.resolve(staging, input.subdir);
-        if (!inside(staging, candidate)) {
+        const candidate = path.resolve(checkout, input.subdir);
+        if (!inside(checkout, candidate)) {
           throw new PluginError('BAD_SUBDIR', `subdir escapes the clone: ${input.subdir}`);
         }
         source = candidate;
@@ -107,14 +120,41 @@ export class PluginManager {
       if (!SLUG.test(slug)) throw new PluginError('BAD_NAME', `invalid plugin name: ${name}`);
 
       const target = path.join(this.pluginsDir, slug);
-      rmSync(target, { recursive: true, force: true });
-      cpSync(source, target, { recursive: true });
+      // A child of work, not work itself: mkdtemp's private mode must not become the plugin's.
+      const staged = path.join(work, 'payload');
+      cpSync(source, staged, { recursive: true });
+      this.stripExtras(staged);
+      this.publish(staged, target);
 
-      this.stripExtras(target);
       return { name: slug, description: manifest.description ?? '', dir: target };
     } finally {
-      rmSync(staging, { recursive: true, force: true });
+      rmSync(work, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * Publish a fully staged tree with same-filesystem renames. Keep the swap synchronous so
+   * no same-process install or list() can interleave, and use a hidden backup name so
+   * list() never mistakes an in-progress replacement for a plugin.
+   */
+  private publish(staged: string, target: string): void {
+    if (!existsSync(target)) {
+      renameSync(staged, target);
+      return;
+    }
+
+    const backup = path.join(
+      path.dirname(target),
+      `.backup-${path.basename(target)}-${randomUUID()}`,
+    );
+    renameSync(target, backup);
+    try {
+      renameSync(staged, target);
+    } catch (error) {
+      renameSync(backup, target);
+      throw error;
+    }
+    rmSync(backup, { recursive: true, force: true });
   }
 
   private stripExtras(dir: string): void {

@@ -1234,10 +1234,12 @@ carried in the `done` event:
 
 `PluginManager(pluginsDir)`:
 
-- `install({url, subdir?, name?})` shallow-clones, optionally into a monorepo subdir,
-  verifies `plugin.json`, copies into `pluginsDir/<name>`, and **strips** plugin
-  `hooks` and `mcpServers`, plus the `hooks/` directory and `.mcp.json`, so a plugin
-  contributes only skills, commands, and subagents.
+- `install({url, subdir?, name?})` shallow-clones into a private staging directory,
+  optionally selects a monorepo subdir, verifies `plugin.json`, copies into staging,
+  and **strips** plugin `hooks` and `mcpServers`, plus the `hooks/` directory and
+  `.mcp.json`, so a plugin contributes only skills, commands, and subagents. It then
+  publishes the complete tree into `pluginsDir/<name>` with same-filesystem renames,
+  backing up and restoring an existing install if the swap fails.
 - `list()`, `remove(name)` with a slug guard, `installedPluginDirs(dir)` returning child
   dirs that have a `plugin.json` (the engine passes one `--plugin-dir` each on request
   spawns), and `listCommands()` which walks `commands/*.md` recursively with

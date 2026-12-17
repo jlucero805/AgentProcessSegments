@@ -13,6 +13,7 @@ import {
   loadConfig,
   parseAllowedHosts,
   parseAllowedOrigins,
+  parsePort,
   parseTurnTimeoutMs,
   requestDir,
 } from '../src/config.js';
@@ -816,6 +817,76 @@ describe('turn timeout config', () => {
         /invalid APS_TURN_TIMEOUT_MS/,
       );
     }
+  });
+});
+
+describe('port config', () => {
+  it('defaults to 7391 when the variable is unset', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({}, base, home);
+
+    expect(config.port).toBe(7391);
+    expect(config.brainUrl).toBe('http://127.0.0.1:7391');
+    expect(parsePort(undefined)).toBe(7391);
+  });
+
+  it('accepts valid integer ports across the range', () => {
+    const { base, home } = workspace();
+
+    expect(parsePort('1')).toBe(1);
+    expect(parsePort('8080')).toBe(8080);
+    expect(parsePort('65535')).toBe(65_535);
+    const config = loadConfig({ APS_PORT: '8080' }, base, home);
+    expect(config.port).toBe(8080);
+    expect(config.brainUrl).toBe('http://127.0.0.1:8080');
+  });
+
+  it('prefers APS_PORT over the legacy SBOX_PORT alias', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({ APS_PORT: '8080', SBOX_PORT: '9090' }, base, home);
+
+    expect(config.port).toBe(8080);
+  });
+
+  it('reads legacy SBOX_PORT when APS_PORT is unset', () => {
+    const { base, home } = workspace();
+    const config = loadConfig({ SBOX_PORT: '8080' }, base, home);
+
+    expect(config.port).toBe(8080);
+  });
+
+  it('rejects a blank canonical port instead of falling back to SBOX_PORT', () => {
+    const { base, home } = workspace();
+
+    expect(() =>
+      loadConfig({ APS_PORT: '', SBOX_PORT: '8080' }, base, home),
+    ).toThrowError('invalid APS_PORT "": expected an integer between 1 and 65535');
+  });
+
+  it('rejects malformed or out-of-range ports', () => {
+    const { base, home } = workspace();
+    const invalid = [
+      '',
+      '   ',
+      ' 8080 ',
+      '+8080',
+      'abc',
+      '-1',
+      '0',
+      '65536',
+      '8080.5',
+      '1e3',
+    ];
+
+    for (const value of invalid) {
+      expect(() => parsePort(value)).toThrowError(/invalid APS_PORT/);
+      expect(() => loadConfig({ APS_PORT: value }, base, home)).toThrowError(
+        /invalid APS_PORT/,
+      );
+    }
+    expect(() => parsePort('65536')).toThrowError(
+      'invalid APS_PORT "65536": expected an integer between 1 and 65535',
+    );
   });
 });
 

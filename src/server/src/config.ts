@@ -49,6 +49,22 @@ export function parseTurnTimeoutMs(raw: string | undefined): number {
   return value;
 }
 
+/**
+ * The brain listen port. An unset value uses the documented default; a blank,
+ * malformed, or out-of-range value fails startup naming `APS_PORT` instead of
+ * binding an ephemeral port or surfacing a late Fastify listen error.
+ */
+export function parsePort(raw: string | undefined): number {
+  if (raw === undefined) return 7391;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isFinite(value) || value < 1 || value > 65_535) {
+    throw new Error(
+      `invalid APS_PORT "${raw}": expected an integer between 1 and 65535`,
+    );
+  }
+  return value;
+}
+
 /** Quiet window before a master turn may preempt an attached request TUI. */
 export function parseTerminalIdleMs(raw: string | undefined): number {
   if (raw === undefined) return 60_000;
@@ -361,7 +377,7 @@ export function loadConfig(
     .filter((choice) => choice.legacy)
     .map((choice) => choice.path);
 
-  const port = Number(readEnv(env, 'PORT') ?? 7391);
+  const port = parsePort(readEnv(env, 'PORT'));
   const host = readEnv(env, 'HOST') ?? '127.0.0.1';
   const allowedOrigins = parseAllowedOrigins(readEnv(env, 'ALLOWED_ORIGINS'));
   const allowedHosts = defaultAllowedHosts(

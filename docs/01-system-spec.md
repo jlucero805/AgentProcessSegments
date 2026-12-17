@@ -119,7 +119,8 @@ contains merged global user settings) applies.
   only by default; a non-loopback bind requires `APS_ALLOW_REMOTE_BIND=1`. There is no
   operator auth. The exact Host allowlist is part of the request guard.
 - **Config** (`src/server/src/config.ts`, every value env-overridable):
-  - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391`
+  - `host` = `APS_HOST` ?? `127.0.0.1`; `port` = `APS_PORT` ?? `7391` (integer
+    `1`–`65535`; invalid values fail startup)
   - `allowedOrigins` = `APS_ALLOWED_ORIGINS` (comma-separated exact origins; default none)
   - `allowedHosts` = loopback, the concrete `APS_HOST` (unless a wildcard bind), and
     `APS_ALLOWED_ORIGINS` hostnames, plus `APS_ALLOWED_HOSTS` (comma-separated exact

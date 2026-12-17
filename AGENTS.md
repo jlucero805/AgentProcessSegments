@@ -1203,7 +1203,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
     fine-grained PAT with Contents and Workflows read/write). Do not add a deploy key,
     switch `origin` to SSH, or push through the API to work around the rejection; stop and
     report instead. The check lives in `scripts/check-github-scope.mjs` (tests in
-    `scripts/check-github-scope.test.mjs`); the grant helper lives in
+    `scripts/check-github-scope.test.mjs`) and bounds its `gh` probe at 15 s (override with
+    `GH_SCOPE_PROBE_TIMEOUT_MS` for tests); a hung probe fails closed as exit 2 with kind
+    `timeout`; the grant helper lives in
     `scripts/grant-github-scope.mjs` (tests in `scripts/grant-github-scope.test.mjs`).
 48. **The suite stress run is fail-closed and leaves no suite or hog process behind.**
     `npm run test:web-stress` and `npm run test:server-stress` (`scripts/web-stress.mjs`,

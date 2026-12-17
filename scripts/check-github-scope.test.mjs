@@ -25,6 +25,7 @@ const DECOY_TOKEN = 'gho_notreal0123456789abcdef';
 
 let dir;
 let gh;
+let ghHang;
 let sequence = 0;
 
 before(() => {
@@ -51,6 +52,23 @@ before(() => {
     { mode: 0o755 },
   );
   chmodSync(gh, 0o755);
+
+  // A hung gh that ignores SIGTERM, echoes the decoy token, then blocks
+  // without spawning a child that could outlive the kill.
+  ghHang = path.join(dir, 'gh-hang');
+  writeFileSync(
+    ghHang,
+    [
+      '#!/bin/sh',
+      "trap '' TERM",
+      `printf '%s' '${DECOY_TOKEN}' >&2`,
+      `printf '%s' '${DECOY_TOKEN}'`,
+      'exec sleep 30',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+  chmodSync(ghHang, 0o755);
 });
 
 after(() => {
@@ -72,7 +90,10 @@ function headerBlock(scopes, { statusLine = 'HTTP/2.0 200 OK' } = {}) {
   ].join('\n');
 }
 
-function runCli(args, { stdout = '', stderr = '', status = 0, ghBin = gh } = {}) {
+function runCli(
+  args,
+  { stdout = '', stderr = '', status = 0, ghBin = gh, timeoutMs = undefined } = {},
+) {
   const id = (sequence += 1);
   const stdoutFile = path.join(dir, `stdout-${id}.txt`);
   const argsFile = path.join(dir, `args-${id}.txt`);
@@ -88,6 +109,7 @@ function runCli(args, { stdout = '', stderr = '', status = 0, ghBin = gh } = {})
       FAKE_GH_STDERR: stderr,
       FAKE_GH_STATUS: String(status),
       FAKE_GH_ARGS_FILE: argsFile,
+      ...(timeoutMs === undefined ? {} : { GH_SCOPE_PROBE_TIMEOUT_MS: String(timeoutMs) }),
     },
   });
   assert.equal(result.error, undefined, `spawn failed: ${result.error?.message}`);
@@ -203,6 +225,25 @@ test('--json emits one line and never echoes a token', posixOnly, () => {
   assert.doesNotMatch(result.stderr, /gho_notreal/);
 });
 
+test('a hung gh times out as unknown exit 2 without leaking the token', posixOnly, () => {
+  const started = Date.now();
+  const result = runCli([], { ghBin: ghHang, timeoutMs: 300 });
+  const elapsed = Date.now() - started;
+  assert.equal(result.status, 2);
+  assert.match(result.stdout, /credential: timeout/);
+  assert.match(result.stdout, /UNKNOWN: gh api timed out after 300 ms/);
+  assert.match(result.stdout, /exit 2 is not a green light/);
+  assert.doesNotMatch(result.stdout, /gho_notreal/);
+  assert.doesNotMatch(result.stderr, /gho_notreal/);
+  assert.ok(elapsed < 5000, `hung probe took ${elapsed} ms`);
+
+  const json = parseJsonOutput(runCli(['--json'], { ghBin: ghHang, timeoutMs: 300 }));
+  assert.equal(json.kind, 'timeout');
+  assert.equal(json.verdict, 'unknown');
+  assert.equal(json.exitCode, 2);
+  assert.deepEqual(json.scopes, []);
+});
+
 test('--host is forwarded to gh', posixOnly, () => {
   const result = runCli(['--host', 'ghe.example.com'], {
     stdout: headerBlock('repo, workflow'),
@@ -253,6 +294,27 @@ test('classify covers empty scopes, failures, and redaction', () => {
   const enoent = classify({ error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }) });
   assert.equal(enoent.exitCode, 2);
   assert.match(enoent.reason, /GH_BIN/);
+
+  const timedOut = classify({
+    error: Object.assign(new Error(`spawnSync gh ETIMEDOUT ${DECOY_TOKEN}`), { code: 'ETIMEDOUT' }),
+    status: null,
+    signal: 'SIGKILL',
+    stderr: 'HTTP 401 Bad credentials',
+    timeoutMs: 250,
+  });
+  assert.equal(timedOut.kind, 'timeout');
+  assert.equal(timedOut.verdict, 'unknown');
+  assert.equal(timedOut.exitCode, 2);
+  assert.equal(timedOut.reason, 'gh api timed out after 250 ms');
+  assert.doesNotMatch(timedOut.reason, /gho_notreal/);
+
+  const signaled = classify({ status: null, signal: 'SIGKILL', timeoutMs: 250 });
+  assert.equal(signaled.kind, 'timeout');
+  assert.equal(signaled.exitCode, 2);
+
+  const badOverride = runCli([], { ghBin: path.join(dir, 'does-not-exist'), timeoutMs: 'nope' });
+  assert.equal(badOverride.status, 2);
+  assert.match(badOverride.stdout, /gh CLI not found/);
 
   assert.deepEqual(parseArgs([]), { host: 'github.com', json: false, help: false });
   assert.deepEqual(parseArgs(['--host=gh.example.com', '--json']), {

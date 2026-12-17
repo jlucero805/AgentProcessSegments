@@ -9,8 +9,9 @@
 //
 // Exit codes: 0 means the credential may push workflow files; 1 means a classic
 // token is missing `workflow` or `repo`/`public_repo`; 2 means the credential
-// could not be classified (no gh, unauthenticated, or a fine-grained token whose
-// granted permissions GitHub does not expose). Only 0 is a green light.
+// could not be classified (no gh, a timed-out probe, unauthenticated, or a
+// fine-grained token whose granted permissions GitHub does not expose). Only 0
+// is a green light.
 //
 // The probe is `gh api -i user`: its `X-Oauth-Scopes` response header is the
 // classic token's granted scopes. The token itself is never read or printed.
@@ -19,13 +20,15 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const DEFAULT_HOST = 'github.com';
+export const PROBE_TIMEOUT_MS = 15_000;
+const PROBE_KILL_SIGNAL = 'SIGKILL';
 
 const USAGE = [
   'Usage: node scripts/check-github-scope.mjs [--host <host>] [--json]',
   '',
   'Exit codes: 0 = safe to push .github/workflows/**;',
   '1 = classic token missing repo/public_repo or workflow scope;',
-  '2 = could not classify (no gh, unauthenticated, or a fine-grained token).',
+  '2 = could not classify (no gh, timed out, unauthenticated, or a fine-grained token).',
 ].join('\n');
 
 // gh[pousr]_ is an OAuth/PAT token; github_pat_ is a fine-grained PAT. Neither
@@ -136,7 +139,20 @@ function unknown(kind, reason) {
  * Classify a `gh api -i user` result. Pure: the CLI passes spawnSync's fields in,
  * the tests pass fixtures, and neither path reads the token.
  */
-export function classify({ error = null, status = null, stdout = '', stderr = '' }) {
+export function classify({
+  error = null,
+  status = null,
+  signal = null,
+  stdout = '',
+  stderr = '',
+  timeoutMs = PROBE_TIMEOUT_MS,
+}) {
+  const timedOut =
+    error?.code === 'ETIMEDOUT' || (error == null && status === null && signal === PROBE_KILL_SIGNAL);
+  if (timedOut) {
+    return unknown('timeout', redact(`gh api timed out after ${timeoutMs} ms`));
+  }
+
   if (error !== null && error !== undefined) {
     const reason =
       error.code === 'ENOENT'
@@ -216,14 +232,29 @@ export function formatHuman(result, host) {
   return lines.join('\n');
 }
 
-export function probe(host) {
-  const bin = process.env.GH_BIN || 'gh';
-  const run = spawnSync(bin, ['api', '-i', 'user', '--hostname', host], { encoding: 'utf8' });
+function timeoutFromEnv(value, fallback) {
+  if (value === undefined || value === '') return fallback;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function probe(host, options = {}) {
+  const bin = options.bin ?? (process.env.GH_BIN || 'gh');
+  const timeoutMs =
+    options.timeoutMs ??
+    timeoutFromEnv(process.env.GH_SCOPE_PROBE_TIMEOUT_MS, PROBE_TIMEOUT_MS);
+  const run = spawnSync(bin, ['api', '-i', 'user', '--hostname', host], {
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    killSignal: PROBE_KILL_SIGNAL,
+  });
   return classify({
     error: run.error ?? null,
     status: run.status,
+    signal: run.signal ?? null,
     stdout: run.stdout ?? '',
     stderr: run.stderr ?? '',
+    timeoutMs,
   });
 }
 

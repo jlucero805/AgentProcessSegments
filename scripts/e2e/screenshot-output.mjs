@@ -4,8 +4,9 @@
 // size check can fail after earlier images were written. The script captures
 // every page into a throwaway directory under docs/screenshots, validates the
 // staged PNGs, then hands the whole set to commitScreenshots(). The commit moves
-// the previous files aside and renames every staged file into place
-// synchronously, restoring the previous set if any rename fails.
+// the previous files aside and renames every staged file (and an optional staged
+// approved-environment record) into place synchronously, restoring the previous
+// set if any rename fails.
 //
 // A SIGKILL, OOM kill, or power loss skips cleanup and leaves the staging
 // directory behind, so a real run sweeps stale stages through
@@ -209,30 +210,60 @@ export function removeScreenshotStage(dir, { remove = rmSync } = {}) {
   remove(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
 
-/**
- * Validate every staged image, then publish the complete set. Validation runs
- * before the first committed file moves, so a size failure replaces nothing.
- */
-export function commitScreenshots({ stageDir, targets, validate, fs = defaultFs }) {
-  if (typeof validate !== 'function') {
-    throw new TypeError('commitScreenshots needs a validate function');
+function discardStagedRecord(record, fs, { keepBackup = false } = {}) {
+  if (!record) return;
+  const files = keepBackup ? [record.staged] : [record.staged, record.backup];
+  for (const file of files) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      // Cleanup must not mask the publication failure.
+    }
   }
-  validate(targets);
-  publishScreenshots({ stageDir, targets, fs });
 }
 
 /**
- * Synchronously move the previous files aside and rename the staged files into
- * place. There is no await in this transaction, so a signal cannot split it. Any
- * thrown error restores the previous set (and removes newly created files that
- * had no previous version) before rethrowing.
+ * Validate every staged image, then publish the complete set, optionally with a
+ * staged approved-environment record in the same transaction. Validation runs
+ * before the first committed file moves, so a size failure replaces nothing.
  */
-export function publishScreenshots({ stageDir, targets, fs = defaultFs }) {
+export function commitScreenshots({
+  stageDir,
+  targets,
+  validate,
+  record = null,
+  fs = defaultFs,
+}) {
+  if (typeof validate !== 'function') {
+    throw new TypeError('commitScreenshots needs a validate function');
+  }
+  try {
+    validate(targets);
+    publishScreenshots({ stageDir, targets, record, fs });
+  } catch (error) {
+    discardStagedRecord(record, fs, { keepBackup: Boolean(error?.rollbackError) });
+    throw error;
+  }
+}
+
+/**
+ * Synchronously move the previous files aside and rename the staged files (and
+ * an optional staged record) into place. There is no await in this transaction,
+ * so a signal cannot split it. Any thrown error restores the previous set (and
+ * removes newly created files that had no previous version) before rethrowing.
+ */
+export function publishScreenshots({
+  stageDir,
+  targets,
+  record = null,
+  fs = defaultFs,
+}) {
   const previous = path.join(stageDir, 'previous');
-  fs.mkdirSync(previous, { recursive: true });
   const published = new Set();
+  let recordPublished = false;
 
   try {
+    fs.mkdirSync(previous, { recursive: true });
     for (const target of targets) {
       if (!fs.existsSync(target.final)) continue;
       fs.renameSync(target.final, path.join(previous, target.name));
@@ -241,8 +272,20 @@ export function publishScreenshots({ stageDir, targets, fs = defaultFs }) {
       fs.renameSync(target.staged, target.final);
       published.add(target);
     }
+    if (record) {
+      fs.renameSync(record.staged, record.file);
+      recordPublished = true;
+    }
   } catch (error) {
+    let rollbackFailed = false;
     try {
+      if (recordPublished) {
+        if (record.hadPrevious) {
+          fs.renameSync(record.backup, record.file);
+        } else {
+          fs.rmSync(record.file, { force: true });
+        }
+      }
       for (const target of targets) {
         const backup = path.join(previous, target.name);
         if (fs.existsSync(backup)) {
@@ -253,12 +296,17 @@ export function publishScreenshots({ stageDir, targets, fs = defaultFs }) {
       }
       fs.rmSync(previous, { recursive: true, force: true });
     } catch (rollbackError) {
+      rollbackFailed = true;
       // Keep the original failure as the headline; the caller's cleanup still
       // removes the staging directory.
       error.rollbackError = rollbackError;
     }
+    discardStagedRecord(record, fs, { keepBackup: rollbackFailed && recordPublished });
     throw error;
   }
 
+  if (record) {
+    fs.rmSync(record.backup, { force: true });
+  }
   fs.rmSync(previous, { recursive: true, force: true });
 }

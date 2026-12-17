@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,8 +22,10 @@ import {
   describeChromeResolutionFailure,
   fallbackExecutablePath,
   loadApprovedEnvironment,
+  publishStagedEnvironment,
   readHostExtras,
   resolveCaptureChrome,
+  stageApprovedEnvironment,
   writeApprovedEnvironment,
 } from './capture-chrome.mjs';
 import { testTmpDir } from '../test-tmp.mjs';
@@ -260,6 +270,118 @@ test('the record is written atomically and round-trips through the loader', (t) 
   const reread = loadApprovedEnvironment({ file });
   assert.equal(reread.ok, true);
   assert.deepEqual(reread.record, loaded.record);
+});
+
+test('a record stages beside the final file and replaces it only on publish', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  writeFileSync(file, 'previous record\n');
+
+  const staged = stageApprovedEnvironment(loaded.record, { file });
+  assert.equal(staged.file, file);
+  assert.equal(staged.hadPrevious, true);
+  assert.deepEqual(readdirSync(dir).sort(), [
+    'capture-environment.json',
+    'capture-environment.json.previous',
+    'capture-environment.json.tmp',
+  ]);
+  assert.equal(readFileSync(file, 'utf8'), 'previous record\n');
+  assert.equal(loadApprovedEnvironment({ file: staged.staged }).ok, true);
+
+  publishStagedEnvironment(staged);
+  assert.deepEqual(readdirSync(dir), ['capture-environment.json']);
+  assert.deepEqual(loadApprovedEnvironment({ file }).record, loaded.record);
+});
+
+test('a missing record stages without a backup and publishes on demand', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+
+  const staged = stageApprovedEnvironment(loaded.record, { file });
+  assert.equal(staged.hadPrevious, false);
+  assert.deepEqual(readdirSync(dir), ['capture-environment.json.tmp']);
+
+  publishStagedEnvironment(staged);
+  assert.deepEqual(readdirSync(dir), ['capture-environment.json']);
+  assert.equal(loadApprovedEnvironment({ file }).ok, true);
+});
+
+test('a record temp-write failure cleans its temp and keeps the previous record', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  writeFileSync(file, 'previous record\n');
+  const failure = Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+  const fs = {
+    copyFileSync,
+    renameSync,
+    rmSync,
+    writeFileSync(target, ...args) {
+      if (target.endsWith('.tmp')) throw failure;
+      return writeFileSync(target, ...args);
+    },
+  };
+
+  assert.throws(
+    () => stageApprovedEnvironment(loaded.record, { file, fs }),
+    (error) => error === failure,
+  );
+  assert.equal(readFileSync(file, 'utf8'), 'previous record\n');
+  assert.deepEqual(readdirSync(dir), ['capture-environment.json']);
+});
+
+test('a record backup-copy failure cleans its temp and keeps the previous record', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  writeFileSync(file, 'previous record\n');
+  const failure = Object.assign(new Error('disk full copying backup'), { code: 'ENOSPC' });
+  const fs = {
+    copyFileSync() {
+      throw failure;
+    },
+    renameSync,
+    rmSync,
+    writeFileSync,
+  };
+
+  assert.throws(
+    () => stageApprovedEnvironment(loaded.record, { file, fs }),
+    (error) => error === failure,
+  );
+  assert.equal(readFileSync(file, 'utf8'), 'previous record\n');
+  assert.deepEqual(readdirSync(dir), ['capture-environment.json']);
+});
+
+test('a record rename failure cleans its temp and backup and keeps the previous record', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  writeFileSync(file, 'previous record\n');
+  const failure = new Error('simulated record rename failure');
+  const fs = {
+    copyFileSync,
+    writeFileSync,
+    rmSync,
+    renameSync(from, to) {
+      if (to === file) throw failure;
+      return renameSync(from, to);
+    },
+  };
+
+  assert.throws(
+    () => writeApprovedEnvironment(loaded.record, { file, fs }),
+    (error) => error === failure,
+  );
+  assert.equal(readFileSync(file, 'utf8'), 'previous record\n');
+  assert.deepEqual(readdirSync(dir), ['capture-environment.json']);
 });
 
 test('an invalid record fails before any file is written', (t) => {

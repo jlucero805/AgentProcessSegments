@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -22,6 +23,10 @@ import {
   resolveCaptureOutputDir,
   screenshotHashProblems,
 } from './screenshot-output.mjs';
+import {
+  loadApprovedEnvironment,
+  stageApprovedEnvironment,
+} from './capture-chrome.mjs';
 import { testTmpDir } from '../test-tmp.mjs';
 
 const DESKTOP = Object.freeze({ width: 2880, height: 1900 });
@@ -307,6 +312,234 @@ test('a publish failure restores every previous image and removes new files', (t
   assert.equal(existsSync(path.join(stage.dir, 'previous')), false);
   removeScreenshotStage(stage.dir);
   assert.equal(existsSync(stage.dir), false);
+});
+
+test('a staged record publishes with the image set and leaves no temp files', (t) => {
+  const { root, shotsDir } = fixture(t);
+  const recordFile = path.join(root, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  const stage = createScreenshotStage({
+    shotsDir,
+    targets: targetsFor(shotsDir, ['board', 'help']),
+  });
+  const stagedBytes = new Map();
+  for (const target of stage.targets) {
+    const bytes = fakePng(DESKTOP.width, DESKTOP.height, 0x33);
+    writeFileSync(target.staged, bytes);
+    writeFileSync(target.final, `old ${target.name}`);
+    stagedBytes.set(target.name, bytes);
+  }
+  writeFileSync(recordFile, 'old record\n');
+  const record = stageApprovedEnvironment(loaded.record, { file: recordFile });
+
+  commitScreenshots({
+    stageDir: stage.dir,
+    targets: stage.targets,
+    validate: (targets) => {
+      for (const target of targets) assertPngSize(target, DESKTOP);
+    },
+    record,
+  });
+
+  for (const target of stage.targets) {
+    assert.deepEqual(readFileSync(target.final), stagedBytes.get(target.name));
+  }
+  assert.deepEqual(loadApprovedEnvironment({ file: recordFile }).record, loaded.record);
+  assert.equal(existsSync(path.join(stage.dir, 'previous')), false);
+  removeScreenshotStage(stage.dir);
+  assert.deepEqual(readdirSync(root).sort(), ['capture-environment.json', 'screenshots']);
+  assert.deepEqual(readdirSync(shotsDir).sort(), ['board.png', 'help.png']);
+});
+
+test('a record publish failure after image renames restores the previous pair', (t) => {
+  const { root, shotsDir } = fixture(t);
+  const recordFile = path.join(root, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  const stage = createScreenshotStage({
+    shotsDir,
+    targets: targetsFor(shotsDir, ['board', 'help']),
+  });
+  for (const target of stage.targets) {
+    writeFileSync(target.staged, fakePng(DESKTOP.width, DESKTOP.height, 0x44));
+    writeFileSync(target.final, `old ${target.name}`);
+  }
+  writeFileSync(recordFile, 'old record\n');
+  const record = stageApprovedEnvironment(loaded.record, { file: recordFile });
+  const failure = new Error('simulated record publish failure');
+  const failingFs = {
+    existsSync,
+    mkdirSync,
+    rmSync,
+    renameSync(from, to) {
+      if (to === recordFile) throw failure;
+      return renameSync(from, to);
+    },
+  };
+
+  assert.throws(
+    () =>
+      commitScreenshots({
+        stageDir: stage.dir,
+        targets: stage.targets,
+        validate: (targets) => {
+          for (const target of targets) assertPngSize(target, DESKTOP);
+        },
+        record,
+        fs: failingFs,
+      }),
+    (error) => error === failure,
+  );
+
+  for (const target of stage.targets) {
+    assert.equal(readFileSync(target.final, 'utf8'), `old ${target.name}`);
+  }
+  assert.equal(readFileSync(recordFile, 'utf8'), 'old record\n');
+  assert.equal(existsSync(path.join(stage.dir, 'previous')), false);
+  assert.equal(existsSync(record.staged), false);
+  assert.equal(existsSync(record.backup), false);
+  removeScreenshotStage(stage.dir);
+  assert.deepEqual(readdirSync(root).sort(), ['capture-environment.json', 'screenshots']);
+  assert.deepEqual(readdirSync(shotsDir).sort(), ['board.png', 'help.png']);
+});
+
+test('a validation failure discards the staged record without touching either side', (t) => {
+  const { root, shotsDir } = fixture(t);
+  const recordFile = path.join(root, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  const stage = createScreenshotStage({
+    shotsDir,
+    targets: targetsFor(shotsDir, ['board']),
+  });
+  writeFileSync(stage.targets[0].staged, fakePng(1, 1));
+  writeFileSync(stage.targets[0].final, 'old board');
+  writeFileSync(recordFile, 'old record\n');
+  const record = stageApprovedEnvironment(loaded.record, { file: recordFile });
+
+  assert.throws(
+    () =>
+      commitScreenshots({
+        stageDir: stage.dir,
+        targets: stage.targets,
+        validate: (targets) => {
+          for (const target of targets) assertPngSize(target, DESKTOP);
+        },
+        record,
+      }),
+    /has the wrong size/,
+  );
+
+  assert.equal(readFileSync(stage.targets[0].final, 'utf8'), 'old board');
+  assert.equal(readFileSync(recordFile, 'utf8'), 'old record\n');
+  assert.equal(existsSync(record.staged), false);
+  assert.equal(existsSync(record.backup), false);
+  assert.equal(existsSync(path.join(stage.dir, 'previous')), false);
+  removeScreenshotStage(stage.dir);
+});
+
+test('a failed missing-record bootstrap restores images and removes the new record', (t) => {
+  const { root, shotsDir } = fixture(t);
+  const recordFile = path.join(root, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  const stage = createScreenshotStage({
+    shotsDir,
+    targets: targetsFor(shotsDir, ['board', 'help']),
+  });
+  for (const target of stage.targets) {
+    writeFileSync(target.staged, fakePng(DESKTOP.width, DESKTOP.height, 0x55));
+    writeFileSync(target.final, `old ${target.name}`);
+  }
+  const record = stageApprovedEnvironment(loaded.record, { file: recordFile });
+  assert.equal(record.hadPrevious, false);
+  const failure = new Error('simulated bootstrap record failure');
+  const failingFs = {
+    existsSync,
+    mkdirSync,
+    rmSync,
+    renameSync(from, to) {
+      if (to === recordFile) throw failure;
+      return renameSync(from, to);
+    },
+  };
+
+  assert.throws(
+    () =>
+      commitScreenshots({
+        stageDir: stage.dir,
+        targets: stage.targets,
+        validate: (targets) => {
+          for (const target of targets) assertPngSize(target, DESKTOP);
+        },
+        record,
+        fs: failingFs,
+      }),
+    (error) => error === failure,
+  );
+
+  for (const target of stage.targets) {
+    assert.equal(readFileSync(target.final, 'utf8'), `old ${target.name}`);
+  }
+  assert.equal(existsSync(recordFile), false);
+  assert.equal(existsSync(record.staged), false);
+  assert.equal(existsSync(record.backup), false);
+  assert.equal(existsSync(path.join(stage.dir, 'previous')), false);
+  removeScreenshotStage(stage.dir);
+  assert.deepEqual(readdirSync(root).sort(), ['screenshots']);
+  assert.deepEqual(readdirSync(shotsDir).sort(), ['board.png', 'help.png']);
+});
+
+test('a rollback failure keeps the original record publish error and attaches rollbackError', (t) => {
+  const { shotsDir, root } = fixture(t);
+  const recordFile = path.join(root, 'capture-environment.json');
+  const loaded = loadApprovedEnvironment();
+  assert.equal(loaded.ok, true);
+  const stage = createScreenshotStage({
+    shotsDir,
+    targets: targetsFor(shotsDir, ['board']),
+  });
+  const target = stage.targets[0];
+  writeFileSync(target.staged, fakePng(DESKTOP.width, DESKTOP.height, 0x66));
+  writeFileSync(target.final, 'old board');
+  writeFileSync(recordFile, 'old record\n');
+  const record = stageApprovedEnvironment(loaded.record, { file: recordFile });
+  const publishFailure = new Error('simulated record failure');
+  const rollbackFailure = new Error('simulated rollback failure');
+  let publishFailed = false;
+  const failingFs = {
+    existsSync,
+    mkdirSync,
+    rmSync,
+    renameSync(from, to) {
+      if (!publishFailed && to === recordFile) {
+        publishFailed = true;
+        throw publishFailure;
+      }
+      if (publishFailed && to === target.final) throw rollbackFailure;
+      return renameSync(from, to);
+    },
+  };
+
+  assert.throws(
+    () =>
+      commitScreenshots({
+        stageDir: stage.dir,
+        targets: stage.targets,
+        validate: (targets) => {
+          for (const target of targets) assertPngSize(target, DESKTOP);
+        },
+        record,
+        fs: failingFs,
+      }),
+    (error) => {
+      assert.equal(error, publishFailure);
+      assert.equal(error.rollbackError, rollbackFailure);
+      return true;
+    },
+  );
+  removeScreenshotStage(stage.dir);
 });
 
 test('hash comparison reports unchanged, changed, and new captures', (t) => {

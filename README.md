@@ -168,9 +168,13 @@ refresh of the committed images. Rerun with `--allow-missing-puppeteer` only whe
 mean to skip: it prints each image's timestamp so a stale capture stays visible.
 
 Every capture is written to a hidden staging directory under `docs/screenshots/`, then
-checked for the expected dimensions. Only after all eleven images pass does the script
-replace the committed files; a failure or interrupt before that point leaves the old
-images untouched, and a failure during the replace restores the previous set.
+checked for the expected dimensions. An `--accept-environment-change` run also validates,
+serializes, and stages the approved record beside the record file and backs up the
+previous record before either committed side moves. Only after all eleven images pass
+does the script replace the committed files and record in one synchronous
+rename/rollback transaction; a failure or interrupt before that point leaves the old
+images and record untouched, and a failure during the replace restores the previous pair
+and removes the staged temp files.
 
 The clean-host proof runs from the `deploy/screenshot-smoke-workflow.yml` source template,
 published byte-for-byte to `.github/workflows/screenshot-smoke.yml` with a
@@ -230,9 +234,10 @@ pinned install command, archive URL and SHA-256, required font packages, and the
 opt-ins, then refuses to capture or publish anything. The suggested accept command is
 runnable as printed: it carries both archive flags when the Chrome version, platform, or
 architecture changed, and stays plain for a same-build change.
-`--accept-environment-change` is the deliberate opt-in: it recaptures and publishes every
-image in one run and only then rewrites the record, so a failed run cannot leave a
-fingerprint that describes unpublished images. A changed Chrome version, platform, or
+`--accept-environment-change` is the deliberate opt-in: it recaptures every image, stages
+the record before publication, and publishes the new image set and record together in one
+synchronous rollback transaction, so a failed run cannot leave images whose record is
+missing or stale. A changed Chrome version, platform, or
 architecture also needs `--chrome-archive-revision=<digits>` and
 `--chrome-archive-sha256=<64 lowercase hex>`; the revision comes from Chrome for Testing's
 known-good-versions JSON and the checksum from `sha256sum` on the downloaded archive.
@@ -1224,8 +1229,9 @@ install helper, archive URL/checksum, and host font packages.
 Run `node scripts/screenshots.mjs --check-unchanged`
 before committing a refresh; it captures and validates without writing and exits non-zero
 on any difference. Treat a non-zero result as environment drift, not automatically a bug.
-A deliberate environment change uses `--accept-environment-change`, which republishes
-every image and rewrites the record in that order; a changed Chrome version, platform, or
+A deliberate environment change uses `--accept-environment-change`, which stages the
+record, then republishes every image and publishes the record in one synchronous
+transaction; a changed Chrome version, platform, or
 architecture also needs `--chrome-archive-revision` and `--chrome-archive-sha256`, and the
 README's pinned URL/checksum must be updated. Otherwise recapture every image in one run
 and include the printed environment in the change description.

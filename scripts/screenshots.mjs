@@ -28,10 +28,11 @@
 // family/arch, viewport, locale/timezone, font family, or flag set
 // refuses the run before anything is captured and names every differing field,
 // including the pinned archive URL and checksum. --accept-environment-change is
-// the deliberate opt-in: it captures and republishes every image and then
-// rewrites the record, in that order. A changed Chrome build, platform, or
-// architecture must also pass --chrome-archive-revision and
-// --chrome-archive-sha256 so the record never inherits a stale checksum.
+// the deliberate opt-in: it captures, validates, and stages the record before
+// republishing every image, then publishes both in one synchronous transaction
+// with rollback. A changed Chrome build, platform, or architecture must also
+// pass --chrome-archive-revision and --chrome-archive-sha256 so the record never
+// inherits a stale checksum.
 //
 // Every run then reports whether each staged PNG is unchanged, changed, or new
 // against the committed file. --check-unchanged writes nothing and exits
@@ -45,8 +46,9 @@
 // Captures go to a throwaway .staging-* directory under the destination
 // directory (docs/screenshots normally, --output-dir in verification mode). The
 // committed PNGs are replaced only after every image is captured and its size
-// is validated; a failure before or during that publish leaves the old set intact.
-// A hard kill skips cleanup, so before capturing the script removes stale
+// is validated; an accept run also stages the approved record first so the
+// images and record publish or roll back together. A hard kill skips cleanup,
+// so before capturing the script removes stale
 // .staging-* directories older than an hour. The age gate keeps a live run's
 // artifacts out of the sweep.
 //
@@ -112,7 +114,7 @@ import {
   loadApprovedEnvironment,
   readHostExtras,
   resolveCaptureChrome,
-  writeApprovedEnvironment,
+  stageApprovedEnvironment,
 } from './e2e/capture-chrome.mjs';
 import {
   assertScreenshotTerminalPins,
@@ -2115,10 +2117,20 @@ try {
         console.log('screenshots: nothing was written (--check-unchanged).');
       }
     } else {
+      const rewriteEnvironment =
+        guard.acceptEnvironmentChange &&
+        !(approvedRecord && outcome.mismatches.length === 0);
+      // Stage the record before touching either committed side: a failed
+      // capture can never leave a record for images it did not publish, and a
+      // record failure now leaves the previous image set and record together.
+      const stagedEnvironment = rewriteEnvironment
+        ? stageApprovedEnvironment(outcome.fingerprint)
+        : null;
       commitScreenshots({
         stageDir: stage.dir,
         targets,
         validate: validateStaged,
+        record: stagedEnvironment,
       });
       for (const shot of COMMITTED_SHOTS) {
         if (captureOutputDir) {
@@ -2130,15 +2142,12 @@ try {
       if (captureOutputDir) {
         console.log('screenshots: verification capture wrote nothing to docs/screenshots');
       }
-      // The record follows the image commit: a failed capture can never leave a
-      // fingerprint that describes images nobody published.
       if (guard.acceptEnvironmentChange) {
-        if (approvedRecord && outcome.mismatches.length === 0) {
+        if (!rewriteEnvironment) {
           console.log(
             `screenshots: ${CAPTURE_ENVIRONMENT_FILE_LABEL} already matches this environment`,
           );
         } else {
-          writeApprovedEnvironment(outcome.fingerprint);
           console.log(`updated ${path.relative(root, DEFAULT_ENVIRONMENT_FILE)}`);
           console.log(
             '  update README.md with the new pinned archive URL, revision, and sha256 before committing',

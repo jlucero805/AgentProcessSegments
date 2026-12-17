@@ -4616,7 +4616,8 @@ recaptured once for each bundle, as predicted here. D177 added the pinned archiv
 checksum, D180 extended the font probe from the brand title to every captured route, so
 the record's `fonts` field is the exact family union rather than the host fallback, and
 D182 narrowed the recorded package to `fonts-dejavu-core` because no captured family uses
-DejaVu Sans Mono.
+DejaVu Sans Mono. D191 later staged the record and published it atomically with the image
+set instead of rewriting it only after the images committed.
 
 ## D176. The SPA bundles Inter, so screenshot text no longer uses a host font
 
@@ -5205,3 +5206,39 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. Screenshot images and approved record publish as one staged transaction
+
+**Context.** `--accept-environment-change` called `commitScreenshots()` and only then
+`writeApprovedEnvironment()`, so a record serialization, temp-write, or rename failure
+left the new PNG set committed with a missing or stale fingerprint.
+`writeApprovedEnvironment()` also left its `${file}.tmp` behind when the initial write
+failed. The record and the images live in different directories, so a single rename
+cannot cover both.
+
+**Decision.** Before the publish block touches either committed side,
+`scripts/e2e/capture-chrome.mjs` validates and serializes the record, writes
+`${file}.tmp` beside it, and copies any existing record to `${file}.previous` without
+removing it; `stageApprovedEnvironment()` returns those paths.
+`scripts/e2e/screenshot-output.mjs` accepts that staged record in
+`commitScreenshots()`/`publishScreenshots()` and publishes staged images and the record
+in one synchronous transaction: images back up into the staging directory's `previous/`,
+the record is replaced atomically by renaming its temp over the final path, and any
+thrown failure restores the previous images and previous record (or removes a
+bootstrapped record) before rethrowing the original error, with `rollbackError` attached
+if rollback also fails. `writeApprovedEnvironment()` remains the standalone wrapper over
+the same stage/publish helpers and cleans up its temp on write and rename failures.
+Staging still happens only on an accept run that will rewrite the record, after a
+successful capture and hash report.
+
+**Alternatives.** Publishing the record first was rejected because a failed image commit
+would leave a record describing unpublished images. Renaming the old record aside before
+publishing was rejected because it opens a missing-record crash window that the existing
+atomic rename avoids. A cross-directory journal or recovery service was rejected as
+unneeded for normal synchronous write failures; hard-kill recovery remains the existing
+staging sweep.
+
+**Cost.** Each accept run makes one extra small backup copy of the record. A hard kill
+inside the synchronous transaction can still leave backups or a partially replaced image
+set, as before; normal write/rename failures restore both sides and leave no staged temp
+or backup files. The record schema, CLI flags, and committed images are unchanged.

@@ -369,8 +369,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `scripts/e2e/capture-environment.json`; a mismatch refuses the run before the first
   shot and names each expected/actual value, the pinned install command, the verified
   archive install helper, the archive URL and checksum, and the required font packages,
-  while `--accept-environment-change` republishes every image and then rewrites the
-  record. The verified helper reads `scripts/e2e/capture-environment.json` and passes the
+  while `--accept-environment-change` stages the record before republishing every image
+  and publishes both in one synchronous transaction. The verified helper reads
+  `scripts/e2e/capture-environment.json` and passes the
   recorded archive SHA-256 to `@puppeteer/browsers`; a mismatch fails with the expected
   and actual hashes, while a warm cache is reported as a reuse rather than a fresh proof.
   Its opt-in `--verify` mode downloads the archive into a fresh throwaway Puppeteer cache
@@ -582,9 +583,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   `APS_SCREENSHOT_CHROME_PATH`,
   and refuses to capture or publish when the Chrome build, OS family/arch, viewport,
   locale/timezone, exact font family union, or flags differ from the record;
-  `--accept-environment-change` is the deliberate opt-in that republishes every image and
-  then rewrites the record. Keep the record free of host names, paths, and
-  identifiers, and never add the browser or fonts to `package.json`.
+  `--accept-environment-change` is the deliberate opt-in that stages the record before
+  republishing every image and publishes both together. Keep the record free of host
+  names, paths, and identifiers, and never add the browser or fonts to `package.json`.
 - **The UI proofs assert structure, not copy.** `scripts/ui-smoke.mjs` locates
   elements through `data-testid` hooks, accessible `aria-label`s, and Help `data-slug`s;
   `scripts/ui-smoke.test.mjs` fails when one it uses is missing from `src/web/src` or
@@ -610,8 +611,9 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
   terminal's `Phase` union and view literals, and `ClarifyChat` may render only as its
   fallback. It captures
   every page into `docs/screenshots/.staging-*`,
-  validates the staged PNG dimensions, and only then replaces the committed images with
-  a synchronous rename/rollback transaction. Before every shot it loads and waits for
+  validates the staged PNG dimensions, and only then replaces the committed images (plus
+  a staged approved-environment record when accepting a change) with a synchronous
+  rename/rollback transaction. Before every shot it loads and waits for
   every declared bundled face
   (`scripts/e2e/screenshot-fonts.mjs`), then blurs the active
   element, clears the selection, and disables carets, animations, and transitions through

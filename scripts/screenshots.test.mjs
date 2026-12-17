@@ -339,18 +339,40 @@ test('screenshots capture resolves the pinned browser and passes its executableP
   assert.ok(executableIndex > launchIndex, 'the launch must use the resolved executable');
 });
 
-test('screenshots capture rewrites the record only after a successful publish', () => {
+test('screenshots capture stages the record before publishing both in one transaction', () => {
   const source = readFileSync(script, 'utf8');
 
-  assert.match(source, /writeApprovedEnvironment\(outcome\.fingerprint\)/);
+  assert.doesNotMatch(
+    source,
+    /writeApprovedEnvironment/,
+    'the accept path must publish the record through the shared transaction, not separately',
+  );
+  assert.match(source, /stageApprovedEnvironment\(outcome\.fingerprint\)/);
+  assert.match(source, /record: stagedEnvironment/);
   assert.match(source, /CAPTURE_ENVIRONMENT_FILE_LABEL/);
+  assert.match(
+    source,
+    /const rewriteEnvironment =\s*guard\.acceptEnvironmentChange &&\s*!\(approvedRecord && outcome\.mismatches\.length === 0\);/,
+    'only an accept run that actually changes the record may stage it',
+  );
 
+  const tryIndex = source.indexOf('try {\n  const outcome = await Promise.race');
+  const compareIndex = source.indexOf('compareScreenshotHashes({ targets })');
+  const checkIndex = source.indexOf('if (guard.checkUnchanged)');
+  const stageIndex = source.indexOf('stageApprovedEnvironment(outcome.fingerprint)');
   const commitIndex = source.indexOf('commitScreenshots({');
   const wroteIndex = source.indexOf('for (const shot of COMMITTED_SHOTS)');
-  const writeIndex = source.indexOf('writeApprovedEnvironment(outcome.fingerprint)');
+  const catchIndex = source.indexOf('} catch (error) {', commitIndex);
+  const exitIndex = source.indexOf('process.exitCode = 1;', catchIndex);
+  assert.ok(tryIndex >= 0, 'the publish path must stay inside the top-level try');
+  assert.ok(compareIndex > tryIndex && compareIndex < stageIndex, 'hash reporting precedes staging');
+  assert.ok(checkIndex > compareIndex && checkIndex < stageIndex, 'check-only runs stage nothing');
+  assert.ok(stageIndex > 0, 'the accept path must stage the record');
+  assert.ok(stageIndex < commitIndex, 'record staging must precede the image publication');
   assert.ok(commitIndex > 0, 'the capture must publish through commitScreenshots');
-  assert.ok(wroteIndex > commitIndex, 'the wrote lines follow the publish');
-  assert.ok(writeIndex > wroteIndex, 'the record write follows the published image set');
+  assert.ok(wroteIndex > commitIndex, 'the wrote lines follow the combined publish');
+  assert.ok(catchIndex > commitIndex, 'the combined publish must throw to the top-level catch');
+  assert.ok(exitIndex > catchIndex, 'a publish failure must exit non-zero');
 });
 
 function appBoardColumns() {

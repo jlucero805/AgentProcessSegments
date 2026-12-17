@@ -7,7 +7,14 @@
 // environment module that touches the filesystem or spawns a command, and it
 // imports @puppeteer/browsers lazily so its tests never load a browser.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,7 +40,7 @@ export const CHROME_PATH_ENV = 'APS_SCREENSHOT_CHROME_PATH';
 export const CAPTURE_FONT_PACKAGES = Object.freeze([]);
 
 const OS_RELEASE_FILE = '/etc/os-release';
-const defaultFs = Object.freeze({ writeFileSync, renameSync, rmSync });
+const defaultFs = Object.freeze({ copyFileSync, writeFileSync, renameSync, rmSync });
 const require = createRequire(import.meta.url);
 
 function isNonEmptyString(value) {
@@ -123,24 +130,77 @@ export function loadApprovedEnvironment({ file = DEFAULT_ENVIRONMENT_FILE, readF
   }
 }
 
+/**
+ * Validate and stage a record beside the committed file without touching the
+ * committed record. A previous record is copied aside so a combined publish can
+ * restore it if a later rename fails. The caller owns the returned staged paths
+ * and must either publish or discard them.
+ */
+export function stageApprovedEnvironment(
+  record,
+  { file = DEFAULT_ENVIRONMENT_FILE, fs = defaultFs } = {},
+) {
+  const text = serializeCaptureEnvironmentRecord(record);
+  const staged = {
+    file,
+    staged: `${file}.tmp`,
+    backup: `${file}.previous`,
+    hadPrevious: false,
+  };
+  try {
+    fs.writeFileSync(staged.staged, text);
+    try {
+      fs.copyFileSync(file, staged.backup);
+      staged.hadPrevious = true;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  } catch (error) {
+    discardStagedEnvironment(staged, { fs });
+    throw error;
+  }
+  return staged;
+}
+
+/** Best-effort removal of a staged record temp and its previous-record backup. */
+export function discardStagedEnvironment(staged, { fs = defaultFs } = {}) {
+  if (!staged) return;
+  for (const file of [staged.staged, staged.backup]) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      // Leave the original failure as the one the operator sees.
+    }
+  }
+}
+
+/**
+ * Replace the committed record with its staged temp using an atomic rename.
+ * The backup is removed after success; on failure the staged paths are cleaned
+ * up and the original error propagates.
+ */
+export function publishStagedEnvironment(staged, { fs = defaultFs } = {}) {
+  try {
+    fs.renameSync(staged.staged, staged.file);
+  } catch (error) {
+    discardStagedEnvironment(staged, { fs });
+    throw error;
+  }
+  try {
+    fs.rmSync(staged.backup, { force: true });
+  } catch {
+    // The committed record is already published; a stale backup is not worth
+    // masking the successful replace.
+  }
+}
+
 /** Replace the committed record atomically so a crash cannot truncate it. */
 export function writeApprovedEnvironment(
   record,
   { file = DEFAULT_ENVIRONMENT_FILE, fs = defaultFs } = {},
 ) {
-  const text = serializeCaptureEnvironmentRecord(record);
-  const temporary = `${file}.tmp`;
-  fs.writeFileSync(temporary, text);
-  try {
-    fs.renameSync(temporary, file);
-  } catch (error) {
-    try {
-      fs.rmSync(temporary, { force: true });
-    } catch {
-      // Leave the original error as the failure the operator sees.
-    }
-    throw error;
-  }
+  const staged = stageApprovedEnvironment(record, { file, fs });
+  publishStagedEnvironment(staged, { fs });
 }
 
 /**

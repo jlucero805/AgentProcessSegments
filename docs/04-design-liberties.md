@@ -214,15 +214,20 @@ loopback/trusted-tunnel boundary.
 
 ## 14. Cell concurrency and model defaults over per-segment settings
 
-**Chosen.** `max_concurrent` (default 3), `model`, and `effort` live on the cell, not on
-each process segment. The engine falls back to them when a request leaves model/effort
-empty; a request override wins. The master checks `working` count before starting turns.
+**Chosen.** `max_concurrent` (default 3), `model`, and `effort` defaults live on the
+cell, not on each process segment. The engine falls back to them when a request leaves
+model/effort empty; a request override wins. The master checks `working` count before
+starting turns. Concurrency is also capped per segment: each segment carries an optional
+`maxConcurrent` (`null` inherits the cell cap; Merge defaults to `1`), and the master
+enforces segment caps in addition to the cell cap (§17, D33).
 
 **Alternative.** Per-segment model/effort/concurrency.
 
 **Why.** Most operators change a cell’s risk posture as a whole, and a request-level
 override already exists. Cost: a cell cannot run Plan on a cheaper model than Implement
-without a request override; per-segment limits are future work if that becomes common.
+without a request override; per-segment model/effort defaults are future work if that
+becomes common, while per-segment concurrency is already implemented via `maxConcurrent`
+(§17, D33).
 
 ## 15. Error-only disk logging
 

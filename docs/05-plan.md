@@ -26,7 +26,8 @@ prompt libraries, and semantic KB retrieval.
   `APS_CONFIG`), zod-validated defaults, `GET/PATCH /api/config`, and a Config page.
 - [x] **4. Cell masters** — scheduler with configurable interval (default 5 min),
   idle threshold, prod prompt, auto-review marker, per-cell enable toggles, event log,
-  manual "run now", and a Master page section.
+  manual "run now", global settings on the Config page, and a cell-scoped Cell master
+  drawer.
 - [x] **5. Tests and docs** — unit/HTTP/web coverage, browser smoke on mobile viewport,
   status/decision/plan updates.
 
@@ -98,15 +99,19 @@ Every interval (default 5 minutes), for each enabled cell:
 4. If `autoReview` is on and the prod turn's final agent text contains
    `READY FOR REVIEW`, transition `dispatch → review`.
 
-Cells get `master_enabled` (default 1). Masters exist only for cells: requests without a
-cell stay manual until assigned. A per-cell cadence override is future work; the cadence
-is global for now.
+Cells get `master_enabled` (default 1) and an optional `master_interval_minutes`.
+Masters exist only for cells: requests without a cell stay manual until assigned. The
+scheduler uses a cell's interval when set and otherwise falls back to the global
+`master.intervalMinutes` cadence (see per-cell master runtime, item 23).
 
 Endpoints: `GET /api/master/status` (last run, next run, counts),
 `POST /api/master/run?cellId=…` (one cell cycle now),
 `GET /api/master/events?cellId=…&limit=…`.
-The Master page shows the switch, cadence, event log, and per-cell switches; the Cell
-master drawer owns the per-cell manual run and chat.
+The Config page shows the global master switch, interval/prompt template, master
+activity/event log, and per-cell switches. The cell-scoped Cell master drawer
+(`src/web/src/MasterDetail.tsx`, opened from the sidebar and restored with `?master=1`)
+owns the selected cell's status, prompts, activity, manual run, and chat. There is no
+standalone Master page.
 
 Safety: master turns are ordinary request turns, one at a time per request; terminal
 states dispose the session as before; disabling the master stops scheduling immediately.

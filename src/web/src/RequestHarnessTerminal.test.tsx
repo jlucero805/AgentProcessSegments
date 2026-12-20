@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MONO_FONT_SIZE, MONO_FONT_STACK, MONO_LINE_HEIGHT } from './fonts';
 import { RequestHarnessTerminal } from './RequestHarnessTerminal';
 import { jsonResponse } from './test/fixtures';
+import { waitForUi } from './test/waitFor';
 import type { TranscriptMsg } from './types';
 
 const xtermMock = vi.hoisted(() => ({
@@ -95,14 +96,61 @@ function ensureResponse(id = 'harness-1'): Response {
   return jsonResponse({ session: session(id), created: true, sessions: [session(id)] });
 }
 
-function stubFetch(handler: (url: string, init?: RequestInit) => Response | undefined) {
-  const calls: Array<{ url: string; method: string }> = [];
+function rejectOnAbort<T>(
+  result: T | Promise<T>,
+  signal: AbortSignal | null | undefined,
+): Promise<T> {
+  if (!signal) return Promise.resolve(result);
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    const abort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    if (signal.aborted) {
+      abort();
+      return;
+    }
+    signal.addEventListener('abort', abort, { once: true });
+    Promise.resolve(result).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
+
+function stubFetch(
+  handler: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined,
+  options: { abortable?: boolean } = {},
+) {
+  const calls: Array<{ url: string; method: string; signal: AbortSignal | null | undefined }> = [];
+  const abortable = options.abortable ?? true;
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      calls.push({ url, method: init?.method ?? 'GET' });
-      return handler(url, init) ?? jsonResponse({ error: 'not_found' }, 404);
+      const signal = init?.signal;
+      calls.push({ url, method: init?.method ?? 'GET', signal });
+      let result: Response | Promise<Response>;
+      try {
+        result = handler(url, init) ?? jsonResponse({ error: 'not_found' }, 404);
+      } catch (error) {
+        result = Promise.reject(error);
+      }
+      return abortable ? rejectOnAbort(result, signal) : Promise.resolve(result);
     }),
   );
   return calls;
@@ -775,6 +823,389 @@ describe('RequestHarnessTerminal', () => {
 
     expect(screen.getByText(/Master is working/i)).toBeInTheDocument();
     expect(screen.getByTestId('fallback-chat')).toBeInTheDocument();
+  });
+
+  it('aborts a superseded busy poll and applies only the newest status', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const pending: Array<{
+      signal: AbortSignal | null | undefined;
+      respond: (status: Record<string, unknown>) => void;
+    }> = [];
+    stubFetch(
+      (url, init) => {
+        if (url.endsWith('/harness-terminal/ensure')) {
+          return jsonResponse({ error: 'session_busy', message: 'The master is working.' }, 409);
+        }
+        if (url.endsWith('/harness-terminal')) {
+          return new Promise<Response>((resolve) => {
+            pending.push({
+              signal: init?.signal,
+              respond: (status) => resolve(jsonResponse(status)),
+            });
+          });
+        }
+        return undefined;
+      },
+      { abortable: true },
+    );
+    const onBranch = vi.fn();
+    renderPane(undefined, null, onBranch);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(/Master is working/i)).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await waitForUi(() => expect(pending).toHaveLength(2));
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    expect(pending[1]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onBranch).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pending[1]?.respond({
+        available: true,
+        owner: 'master',
+        humanHeld: false,
+        session: session(),
+        agentStatus: 'working',
+        branch: 'aps/new',
+      });
+      await Promise.resolve();
+    });
+    await waitForUi(() => expect(onBranch).toHaveBeenCalledWith('aps/new'));
+
+    await act(async () => {
+      pending[0]?.respond({
+        available: true,
+        owner: 'master',
+        humanHeld: false,
+        session: session(),
+        agentStatus: 'working',
+        branch: 'aps/late',
+      });
+      await Promise.resolve();
+    });
+    expect(onBranch).not.toHaveBeenCalledWith('aps/late');
+  });
+
+  it('aborts the busy poll on unmount and ignores a late non-cooperative response', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const pending: Array<{ respond: (status: Record<string, unknown>) => void }> = [];
+    const calls = stubFetch(
+      (url) => {
+        if (url.endsWith('/harness-terminal/ensure')) {
+          return jsonResponse({ error: 'session_busy', message: 'The master is working.' }, 409);
+        }
+        if (url.endsWith('/harness-terminal')) {
+          return new Promise<Response>((resolve) => {
+            pending.push({ respond: (status) => resolve(jsonResponse(status)) });
+          });
+        }
+        return undefined;
+      },
+      { abortable: false },
+    );
+    const onBranch = vi.fn();
+    const view = renderPane(undefined, null, onBranch);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    const statusCall = calls.find(
+      (call) => call.url.endsWith('/harness-terminal') && call.method === 'GET',
+    );
+    expect(statusCall?.signal?.aborted).toBe(false);
+
+    view.unmount();
+    expect(statusCall?.signal?.aborted).toBe(true);
+    await act(async () => {
+      pending[0]?.respond({
+        available: true,
+        owner: 'master',
+        humanHeld: false,
+        session: session(),
+        agentStatus: 'working',
+        branch: 'aps/late',
+      });
+      await Promise.resolve();
+    });
+    expect(onBranch).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps polling after a transient busy-poll failure', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let statusCalls = 0;
+    stubFetch(
+      (url) => {
+        if (url.endsWith('/harness-terminal/ensure')) {
+          return jsonResponse({ error: 'session_busy', message: 'The master is working.' }, 409);
+        }
+        if (url.endsWith('/harness-terminal')) {
+          statusCalls += 1;
+          if (statusCalls === 1) return jsonResponse({ error: 'restarting' }, 500);
+          return jsonResponse({
+            available: true,
+            owner: 'master',
+            humanHeld: false,
+            session: session(),
+            agentStatus: 'working',
+            branch: 'aps/after',
+          });
+        }
+        return undefined;
+      },
+      { abortable: true },
+    );
+    const onBranch = vi.fn();
+    renderPane(undefined, null, onBranch);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+      await Promise.resolve();
+    });
+    expect(statusCalls).toBe(1);
+    expect(onBranch).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+      await Promise.resolve();
+    });
+    await waitForUi(() => expect(onBranch).toHaveBeenCalledWith('aps/after'));
+    expect(statusCalls).toBe(2);
+  });
+
+  it('aborts a post-ensure status read on request change and ignores its late result', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let ensures = 0;
+    const statusRequests: Array<{
+      signal: AbortSignal | null | undefined;
+      respond: (status: Record<string, unknown>) => void;
+    }> = [];
+    stubFetch(
+      (url, init) => {
+        if (url.endsWith('/harness-terminal/ensure')) {
+          ensures += 1;
+          return ensureResponse(ensures === 1 ? 'harness-1' : 'harness-2');
+        }
+        if (url.endsWith('/harness-terminal')) {
+          return new Promise<Response>((resolve) => {
+            statusRequests.push({
+              signal: init?.signal,
+              respond: (status) => resolve(jsonResponse(status)),
+            });
+          });
+        }
+        return undefined;
+      },
+      { abortable: false },
+    );
+    const onBranch = vi.fn();
+    const onError = vi.fn();
+    const { rerender } = render(
+      <RequestHarnessTerminal
+        requestId="req-1"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch={null}
+        onBranch={onBranch}
+        onError={onError}
+      />,
+    );
+    await waitFor(() => expect(statusRequests).toHaveLength(1));
+    expect(statusRequests[0]?.signal?.aborted).toBe(false);
+
+    rerender(
+      <RequestHarnessTerminal
+        requestId="req-2"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch={null}
+        onBranch={onBranch}
+        onError={onError}
+      />,
+    );
+    expect(statusRequests[0]?.signal?.aborted).toBe(true);
+    await waitFor(() => expect(statusRequests).toHaveLength(2));
+    expect(statusRequests[1]?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      statusRequests[0]?.respond({
+        available: true,
+        owner: 'human',
+        humanHeld: false,
+        session: session('harness-1'),
+        agentStatus: 'idle',
+        branch: 'aps/old',
+      });
+      await Promise.resolve();
+    });
+    expect(onBranch).not.toHaveBeenCalledWith('aps/old');
+
+    await act(async () => {
+      statusRequests[1]?.respond({
+        available: true,
+        owner: 'human',
+        humanHeld: false,
+        session: session('harness-2'),
+        agentStatus: 'idle',
+        branch: 'aps/new',
+      });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(onBranch).toHaveBeenCalledWith('aps/new'));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('aborts the post-ensure status read on unmount and ignores a late failure', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const pending: Array<{
+      signal: AbortSignal | null | undefined;
+      reject: (error: unknown) => void;
+    }> = [];
+    stubFetch(
+      (url, init) => {
+        if (url.endsWith('/harness-terminal/ensure')) return ensureResponse();
+        if (url.endsWith('/harness-terminal')) {
+          return new Promise<Response>((_resolve, reject) => {
+            pending.push({ signal: init?.signal, reject });
+          });
+        }
+        return undefined;
+      },
+      { abortable: false },
+    );
+    const onBranch = vi.fn();
+    const onError = vi.fn();
+    const view = render(
+      <RequestHarnessTerminal
+        requestId="req-1"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch={null}
+        onBranch={onBranch}
+        onError={onError}
+      />,
+    );
+    await waitFor(() => expect(pending).toHaveLength(1));
+    view.unmount();
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      pending[0]?.reject(new Error('late failure'));
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(onBranch).not.toHaveBeenCalled();
+  });
+
+  it('aborts the onExit status read on request change and does not apply stale state', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let ensures = 0;
+    let statusCalls = 0;
+    const exitRequests: Array<{
+      signal: AbortSignal | null | undefined;
+      reject: (error: unknown) => void;
+    }> = [];
+    stubFetch(
+      (url, init) => {
+        if (url.endsWith('/harness-terminal/ensure')) {
+          ensures += 1;
+          return ensureResponse(ensures === 1 ? 'harness-1' : 'harness-2');
+        }
+        if (url.endsWith('/harness-terminal')) {
+          statusCalls += 1;
+          if (statusCalls === 1) {
+            return jsonResponse({
+              available: true,
+              owner: 'human',
+              humanHeld: false,
+              session: session('harness-1'),
+              agentStatus: 'idle',
+              branch: 'aps/initial',
+            });
+          }
+          if (statusCalls === 2) {
+            return new Promise<Response>((_resolve, reject) => {
+              exitRequests.push({ signal: init?.signal, reject });
+            });
+          }
+          return jsonResponse({
+            available: true,
+            owner: 'human',
+            humanHeld: false,
+            session: session('harness-2'),
+            agentStatus: 'idle',
+            branch: 'aps/new',
+          });
+        }
+        return undefined;
+      },
+      { abortable: false },
+    );
+    const onBranch = vi.fn();
+    const onError = vi.fn();
+    const { rerender } = render(
+      <RequestHarnessTerminal
+        requestId="req-1"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch={null}
+        onBranch={onBranch}
+        onError={onError}
+      />,
+    );
+    await waitFor(() => expect(onBranch).toHaveBeenCalledWith('aps/initial'));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.instances[0]?.message({ t: 'exit', code: 0 }));
+    await waitFor(() => expect(exitRequests).toHaveLength(1));
+    expect(exitRequests[0]?.signal?.aborted).toBe(false);
+
+    rerender(
+      <RequestHarnessTerminal
+        requestId="req-2"
+        harnessLabel="OpenCode"
+        modelLabel="model-a"
+        effortLabel=""
+        branch={null}
+        onBranch={onBranch}
+        onError={onError}
+      />,
+    );
+    expect(exitRequests[0]?.signal?.aborted).toBe(true);
+    await waitFor(() => expect(onBranch).toHaveBeenCalledWith('aps/new'));
+    await waitFor(() =>
+      expect(screen.getByTestId('request-harness-terminal')).toHaveAttribute('data-phase', 'ready'),
+    );
+
+    await act(async () => {
+      exitRequests[0]?.reject(new Error('stale exit check'));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('request-harness-terminal')).toHaveAttribute('data-phase', 'ready');
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it('hides the fallback chat while the transcript is open and the terminal is unavailable', async () => {

@@ -134,37 +134,84 @@ function ensureResponse(sessions: TerminalSessionInfo[], created = false): Respo
 }
 
 interface FakeFetch {
-  calls: Array<{ url: string; method: string }>;
+  calls: Array<{ url: string; method: string; signal: AbortSignal | null | undefined }>;
 }
 
-function stubFetch(handlers: {
-  ensure?: () => Response | Promise<Response>;
-  create?: () => Response | Promise<Response>;
-  remove?: (url: string) => Response | Promise<Response>;
-  list?: () => Response | Promise<Response>;
-}): FakeFetch {
+function rejectOnAbort<T>(
+  result: T | Promise<T>,
+  signal: AbortSignal | null | undefined,
+): Promise<T> {
+  if (!signal) return Promise.resolve(result);
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    const abort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    if (signal.aborted) {
+      abort();
+      return;
+    }
+    signal.addEventListener('abort', abort, { once: true });
+    Promise.resolve(result).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
+
+function stubFetch(
+  handlers: {
+    ensure?: () => Response | Promise<Response>;
+    create?: () => Response | Promise<Response>;
+    remove?: (url: string) => Response | Promise<Response>;
+    list?: () => Response | Promise<Response>;
+  },
+  options: { abortable?: boolean } = {},
+): FakeFetch {
   const calls: FakeFetch['calls'] = [];
+  const abortable = options.abortable ?? true;
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      calls.push({ url, method });
-      if (url === '/api/terminals/ensure' && method === 'POST') {
-        return handlers.ensure
-          ? handlers.ensure()
-          : ensureResponse([session('created', 10)], true);
+      const signal = init?.signal;
+      calls.push({ url, method, signal });
+      let result: Response | Promise<Response>;
+      try {
+        if (url === '/api/terminals/ensure' && method === 'POST') {
+          result = handlers.ensure
+            ? handlers.ensure()
+            : ensureResponse([session('created', 10)], true);
+        } else if (url === '/api/terminals' && method === 'GET') {
+          result = handlers.list ? handlers.list() : jsonResponse([session()]);
+        } else if (url === '/api/terminals' && method === 'POST') {
+          result = handlers.create ? handlers.create() : jsonResponse(session('created', 10));
+        } else if (url.startsWith('/api/terminals/') && method === 'DELETE') {
+          result = handlers.remove
+            ? handlers.remove(url)
+            : new Response(null, { status: 204 });
+        } else {
+          result = jsonResponse([]);
+        }
+      } catch (error) {
+        result = Promise.reject(error);
       }
-      if (url === '/api/terminals' && method === 'GET') {
-        return handlers.list ? handlers.list() : jsonResponse([session()]);
-      }
-      if (url === '/api/terminals' && method === 'POST') {
-        return handlers.create ? handlers.create() : jsonResponse(session('created', 10));
-      }
-      if (url.startsWith('/api/terminals/') && method === 'DELETE') {
-        return handlers.remove ? handlers.remove(url) : new Response(null, { status: 204 });
-      }
-      return jsonResponse([]);
+      return abortable ? rejectOnAbort(result, signal) : Promise.resolve(result);
     }),
   );
   return { calls };
@@ -1373,6 +1420,105 @@ describe('TerminalPanel cross-tab sync', () => {
     expect(screen.getByTitle('/bin/bash · /tmp · pid 2')).toBeInTheDocument();
   });
 
+  it('aborts a superseded refresh and treats its AbortError silently', async () => {
+    const onError = vi.fn();
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const two = session('two', 2, { cwd: '/tmp/two' });
+    const pending: Array<{ resolve: (response: Response) => void }> = [];
+    const { calls } = stubFetch({
+      ensure: () => ensureResponse([one]),
+      list: () =>
+        new Promise<Response>((resolve) => {
+          pending.push({ resolve });
+        }),
+    });
+    renderPanel({ onError });
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    await act(async () => {
+      current().message({ t: 'ready', session: one });
+    });
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    const listCalls = () =>
+      calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET');
+    expect(listCalls()[0]?.signal?.aborted).toBe(false);
+
+    await remoteSessionsChanged();
+    await waitForUi(() => expect(pending).toHaveLength(2));
+    expect(listCalls()[0]?.signal?.aborted).toBe(true);
+    expect(listCalls()[1]?.signal?.aborted).toBe(false);
+    await flush();
+    expect(onError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pending[1]?.resolve(jsonResponse([one, two]));
+      await Promise.resolve();
+    });
+    await expectTab('/bin/bash · /tmp/two · pid 2');
+    expect(screen.getByTitle('/bin/bash · /tmp/one · pid 1')).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('ignores late abort-ignoring responses and reports only the newest refresh failure', async () => {
+    const onError = vi.fn();
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const pending: Array<{
+      resolve: (response: Response) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+    const { calls } = stubFetch(
+      {
+        ensure: () => ensureResponse([one]),
+        list: () =>
+          new Promise<Response>((resolve, reject) => {
+            pending.push({ resolve, reject });
+          }),
+      },
+      { abortable: false },
+    );
+    renderPanel({ onError });
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    await act(async () => {
+      current().message({ t: 'ready', session: one });
+    });
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      current().message({ t: 'ready', session: one });
+    });
+    await waitForUi(() => expect(pending).toHaveLength(2));
+    await act(async () => {
+      current().message({ t: 'ready', session: one });
+    });
+    await waitForUi(() => expect(pending).toHaveLength(3));
+
+    const listCalls = () =>
+      calls.filter((call) => call.url === '/api/terminals' && call.method === 'GET');
+    expect(listCalls()[0]?.signal?.aborted).toBe(true);
+    expect(listCalls()[1]?.signal?.aborted).toBe(true);
+    expect(listCalls()[2]?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      pending[0]?.reject(new Error('stale failure'));
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pending[1]?.resolve(jsonResponse([session('old', 9)]));
+      await Promise.resolve();
+    });
+    expect(screen.queryByTitle('/bin/bash · /tmp · pid 9')).not.toBeInTheDocument();
+
+    await act(async () => {
+      pending[2]?.reject(new Error('fresh failure'));
+      await Promise.resolve();
+    });
+    await waitForUi(() => expect(onError).toHaveBeenCalledWith('fresh failure'));
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(screen.getByTitle('/bin/bash · /tmp/one · pid 1')).toBeInTheDocument();
+  });
+
   it('keeps working when the sync write throws', async () => {
     const onError = vi.fn();
     stubFetch({
@@ -1611,6 +1757,43 @@ describe('TerminalPanel polling fallback', () => {
     await advance(TERMINAL_SYNC_INTERVAL_MS);
     await flush();
     expect(onSessionsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts background polling on unmount and ignores a late response', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const onError = vi.fn();
+    const onSessionsChanged = vi.fn();
+    const pending: Array<{ resolve: (response: Response) => void }> = [];
+    const { calls } = stubFetch(
+      {
+        ensure: () => ensureResponse([one]),
+        list: () =>
+          new Promise<Response>((resolve) => {
+            pending.push({ resolve });
+          }),
+      },
+      { abortable: false },
+    );
+    const view = renderPanel({ onError, onSessionsChanged });
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    await waitForUi(() => expect(onSessionsChanged).toHaveBeenCalledTimes(1));
+
+    await advance(TERMINAL_SYNC_INTERVAL_MS);
+    await flush();
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    const listCall = calls.find((call) => call.url === '/api/terminals' && call.method === 'GET');
+    expect(listCall?.signal?.aborted).toBe(false);
+
+    view.unmount();
+    expect(listCall?.signal?.aborted).toBe(true);
+    await act(async () => {
+      pending[0]?.resolve(jsonResponse([one, session('late', 2)]));
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(onSessionsChanged).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('stops polling after unmount', async () => {
@@ -2023,6 +2206,41 @@ describe('TerminalPanel reconnect', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
     await flush();
     expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('aborts an in-flight reconnect probe on unmount and ignores a late response', async () => {
+    const one = session('one', 1, { cwd: '/tmp/one' });
+    const pending: Array<{ resolve: (response: Response) => void }> = [];
+    const { calls } = stubFetch(
+      {
+        ensure: () => ensureResponse([one]),
+        list: () =>
+          new Promise<Response>((resolve) => {
+            pending.push({ resolve });
+          }),
+      },
+      { abortable: false },
+    );
+    const view = renderPanel();
+    await waitForUi(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    current().drop(1006);
+    await advance(1_000);
+    await flush();
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    const listCall = calls.find((call) => call.url === '/api/terminals' && call.method === 'GET');
+    expect(listCall?.signal?.aborted).toBe(false);
+
+    view.unmount();
+    expect(listCall?.signal?.aborted).toBe(true);
+    await act(async () => {
+      pending[0]?.resolve(jsonResponse([one]));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('cancels a pending reconnect when the panel unmounts', async () => {

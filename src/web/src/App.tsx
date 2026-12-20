@@ -32,7 +32,7 @@ import {
 import { ScorecardsPage } from './ScorecardsPage';
 import { SkillsPage } from './SkillsPage';
 import { UsagePage } from './UsagePage';
-import { api } from './api';
+import { api, isAbortError } from './api';
 import { GETTING_STARTED_HELP, REPO_URL } from './links';
 import { mergeSlashCommands } from './slash';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
@@ -273,32 +273,50 @@ function OperatorShell() {
       .catch(() => {});
   }, []);
 
-  const refreshTerminalStatus = useCallback(async () => {
+  const terminalStatusSeq = useRef(0);
+  const activeTerminalStatus = useRef<AbortController | null>(null);
+  const terminalStatusMounted = useRef(true);
+
+  const loadTerminalStatus = useCallback(async () => {
+    if (!terminalStatusMounted.current) return;
+    const seq = ++terminalStatusSeq.current;
+    activeTerminalStatus.current?.abort();
+    const controller = new AbortController();
+    activeTerminalStatus.current = controller;
     try {
-      setTerminalStatus(await api.getTerminalStatus());
-    } catch {
+      const status = await api.getTerminalStatus(controller.signal);
+      if (!terminalStatusMounted.current || seq !== terminalStatusSeq.current) return;
+      if (controller.signal.aborted) return;
+      setTerminalStatus(status);
+    } catch (error) {
+      if (!terminalStatusMounted.current || seq !== terminalStatusSeq.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
       // Keep the last known availability: a transient brain hiccup must not
       // unmount an open panel or hide a working Terminal action.
+    } finally {
+      if (activeTerminalStatus.current === controller) activeTerminalStatus.current = null;
     }
   }, []);
 
+  const refreshTerminalStatus = useCallback(async () => {
+    await loadTerminalStatus();
+  }, [loadTerminalStatus]);
+
   useEffect(() => {
-    let mounted = true;
+    terminalStatusMounted.current = true;
     const load = async () => {
-      try {
-        const status = await api.getTerminalStatus();
-        if (mounted) setTerminalStatus(status);
-      } catch {
-        // Leave availability unchanged on a failed poll.
-      }
+      await loadTerminalStatus();
     };
     void load();
     const timer = window.setInterval(() => void load(), 15_000);
     return () => {
-      mounted = false;
+      terminalStatusMounted.current = false;
+      terminalStatusSeq.current += 1;
+      activeTerminalStatus.current?.abort();
+      activeTerminalStatus.current = null;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [loadTerminalStatus]);
 
   useEffect(() => {
     updateTerminalLayout({ open: terminalOpen });

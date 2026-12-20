@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { api, describeError, streamNdjson } from './api';
+import { api, describeError, isAbortError, streamNdjson } from './api';
 import { ClarifyChat } from './ClarifyChat';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { RequestHarnessTerminal } from './RequestHarnessTerminal';
@@ -136,11 +136,42 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   // replace the current one, and number loads per request so only the newest
   // response for a card wins.
   const shownId = useRef(id);
-  useEffect(() => {
-    shownId.current = id;
-  }, [id]);
   const loadGeneration = useRef(new Map<string, number>());
   const usageGeneration = useRef(new Map<string, number>());
+  const loadController = useRef<AbortController | null>(null);
+  const usageController = useRef<AbortController | null>(null);
+  const pollController = useRef<AbortController | null>(null);
+  const pollGeneration = useRef(0);
+  const settleController = useRef<AbortController | null>(null);
+  const settleGeneration = useRef(0);
+  const settling = useRef(false);
+  // A card switch or unmount invalidates every read guard before aborting its
+  // controller, so even a mock that ignores abort cannot land afterwards.
+  useEffect(() => {
+    const loadGenerations = loadGeneration.current;
+    const usageGenerations = usageGeneration.current;
+    shownId.current = id;
+    return () => {
+      const previousId = shownId.current;
+      shownId.current = '';
+      nextGeneration(loadGenerations, previousId);
+      nextGeneration(usageGenerations, previousId);
+      pollGeneration.current += 1;
+      settleGeneration.current += 1;
+      settling.current = false;
+      const active = [
+        loadController.current,
+        usageController.current,
+        pollController.current,
+        settleController.current,
+      ];
+      loadController.current = null;
+      usageController.current = null;
+      pollController.current = null;
+      settleController.current = null;
+      for (const controller of active) controller?.abort();
+    };
+  }, [id]);
 
   // The row poll and the follow stream compare against the newest values
   // without re-creating their timers, so mirror the pieces they read.
@@ -153,7 +184,6 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     busyRef.current = busy;
   }, [busy]);
   const following = useRef<AbortController | null>(null);
-  const settling = useRef(false);
   // The row a finished turn settled to, so the poll does not read the same
   // thread twice after the stream already delivered its `done`.
   const settledRow = useRef(0);
@@ -200,25 +230,40 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
 
   const load = useCallback(async () => {
     const generation = nextGeneration(loadGeneration.current, id);
+    const previousLoad = loadController.current;
+    loadController.current = null;
+    previousLoad?.abort();
+    settleGeneration.current += 1;
+    const previousSettle = settleController.current;
+    settleController.current = null;
+    settling.current = false;
+    previousSettle?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
     try {
       // Read the row and its thread together so the new card can never paint
       // beside the previous card's transcript.
       const [found, clarify, commandList, skillList] = await Promise.all([
-        api.getRequest(id),
-        api.getClarify(id).catch(() => ({ started: false, transcript: [] as TranscriptMsg[] })),
+        api.getRequest(id, controller.signal),
+        api
+          .getClarify(id, controller.signal)
+          .catch(() => ({ started: false, transcript: [] as TranscriptMsg[] })),
         api.getCommands().catch(() => [] as CommandInfo[]),
         api.getSkills(id).catch(() => []),
       ]);
       if (!isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) return;
+      if (controller.signal.aborted) return;
       setRequest(withLearnedBranch(found));
       setForm(formFromRequest(found));
       setDigest(found.digest ?? '');
       setTranscript(clarify.transcript);
       setCommands(mergeSlashCommands(commandList, skillList));
     } catch (error) {
-      if (isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) {
-        onError(describeError(error));
-      }
+      if (!isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
+      onError(describeError(error));
+    } finally {
+      if (loadController.current === controller) loadController.current = null;
     }
   }, [id, onError, withLearnedBranch]);
 
@@ -235,15 +280,24 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const settleTranscript = useCallback(async () => {
     if (settling.current || shownId.current !== id) return;
     settling.current = true;
+    settleGeneration.current += 1;
+    const generation = settleGeneration.current;
+    const controller = new AbortController();
+    settleController.current = controller;
     try {
-      const clarify = await api.getClarify(id);
-      if (shownId.current !== id) return;
+      const clarify = await api.getClarify(id, controller.signal);
+      if (shownId.current !== id || settleGeneration.current !== generation) return;
+      if (controller.signal.aborted) return;
       setTranscript(clarify.transcript);
       setLiveText('');
-    } catch {
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
       // Supplementary: the next load or turn replaces the thread anyway.
     } finally {
-      settling.current = false;
+      if (settleController.current === controller) {
+        settleController.current = null;
+        settling.current = false;
+      }
     }
   }, [id]);
 
@@ -306,14 +360,25 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     if (busyRef.current !== null || document.hidden || shownId.current !== id) return;
     const previous = shownRow.current;
     if (!previous || previous.id !== id || isTerminal(previous.state)) return;
+    pollGeneration.current += 1;
+    const generation = pollGeneration.current;
+    const previousPoll = pollController.current;
+    pollController.current = null;
+    previousPoll?.abort();
+    const controller = new AbortController();
+    pollController.current = controller;
     let next: Request;
     try {
-      next = await api.getRequest(id);
-    } catch {
+      next = await api.getRequest(id, controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
       // Keep the last row; the next tick retries.
       return;
+    } finally {
+      if (pollController.current === controller) pollController.current = null;
     }
-    if (shownId.current !== id || next.id !== id) return;
+    if (shownId.current !== id || pollGeneration.current !== generation) return;
+    if (controller.signal.aborted || next.id !== id) return;
     const current = shownRow.current;
     if (!current || current.id !== id) return;
     if (next.updatedAt <= current.updatedAt) return;
@@ -343,6 +408,10 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
+      pollGeneration.current += 1;
+      const controller = pollController.current;
+      pollController.current = null;
+      controller?.abort();
     };
   }, [polling, pollRow]);
 
@@ -367,16 +436,25 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
 
   const loadUsage = useCallback(async () => {
     const generation = nextGeneration(usageGeneration.current, id);
+    const previousUsage = usageController.current;
+    usageController.current = null;
+    previousUsage?.abort();
+    const controller = new AbortController();
+    usageController.current = controller;
     try {
-      const result = await api.getUsage({ requestId: id });
+      const result = await api.getUsage({ requestId: id }, controller.signal);
       if (!isCurrentLoad(shownId.current, id, usageGeneration.current, generation)) return;
+      if (controller.signal.aborted) return;
       setUsage(result);
       setUsageRequestId(id);
-    } catch {
+    } catch (error) {
       if (!isCurrentLoad(shownId.current, id, usageGeneration.current, generation)) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
       // Usage is supplementary; a failed card must not break the request drawer.
       setUsage(null);
       setUsageRequestId(null);
+    } finally {
+      if (usageController.current === controller) usageController.current = null;
     }
   }, [id]);
 

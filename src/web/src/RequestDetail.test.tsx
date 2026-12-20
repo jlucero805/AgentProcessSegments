@@ -669,19 +669,29 @@ describe('RequestDetail usage cache card', () => {
 
 interface PendingFetch {
   url: string;
+  signal: AbortSignal | null;
   respond: (body: unknown) => void;
-  fail: () => void;
+  fail: (error?: unknown) => void;
 }
 
-function deferredFetch(url: string): { pending: PendingFetch; promise: Promise<Response> } {
-  let settle!: { respond: (body: unknown) => void; fail: () => void };
+function abortError(): Error {
+  const error = new Error('The operation was aborted.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function deferredFetch(
+  url: string,
+  signal?: AbortSignal | null,
+): { pending: PendingFetch; promise: Promise<Response> } {
+  let settle!: { respond: (body: unknown) => void; fail: (error?: unknown) => void };
   const promise = new Promise<Response>((resolve, reject) => {
     settle = {
       respond: (body) => resolve(jsonResponse(body)),
-      fail: () => reject(new Error(`${url} failed`)),
+      fail: (error) => reject(error ?? new Error(`${url} failed`)),
     };
   });
-  return { pending: { url, ...settle }, promise };
+  return { pending: { url, signal: signal ?? null, ...settle }, promise };
 }
 
 // Two request ids on one fetch stub: rows and thread data answer immediately
@@ -693,6 +703,8 @@ function installSwitchingFetch(options: {
   gateRequests?: string[];
   gateUsage?: string[];
   gateClarify?: string[];
+  /** Hold matching reads regardless of kind; the callback sees method and init. */
+  gate?: (url: string, method: string, init?: RequestInit) => boolean;
   workflow?: (url: string) => Response | undefined;
   /** Serve a GET (for example the clarify NDJSON stream) instead of JSON. */
   stream?: (url: string) => Response | undefined;
@@ -700,8 +712,9 @@ function installSwitchingFetch(options: {
   const pending: PendingFetch[] = [];
   const patched: Record<string, unknown>[] = [];
   const urls: string[] = [];
-  const hold = (url: string) => {
-    const entry = deferredFetch(url);
+  const reads: { url: string; method: string; signal: AbortSignal | null }[] = [];
+  const hold = (url: string, init?: RequestInit) => {
+    const entry = deferredFetch(url, init?.signal);
     pending.push(entry.pending);
     return entry.promise;
   };
@@ -712,6 +725,8 @@ function installSwitchingFetch(options: {
       const url = String(input);
       urls.push(url);
       const method = init?.method ?? 'GET';
+      reads.push({ url, method, signal: init?.signal ?? null });
+      if (options.gate?.(url, method, init)) return hold(url, init);
       if (options.stream) {
         const streamed = options.stream(url);
         if (streamed) return streamed;
@@ -729,13 +744,13 @@ function installSwitchingFetch(options: {
           patched.push(body);
           return jsonResponse({ ...options.rows[requestId], ...body });
         }
-        if (options.gateRequests?.includes(requestId)) return hold(url);
+        if (options.gateRequests?.includes(requestId)) return hold(url, init);
         return jsonResponse(options.rows[requestId]);
       }
       const clarify = /^\/api\/requests\/([^/?]+)\/clarify$/.exec(url);
       if (clarify) {
         const requestId = clarify[1]!;
-        if (options.gateClarify?.includes(requestId)) return hold(url);
+        if (options.gateClarify?.includes(requestId)) return hold(url, init);
         return jsonResponse({
           started: false,
           transcript: options.transcripts?.[requestId] ?? [],
@@ -761,7 +776,7 @@ function installSwitchingFetch(options: {
       if (seen) return jsonResponse(options.rows[seen[1]!]);
       if (url.startsWith('/api/usage')) {
         const requestId = new URL(url, 'http://aps.test').searchParams.get('requestId') ?? '';
-        if (options.gateUsage?.includes(requestId)) return hold(url);
+        if (options.gateUsage?.includes(requestId)) return hold(url, init);
         const usage = options.usage?.[requestId];
         return usage
           ? jsonResponse(usage)
@@ -773,7 +788,7 @@ function installSwitchingFetch(options: {
       return jsonResponse([]);
     }),
   );
-  return { pending, patched, urls };
+  return { pending, patched, urls, reads };
 }
 
 function controllableNdjson() {
@@ -1068,6 +1083,436 @@ describe('RequestDetail card switching', () => {
     view.rerender(keyedDrawer('req-1'));
     expect(await screen.findByDisplayValue('First request')).toBeInTheDocument();
     expect(urls.filter((url) => url === '/api/requests/req-1').length).toBeGreaterThanOrEqual(2);
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+});
+
+describe('RequestDetail abortable reads', () => {
+  const baseRow = makeRequest({
+    id: 'req-1',
+    cellId: cell.id,
+    model: 'claude-opus-5-5',
+    title: 'Initial request',
+    state: 'dispatch',
+    agentStatus: 'idle',
+    updatedAt: 1_000,
+  });
+
+  function drawer(onError: (message: string) => void = () => {}) {
+    return (
+      <RequestDetail
+        id="req-1"
+        onClose={() => {}}
+        onError={onError}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />
+    );
+  }
+
+  function usageWithTurns(turns: number): UsageResponse {
+    const usage = makeUsageResponse();
+    return { ...usage, totals: { ...usage.totals, turns } };
+  }
+
+  function rowReads(reads: { url: string; method: string; signal: AbortSignal | null }[]) {
+    return reads.filter(
+      (read) => read.url === '/api/requests/req-1' && read.method === 'GET',
+    );
+  }
+
+  function clarifyReads(reads: { url: string; method: string; signal: AbortSignal | null }[]) {
+    return reads.filter(
+      (read) => read.url === '/api/requests/req-1/clarify' && read.method === 'GET',
+    );
+  }
+
+  it('forwards a signal to the load batch, usage, poll, and settle reads', async () => {
+    vi.useFakeTimers();
+    try {
+      const rows: Record<string, Request> = { 'req-1': baseRow };
+      const { reads } = installSwitchingFetch({
+        rows,
+        transcripts: { 'req-1': [] },
+        usage: { 'req-1': usageWithTurns(1) },
+      });
+      render(drawer());
+      await act(async () => {});
+      await waitForUi(() => expect(screen.getByTestId('request-title')).toHaveTextContent('Initial request'));
+
+      const initialRow = rowReads(reads)[0]!;
+      const initialClarify = clarifyReads(reads)[0]!;
+      const initialUsage = reads.find((read) => read.url.startsWith('/api/usage'))!;
+      expect(initialRow.signal).toBeInstanceOf(AbortSignal);
+      expect(initialClarify.signal).toBe(initialRow.signal);
+      expect(initialUsage.signal).toBeInstanceOf(AbortSignal);
+      expect(initialUsage.signal).not.toBe(initialRow.signal);
+      expect(initialRow.signal?.aborted).toBe(false);
+
+      rows['req-1'] = { ...baseRow, title: 'Polled request', updatedAt: 2_000 };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await waitForUi(() => expect(screen.getByTestId('request-title')).toHaveTextContent('Polled request'));
+
+      const pollRead = rowReads(reads)[1]!;
+      const settleRead = clarifyReads(reads)[1]!;
+      expect(pollRead.signal).toBeInstanceOf(AbortSignal);
+      expect(settleRead.signal).toBeInstanceOf(AbortSignal);
+      expect(pollRead.signal).not.toBe(initialRow.signal);
+      expect(settleRead.signal).not.toBe(initialClarify.signal);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('aborts a superseded load and keeps the newest load state intact', async () => {
+    const firstError = vi.fn();
+    const secondError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': baseRow },
+      transcripts: { 'req-1': [] },
+      gate: (url, method) => url === '/api/requests/req-1' && method === 'GET',
+    });
+    const view = render(drawer(firstError));
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    view.rerender(drawer(secondError));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const [stale, newest] = pending.splice(0);
+    expect(stale!.signal?.aborted).toBe(true);
+    expect(newest!.signal?.aborted).toBe(false);
+    expect(screen.getByText('Loading request...')).toBeInTheDocument();
+
+    await act(async () => {
+      stale!.fail(abortError());
+    });
+    expect(firstError).not.toHaveBeenCalled();
+    expect(secondError).not.toHaveBeenCalled();
+    expect(screen.getByText('Loading request...')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-title')).not.toBeInTheDocument();
+
+    await act(async () => {
+      newest!.respond({ ...baseRow, title: 'Newest request' });
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Newest request');
+    expect(secondError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('still reports a real failure from the newest load', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': baseRow },
+      gate: (url, method) => url === '/api/requests/req-1' && method === 'GET',
+    });
+    render(drawer(onError));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.fail(new Error('current load failed'));
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith('current load failed');
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('aborts the prior poll tick and ignores both aborted and late poll results', async () => {
+    vi.useFakeTimers();
+    try {
+      const onError = vi.fn();
+      const rows: Record<string, Request> = { 'req-1': baseRow };
+      let holdPolls = false;
+      const { pending, reads } = installSwitchingFetch({
+        rows,
+        transcripts: { 'req-1': [] },
+        gate: (url, method) => holdPolls && url === '/api/requests/req-1' && method === 'GET',
+      });
+      render(drawer(onError));
+      await act(async () => {});
+      await waitForUi(() => expect(screen.getByTestId('request-title')).toHaveTextContent('Initial request'));
+      const usageBefore = reads.filter((read) => read.url.startsWith('/api/usage')).length;
+      holdPolls = true;
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      await waitForUi(() => expect(pending).toHaveLength(1));
+      const first = pending[0]!;
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      await waitForUi(() => expect(pending).toHaveLength(2));
+      const second = pending[1]!;
+      expect(first.signal?.aborted).toBe(true);
+      expect(second.signal?.aborted).toBe(false);
+
+      await act(async () => {
+        first.respond({ ...baseRow, title: 'Stale ignored', updatedAt: 9_000 });
+      });
+      expect(screen.getByTestId('request-title')).toHaveTextContent('Initial request');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      await waitForUi(() => expect(pending).toHaveLength(3));
+      const third = pending[2]!;
+      expect(second.signal?.aborted).toBe(true);
+
+      await act(async () => {
+        second.fail(abortError());
+      });
+      expect(onError).not.toHaveBeenCalled();
+      expect(screen.getByTestId('request-title')).toHaveTextContent('Initial request');
+      expect(reads.filter((read) => read.url.startsWith('/api/usage')).length).toBe(usageBefore);
+
+      await act(async () => {
+        third.respond({ ...baseRow, title: 'Newest polled', updatedAt: 2_000 });
+      });
+      expect(screen.getByTestId('request-title')).toHaveTextContent('Newest polled');
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('aborts the prior usage read on refresh and keeps the newest card', async () => {
+    vi.useFakeTimers();
+    try {
+      const onError = vi.fn();
+      const rows: Record<string, Request> = { 'req-1': baseRow };
+      let holdUsage = false;
+      const { pending } = installSwitchingFetch({
+        rows,
+        transcripts: { 'req-1': [] },
+        usage: { 'req-1': usageWithTurns(1) },
+        gate: (url) => holdUsage && url.startsWith('/api/usage'),
+      });
+      render(drawer(onError));
+      await act(async () => {});
+      const card = await waitForUi(() => screen.getByTestId('request-usage-card'));
+      expect(within(card).getByText('1')).toBeInTheDocument();
+      holdUsage = true;
+
+      rows['req-1'] = { ...baseRow, title: 'First turn', updatedAt: 2_000 };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      await waitForUi(() => expect(pending).toHaveLength(1));
+      const firstUsage = pending[0]!;
+
+      rows['req-1'] = { ...baseRow, title: 'Second turn', updatedAt: 3_000 };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      await waitForUi(() => expect(pending).toHaveLength(2));
+      const secondUsage = pending[1]!;
+      expect(firstUsage.signal?.aborted).toBe(true);
+      expect(secondUsage.signal?.aborted).toBe(false);
+
+      await act(async () => {
+        secondUsage.respond(usageWithTurns(2));
+      });
+      expect(within(screen.getByTestId('request-usage-card')).getByText('2')).toBeInTheDocument();
+
+      await act(async () => {
+        firstUsage.fail(abortError());
+      });
+      expect(onError).not.toHaveBeenCalled();
+      expect(within(screen.getByTestId('request-usage-card')).getByText('2')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('aborts an in-flight settle read on a new load and ignores its late transcript', async () => {
+    vi.useFakeTimers();
+    try {
+      const rows: Record<string, Request> = { 'req-1': baseRow };
+      let holdClarify = false;
+      const { pending, reads } = installSwitchingFetch({
+        rows,
+        transcripts: { 'req-1': [] },
+        gate: (url) => holdClarify && url === '/api/requests/req-1/clarify',
+      });
+      const view = render(
+        <RequestDetail
+          id="req-1"
+          onClose={() => {}}
+          onError={() => {}}
+          cellsFeed={makeCellsFeed({ cells: [cell] })}
+        />,
+      );
+      await act(async () => {});
+      await waitForUi(() => expect(screen.getByTestId('request-title')).toHaveTextContent('Initial request'));
+      holdClarify = true;
+
+      rows['req-1'] = { ...baseRow, title: 'Settled row', updatedAt: 2_000 };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      await waitForUi(() => expect(pending).toHaveLength(1));
+      const staleSettle = pending[0]!;
+
+      view.rerender(
+        <RequestDetail
+          id="req-1"
+          onClose={() => {}}
+          onError={() => {}}
+          cellsFeed={makeCellsFeed({ cells: [cell] })}
+        />,
+      );
+      await waitForUi(() => expect(pending).toHaveLength(2));
+      const freshLoadClarify = pending[1]!;
+      expect(staleSettle.url).toBe('/api/requests/req-1/clarify');
+      expect(staleSettle.signal?.aborted).toBe(true);
+      expect(freshLoadClarify.signal?.aborted).toBe(false);
+
+      await act(async () => {
+        freshLoadClarify.respond({
+          started: false,
+          transcript: [{ role: 'agent', kind: 'text', text: 'Fresh load transcript', ts: 2 }],
+        });
+      });
+      fireEvent.click(screen.getByTestId('request-transcript-toggle'));
+      expect(screen.getByText('Fresh load transcript')).toBeInTheDocument();
+
+      await act(async () => {
+        staleSettle.respond({
+          started: false,
+          transcript: [{ role: 'agent', kind: 'text', text: 'Stale settle transcript', ts: 1 }],
+        });
+      });
+      expect(screen.getByText('Fresh load transcript')).toBeInTheDocument();
+      expect(screen.queryByText('Stale settle transcript')).not.toBeInTheDocument();
+      expect(clarifyReads(reads).length).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('aborts the old card reads on a card switch and keeps late results inert', async () => {
+    const onError = vi.fn();
+    const first = { ...baseRow, title: 'First card' };
+    const second = makeRequest({
+      id: 'req-2',
+      cellId: cell.id,
+      model: 'claude-opus-5-5',
+      title: 'Second card',
+    });
+    const { pending, urls } = installSwitchingFetch({
+      rows: { 'req-1': first, 'req-2': second },
+      usage: { 'req-2': usageWithTurns(3) },
+      gate: (url, method) => {
+        if (method !== 'GET') return false;
+        return (
+          url === '/api/requests/req-1' ||
+          url === '/api/requests/req-1/clarify' ||
+          url.startsWith('/api/usage') && url.includes('requestId=req-1')
+        );
+      },
+    });
+    const view = render(drawer(onError));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    const byUrl = (match: (url: string) => boolean) => pending.find((entry) => match(entry.url))!;
+    const oldRow = byUrl((url) => url === '/api/requests/req-1');
+    const oldClarify = byUrl((url) => url === '/api/requests/req-1/clarify');
+    const oldUsage = byUrl((url) => url.startsWith('/api/usage') && url.includes('requestId=req-1'));
+
+    view.rerender(
+      <RequestDetail
+        id="req-2"
+        onClose={() => {}}
+        onError={onError}
+        cellsFeed={makeCellsFeed({ cells: [cell] })}
+      />,
+    );
+    expect(await screen.findByText('Second card', undefined, { timeout: ASYNC_TIMEOUT_MS })).toBeInTheDocument();
+    await waitFor(() => expect(urls.some((url) => url.startsWith('/api/usage') && url.includes('requestId=req-2'))).toBe(true));
+    expect(oldRow.signal?.aborted).toBe(true);
+    expect(oldClarify.signal?.aborted).toBe(true);
+    expect(oldUsage.signal?.aborted).toBe(true);
+
+    await act(async () => {
+      oldRow.respond({ ...first, title: 'Late first card' });
+      oldClarify.respond({
+        started: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'Late first transcript', ts: 1 }],
+      });
+      oldUsage.respond(usageWithTurns(9));
+    });
+    expect(screen.getByTestId('request-title')).toHaveTextContent('Second card');
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('aborts every active read on unmount and ignores late failures', async () => {
+    const onError = vi.fn();
+    const { pending } = installSwitchingFetch({
+      rows: { 'req-1': baseRow },
+      gate: (url, method) =>
+        method === 'GET' &&
+        (url === '/api/requests/req-1' ||
+          url === '/api/requests/req-1/clarify' ||
+          url.startsWith('/api/usage')),
+    });
+    const view = render(drawer(onError));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    const signals = pending.map((entry) => entry.signal);
+    expect(signals.every((signal) => signal && !signal.aborted)).toBe(true);
+
+    view.unmount();
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
+    await act(async () => {
+      for (const entry of pending) entry.fail(abortError());
+    });
+    expect(onError).not.toHaveBeenCalled();
+  }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
+
+  it('aborts in-flight poll and settle reads on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      const onError = vi.fn();
+      const rows: Record<string, Request> = { 'req-1': baseRow };
+      let holdClarify = false;
+      let holdPolls = false;
+      const { pending } = installSwitchingFetch({
+        rows,
+        transcripts: { 'req-1': [] },
+        gate: (url, method) => {
+          if (method !== 'GET') return false;
+          if (holdClarify && url === '/api/requests/req-1/clarify') return true;
+          return holdPolls && url === '/api/requests/req-1';
+        },
+      });
+      const view = render(drawer(onError));
+      await act(async () => {});
+      await waitForUi(() => expect(screen.getByTestId('request-title')).toHaveTextContent('Initial request'));
+
+      holdClarify = true;
+      rows['req-1'] = { ...baseRow, title: 'Settling row', updatedAt: 2_000 };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      await waitForUi(() => expect(pending).toHaveLength(1));
+      const settleRead = pending[0]!;
+
+      holdPolls = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REQUEST_ROW_POLL_MS);
+      });
+      await waitForUi(() => expect(pending).toHaveLength(2));
+      const pollRead = pending[1]!;
+      expect(settleRead.signal?.aborted).toBe(false);
+      expect(pollRead.signal?.aborted).toBe(false);
+
+      view.unmount();
+      expect(settleRead.signal?.aborted).toBe(true);
+      expect(pollRead.signal?.aborted).toBe(true);
+      await act(async () => {
+        settleRead.fail(abortError());
+        pollRead.fail(abortError());
+      });
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   }, REQUEST_DETAIL_TEST_TIMEOUT_MS);
 });
 

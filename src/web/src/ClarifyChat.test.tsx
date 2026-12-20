@@ -50,6 +50,22 @@ function controllableStream() {
   return { stream, controller };
 }
 
+function abortError(): Error {
+  const error = new Error('The operation was aborted.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function deferredClarifyFetch() {
+  let respond!: (state: unknown) => void;
+  let fail!: (error?: unknown) => void;
+  const promise = new Promise<Response>((resolve, reject) => {
+    respond = (state) => resolve(jsonResponse(state));
+    fail = (error) => reject(error ?? new Error('clarify snapshot failed'));
+  });
+  return { promise, respond, fail };
+}
+
 function doneEvent(text: string): string {
   return `{"t":"done","request":null,"transcript":[{"role":"agent","kind":"text","text":${JSON.stringify(
     text,
@@ -617,6 +633,140 @@ describe('ClarifyChat live turns', () => {
 
     unmount();
     expect(signal?.aborted).toBe(true);
+  }, CLARIFY_CHAT_TEST_TIMEOUT_MS);
+
+  it('passes its hydrate signal to the clarify snapshot and aborts it on unmount', async () => {
+    const snapshot = deferredClarifyFetch();
+    let signal: AbortSignal | null | undefined;
+    const onError = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/clarify')) {
+          signal = init?.signal ?? null;
+          return snapshot.promise;
+        }
+        return jsonResponse([]);
+      }),
+    );
+
+    const { unmount } = render(
+      <ClarifyChat requestId="req-hydrate-unmount" started={false} commands={[]} onError={onError} inlineErrors />,
+    );
+    await waitFor(() => expect(signal).toBeDefined(), { timeout: ASYNC_TIMEOUT_MS });
+    expect(signal).not.toBeNull();
+    expect(signal?.aborted).toBe(false);
+
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      snapshot.fail(abortError());
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  }, CLARIFY_CHAT_TEST_TIMEOUT_MS);
+
+  it('aborts a superseded hydrate snapshot without clearing the newer turn state', async () => {
+    const first = deferredClarifyFetch();
+    const second = deferredClarifyFetch();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const live = controllableStream();
+    const onError = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/clarify')) {
+          signals.push(init?.signal ?? null);
+          return signals.length === 1 ? first.promise : second.promise;
+        }
+        if (url.endsWith('/clarify/stream')) {
+          return new Response(live.stream, {
+            status: 200,
+            headers: { 'content-type': 'application/x-ndjson' },
+          });
+        }
+        return jsonResponse([]);
+      }),
+    );
+
+    const view = render(
+      <ClarifyChat requestId="req-hydrate-supersede" started={false} commands={[]} onError={onError} inlineErrors />,
+    );
+    await waitFor(() => expect(signals).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    const firstSignal = signals[0]!;
+    expect(firstSignal?.aborted).toBe(false);
+
+    view.rerender(
+      <ClarifyChat requestId="req-hydrate-supersede" started commands={[]} onError={onError} inlineErrors />,
+    );
+    await waitFor(() => expect(signals).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    const secondSignal = signals[1]!;
+    expect(firstSignal?.aborted).toBe(true);
+    expect(secondSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      second.respond({ started: true, active: true, transcript: [] });
+    });
+    expect(
+      await screen.findByText(WORKING_BANNER, undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      first.fail(abortError());
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(WORKING_BANNER)).toBeInTheDocument();
+  }, CLARIFY_CHAT_TEST_TIMEOUT_MS);
+
+  it('ignores a superseded hydrate response that ignores abort', async () => {
+    const first = deferredClarifyFetch();
+    const second = deferredClarifyFetch();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/clarify')) {
+          signals.push(init?.signal ?? null);
+          return signals.length === 1 ? first.promise : second.promise;
+        }
+        return jsonResponse([]);
+      }),
+    );
+
+    const view = render(
+      <ClarifyChat requestId="req-hydrate-late" started={false} commands={[]} onError={() => {}} />,
+    );
+    await waitFor(() => expect(signals).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    view.rerender(
+      <ClarifyChat requestId="req-hydrate-late" started commands={[]} onError={() => {}} />,
+    );
+    await waitFor(() => expect(signals).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(signals[0]?.aborted).toBe(true);
+
+    await act(async () => {
+      second.respond({
+        started: false,
+        active: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'Newer snapshot', ts: 2 }],
+      });
+    });
+    expect(
+      await screen.findByText('Newer snapshot', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      first.respond({
+        started: false,
+        active: false,
+        transcript: [{ role: 'agent', kind: 'text', text: 'Stale snapshot', ts: 1 }],
+      });
+    });
+    expect(screen.queryByText('Stale snapshot')).not.toBeInTheDocument();
+    expect(screen.getByText('Newer snapshot')).toBeInTheDocument();
   }, CLARIFY_CHAT_TEST_TIMEOUT_MS);
 
   it('retries a failed send without duplicating the user message', async () => {

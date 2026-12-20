@@ -6,39 +6,18 @@
 // root, which is matched by exact name because it is a literal, not mkdtemp.
 // When TMPDIR resolves inside the checkout, the test helpers relocate roots to
 // external fallback bases, so the sweep also covers those bases.
-import { lstatSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SCREENSHOT_FIXTURE_ROOT } from './e2e/screenshot-fixtures.mjs';
+import { canonicalPath, resolveScanRoots } from './test-tmp-core.mjs';
 
-function canonicalPath(target) {
-  const resolved = path.resolve(target);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
+export { resolveScanRoots };
 
 const DEFAULT_REPO_ROOT = canonicalPath(
   path.resolve(fileURLToPath(new URL('..', import.meta.url))),
 );
-
-/** True for `parent` itself and every descendant. */
-function isWithin(parent, child) {
-  const relative = path.relative(parent, child);
-  return (
-    relative === '' ||
-    (relative !== '..' &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
-}
-
-function fallbackBases(repoRoot) {
-  return [...new Set(['/tmp', '/var/tmp', path.dirname(repoRoot)])];
-}
 
 export const MKDTEMP_NAME = /^(?:aps|sbox)-[a-z0-9][a-z0-9-]*-[A-Za-z0-9]{6}$/;
 // scripts/screenshots.mjs pins its visible fixture root to a literal, so the
@@ -51,48 +30,6 @@ export class UsageError extends Error {}
 
 export function isReclaimableName(name) {
   return MKDTEMP_NAME.test(name) || name === PINNED_FIXTURE_NAME;
-}
-
-/**
- * Resolve which roots to scan. When the configured temp root is outside the
- * checkout, only that root is scanned (existing behavior). When it resolves
- * inside the checkout, also scan the external fallback bases used by the test
- * temp helpers, deduplicated and with any in-checkout fallback removed.
- */
-export function resolveScanRoots({
-  root,
-  repoRoot = DEFAULT_REPO_ROOT,
-  fallbacks,
-  canonicalize = canonicalPath,
-}) {
-  const canonicalRepo = canonicalize(repoRoot);
-  const canonicalRoot = canonicalize(root);
-  if (!isWithin(canonicalRepo, canonicalRoot)) {
-    return {
-      checkoutLocal: false,
-      repoRoot: canonicalRepo,
-      root,
-      fallbackRoots: [],
-      roots: [root],
-    };
-  }
-
-  const seen = new Set([canonicalRoot]);
-  const fallbackRoots = [];
-  for (const candidate of fallbacks ?? fallbackBases(canonicalRepo)) {
-    const base = canonicalize(candidate);
-    if (isWithin(canonicalRepo, base) || seen.has(base)) continue;
-    seen.add(base);
-    fallbackRoots.push(base);
-  }
-
-  return {
-    checkoutLocal: true,
-    repoRoot: canonicalRepo,
-    root,
-    fallbackRoots,
-    roots: [root, ...fallbackRoots],
-  };
 }
 
 export function usage(out = (line) => console.log(line)) {

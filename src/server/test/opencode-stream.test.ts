@@ -101,6 +101,123 @@ describe('OpenCode stream parser', () => {
     });
   });
 
+  it('caps oversized tool output in both the event and the transcript', () => {
+    const parser = new OpencodeTurnParser([]);
+    const events = parser.push(
+      line({
+        type: 'tool_use',
+        part: {
+          type: 'tool',
+          tool: 'shell',
+          callID: 'big-1',
+          state: { status: 'completed', input: {}, output: 'x'.repeat(9_000) },
+        },
+      }),
+    );
+
+    const expected = `${'x'.repeat(8_000)}\n… (1000 chars truncated)`;
+    expect(events).toContainEqual({
+      t: 'tool_result',
+      id: 'big-1',
+      text: expected,
+      isError: false,
+    });
+    expect(parser.transcript[0]?.toolResult).toBe(expected);
+  });
+
+  it('matches Claude at the 8,000-character cap boundary', () => {
+    const parser = new OpencodeTurnParser([]);
+    const exact = 'a'.repeat(8_000);
+    const atCap = parser.push(
+      line({
+        type: 'tool_use',
+        part: {
+          type: 'tool',
+          tool: 'shell',
+          callID: 'boundary-1',
+          state: { status: 'completed', input: {}, output: exact },
+        },
+      }),
+    );
+    expect(atCap).toContainEqual({
+      t: 'tool_result',
+      id: 'boundary-1',
+      text: exact,
+      isError: false,
+    });
+
+    const overCap = parser.push(
+      line({
+        type: 'tool_use',
+        part: {
+          type: 'tool',
+          tool: 'shell',
+          callID: 'boundary-2',
+          state: { status: 'completed', input: {}, output: 'b'.repeat(8_001) },
+        },
+      }),
+    );
+    expect(overCap).toContainEqual({
+      t: 'tool_result',
+      id: 'boundary-2',
+      text: `${'b'.repeat(8_000)}\n… (1 chars truncated)`,
+      isError: false,
+    });
+  });
+
+  it('caps non-string tool output after JSON stringification', () => {
+    const parser = new OpencodeTurnParser([]);
+    const output = { data: 'z'.repeat(9_000) };
+    const events = parser.push(
+      line({
+        type: 'tool_use',
+        part: {
+          type: 'tool',
+          tool: 'shell',
+          callID: 'object-1',
+          state: { status: 'completed', input: {}, output },
+        },
+      }),
+    );
+
+    const raw = JSON.stringify(output, null, 2);
+    const expected = `${raw.slice(0, 8_000)}\n… (${raw.length - 8_000} chars truncated)`;
+    expect(events).toContainEqual({
+      t: 'tool_result',
+      id: 'object-1',
+      text: expected,
+      isError: false,
+    });
+    expect(parser.transcript[0]?.toolResult).toBe(expected);
+  });
+
+  it('caps oversized error tool output while keeping the error flag', () => {
+    const parser = new OpencodeTurnParser([]);
+    const events = parser.push(
+      line({
+        type: 'tool_use',
+        part: {
+          type: 'tool',
+          tool: 'shell',
+          callID: 'error-1',
+          state: { status: 'error', input: {}, error: 'e'.repeat(8_500) },
+        },
+      }),
+    );
+
+    const expected = `${'e'.repeat(8_000)}\n… (500 chars truncated)`;
+    expect(events).toContainEqual({
+      t: 'tool_result',
+      id: 'error-1',
+      text: expected,
+      isError: true,
+    });
+    expect(parser.transcript[0]).toMatchObject({
+      toolResult: expected,
+      toolError: true,
+    });
+  });
+
   it('keeps going on tool-calls and finishes on stop', () => {
     const parser = new OpencodeTurnParser([]);
     expect(parser.push(line({ type: 'step_finish', part: { type: 'step-finish', reason: 'tool-calls' } }))).toEqual([]);

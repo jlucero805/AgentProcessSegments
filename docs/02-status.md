@@ -224,8 +224,9 @@ built and vended by the brain; real-CLI verification is still pending.
   inline retry that remounts the setup chat without closing the wizard.
 - Stream parser: the full claude stream-json mapping (init, deltas, tool_use,
   tool_result, result) with ordered transcript, duplicate-text protection, capped tool
-  output, and error-result detection (`is_error` or an `error*` subtype) that emits one
-  `error` event. OpenCode error events follow the same engine path.
+  output (8,000 chars, shared with OpenCode tool results), and error-result detection
+  (`is_error` or an `error*` subtype) that emits one `error` event. OpenCode error
+  events follow the same engine path.
 - Worktrees: `aps/<id>` branch per request (legacy `sbox/<id>` reused when it is the
   only ref), reuse of an existing checkout, branch kept on removal, scratch fallback
   when git is unavailable. A terminal transition retires a legacy `sbox/<id>` after the
@@ -640,7 +641,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2215 vitest cases (one environmental root-skip): 1427 server across 72 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

@@ -28,6 +28,7 @@ import {
   type ModelOption,
 } from '../models.js';
 import type { AgentProcess } from '../transport.js';
+import { truncateToolResult } from '../tool-result.js';
 import { type McpConfigIssue, reportMcpConfigIssues } from './config-diagnostics.js';
 import { LineProcess } from './line-process.js';
 import { mergeSkillPaths, readPluginAssets } from './plugin-assets.js';
@@ -567,7 +568,9 @@ export class OpencodeTurnParser implements TurnParserLike {
 
     const raw = state.output ?? state.error;
     if (raw !== undefined && !this.resultEmitted.has(id)) {
-      const text = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+      const text = truncateToolResult(
+        typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2),
+      );
       const isError = state.status === 'error';
       const entry = this.transcript[index];
       if (entry) {

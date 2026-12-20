@@ -1,8 +1,7 @@
 import type { ClarifyEvent, TranscriptMsg } from '../domain/request.js';
 import { asRecord } from '../util/json.js';
 import { isReportedTokenCount, reportedCost, tokenCount, type TurnUsage } from './harness.js';
-
-const TOOL_RESULT_CAP = 8_000;
+import { truncateToolResult } from './tool-result.js';
 
 function hasOwnField(record: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
@@ -26,10 +25,6 @@ function readUsage(event: Record<string, unknown>): TurnUsage | null {
     reasoningTokens: 0,
     costUsd,
   };
-}
-
-function truncate(text: string, cap = TOOL_RESULT_CAP): string {
-  return text.length <= cap ? text : `${text.slice(0, cap)}\n… (${text.length - cap} chars truncated)`;
 }
 
 function contentBlocks(message: unknown): Record<string, unknown>[] {
@@ -120,7 +115,7 @@ export class TurnParser {
       this.flushText();
       if (!this.isError) return [];
       const result = this.resultText.trim();
-      return [{ t: 'error', message: result === '' ? 'agent reported an error' : truncate(result) }];
+      return [{ t: 'error', message: result === '' ? 'agent reported an error' : truncateToolResult(result) }];
     }
 
     return [];
@@ -167,7 +162,7 @@ export class TurnParser {
     for (const block of contentBlocks(message)) {
       if (block['type'] !== 'tool_result') continue;
       const id = typeof block['tool_use_id'] === 'string' ? block['tool_use_id'] : '';
-      const text = truncate(resultText(block['content']));
+      const text = truncateToolResult(resultText(block['content']));
       const isError = block['is_error'] === true;
 
       const index = this.toolIndex.get(id);

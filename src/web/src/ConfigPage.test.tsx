@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { ChatDeliveryCard } from './ChatDeliveryCard';
 import { ConfigPage as ConfigPageComponent } from './ConfigPage';
 import { jsonResponse, makePrice, makeProcessResponse } from './test/fixtures';
 import type { BudgetFeed } from './useBudgets';
@@ -117,6 +118,15 @@ const emptyChat: ChatView = {
   destinations: [],
   defaultChannelId: null,
   routes: [],
+};
+
+const savedSlack: ChatView = {
+  ...emptyChat,
+  enabled: true,
+  botTokenSet: true,
+  destinations: [{ channelId: 'C0123456789', label: 'Ops' }],
+  defaultChannelId: 'C0123456789',
+  routes: [{ cellId: 'c1', channelId: 'C0123456789' }],
 };
 
 const eventSettings = {
@@ -462,6 +472,13 @@ interface DeferredDeliveryRequest {
   query: string;
   respond: (view: DeliveryHistoryResponse) => void;
   fail: (message?: string) => void;
+}
+
+interface DeferredNotificationRequest {
+  url: string;
+  signal: AbortSignal | null | undefined;
+  respond: (body: unknown, status?: number) => void;
+  fail: (message?: string, status?: number) => void;
 }
 
 const event: MasterEvent = {
@@ -911,6 +928,56 @@ async function takeDeliveries(
     { timeout: ASYNC_TIMEOUT_MS },
   );
   return captured.pendingDeliveries!.splice(0, count);
+}
+
+/** Intercept notification reads after initial page load; abort-aware by default. */
+function deferNotificationReads(
+  match: { status?: boolean; deliveries?: boolean },
+  options: { abortable?: boolean } = {},
+): DeferredNotificationRequest[] {
+  const base = globalThis.fetch as typeof fetch;
+  const pending: DeferredNotificationRequest[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const isStatus = url === '/api/notifications/status';
+      const isDeliveries =
+        url.startsWith('/api/notifications/deliveries') && init?.method !== 'POST';
+      if (!((match.status && isStatus) || (match.deliveries && isDeliveries))) {
+        return base(input, init);
+      }
+      return new Promise<Response>((resolve, reject) => {
+        const signal = init?.signal;
+        pending.push({
+          url,
+          signal,
+          respond: (body, status = 200) => resolve(jsonResponse(body, status)),
+          fail: (message = 'notification request failed', status = 500) =>
+            resolve(jsonResponse({ message }, status)),
+        });
+        if (options.abortable === false) return;
+        if (!signal) return;
+        const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+      });
+    }),
+  );
+  return pending;
+}
+
+function renderSlackCard() {
+  const props = {
+    provider: 'slack' as const,
+    settings: savedSlack,
+    cells: [cellDetail],
+    status: null,
+    onError: vi.fn(),
+    onSaved: vi.fn(),
+    onStatus: vi.fn(),
+  };
+  return { props, ...render(<ChatDeliveryCard {...props} />) };
 }
 
 describe('ConfigPage', () => {
@@ -2746,5 +2813,597 @@ describe('ConfigPage', () => {
       rejected!.fail('after unmount');
     });
     expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('aborts a superseded delivery-history read and keeps loading owned by the newest load', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    const pending = deferNotificationReads({ deliveries: true });
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal).toBeDefined();
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    expect(pending[1]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(card.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+
+    await act(async () => {
+      pending[1]?.respond({
+        deliveries: [eventDeliveryRow],
+        total: 25,
+        limit: 10,
+        offset: 10,
+      });
+    });
+    expect(
+      await card.findByText('Turn failed: Fix the parser', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    expect(card.getByText('Showing 11–11 of 25')).toBeInTheDocument();
+    expect(card.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('reports the newest delivery-history failure after a superseded abort', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    const pending = deferNotificationReads({ deliveries: true });
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(true);
+
+    await act(async () => {
+      pending[1]?.fail('newest delivery failure');
+    });
+    await waitFor(
+      () => expect(onError).toHaveBeenCalledWith('newest delivery failure'),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(card.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+    expect(card.getByText(/Overall · warning 80%/)).toBeInTheDocument();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('aborts an active delivery-history read on unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    const pending = deferNotificationReads({ deliveries: true });
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    unmount();
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('signals the resend status read and applies the newest status', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    const pending = deferNotificationReads({ status: true });
+    fireEvent.click(card.getByRole('button', { name: /Resend webhook delivery/i }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal).toBeDefined();
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      pending[0]?.respond({
+        ...notificationStatus,
+        slack: { ...notificationStatus.slack, configured: true, pending: 7, failed: 1 },
+      });
+    });
+    expect(
+      await screen.findByText(/Slack configured · 7 pending · 1 failed/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('signals webhook save and test status reads', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    fireEvent.click(
+      card.getByRole('checkbox', { name: /deliver budget alerts to a webhook/i }),
+    );
+    fireEvent.change(card.getByLabelText(/webhook url/i), {
+      target: { value: 'https://hooks.example.test/budget' },
+    });
+
+    const pending = deferNotificationReads({ status: true });
+    fireEvent.click(card.getByRole('button', { name: 'Save delivery' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal).toBeDefined();
+    expect(pending[0]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      pending[0]?.respond(notificationStatus);
+    });
+    expect(
+      await card.findByText('Saved', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(card.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[1]?.signal).toBeDefined();
+    expect(pending[1]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      pending[1]?.respond(notificationStatus);
+    });
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('signals email save and test status reads', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('email-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    fireEvent.click(
+      card.getByRole('checkbox', { name: /deliver budget alerts by email/i }),
+    );
+    fireEvent.change(card.getByLabelText(/smtp host/i), {
+      target: { value: 'smtp.example.test' },
+    });
+    fireEvent.change(card.getByLabelText(/from address/i), {
+      target: { value: 'alerts@example.test' },
+    });
+    fireEvent.change(card.getByLabelText(/recipients/i), {
+      target: { value: 'ops@example.test' },
+    });
+
+    const pending = deferNotificationReads({ status: true });
+    fireEvent.click(card.getByRole('button', { name: 'Save email delivery' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal).toBeDefined();
+    await act(async () => {
+      pending[0]?.respond(notificationStatus);
+    });
+    expect(
+      await card.findByText('Saved', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(card.getByRole('button', { name: 'Send test email' }));
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[1]?.signal).toBeDefined();
+    expect(pending[1]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      pending[1]?.respond(notificationStatus);
+    });
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('signals event-save status reads and applies the newest status', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('event-notifications-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+
+    const pending = deferNotificationReads({ status: true });
+    fireEvent.click(card.getByRole('button', { name: 'Save event notifications' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal).toBeDefined();
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      pending[0]?.respond({
+        ...notificationStatus,
+        events: {
+          ...notificationStatus.events,
+          pending: 5,
+          failed: 2,
+          byKind: {
+            ...notificationStatus.events.byKind,
+            'turn.failed': { pending: 3, failed: 2 },
+          },
+        },
+      });
+    });
+    expect(
+      await card.findByText(/5 pending · 2 failed · turns 3 pending \/ 2 failed/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('aborts a superseded action status read and applies only the newest status', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    fireEvent.click(
+      card.getByRole('checkbox', { name: /deliver budget alerts to a webhook/i }),
+    );
+    fireEvent.change(card.getByLabelText(/webhook url/i), {
+      target: { value: 'https://hooks.example.test/budget' },
+    });
+
+    const pending = deferNotificationReads({ status: true });
+    fireEvent.click(card.getByRole('button', { name: 'Save delivery' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    fireEvent.click(card.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    expect(pending[1]?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      pending[1]?.respond({
+        ...notificationStatus,
+        webhook: { ...notificationStatus.webhook, configured: true, pending: 8, failed: 2 },
+      });
+    });
+    expect(
+      await card.findByText(/Webhook configured · 8 pending · 2 failed/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a late action status response from an abort-ignoring stub', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    fireEvent.click(
+      card.getByRole('checkbox', { name: /deliver budget alerts to a webhook/i }),
+    );
+    fireEvent.change(card.getByLabelText(/webhook url/i), {
+      target: { value: 'https://hooks.example.test/budget' },
+    });
+
+    const pending = deferNotificationReads({ status: true }, { abortable: false });
+    fireEvent.click(card.getByRole('button', { name: 'Save delivery' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(card.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(true);
+
+    await act(async () => {
+      pending[1]?.respond({
+        ...notificationStatus,
+        webhook: { ...notificationStatus.webhook, configured: true, pending: 9, failed: 1 },
+      });
+    });
+    expect(
+      await card.findByText(/Webhook configured · 9 pending · 1 failed/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      pending[0]?.respond({
+        ...notificationStatus,
+        webhook: { ...notificationStatus.webhook, configured: true, pending: 1, failed: 0 },
+      });
+    });
+    expect(card.getByText(/Webhook configured · 9 pending · 1 failed/)).toBeInTheDocument();
+    expect(card.queryByText(/Webhook configured · 1 pending · 0 failed/)).not.toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('aborts an action status read on unmount without starting a follow-on refresh', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+
+    const pending = deferNotificationReads({ status: true, deliveries: true });
+    fireEvent.click(card.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.url).toBe('/api/notifications/status');
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    unmount();
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(pending.filter((request) => request.url.startsWith('/api/notifications/deliveries'))).toHaveLength(0);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('sets status to null for the newest non-abort status failure without onError', async () => {
+    const onError = vi.fn();
+    installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    expect(
+      await card.findByText(/No webhook configured/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+
+    const pending = deferNotificationReads({ status: true });
+    fireEvent.click(card.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    await act(async () => {
+      pending[0]?.fail('status unavailable');
+    });
+    await waitFor(
+      () => expect(card.queryByText(/No webhook configured/)).not.toBeInTheDocument(),
+      { timeout: ASYNC_TIMEOUT_MS },
+    );
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+});
+
+describe('ChatDeliveryCard', () => {
+  it('signals post-save and post-test status reads and reports newest successes', async () => {
+    installFetch(
+      budgetView,
+      [event],
+      [],
+      undefined,
+      undefined,
+      webhook,
+      email,
+      undefined,
+      deliveryHistory,
+      200,
+      savedSlack,
+    );
+    const { props } = renderSlackCard();
+    const pending = deferNotificationReads({ status: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Slack delivery' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal).toBeDefined();
+    expect(pending[0]?.signal?.aborted).toBe(false);
+    const savedStatus = {
+      ...notificationStatus,
+      slack: { ...notificationStatus.slack, configured: true, pending: 4, failed: 2 },
+    };
+    await act(async () => {
+      pending[0]?.respond(savedStatus);
+    });
+    await waitFor(() => expect(props.onStatus).toHaveBeenCalledWith(savedStatus), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(props.onError).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[1]?.signal).toBeDefined();
+    expect(pending[1]?.signal?.aborted).toBe(false);
+    const testedStatus = {
+      ...notificationStatus,
+      slack: { ...notificationStatus.slack, configured: true, pending: 5, failed: 1 },
+    };
+    await act(async () => {
+      pending[1]?.respond(testedStatus);
+    });
+    await waitFor(() => expect(props.onStatus).toHaveBeenLastCalledWith(testedStatus), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(props.onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('aborts a superseded post-save status read and reports only the newest answer', async () => {
+    installFetch(
+      budgetView,
+      [event],
+      [],
+      undefined,
+      undefined,
+      webhook,
+      email,
+      undefined,
+      deliveryHistory,
+      200,
+      savedSlack,
+    );
+    const { props } = renderSlackCard();
+    const pending = deferNotificationReads({ status: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Slack delivery' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    expect(pending[1]?.signal?.aborted).toBe(false);
+
+    const newestStatus = {
+      ...notificationStatus,
+      slack: { ...notificationStatus.slack, configured: true, pending: 8, failed: 2 },
+    };
+    await act(async () => {
+      pending[1]?.respond(newestStatus);
+    });
+    await waitFor(() => expect(props.onStatus).toHaveBeenCalledWith(newestStatus), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(props.onStatus).toHaveBeenCalledTimes(1);
+    expect(props.onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a late status response from an abort-ignoring stub', async () => {
+    installFetch(
+      budgetView,
+      [event],
+      [],
+      undefined,
+      undefined,
+      webhook,
+      email,
+      undefined,
+      deliveryHistory,
+      200,
+      savedSlack,
+    );
+    const { props } = renderSlackCard();
+    const pending = deferNotificationReads({ status: true }, { abortable: false });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Slack delivery' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(true);
+
+    const newestStatus = {
+      ...notificationStatus,
+      slack: { ...notificationStatus.slack, configured: true, pending: 9, failed: 1 },
+    };
+    await act(async () => {
+      pending[1]?.respond(newestStatus);
+    });
+    await waitFor(() => expect(props.onStatus).toHaveBeenCalledWith(newestStatus), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    await act(async () => {
+      pending[0]?.respond({
+        ...notificationStatus,
+        slack: { ...notificationStatus.slack, configured: true, pending: 1, failed: 0 },
+      });
+    });
+    expect(props.onStatus).toHaveBeenCalledTimes(1);
+    expect(props.onStatus).toHaveBeenCalledWith(newestStatus);
+    expect(props.onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('aborts an active status read on unmount without reporting', async () => {
+    installFetch(
+      budgetView,
+      [event],
+      [],
+      undefined,
+      undefined,
+      webhook,
+      email,
+      undefined,
+      deliveryHistory,
+      200,
+      savedSlack,
+    );
+    const { props, unmount } = renderSlackCard();
+    const pending = deferNotificationReads({ status: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    unmount();
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(props.onStatus).not.toHaveBeenCalled();
+    expect(props.onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('reports null for the newest non-abort status failure without onError', async () => {
+    installFetch(
+      budgetView,
+      [event],
+      [],
+      undefined,
+      undefined,
+      webhook,
+      email,
+      undefined,
+      deliveryHistory,
+      200,
+      savedSlack,
+    );
+    const { props } = renderSlackCard();
+    const pending = deferNotificationReads({ status: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    await act(async () => {
+      pending[0]?.fail('status unavailable');
+    });
+    await waitFor(() => expect(props.onStatus).toHaveBeenCalledWith(null), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(props.onError).not.toHaveBeenCalled();
   }, CONFIG_PAGE_TEST_TIMEOUT_MS);
 });

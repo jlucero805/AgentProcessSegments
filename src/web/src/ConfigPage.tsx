@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, describeError } from './api';
+import { api, describeError, isAbortError } from './api';
 import { VERIFY_WEBHOOK_SIGNATURES_HELP, helpHref } from './links';
 import { ACTION_TONES, eventDetail } from './masterView';
 import { ChatDeliveryCard, emptyChatView } from './ChatDeliveryCard';
@@ -313,8 +313,13 @@ export function ConfigPage({
   const [deliveryType, setDeliveryType] = useState<DeliveryTypeFilter>('');
   const [deliveryOffset, setDeliveryOffset] = useState(0);
   const [deliveryLoading, setDeliveryLoading] = useState(false);
+  const alive = useRef(true);
   // Only the newest delivery-history load may touch rows, the error toast, or the spinner.
   const deliveryLoadGeneration = useRef(0);
+  const activeDeliveryLoad = useRef<AbortController | null>(null);
+  // Only the newest action-triggered status read may replace the notification snapshot.
+  const statusLoadGeneration = useRef(0);
+  const activeStatusLoad = useRef<AbortController | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [resendMessage, setResendMessage] = useState<string | null>(null);
   const [prices, setPrices] = useState<ModelPrice[]>([]);
@@ -453,10 +458,17 @@ export function ConfigPage({
   }, [onError]);
 
   useEffect(() => {
+    alive.current = true;
     return () => {
-      // A refresh still in flight belongs to a dead page, so its result must
-      // never reach state or the error toast.
+      alive.current = false;
+      // A refresh or status read still in flight belongs to a dead page, so its
+      // result must never reach state, the error toast, or another request.
       deliveryLoadGeneration.current += 1;
+      activeDeliveryLoad.current?.abort();
+      activeDeliveryLoad.current = null;
+      statusLoadGeneration.current += 1;
+      activeStatusLoad.current?.abort();
+      activeStatusLoad.current = null;
     };
   }, []);
 
@@ -466,33 +478,65 @@ export function ConfigPage({
     status = deliveryStatus,
     type = deliveryType,
   ): Promise<void> {
+    if (!alive.current) return;
     // Bump before the await so an older response cannot overwrite newer rows,
     // report its error, or clear the spinner the newest request owns.
     const generation = ++deliveryLoadGeneration.current;
+    activeDeliveryLoad.current?.abort();
+    const controller = new AbortController();
+    activeDeliveryLoad.current = controller;
     setDeliveryLoading(true);
     try {
-      const response = await api.getNotificationDeliveries({
-        source: type === 'budget' ? 'budget' : undefined,
-        kind:
-          type === 'turn.failed' ||
-          type === 'master.error' ||
-          type === 'summary.failed' ||
-          type === 'spend.override'
-            ? type
-            : undefined,
-        channel: channel === '' ? undefined : channel,
-        status: status === '' ? undefined : status,
-        limit: 10,
-        offset,
-      });
-      if (generation !== deliveryLoadGeneration.current) return;
+      const response = await api.getNotificationDeliveries(
+        {
+          source: type === 'budget' ? 'budget' : undefined,
+          kind:
+            type === 'turn.failed' ||
+            type === 'master.error' ||
+            type === 'summary.failed' ||
+            type === 'spend.override'
+              ? type
+              : undefined,
+          channel: channel === '' ? undefined : channel,
+          status: status === '' ? undefined : status,
+          limit: 10,
+          offset,
+        },
+        controller.signal,
+      );
+      if (!alive.current || generation !== deliveryLoadGeneration.current) return;
+      if (controller.signal.aborted) return;
       setDeliveries(response);
       setDeliveryOffset(response.offset);
     } catch (error) {
-      if (generation !== deliveryLoadGeneration.current) return;
+      if (!alive.current || generation !== deliveryLoadGeneration.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
       onError(describeError(error));
     } finally {
-      if (generation === deliveryLoadGeneration.current) setDeliveryLoading(false);
+      if (activeDeliveryLoad.current === controller) activeDeliveryLoad.current = null;
+      if (alive.current && generation === deliveryLoadGeneration.current) {
+        setDeliveryLoading(false);
+      }
+    }
+  }
+
+  async function refreshNotificationStatus(): Promise<void> {
+    if (!alive.current) return;
+    const generation = ++statusLoadGeneration.current;
+    activeStatusLoad.current?.abort();
+    const controller = new AbortController();
+    activeStatusLoad.current = controller;
+    try {
+      const status = await api.getNotificationStatus(controller.signal);
+      if (!alive.current || generation !== statusLoadGeneration.current) return;
+      if (controller.signal.aborted) return;
+      setNotificationStatus(status);
+    } catch (error) {
+      if (!alive.current || generation !== statusLoadGeneration.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
+      setNotificationStatus(null);
+    } finally {
+      if (activeStatusLoad.current === controller) activeStatusLoad.current = null;
     }
   }
 
@@ -501,14 +545,15 @@ export function ConfigPage({
     setResendMessage(null);
     try {
       await api.resendNotificationDelivery(item.id);
+      if (!alive.current) return;
       setResendMessage('Resend queued; delivery will retry on the next flush.');
       await refreshDeliveries();
-      const status = await api.getNotificationStatus().catch(() => null);
-      setNotificationStatus(status);
+      if (!alive.current) return;
+      await refreshNotificationStatus();
     } catch (error) {
-      onError(describeError(error));
+      if (alive.current) onError(describeError(error));
     } finally {
-      setResendingId(null);
+      if (alive.current) setResendingId(null);
     }
   }
 
@@ -843,6 +888,7 @@ export function ConfigPage({
     setWebhookSaving(true);
     try {
       const config = await api.patchConfig({ notifications: { webhook: patch } });
+      if (!alive.current) return;
       applyConfigMeta(config);
       const saved =
         config.notifications?.webhook ?? {
@@ -858,15 +904,15 @@ export function ConfigPage({
       setWebhookFormat(saved.format);
       setWebhookSecret('');
       setWebhookClearSecret(false);
-      const status = await api.getNotificationStatus().catch(() => null);
-      setNotificationStatus(status);
+      await refreshNotificationStatus();
+      if (!alive.current) return;
       void refreshDeliveries();
       setWebhookSaved(true);
       setWebhookTest(null);
     } catch (error) {
-      onError(describeError(error));
+      if (alive.current) onError(describeError(error));
     } finally {
-      setWebhookSaving(false);
+      if (alive.current) setWebhookSaving(false);
     }
   }
 
@@ -875,17 +921,18 @@ export function ConfigPage({
     setWebhookTest(null);
     try {
       const result = await api.testWebhook();
+      if (!alive.current) return;
       setWebhookTest({
         ok: result.ok,
         message: result.ok
           ? `Test delivered (HTTP ${result.status ?? 200}) in ${result.durationMs} ms.`
           : result.error ?? 'The webhook test failed.',
       });
-      const status = await api.getNotificationStatus().catch(() => null);
-      setNotificationStatus(status);
+      await refreshNotificationStatus();
+      if (!alive.current) return;
       void refreshDeliveries();
     } finally {
-      setWebhookTesting(false);
+      if (alive.current) setWebhookTesting(false);
     }
   }
 
@@ -947,6 +994,7 @@ export function ConfigPage({
     setEmailSaving(true);
     try {
       const config = await api.patchConfig({ notifications: { email: patch } });
+      if (!alive.current) return;
       applyConfigMeta(config);
       const saved = config.notifications?.email ?? {
         ...DEFAULT_NOTIFICATIONS.email,
@@ -963,15 +1011,15 @@ export function ConfigPage({
       setEmailClearPassword(false);
       setEmailFrom(saved.from ?? '');
       setEmailTo(saved.to.join(', '));
-      const status = await api.getNotificationStatus().catch(() => null);
-      setNotificationStatus(status);
+      await refreshNotificationStatus();
+      if (!alive.current) return;
       void refreshDeliveries();
       setEmailSaved(true);
       setEmailTest(null);
     } catch (error) {
-      onError(describeError(error));
+      if (alive.current) onError(describeError(error));
     } finally {
-      setEmailSaving(false);
+      if (alive.current) setEmailSaving(false);
     }
   }
 
@@ -980,17 +1028,18 @@ export function ConfigPage({
     setEmailTest(null);
     try {
       const result = await api.testEmail();
+      if (!alive.current) return;
       setEmailTest({
         ok: result.ok,
         message: result.ok
           ? `Test email sent in ${result.durationMs} ms.`
           : result.error ?? 'The email test failed.',
       });
-      const status = await api.getNotificationStatus().catch(() => null);
-      setNotificationStatus(status);
+      await refreshNotificationStatus();
+      if (!alive.current) return;
       void refreshDeliveries();
     } finally {
-      setEmailTesting(false);
+      if (alive.current) setEmailTesting(false);
     }
   }
 
@@ -1027,17 +1076,18 @@ export function ConfigPage({
           events: { ...eventSettings, coalesceMinutes: minutes },
         },
       });
+      if (!alive.current) return;
       const saved = config.notifications?.events ?? { ...DEFAULT_NOTIFICATIONS.events };
       setEventSettings(saved);
       setEventCoalesce(String(saved.coalesceMinutes));
       applyConfigMeta(config);
-      const status = await api.getNotificationStatus().catch(() => null);
-      setNotificationStatus(status);
+      await refreshNotificationStatus();
+      if (!alive.current) return;
       setEventSaved(true);
     } catch (error) {
-      onError(describeError(error));
+      if (alive.current) onError(describeError(error));
     } finally {
-      setEventSaving(false);
+      if (alive.current) setEventSaving(false);
     }
   }
 

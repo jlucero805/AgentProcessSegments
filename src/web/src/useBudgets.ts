@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, describeError, type SpendCapOverrideRequest } from './api';
+import { api, describeError, isAbortError, type SpendCapOverrideRequest } from './api';
 import type { BudgetAlert, BudgetsResponse } from './types';
 
 export const BUDGET_POLL_MS = 60_000;
@@ -63,15 +63,19 @@ export function useBudgets(
   const acknowledged = useRef(new Set<string>());
   // A poll that started before an override change must not overwrite the result.
   const generation = useRef(0);
+  const activeLoad = useRef<AbortController | null>(null);
 
   const load = useCallback((force = false): Promise<BudgetsResponse | null> => {
     if (!force && inFlight.current) return inFlight.current;
 
     const startedAt = generation.current;
+    activeLoad.current?.abort();
+    const controller = new AbortController();
+    activeLoad.current = controller;
     const run = (async (): Promise<BudgetsResponse | null> => {
       if (alive.current) setLoading(true);
       try {
-        const response = normalize(await api.getBudgets());
+        const response = normalize(await api.getBudgets(controller.signal));
         if (!alive.current || startedAt !== generation.current) return null;
         const next = {
           ...response,
@@ -81,11 +85,12 @@ export function useBudgets(
         setError(null);
         return next;
       } catch (caught) {
-        if (alive.current && startedAt === generation.current) {
-          setError(describeError(caught));
-        }
+        if (!alive.current || startedAt !== generation.current) return null;
+        if (controller.signal.aborted || isAbortError(caught)) return null;
+        setError(describeError(caught));
         return null;
       } finally {
+        if (activeLoad.current === controller) activeLoad.current = null;
         if (alive.current && startedAt === generation.current) setLoading(false);
       }
     })();
@@ -112,6 +117,10 @@ export function useBudgets(
     const timer = window.setInterval(() => void refresh(), intervalMs);
     return () => {
       alive.current = false;
+      generation.current += 1;
+      activeLoad.current?.abort();
+      activeLoad.current = null;
+      inFlight.current = null;
       window.clearInterval(timer);
     };
   }, [intervalMs, refresh]);

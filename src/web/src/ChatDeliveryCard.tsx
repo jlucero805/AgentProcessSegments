@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { api, describeError } from './api';
+import { useEffect, useRef, useState } from 'react';
+import { api, describeError, isAbortError } from './api';
 import {
   MAX_CHAT_LABEL_LENGTH,
   chatBotTokenError,
@@ -77,6 +77,10 @@ export function ChatDeliveryCard({
   const [saved, setSaved] = useState(false);
   const [testingChannel, setTestingChannel] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
+  const alive = useRef(true);
+  // Only the newest post-save or post-test status read may report a status.
+  const statusLoadGeneration = useRef(0);
+  const activeStatusLoad = useRef<AbortController | null>(null);
   // Re-seed the editable form when the saved settings object changes. The
   // initializers above seed the first render, so this guarded render-phase
   // adjustment only runs after a save replaces the settings object.
@@ -91,6 +95,16 @@ export function ChatDeliveryCard({
     setRoutes(settings.routes.map((route) => ({ ...route })));
     setTestResults({});
   }
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      statusLoadGeneration.current += 1;
+      activeStatusLoad.current?.abort();
+      activeStatusLoad.current = null;
+    };
+  }, []);
 
   const hasToken = !clearToken && (token.trim() !== '' || settings.botTokenSet);
   const channels = destinations
@@ -207,6 +221,26 @@ export function ChatDeliveryCard({
     return null;
   }
 
+  async function refreshStatus(): Promise<void> {
+    if (!alive.current) return;
+    const generation = ++statusLoadGeneration.current;
+    activeStatusLoad.current?.abort();
+    const controller = new AbortController();
+    activeStatusLoad.current = controller;
+    try {
+      const status = await api.getNotificationStatus(controller.signal);
+      if (!alive.current || generation !== statusLoadGeneration.current) return;
+      if (controller.signal.aborted) return;
+      onStatus(status);
+    } catch (error) {
+      if (!alive.current || generation !== statusLoadGeneration.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
+      onStatus(null);
+    } finally {
+      if (activeStatusLoad.current === controller) activeStatusLoad.current = null;
+    }
+  }
+
   async function save(): Promise<void> {
     const problem = validate();
     if (problem !== null) {
@@ -231,18 +265,18 @@ export function ChatDeliveryCard({
     setSaving(true);
     try {
       const config = await api.patchConfig({ notifications: { [provider]: patch } });
+      if (!alive.current) return;
       const next = config.notifications?.[provider] ?? emptyChatView();
       onSaved(next);
       setToken('');
       setClearToken(false);
       setSaved(true);
       setTestResults({});
-      const status = await api.getNotificationStatus().catch(() => null);
-      onStatus(status);
+      await refreshStatus();
     } catch (error) {
-      onError(describeError(error));
+      if (alive.current) onError(describeError(error));
     } finally {
-      setSaving(false);
+      if (alive.current) setSaving(false);
     }
   }
 
@@ -253,6 +287,7 @@ export function ChatDeliveryCard({
         provider === 'slack'
           ? await api.testSlack(channelId)
           : await api.testDiscord(channelId);
+      if (!alive.current) return;
       setTestResults((current) => ({
         ...current,
         [channelId]: {
@@ -262,12 +297,11 @@ export function ChatDeliveryCard({
             : result.error ?? `The ${label} test failed.`,
         },
       }));
-      const status = await api.getNotificationStatus().catch(() => null);
-      onStatus(status);
+      await refreshStatus();
     } catch (error) {
-      onError(describeError(error));
+      if (alive.current) onError(describeError(error));
     } finally {
-      setTestingChannel(null);
+      if (alive.current) setTestingChannel(null);
     }
   }
 

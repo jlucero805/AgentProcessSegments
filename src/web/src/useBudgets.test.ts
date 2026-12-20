@@ -51,6 +51,30 @@ function stubBudgets(body: () => unknown) {
   return fetchMock;
 }
 
+interface DeferredRequest {
+  signal: AbortSignal | null | undefined;
+  resolve: (response: Response) => void;
+  reject: (reason?: unknown) => void;
+}
+
+function installDeferredFetch(): DeferredRequest[] {
+  const pending: DeferredRequest[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((resolve, reject) => {
+        pending.push({ signal: init?.signal, resolve, reject });
+        const signal = init?.signal;
+        if (!signal) return;
+        const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+      });
+    }),
+  );
+  return pending;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -172,6 +196,149 @@ describe('useBudgets', () => {
     const snapshot = await reloaded;
     expect(snapshot?.alerts.map((item) => item.id)).toEqual(['fresh']);
     expect(result.current.budgets?.alerts.map((item) => item.id)).toEqual(['fresh']);
+  }, BUDGETS_TEST_TIMEOUT_MS);
+
+  it('aborts a superseded forced reload and ignores its abort silently', async () => {
+    const pending = installDeferredFetch();
+    const onError = vi.fn();
+    const { result } = renderHook(() => useBudgets(onError));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    await act(async () => {
+      pending[0]?.resolve(jsonResponse(payload({ alerts: [alert({ id: 'initial' })] })));
+    });
+    await waitFor(() => expect(result.current.budgets?.alerts).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    let first!: Promise<BudgetsResponse | null>;
+    let second!: Promise<BudgetsResponse | null>;
+    act(() => {
+      first = result.current.reload();
+    });
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[1]?.signal?.aborted).toBe(false);
+
+    act(() => {
+      second = result.current.reload();
+    });
+    await waitFor(() => expect(pending).toHaveLength(3), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    expect(pending[2]?.signal?.aborted).toBe(false);
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      await first;
+    });
+    expect(await first).toBeNull();
+    expect(result.current.error).toBeNull();
+    expect(result.current.budgets?.alerts.map((item) => item.id)).toEqual(['initial']);
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      pending[2]?.resolve(jsonResponse(payload({ alerts: [alert({ id: 'fresh' })] })));
+      await second;
+    });
+    expect((await second)?.alerts.map((item) => item.id)).toEqual(['fresh']);
+    expect(result.current.budgets?.alerts.map((item) => item.id)).toEqual(['fresh']);
+    expect(result.current.error).toBeNull();
+    expect(result.current.loading).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+  }, BUDGETS_TEST_TIMEOUT_MS);
+
+  it('aborts an in-flight poll when a forced reload starts', async () => {
+    const pending = installDeferredFetch();
+    const onError = vi.fn();
+    const { result } = renderHook(() => useBudgets(onError));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    await act(async () => {
+      pending[0]?.resolve(jsonResponse(payload({ alerts: [alert({ id: 'initial' })] })));
+    });
+    await waitFor(() => expect(result.current.budgets?.alerts).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    let poll!: Promise<void>;
+    let reloaded!: Promise<BudgetsResponse | null>;
+    act(() => {
+      poll = result.current.refresh();
+    });
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[1]?.signal?.aborted).toBe(false);
+
+    act(() => {
+      reloaded = result.current.reload();
+    });
+    await waitFor(() => expect(pending).toHaveLength(3), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    expect(pending[2]?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      await poll;
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.budgets?.alerts.map((item) => item.id)).toEqual(['initial']);
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      pending[2]?.resolve(jsonResponse(payload({ alerts: [alert({ id: 'reloaded' })] })));
+      await reloaded;
+    });
+    expect((await reloaded)?.alerts.map((item) => item.id)).toEqual(['reloaded']);
+    expect(result.current.budgets?.alerts.map((item) => item.id)).toEqual(['reloaded']);
+    expect(result.current.loading).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+  }, BUDGETS_TEST_TIMEOUT_MS);
+
+  it('reports the newest failure and clears loading after a superseded reload aborts', async () => {
+    const pending = installDeferredFetch();
+    const { result } = renderHook(() => useBudgets(vi.fn()));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    await act(async () => {
+      pending[0]?.resolve(jsonResponse(payload({ alerts: [alert({ id: 'good' })] })));
+    });
+    await waitFor(() => expect(result.current.budgets?.alerts).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    let stale!: Promise<BudgetsResponse | null>;
+    let newest!: Promise<BudgetsResponse | null>;
+    act(() => {
+      stale = result.current.reload();
+    });
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    act(() => {
+      newest = result.current.reload();
+    });
+    await waitFor(() => expect(pending).toHaveLength(3), { timeout: ASYNC_TIMEOUT_MS });
+    await act(async () => {
+      await stale;
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      pending[2]?.reject(new Error('newest offline'));
+      await newest;
+    });
+    expect(await newest).toBeNull();
+    expect(result.current.error).toBe('newest offline');
+    expect(result.current.budgets?.alerts.map((item) => item.id)).toEqual(['good']);
+    expect(result.current.loading).toBe(false);
+  }, BUDGETS_TEST_TIMEOUT_MS);
+
+  it('aborts the active request on unmount and reports nothing', async () => {
+    const pending = installDeferredFetch();
+    const onError = vi.fn();
+    const { unmount } = renderHook(() => useBudgets(onError));
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    expect(pending[0]?.signal?.aborted).toBe(false);
+
+    unmount();
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
   }, BUDGETS_TEST_TIMEOUT_MS);
 
   it('returns the applied snapshot from reload and null on failure', async () => {

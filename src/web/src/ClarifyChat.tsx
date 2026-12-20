@@ -353,7 +353,7 @@ export function ClarifyChat({
     syncedRef.current = false;
     setSynced(false);
     try {
-      const state = await api.getClarify(requestId);
+      const state = await api.getClarify(requestId, controller.signal);
       if (controller.signal.aborted) return;
       const transcript = state.transcript ?? [];
       if (state.active) {

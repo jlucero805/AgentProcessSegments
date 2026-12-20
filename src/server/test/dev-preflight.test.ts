@@ -10,6 +10,14 @@ const script = path.join(repoRoot, 'scripts', 'check-dev-deps.mjs');
 
 interface Manifest {
   scripts?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+}
+
+interface Lockfile {
+  packages: Record<
+    string,
+    { version?: string; devDependencies?: Record<string, string> }
+  >;
 }
 
 function readManifest(relativePath: string): Manifest {
@@ -21,6 +29,9 @@ function readManifest(relativePath: string): Manifest {
 const packageJson = readManifest('package.json');
 const serverPackageJson = readManifest('src/server/package.json');
 const webPackageJson = readManifest('src/web/package.json');
+const lockfile = JSON.parse(
+  readFileSync(path.join(repoRoot, 'package-lock.json'), 'utf8'),
+) as Lockfile;
 
 const MODES: ReadonlyArray<{ mode: string; tools: readonly string[] }> = [
   { mode: 'typecheck', tools: ['tsc'] },
@@ -260,7 +271,16 @@ describe('root dev dependency preflight', () => {
       expect(manifest.scripts?.['pretypecheck'], `${workspace} pretypecheck`).toBe(
         'node ../../scripts/check-dev-deps.mjs typecheck',
       );
+      expect(
+        manifest.devDependencies?.typescript,
+        `${workspace} typescript`,
+      ).toBe('~6.0.3');
+      expect(
+        lockfile.packages[workspace]?.devDependencies?.typescript,
+        `${workspace} lockfile typescript`,
+      ).toBe('~6.0.3');
     }
+    expect(lockfile.packages['node_modules/typescript']?.version).toBe('6.0.3');
 
     const webHooks: ReadonlyArray<readonly [string, string]> = [
       ['prebuild', 'node ../../scripts/check-dev-deps.mjs build-web'],

@@ -373,7 +373,9 @@ built and vended by the brain; real-CLI verification is still pending.
   an idle TUI is stopped before a master turn, an actively used TUI defers that candidate
   to a later cycle, and the pane disables input and reattaches after the turn. Request
   harness sessions live in their own pool (capped at four) and are excluded from the
-  desktop terminal list, badge, and four-shell cap. When the daemon is unavailable or
+  desktop terminal list, badge, and four-shell cap. At the harness cap, replacing an alive
+  detached TUI waits for its bounded stop to exit before spawning its replacement, so cap
+  eviction cannot leave two harnesses running together. When the daemon is unavailable or
   `APS_TERMINAL=0`, the pane shows Retry and falls back to the legacy request text chat.
   The cell-master and KB chats keep the Chat/Terminal/Agent log renderer switch, fullscreen,
   and height resize; their Terminal view is still a transcript renderer, not a PTY.
@@ -640,7 +642,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2211 vitest cases (one environmental root-skip): 1423 server across 72 files and 788 web across 50 files.
+- 2220 vitest cases (one environmental root-skip): 1432 server across 72 files and 788 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

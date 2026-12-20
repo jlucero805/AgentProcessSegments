@@ -35,7 +35,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import {
   DEFAULT_HOST,
@@ -44,6 +43,7 @@ import {
   probe,
   redact,
 } from './check-github-scope.mjs';
+import { sleep } from './e2e/sleep.mjs';
 
 const USAGE = [
   'Usage: node scripts/grant-github-scope.mjs [--host <host>] [--device-code-file <path>]',
@@ -266,7 +266,7 @@ export async function startHandoff(host, missing, file, options = {}) {
   const bin = options.bin ?? (process.env.GH_BIN || 'gh');
   const isPidAlive = options.isPidAlive ?? pidAlive;
   const now = options.now ?? (() => new Date());
-  const wait = options.sleep ?? ((ms) => delay(ms));
+  const wait = options.sleep ?? sleep;
   const timeoutMs = options.timeoutMs ?? HANDOFF_TIMEOUT_MS;
   const pollMs = options.pollMs ?? HANDOFF_POLL_MS;
   const maxAgeMs = options.maxAgeMs ?? HANDOFF_MAX_AGE_MS;

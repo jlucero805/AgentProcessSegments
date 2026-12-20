@@ -15,6 +15,8 @@
 // counts as "already loaded"), so a renamed family or a dropped rule would pass
 // silently. `check()` is still reported in the failure message because it is the
 // cheapest way to show what the browser believed.
+import { sleep as defaultSleep } from './sleep.mjs';
+
 export const CAPTURE_FONT_FACES = Object.freeze([
   {
     family: 'Inter',
@@ -191,7 +193,7 @@ export async function waitForCaptureFonts(
     timeoutMs = CAPTURE_FONT_TIMEOUT_MS,
     pollMs = CAPTURE_FONT_POLL_MS,
     now = () => Date.now(),
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep = defaultSleep,
   } = {},
 ) {
   const deadline = now() + Math.max(0, timeoutMs);

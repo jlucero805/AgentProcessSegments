@@ -15,6 +15,14 @@ const helperPath = path.join(scriptsRoot, 'e2e', 'sleep.mjs');
 const SLEEP_DECLARATION =
   /(?:^|\n)[ \t]*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+sleep\s*\(|(?:^|\n)[ \t]*(?:export\s+(?:default\s+)?)?(?:const|let|var)\s+sleep\s*=/;
 
+// A raw timer delay outside `sleep.mjs` re-splits the helper even under a
+// different name (`settle`, `delay`, or an inline parameter default). Timer
+// races and fail-fast guards stay allowed because they are not sleep promises.
+const RAW_DELAY_PROMISE =
+  /new\s+Promise\s*\(\s*(?:\(\s*resolve\s*\)|resolve)\s*=>\s*setTimeout\s*\(\s*resolve\s*,/;
+const TIMER_PROMISE_IMPORT =
+  /(?:^|\n)[ \t]*(?:import|export)[^\n]*from[ \t]*['"](?:node:)?timers\/promises['"];/;
+
 function walkScripts(dir) {
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -25,6 +33,20 @@ function walkScripts(dir) {
     }
   }
   return files;
+}
+
+function scanRawDelayOffenders(root, { skip = [] } = {}) {
+  const skipped = new Set(skip.map((file) => path.resolve(file)));
+  const offenders = [];
+  for (const file of walkScripts(root)) {
+    const resolved = path.resolve(file);
+    if (skipped.has(resolved)) continue;
+    const source = readFileSync(resolved, 'utf8');
+    if (RAW_DELAY_PROMISE.test(source) || TIMER_PROMISE_IMPORT.test(source)) {
+      offenders.push(path.relative(root, resolved));
+    }
+  }
+  return offenders;
 }
 
 test('resolves after the timer with the requested delay', async (t) => {
@@ -61,11 +83,20 @@ test('sleep is declared only in scripts/e2e/sleep.mjs and imported by every form
     ['mcp-smoke.mjs', /import \{ sleep \} from '\.\/e2e\/sleep\.mjs';/],
     ['web-stress.mjs', /import \{ sleep \} from '\.\/e2e\/sleep\.mjs';/],
     ['web-stress/hogs.mjs', /import \{ sleep \} from '\.\.\/e2e\/sleep\.mjs';/],
+    ['e2e/wait-for.mjs', /import \{ sleep as \w+ \} from '\.\/sleep\.mjs';/],
+    ['e2e/screenshot-fonts.mjs', /import \{ sleep as \w+ \} from '\.\/sleep\.mjs';/],
+    ['screenshots.mjs', /import \{ sleep \} from '\.\/e2e\/sleep\.mjs';/],
+    ['grant-github-scope.mjs', /import \{ sleep \} from '\.\/e2e\/sleep\.mjs';/],
   ];
   for (const [file, importPattern] of callSites) {
     const source = readFileSync(path.join(scriptsRoot, file), 'utf8');
     assert.match(source, importPattern, `${file} must import the shared sleep helper`);
   }
+});
+
+test('raw timer delays live only in scripts/e2e/sleep.mjs', () => {
+  assert.deepEqual(scanRawDelayOffenders(scriptsRoot, { skip: [helperPath] }), []);
+  assert.match(readFileSync(helperPath, 'utf8'), RAW_DELAY_PROMISE);
 });
 
 test('the guard matches every sleep declaration form and ignores lookalikes', () => {
@@ -96,5 +127,32 @@ test('the guard matches every sleep declaration form and ignores lookalikes', ()
   ];
   for (const source of lookalikes) {
     assert.ok(!SLEEP_DECLARATION.test(source), `lookalike matched: ${source}`);
+  }
+});
+
+test('the raw-delay guard catches timer sleeps and timer-promise imports but not timeout guards', () => {
+  const blocked = [
+    'return new Promise((resolve) => setTimeout(resolve, ms));',
+    'const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));',
+    'return new Promise(resolve => setTimeout(resolve, 25));',
+    "import { setTimeout as delay } from 'node:timers/promises';",
+    "import { setTimeout as wait } from 'timers/promises';",
+  ];
+  for (const source of blocked) {
+    assert.ok(
+      RAW_DELAY_PROMISE.test(source) || TIMER_PROMISE_IMPORT.test(source),
+      `raw delay not matched: ${source}`,
+    );
+  }
+
+  const allowed = [
+    "const timer = setTimeout(() => reject(new Error('timed out')), 1000);",
+    'new Promise((resolve) => { timer = setTimeout(() => resolve(true), 100); });',
+    "import { sleep } from './sleep.mjs';",
+    'await sleep(300);',
+  ];
+  for (const source of allowed) {
+    assert.ok(!RAW_DELAY_PROMISE.test(source), `timer guard matched: ${source}`);
+    assert.ok(!TIMER_PROMISE_IMPORT.test(source), `import guard matched: ${source}`);
   }
 });

@@ -11,6 +11,8 @@
 // The defaults are the screenshot and e2e budgets: 20 s, polled every 150 ms.
 // Callers with a different existing budget pass it explicitly rather than
 // introducing a second helper.
+import { sleep as defaultSleep } from './sleep.mjs';
+
 export async function waitFor(
   check,
   {
@@ -20,7 +22,7 @@ export async function waitFor(
     failFast,
     timeoutDetail,
     now = Date.now,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep = defaultSleep,
   } = {},
 ) {
   const deadline = now() + timeout;

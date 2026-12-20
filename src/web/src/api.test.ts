@@ -1,6 +1,92 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, api, streamNdjson } from './api';
+import { ApiError, api, isAbortError, streamNdjson } from './api';
 import { jsonResponse, ndjsonResponse } from './test/fixtures';
+
+const signalReadHelpers: Array<{
+  name: string;
+  url: string;
+  call: (signal?: AbortSignal) => Promise<unknown>;
+}> = [
+  {
+    name: 'getRequests',
+    url: '/api/requests?view=intake',
+    call: (signal) => api.getRequests({ view: 'intake' }, signal),
+  },
+  {
+    name: 'getRequest',
+    url: '/api/requests/r%2F1',
+    call: (signal) => api.getRequest('r/1', signal),
+  },
+  {
+    name: 'getClarify',
+    url: '/api/requests/r%2F1/clarify',
+    call: (signal) => api.getClarify('r/1', signal),
+  },
+  {
+    name: 'getUsage',
+    url: '/api/usage?cellId=c1&bucket=hour',
+    call: (signal) => api.getUsage({ cellId: 'c1', bucket: 'hour' }, signal),
+  },
+  {
+    name: 'getSummaries',
+    url: '/api/summaries?cellId=c1',
+    call: (signal) => api.getSummaries({ cellId: 'c1' }, signal),
+  },
+  {
+    name: 'getLatestSummariesPerCell',
+    url: '/api/summaries/latest-per-cell?since=1',
+    call: (signal) => api.getLatestSummariesPerCell({ since: 1 }, signal),
+  },
+  {
+    name: 'getSummaryFeed',
+    url: '/api/summaries/feed?limit=5',
+    call: (signal) => api.getSummaryFeed({ limit: 5 }, signal),
+  },
+  {
+    name: 'getSummaryStatus',
+    url: '/api/summaries/status?cellId=c1',
+    call: (signal) => api.getSummaryStatus('c1', signal),
+  },
+  {
+    name: 'getMasterStatus',
+    url: '/api/master/status?cellId=c1',
+    call: (signal) => api.getMasterStatus('c1', signal),
+  },
+  {
+    name: 'getMasterEvents',
+    url: '/api/master/events?cellId=c1',
+    call: (signal) => api.getMasterEvents({ cellId: 'c1' }, signal),
+  },
+  { name: 'getProcess', url: '/api/process', call: (signal) => api.getProcess(signal) },
+  { name: 'getCells', url: '/api/cells', call: (signal) => api.getCells(signal) },
+  { name: 'getBudgets', url: '/api/budgets', call: (signal) => api.getBudgets(signal) },
+  {
+    name: 'getBudgetOverrideHistory',
+    url: '/api/budgets/overrides/history?scope=overall',
+    call: (signal) => api.getBudgetOverrideHistory({ scope: 'overall' }, signal),
+  },
+  {
+    name: 'getTerminalStatus',
+    url: '/api/terminal',
+    call: (signal) => api.getTerminalStatus(signal),
+  },
+  { name: 'getTerminals', url: '/api/terminals', call: (signal) => api.getTerminals(signal) },
+  {
+    name: 'getRequestTerminal',
+    url: '/api/requests/r%2F1/harness-terminal',
+    call: (signal) => api.getRequestTerminal('r/1', signal),
+  },
+  {
+    name: 'getNotificationStatus',
+    url: '/api/notifications/status',
+    call: (signal) => api.getNotificationStatus(signal),
+  },
+  {
+    name: 'getNotificationDeliveries',
+    url: '/api/notifications/deliveries?limit=5',
+    call: (signal) => api.getNotificationDeliveries({ limit: 5 }, signal),
+  },
+];
 
 describe('streamNdjson', () => {
   it('parses events split across transport chunks', async () => {
@@ -293,5 +379,46 @@ describe('api client', () => {
       code: 'turn_active',
       message: 'A turn is already running.',
     });
+  });
+
+  it.each(signalReadHelpers)('forwards the signal through $name', async ({ call, url }) => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      jsonResponse({}),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    await call(controller.signal);
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(url);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+    controller.abort();
+    expect(controller.signal.aborted).toBe(true);
+  });
+
+  it('keeps read helper calls without a signal unchanged', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      jsonResponse({}),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    for (const helper of signalReadHelpers) await helper.call();
+
+    expect(fetchMock).toHaveBeenCalledTimes(signalReadHelpers.length);
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1]?.signal).toBeUndefined();
+    }
+  });
+
+  it('recognizes abort errors by name', () => {
+    const abortError = new Error('aborted');
+    abortError.name = 'AbortError';
+
+    expect(isAbortError(new DOMException('Aborted', 'AbortError'))).toBe(true);
+    expect(isAbortError(abortError)).toBe(true);
+    expect(isAbortError({ name: 'AbortError' })).toBe(true);
+    expect(isAbortError(new Error('boom'))).toBe(false);
+    expect(isAbortError(null)).toBe(false);
+    expect(isAbortError('AbortError')).toBe(false);
   });
 });

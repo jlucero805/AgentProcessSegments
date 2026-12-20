@@ -31,6 +31,27 @@ function makeCell(id: string, name: string): CellDetail {
   };
 }
 
+interface DeferredRequest {
+  signal: AbortSignal | null | undefined;
+  resolve: (response: Response) => void;
+}
+
+function installDeferredFetch(): { fetchMock: ReturnType<typeof vi.fn>; pending: DeferredRequest[] } {
+  const pending: DeferredRequest[] = [];
+  const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+    return new Promise<Response>((resolve, reject) => {
+      pending.push({ signal: init?.signal, resolve });
+      const signal = init?.signal;
+      if (!signal) return;
+      const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return { fetchMock, pending };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -154,4 +175,76 @@ describe('useCells', () => {
     });
     expect(onError).not.toHaveBeenCalled();
   });
+
+  it('aborts a superseded reload and ignores its AbortError', async () => {
+    const { pending } = installDeferredFetch();
+    const onError = vi.fn();
+    const { result } = renderHook(() => useCells(onError));
+    await waitFor(() => expect(pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    await act(async () => {
+      pending[0]?.resolve(jsonResponse([makeCell('c1', 'Alpha')]));
+    });
+    await waitFor(() => expect(result.current.loaded).toBe(true), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = result.current.reload();
+    });
+    await waitFor(() => expect(pending).toHaveLength(2), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    act(() => {
+      second = result.current.reload();
+    });
+    await waitFor(() => expect(pending).toHaveLength(3), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    expect(pending[2]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      pending[2]?.resolve(jsonResponse([makeCell('c2', 'Beta')]));
+      await second;
+    });
+    await act(async () => {
+      await first;
+    });
+
+    expect(result.current.cells.map((cell) => cell.name)).toEqual(['Beta']);
+    expect(result.current.error).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  }, CELLS_TEST_TIMEOUT_MS);
+
+  it('aborts the active reload on unmount and ignores a late success', async () => {
+    let resolveRequest!: (response: Response) => void;
+    let signal: AbortSignal | null | undefined;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Promise<Response>((resolve) => {
+        resolveRequest = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onError = vi.fn();
+    const { result, unmount } = renderHook(() => useCells(onError));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      resolveRequest(jsonResponse([makeCell('c1', 'Late')]));
+      await Promise.resolve();
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(result.current.cells).toEqual([]);
+    expect(result.current.loaded).toBe(false);
+  }, CELLS_TEST_TIMEOUT_MS);
 });

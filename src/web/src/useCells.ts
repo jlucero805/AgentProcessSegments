@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, describeError } from './api';
+import { api, describeError, isAbortError } from './api';
 import type { CellDetail } from './types';
 
 export interface CellsFeed {
@@ -33,6 +33,7 @@ export function useCells(onError: (message: string) => void): CellsFeed {
   // A reload forced after a mutation must win over a load that started before
   // it, or the stale response could put a deleted cell back in the list.
   const generation = useRef(0);
+  const activeLoad = useRef<AbortController | null>(null);
 
   useEffect(() => {
     onErrorRef.current = onError;
@@ -40,17 +41,23 @@ export function useCells(onError: (message: string) => void): CellsFeed {
 
   const reload = useCallback(async (): Promise<void> => {
     const startedAt = ++generation.current;
+    activeLoad.current?.abort();
+    const controller = new AbortController();
+    activeLoad.current = controller;
     try {
-      const next = await api.getCells();
+      const next = await api.getCells(controller.signal);
       if (!alive.current || startedAt !== generation.current) return;
       setCells(next);
       setLoaded(true);
       setError(null);
     } catch (caught) {
       if (!alive.current || startedAt !== generation.current) return;
+      if (controller.signal.aborted || isAbortError(caught)) return;
       const message = describeError(caught);
       setError(message);
       onErrorRef.current(message);
+    } finally {
+      if (activeLoad.current === controller) activeLoad.current = null;
     }
   }, []);
 
@@ -61,6 +68,9 @@ export function useCells(onError: (message: string) => void): CellsFeed {
     })();
     return () => {
       alive.current = false;
+      generation.current += 1;
+      activeLoad.current?.abort();
+      activeLoad.current = null;
     };
   }, [reload]);
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, describeError } from './api';
+import { api, describeError, isAbortError } from './api';
 import { overrideExpiryLabel } from './SpendOverrideControl';
 import type {
   Cell,
@@ -54,6 +54,7 @@ export function SpendOverrideHistory({
 
   const alive = useRef(true);
   const requestId = useRef(0);
+  const activeLoad = useRef<AbortController | null>(null);
   const onErrorRef = useRef(onError);
 
   useEffect(() => {
@@ -69,21 +70,30 @@ export function SpendOverrideHistory({
     alive.current = true;
     return () => {
       alive.current = false;
+      requestId.current += 1;
+      activeLoad.current?.abort();
+      activeLoad.current = null;
     };
   }, []);
 
   const load = useCallback(
     async (nextOffset: number): Promise<void> => {
       const current = ++requestId.current;
+      activeLoad.current?.abort();
+      const controller = new AbortController();
+      activeLoad.current = controller;
       if (alive.current) setLoading(true);
       try {
-        const response = await api.getBudgetOverrideHistory({
-          ...(scope === '' ? {} : { scope: scope === 'overall' ? 'overall' : 'cell' }),
-          ...(scope === '' || scope === 'overall' ? {} : { cellId: scope }),
-          ...(state === '' ? {} : { state }),
-          limit: PAGE_SIZE,
-          offset: nextOffset,
-        });
+        const response = await api.getBudgetOverrideHistory(
+          {
+            ...(scope === '' ? {} : { scope: scope === 'overall' ? 'overall' : 'cell' }),
+            ...(scope === '' || scope === 'overall' ? {} : { cellId: scope }),
+            ...(state === '' ? {} : { state }),
+            limit: PAGE_SIZE,
+            offset: nextOffset,
+          },
+          controller.signal,
+        );
         if (!alive.current || current !== requestId.current) return;
         if (!response || !Array.isArray(response.overrides)) {
           throw new Error('Override history response was malformed.');
@@ -91,12 +101,13 @@ export function SpendOverrideHistory({
         setHistory(response);
         setError(null);
       } catch (caught) {
-        if (alive.current && current === requestId.current) {
-          const message = describeError(caught);
-          setError(message);
-          onErrorRef.current(message);
-        }
+        if (!alive.current || current !== requestId.current) return;
+        if (controller.signal.aborted || isAbortError(caught)) return;
+        const message = describeError(caught);
+        setError(message);
+        onErrorRef.current(message);
       } finally {
+        if (activeLoad.current === controller) activeLoad.current = null;
         if (alive.current && current === requestId.current) setLoading(false);
       }
     },

@@ -11,7 +11,16 @@
 // capture cannot leave the docs stale.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -87,18 +96,81 @@ export async function resolve(specifier, context, nextResolve) {
 }
 `;
 
-let missingRecordSerial = 0;
-function missingEnvironmentFile(t) {
-  missingRecordSerial += 1;
-  const file = path.join(
+let recordFixtureSerial = 0;
+function recordFixtureFile(kind, extension) {
+  recordFixtureSerial += 1;
+  return path.join(
     repoRoot,
     'scripts',
     'e2e',
-    `.missing-capture-environment-${process.pid}-${Date.now()}-${missingRecordSerial}.json`,
+    `.${kind}-capture-environment-${process.pid}-${Date.now()}-${recordFixtureSerial}.${extension}`,
   );
+}
+
+function recordLabel(file) {
+  return path.relative(repoRoot, file).split(path.sep).join('/');
+}
+
+function missingEnvironmentFile(t) {
+  const file = recordFixtureFile('missing', 'json');
   rmSync(file, { force: true });
   t.after(() => rmSync(file, { force: true }));
   return file;
+}
+
+function invalidEnvironmentFile(t) {
+  const file = recordFixtureFile('invalid', 'json');
+  writeFileSync(file, '{"schemaVersion": 99}');
+  t.after(() => rmSync(file, { force: true }));
+  return file;
+}
+
+async function unreadableEnvironmentFile(t) {
+  const file = recordFixtureFile('unreadable', 'sock');
+  rmSync(file, { force: true });
+  const server = net.createServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(file, resolve);
+  });
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.close(() => {
+          rmSync(file, { force: true });
+          resolve();
+        });
+      }),
+  );
+  return file;
+}
+
+function assertNoBootstrapHint(result, label) {
+  assert.equal(
+    result.stderr.includes(`${label} is missing`),
+    false,
+    `missing-record refusal must not fire for ${label}:\n${result.stderr}`,
+  );
+  assert.equal(
+    result.stderr.includes('node scripts/screenshots.mjs --accept-environment-change'),
+    false,
+    `bootstrap command must not fire for ${label}:\n${result.stderr}`,
+  );
+  assert.equal(
+    result.stderr.includes('--chrome-archive-revision'),
+    false,
+    `archive revision hint must not fire for ${label}:\n${result.stderr}`,
+  );
+  assert.equal(
+    result.stderr.includes('--chrome-archive-sha256'),
+    false,
+    `archive checksum hint must not fire for ${label}:\n${result.stderr}`,
+  );
+  assert.equal(
+    result.stderr.includes('cannot bootstrap the environment record without a browser'),
+    false,
+    `bootstrap path must not be reached for ${label}:\n${result.stderr}`,
+  );
 }
 
 function runScreenshots(t, hook, args = [], { env = {} } = {}) {
@@ -171,7 +243,7 @@ test('a broken puppeteer install fails with the underlying error', (t) => {
 test('a missing approved-environment record refuses with the full bootstrap hint', (t) => {
   const beforeImages = snapshotImages();
   const missingFile = missingEnvironmentFile(t);
-  const label = path.relative(repoRoot, missingFile).split(path.sep).join('/');
+  const label = recordLabel(missingFile);
   const beforeRecord = readFileSync(committedRecordFile, 'utf8');
   const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, [], {
     env: { [ENVIRONMENT_FILE_ENV]: missingFile },
@@ -209,7 +281,7 @@ test('a missing approved-environment record refuses with the full bootstrap hint
 test('--accept-environment-change lets a missing record reach bootstrap', (t) => {
   const beforeImages = snapshotImages();
   const missingFile = missingEnvironmentFile(t);
-  const label = path.relative(repoRoot, missingFile).split(path.sep).join('/');
+  const label = recordLabel(missingFile);
   const beforeRecord = readFileSync(committedRecordFile, 'utf8');
   const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, ['--accept-environment-change'], {
     env: {
@@ -233,6 +305,136 @@ test('--accept-environment-change lets a missing record reach bootstrap', (t) =>
     `missing-record restore hint must not fire with --accept-environment-change:\n${result.stderr}`,
   );
   assert.equal(existsSync(missingFile), false);
+  assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
+  assert.deepEqual(snapshotImages(), beforeImages);
+});
+
+test('an invalid approved-environment record refuses with the restore hint and custom label', (t) => {
+  const beforeImages = snapshotImages();
+  const invalidFile = invalidEnvironmentFile(t);
+  const invalidText = readFileSync(invalidFile, 'utf8');
+  const label = recordLabel(invalidFile);
+  const beforeRecord = readFileSync(committedRecordFile, 'utf8');
+  const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, [], {
+    env: { [ENVIRONMENT_FILE_ENV]: invalidFile },
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  const lines = result.stderr.split('\n');
+  assert.ok(
+    lines.includes(`screenshots: ${label} is not a usable approved environment`),
+    `stderr must name the selected invalid record:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes('  the approved environment record must have schemaVersion 2'),
+    `stderr must include the validation failure:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes(
+      '  restore the committed record; --accept-environment-change will not overwrite it',
+    ),
+    `stderr must print the invalid-record restore hint:\n${result.stderr}`,
+  );
+  assertNoBootstrapHint(result, label);
+  assert.equal(readFileSync(invalidFile, 'utf8'), invalidText);
+  assert.equal(existsSync(`${invalidFile}.tmp`), false);
+  assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
+  assert.deepEqual(snapshotImages(), beforeImages);
+});
+
+test('--accept-environment-change does not overwrite an invalid record', (t) => {
+  const beforeImages = snapshotImages();
+  const invalidFile = invalidEnvironmentFile(t);
+  const invalidText = readFileSync(invalidFile, 'utf8');
+  const label = recordLabel(invalidFile);
+  const beforeRecord = readFileSync(committedRecordFile, 'utf8');
+  const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, ['--accept-environment-change'], {
+    env: { [ENVIRONMENT_FILE_ENV]: invalidFile },
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  const lines = result.stderr.split('\n');
+  assert.ok(
+    lines.includes(`screenshots: ${label} is not a usable approved environment`),
+    `stderr must name the selected invalid record:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes('  the approved environment record must have schemaVersion 2'),
+    `stderr must include the validation failure:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes(
+      '  restore the committed record; --accept-environment-change will not overwrite it',
+    ),
+    `stderr must print the invalid-record restore hint:\n${result.stderr}`,
+  );
+  assertNoBootstrapHint(result, label);
+  assert.equal(readFileSync(invalidFile, 'utf8'), invalidText);
+  assert.equal(existsSync(`${invalidFile}.tmp`), false);
+  assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
+  assert.deepEqual(snapshotImages(), beforeImages);
+});
+
+test('an unreadable approved-environment record refuses with the custom label and error code', async (t) => {
+  const beforeImages = snapshotImages();
+  const unreadableFile = await unreadableEnvironmentFile(t);
+  const label = recordLabel(unreadableFile);
+  const beforeRecord = readFileSync(committedRecordFile, 'utf8');
+  const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, [], {
+    env: { [ENVIRONMENT_FILE_ENV]: unreadableFile },
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  const lines = result.stderr.split('\n');
+  assert.ok(
+    lines.includes(`screenshots: could not read ${label}`),
+    `stderr must name the selected unreadable record:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes('  ENXIO'),
+    `stderr must print the read error code:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes(`  restore the committed record: git checkout -- ${label}`),
+    `stderr must print the restore command for the selected record:\n${result.stderr}`,
+  );
+  assertNoBootstrapHint(result, label);
+  assert.equal(lstatSync(unreadableFile).isSocket(), true);
+  assert.equal(existsSync(`${unreadableFile}.tmp`), false);
+  assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
+  assert.deepEqual(snapshotImages(), beforeImages);
+});
+
+test('--accept-environment-change does not overwrite an unreadable record', async (t) => {
+  const beforeImages = snapshotImages();
+  const unreadableFile = await unreadableEnvironmentFile(t);
+  const label = recordLabel(unreadableFile);
+  const beforeRecord = readFileSync(committedRecordFile, 'utf8');
+  const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, ['--accept-environment-change'], {
+    env: { [ENVIRONMENT_FILE_ENV]: unreadableFile },
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  const lines = result.stderr.split('\n');
+  assert.ok(
+    lines.includes(`screenshots: could not read ${label}`),
+    `stderr must name the selected unreadable record:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes('  ENXIO'),
+    `stderr must print the read error code:\n${result.stderr}`,
+  );
+  assert.ok(
+    lines.includes(`  restore the committed record: git checkout -- ${label}`),
+    `stderr must print the restore command for the selected record:\n${result.stderr}`,
+  );
+  assertNoBootstrapHint(result, label);
+  assert.equal(lstatSync(unreadableFile).isSocket(), true);
+  assert.equal(existsSync(`${unreadableFile}.tmp`), false);
   assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
   assert.deepEqual(snapshotImages(), beforeImages);
 });

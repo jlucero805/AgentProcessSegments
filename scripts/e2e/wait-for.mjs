@@ -1,3 +1,5 @@
+import { sleep as defaultSleep } from './sleep.mjs';
+
 // One polling policy for the proof scripts' readiness gates.
 //
 // Waiters check once immediately, then sleep `interval` after each failed or
@@ -20,7 +22,7 @@ export async function waitFor(
     failFast,
     timeoutDetail,
     now = Date.now,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep = defaultSleep,
   } = {},
 ) {
   const deadline = now() + timeout;

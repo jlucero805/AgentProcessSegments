@@ -1,3 +1,5 @@
+import { sleep as defaultSleep } from './sleep.mjs';
+
 // Bundled-font readiness for the committed screenshots.
 //
 // The SPA ships Inter and JetBrains Mono plus the Noto symbol subsets from
@@ -191,7 +193,7 @@ export async function waitForCaptureFonts(
     timeoutMs = CAPTURE_FONT_TIMEOUT_MS,
     pollMs = CAPTURE_FONT_POLL_MS,
     now = () => Date.now(),
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep = defaultSleep,
   } = {},
 ) {
   const deadline = now() + Math.max(0, timeoutMs);

@@ -9,11 +9,17 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const scriptsRoot = path.join(repoRoot, 'scripts');
 const helperPath = path.join(scriptsRoot, 'e2e', 'sleep.mjs');
 
-// Function and variable declarations catch both current forms without matching
-// call sites or the injectable `sleep = ...` parameter defaults in wait-for and
-// screenshot-fonts.
+// Function and variable declarations catch both local binding forms. Inline
+// parameter defaults are copies too: a legitimate injectable default aliases
+// the shared helper (`sleep = defaultSleep`), never an arrow or function body.
 const SLEEP_DECLARATION =
   /(?:^|\n)[ \t]*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+sleep\s*\(|(?:^|\n)[ \t]*(?:export\s+(?:default\s+)?)?(?:const|let|var)\s+sleep\s*=/;
+const SLEEP_INLINE_DEFAULT =
+  /(?:^|[\n,{])[ \t]*sleep\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>|(?:^|[\n,{])[ \t]*sleep\s*=\s*(?:async\s+)?function\b/;
+
+function copiesSleep(source) {
+  return SLEEP_DECLARATION.test(source) || SLEEP_INLINE_DEFAULT.test(source);
+}
 
 function walkScripts(dir) {
   const files = [];
@@ -50,7 +56,7 @@ test('sleep is declared only in scripts/e2e/sleep.mjs and imported by every form
   const scripts = walkScripts(scriptsRoot);
 
   const definitions = scripts
-    .filter((file) => SLEEP_DECLARATION.test(readFileSync(file, 'utf8')))
+    .filter((file) => copiesSleep(readFileSync(file, 'utf8')))
     .map((file) => path.relative(repoRoot, file))
     .sort();
   assert.deepEqual(definitions, [path.relative(repoRoot, helperPath)]);
@@ -61,11 +67,28 @@ test('sleep is declared only in scripts/e2e/sleep.mjs and imported by every form
     ['mcp-smoke.mjs', /import \{ sleep \} from '\.\/e2e\/sleep\.mjs';/],
     ['web-stress.mjs', /import \{ sleep \} from '\.\/e2e\/sleep\.mjs';/],
     ['web-stress/hogs.mjs', /import \{ sleep \} from '\.\.\/e2e\/sleep\.mjs';/],
+    ['screenshots.mjs', /import \{ sleep \} from '\.\/e2e\/sleep\.mjs';/],
+    [
+      'e2e/wait-for.mjs',
+      /import \{ sleep as defaultSleep \} from '\.\/sleep\.mjs';/,
+      /sleep = defaultSleep,/,
+    ],
+    [
+      'e2e/screenshot-fonts.mjs',
+      /import \{ sleep as defaultSleep \} from '\.\/sleep\.mjs';/,
+      /sleep = defaultSleep,/,
+    ],
   ];
-  for (const [file, importPattern] of callSites) {
+  for (const [file, importPattern, defaultPattern] of callSites) {
     const source = readFileSync(path.join(scriptsRoot, file), 'utf8');
     assert.match(source, importPattern, `${file} must import the shared sleep helper`);
+    if (defaultPattern) {
+      assert.match(source, defaultPattern, `${file} must default sleep to the shared helper`);
+    }
   }
+
+  const screenshots = readFileSync(path.join(scriptsRoot, 'screenshots.mjs'), 'utf8');
+  assert.doesNotMatch(screenshots, /\bfunction\s+settle\s*\(/, 'screenshots must not restore settle');
 });
 
 test('the guard matches every sleep declaration form and ignores lookalikes', () => {
@@ -79,9 +102,15 @@ test('the guard matches every sleep declaration form and ignores lookalikes', ()
     'export const sleep = (ms) => 1;',
     'let sleep = () => {};',
     'var sleep = () => {};',
+    'sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),',
+    'sleep = async (ms) => new Promise((resolve) => setTimeout(resolve, ms)),',
+    'sleep = function (ms) { return new Promise((resolve) => setTimeout(resolve, ms)); },',
+    'sleep = async function (ms) { return new Promise((resolve) => setTimeout(resolve, ms)); },',
+    'sleep =\n      (ms) => new Promise((resolve) => setTimeout(resolve, ms)),',
+    'const { sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = options;',
   ];
   for (const source of declarations) {
-    assert.ok(SLEEP_DECLARATION.test(source), `declaration not matched: ${source}`);
+    assert.ok(copiesSleep(source), `declaration not matched: ${source}`);
   }
 
   const lookalikes = [
@@ -89,12 +118,17 @@ test('the guard matches every sleep declaration form and ignores lookalikes', ()
     'const sleepMs = 10;',
     'const mySleep = () => {};',
     'client.sleep = 1;',
+    'client.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));',
     'await sleep(10);',
+    'sleep = injectedSleep,',
+    'sleep = defaultSleep,',
+    'sleep: clock.sleep,',
     '// function sleep(ms) {}',
     '// const sleep = () => {};',
-    '    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),',
+    '// sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));',
+    '/*\n * sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n */',
   ];
   for (const source of lookalikes) {
-    assert.ok(!SLEEP_DECLARATION.test(source), `lookalike matched: ${source}`);
+    assert.ok(!copiesSleep(source), `lookalike matched: ${source}`);
   }
 });

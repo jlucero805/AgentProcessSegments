@@ -149,6 +149,7 @@ import { waitForCaptureFonts } from './e2e/screenshot-fonts.mjs';
 import { sweepStaleScreenshotSiblings } from './e2e/screenshot-siblings.mjs';
 import { captureStableShot } from './e2e/screenshot-stability.mjs';
 import { createSignalCleanup } from './e2e/signal-cleanup.mjs';
+import { sleep } from './e2e/sleep.mjs';
 import { waitFor } from './e2e/wait-for.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -572,10 +573,6 @@ function forceCleanup() {
 // Installed before capture() can spawn the brain or browser, so Ctrl-C during
 // startup still routes through the one cleanup path.
 const signalCleanup = createSignalCleanup({ cleanup, force: forceCleanup });
-
-function settle(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function seed() {
   const db = openDb(dbPath);
@@ -2063,7 +2060,7 @@ async function capture() {
   for (const route of CAPTURE_ROUTES) {
     await route.prepare(page, context);
     if (route.log) console.log(route.log);
-    await settle(route.settleMs);
+    await sleep(route.settleMs);
     await captureStableShot(page, staged[route.name]);
   }
 

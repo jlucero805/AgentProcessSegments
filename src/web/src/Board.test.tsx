@@ -62,7 +62,8 @@ function installFetch(store: Request[], indexAllHandler?: IndexAllHandler) {
 
 interface PendingLoad {
   respond(snapshot: Request[]): void;
-  fail(message: string): void;
+  fail(message: string, name?: string): void;
+  signals: Array<AbortSignal | null | undefined>;
 }
 
 async function flushPromises(): Promise<void> {
@@ -80,40 +81,68 @@ function requestsForQuery(url: string, store: Request[]): Request[] {
 
 /**
  * Holds each six-column list load open so a test can resolve or reject batches
- * in any order. Non-list calls return immediately.
+ * in any order, recording each request's abort signal. With `rejectOnAbort`,
+ * aborting a request rejects its pending promise with an AbortError; the
+ * default leaves pending requests resolvable so stale-load cases can settle
+ * late ignoring abort. Non-list calls return immediately.
  */
-function installControllableFetch() {
+function installControllableFetch(options: { rejectOnAbort?: boolean } = {}) {
   interface Batch {
     urls: string[];
+    signals: Array<AbortSignal | null | undefined>;
     resolve: Array<(response: Response) => void>;
     reject: Array<(reason?: unknown) => void>;
   }
   const batches: PendingLoad[] = [];
   let open: Batch | null = null;
 
-  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith('/api/requests?')) {
       let batch = open;
       if (batch === null || batch.urls.length === COLUMNS.length) {
-        const next: Batch = { urls: [], resolve: [], reject: [] };
+        const next: Batch = { urls: [], signals: [], resolve: [], reject: [] };
         batch = next;
         open = next;
         batches.push({
+          signals: next.signals,
           respond(snapshot) {
             next.urls.forEach((query, index) => {
               next.resolve[index]?.(jsonResponse(requestsForQuery(query, snapshot)));
             });
           },
-          fail(message) {
-            next.reject.forEach((reject) => reject(new Error(message)));
+          fail(message, name) {
+            next.reject.forEach((reject) => {
+              const error = new Error(message);
+              if (name !== undefined) error.name = name;
+              reject(error);
+            });
           },
         });
       }
       batch.urls.push(url);
+      const signal = init?.signal;
+      batch.signals.push(signal);
       return new Promise<Response>((resolve, reject) => {
-        batch.resolve.push(resolve);
-        batch.reject.push(reject);
+        let settled = false;
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        const settle = (finish: () => void) => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          finish();
+        };
+        batch.resolve.push((response) => settle(() => resolve(response)));
+        batch.reject.push((reason) => settle(() => reject(reason)));
+        if (options.rejectOnAbort && signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort, { once: true });
+        }
       });
     }
     if (url.endsWith('/move')) return Promise.resolve(jsonResponse(makeRequest()));
@@ -829,6 +858,231 @@ describe('Board', () => {
       await flushPromises();
     });
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('shares one signal across each six-query batch and aborts the previous batch', async () => {
+    const { batches } = installControllableFetch({ rejectOnAbort: true });
+    const onError = vi.fn();
+    const view = render(
+      <Board cellId={null} onOpen={() => {}} onError={(message) => onError(message)} />,
+    );
+    await waitFor(() => expect(batches).toHaveLength(1));
+    expect(batches[0].signals).toHaveLength(COLUMNS.length);
+    const firstSignal = batches[0].signals[0];
+    expect(firstSignal).toBeInstanceOf(AbortSignal);
+    expect(batches[0].signals.every((signal) => signal === firstSignal)).toBe(true);
+    expect(firstSignal?.aborted).toBe(false);
+
+    view.rerender(
+      <Board cellId={null} onOpen={() => {}} onError={(message) => onError(message)} />,
+    );
+    await waitFor(() => expect(batches).toHaveLength(2));
+    expect(firstSignal?.aborted).toBe(true);
+    expect(batches[1].signals).toHaveLength(COLUMNS.length);
+    const secondSignal = batches[1].signals[0];
+    expect(secondSignal).toBeInstanceOf(AbortSignal);
+    expect(secondSignal).not.toBe(firstSignal);
+    expect(batches[1].signals.every((signal) => signal === secondSignal)).toBe(true);
+    expect(secondSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(onError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      batches[1].respond([makeRequest({ id: 'fresh', title: 'Fresh load', state: 'review' })]);
+      await flushPromises();
+    });
+    expect(screen.getByTestId('column-review')).toHaveTextContent('Fresh load');
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('aborts an in-flight working poll when a newer reload starts', async () => {
+    vi.useFakeTimers();
+    try {
+      const { batches } = installControllableFetch({ rejectOnAbort: true });
+      const onError = vi.fn();
+      const working = makeRequest({
+        id: 'w',
+        title: 'Working card',
+        clarifyStarted: true,
+        agentStatus: 'working',
+      });
+      const view = render(
+        <Board cellId={null} onOpen={() => {}} onError={(message) => onError(message)} />,
+      );
+      await waitForUi(() => expect(batches).toHaveLength(1));
+      await act(async () => {
+        batches[0].respond([working]);
+        await flushPromises();
+      });
+      expect(screen.getByTestId('column-clarify')).toHaveTextContent('Working card');
+
+      act(() => vi.advanceTimersByTime(5000));
+      await waitForUi(() => expect(batches).toHaveLength(2));
+      const pollSignal = batches[1].signals[0];
+      expect(pollSignal).toBeInstanceOf(AbortSignal);
+      expect(pollSignal?.aborted).toBe(false);
+
+      view.rerender(
+        <Board cellId={null} onOpen={() => {}} onError={(message) => onError(message)} />,
+      );
+      await waitForUi(() => expect(batches).toHaveLength(3));
+      expect(pollSignal?.aborted).toBe(true);
+
+      await act(async () => {
+        batches[2].respond([
+          makeRequest({
+            id: 'w',
+            title: 'Working card',
+            clarifyStarted: true,
+            state: 'review',
+            agentStatus: 'working',
+          }),
+        ]);
+        await flushPromises();
+      });
+      expect(screen.getByTestId('column-review')).toHaveTextContent('Working card');
+      expect(screen.getByTestId('column-clarify')).not.toHaveTextContent('Working card');
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, BOARD_TEST_TIMEOUT_MS);
+
+  it('aborts the active load on unmount', async () => {
+    const { batches } = installControllableFetch({ rejectOnAbort: true });
+    const onError = vi.fn();
+    const view = render(<Board cellId={null} onOpen={() => {}} onError={onError} />);
+    await waitFor(() => expect(batches).toHaveLength(1));
+    const signal = batches[0].signals[0];
+    expect(signal?.aborted).toBe(false);
+
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('does not let an aborted load clear a newer load loading state', async () => {
+    const { batches } = installControllableFetch({ rejectOnAbort: true });
+    const firstError = vi.fn();
+    const secondError = vi.fn();
+    const view = render(<Board cellId={null} onOpen={() => {}} onError={firstError} />);
+    await waitFor(() => expect(batches).toHaveLength(1));
+    expect(screen.getByText(/Loading the floor/)).toBeInTheDocument();
+
+    view.rerender(<Board cellId={null} onOpen={() => {}} onError={secondError} />);
+    await waitFor(() => expect(batches).toHaveLength(2));
+    expect(batches[0].signals[0]?.aborted).toBe(true);
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(screen.getByText(/Loading the floor/)).toBeInTheDocument();
+    expect(firstError).not.toHaveBeenCalled();
+    expect(secondError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      batches[1].respond([makeRequest({ id: 'n', title: 'Newest card', state: 'dispatch' })]);
+      await flushPromises();
+    });
+    expect(screen.getByText('Newest card')).toBeInTheDocument();
+    expect(screen.queryByText(/Loading the floor/)).not.toBeInTheDocument();
+    expect(firstError).not.toHaveBeenCalled();
+    expect(secondError).not.toHaveBeenCalled();
+  });
+
+  it('keeps an active card drag when a superseded load aborts', async () => {
+    const { batches, fetchMock } = installControllableFetch({ rejectOnAbort: true });
+    const firstError = vi.fn();
+    const secondError = vi.fn();
+    const thirdError = vi.fn();
+    const working = makeRequest({
+      id: 'w',
+      title: 'Working card',
+      clarifyStarted: true,
+      agentStatus: 'working',
+    });
+    const view = render(<Board cellId={null} onOpen={() => {}} onError={firstError} />);
+    await waitFor(() => expect(batches).toHaveLength(1));
+    await act(async () => {
+      batches[0].respond([working]);
+      await flushPromises();
+    });
+    const card = screen.getByText('Working card').closest('button');
+    expect(card).not.toBeNull();
+    fireEvent.dragStart(card as HTMLElement, { dataTransfer: fakeDataTransfer() });
+    expect(card).toHaveClass('opacity-50');
+
+    view.rerender(<Board cellId={null} onOpen={() => {}} onError={secondError} />);
+    await waitFor(() => expect(batches).toHaveLength(2));
+    view.rerender(<Board cellId={null} onOpen={() => {}} onError={thirdError} />);
+    await waitFor(() => expect(batches).toHaveLength(3));
+    expect(batches[1].signals[0]?.aborted).toBe(true);
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(card).toHaveClass('opacity-50');
+    expect(firstError).not.toHaveBeenCalled();
+    expect(secondError).not.toHaveBeenCalled();
+    expect(thirdError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      batches[2].respond([working]);
+      await flushPromises();
+    });
+    expect(card).toHaveClass('opacity-50');
+    fireEvent.drop(screen.getByTestId('column-review'), { dataTransfer: fakeDataTransfer() });
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/move'))).toBe(true),
+    );
+  });
+
+  it('still reports a genuine failure from the newest non-aborted load once', async () => {
+    const { batches } = installControllableFetch({ rejectOnAbort: true });
+    const firstError = vi.fn();
+    const secondError = vi.fn();
+    const thirdError = vi.fn();
+    const initial = makeRequest({ id: 'a', title: 'Settled card', clarifyStarted: true });
+    const view = render(<Board cellId={null} onOpen={() => {}} onError={firstError} />);
+    await waitFor(() => expect(batches).toHaveLength(1));
+    await act(async () => {
+      batches[0].respond([initial]);
+      await flushPromises();
+    });
+
+    view.rerender(<Board cellId={null} onOpen={() => {}} onError={secondError} />);
+    await waitFor(() => expect(batches).toHaveLength(2));
+    view.rerender(<Board cellId={null} onOpen={() => {}} onError={thirdError} />);
+    await waitFor(() => expect(batches).toHaveLength(3));
+    expect(batches[1].signals[0]?.aborted).toBe(true);
+    await act(async () => {
+      batches[2].fail('newest failed');
+      await flushPromises();
+    });
+    expect(thirdError).toHaveBeenCalledTimes(1);
+    expect(thirdError).toHaveBeenCalledWith('newest failed');
+    expect(firstError).not.toHaveBeenCalled();
+    expect(secondError).not.toHaveBeenCalled();
+    expect(screen.getByText('Settled card')).toBeInTheDocument();
+  });
+
+  it('treats a newest-load AbortError as silent', async () => {
+    const { batches } = installControllableFetch({ rejectOnAbort: true });
+    const onError = vi.fn();
+    render(<Board cellId={null} onOpen={() => {}} onError={onError} />);
+    await waitFor(() => expect(batches).toHaveLength(1));
+    expect(batches[0].signals[0]?.aborted).toBe(false);
+
+    await act(async () => {
+      batches[0].fail('aborted', 'AbortError');
+      await flushPromises();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByTestId('column-intake')).toBeInTheDocument();
   });
 
   it('shows Index all only in Finalize and requires a second click', async () => {

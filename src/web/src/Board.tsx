@@ -7,7 +7,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from 'react';
-import { api, describeError } from './api';
+import { api, describeError, isAbortError } from './api';
 import {
   AGENT_BADGE,
   COLUMNS,
@@ -126,12 +126,16 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
   const dragRef = useRef<{ id: string } | null>(null);
   const loadGenerationRef = useRef(0);
   const boardAliveRef = useRef(true);
+  const loadControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     boardAliveRef.current = true;
     return () => {
       boardAliveRef.current = false;
       loadGenerationRef.current += 1;
+      const controller = loadControllerRef.current;
+      loadControllerRef.current = null;
+      controller?.abort();
     };
   }, []);
 
@@ -139,8 +143,14 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
     const generation = loadGenerationRef.current + 1;
     loadGenerationRef.current = generation;
     const isCurrent = () => boardAliveRef.current && loadGenerationRef.current === generation;
+    const controller = new AbortController();
+    // Supersede any in-flight batch before issuing the next six column queries.
+    loadControllerRef.current?.abort();
+    loadControllerRef.current = controller;
     try {
-      const lists = await Promise.all(COLUMNS.map((column) => api.getRequests(QUERIES[column])));
+      const lists = await Promise.all(
+        COLUMNS.map((column) => api.getRequests(QUERIES[column], controller.signal)),
+      );
       if (!isCurrent()) return;
       const next = new Map<string, Request>();
       for (const list of lists) for (const request of list) next.set(request.id, request);
@@ -152,8 +162,11 @@ export function Board({ cellId, onOpen, onError }: BoardProps) {
         setDragging(null);
       }
     } catch (error) {
-      if (isCurrent()) onError(describeError(error));
+      if (!isCurrent()) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
+      onError(describeError(error));
     } finally {
+      if (loadControllerRef.current === controller) loadControllerRef.current = null;
       if (isCurrent()) setLoading(false);
     }
   }, [onError]);

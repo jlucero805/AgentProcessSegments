@@ -11,16 +11,7 @@
 // capture cannot leave the docs stale.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
-  existsSync,
-  lstatSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import net from 'node:net';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -96,6 +87,24 @@ export async function resolve(specifier, context, nextResolve) {
 }
 `;
 
+const UNREADABLE_RECORD_PRELOAD = `
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import path from 'node:path';
+
+const target = path.resolve(process.env[${JSON.stringify(ENVIRONMENT_FILE_ENV)}] ?? '');
+const readFileSync = fs.readFileSync;
+fs.readFileSync = function patchedReadFileSync(file, ...args) {
+  if (target !== '' && path.resolve(String(file)) === target) {
+    throw Object.assign(new Error('simulated unreadable approved environment record'), {
+      code: 'EACCES',
+    });
+  }
+  return readFileSync.call(this, file, ...args);
+};
+syncBuiltinESMExports();
+`;
+
 let recordFixtureSerial = 0;
 function recordFixtureFile(kind, extension) {
   recordFixtureSerial += 1;
@@ -125,23 +134,10 @@ function invalidEnvironmentFile(t) {
   return file;
 }
 
-async function unreadableEnvironmentFile(t) {
-  const file = recordFixtureFile('unreadable', 'sock');
-  rmSync(file, { force: true });
-  const server = net.createServer();
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(file, resolve);
-  });
-  t.after(
-    () =>
-      new Promise((resolve) => {
-        server.close(() => {
-          rmSync(file, { force: true });
-          resolve();
-        });
-      }),
-  );
+function unreadableEnvironmentFile(t) {
+  const file = recordFixtureFile('unreadable', 'json');
+  writeFileSync(file, '{"schemaVersion": 2}\n');
+  t.after(() => rmSync(file, { force: true }));
   return file;
 }
 
@@ -173,13 +169,15 @@ function assertNoBootstrapHint(result, label) {
   );
 }
 
-function runScreenshots(t, hook, args = [], { env = {} } = {}) {
+function runScreenshots(t, hook, args = [], { env = {}, preload = '' } = {}) {
   const temp = testTmpDir('aps-screenshots-test-');
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   writeFileSync(path.join(temp, 'hooks.mjs'), hook);
+  if (preload !== '') writeFileSync(path.join(temp, 'preload.mjs'), preload);
   writeFileSync(
     path.join(temp, 'register.mjs'),
-    "import { register } from 'node:module';\n" +
+    (preload === '' ? '' : "import './preload.mjs';\n") +
+      "import { register } from 'node:module';\n" +
       "register(new URL('./hooks.mjs', import.meta.url));\n",
   );
   const register = pathToFileURL(path.join(temp, 'register.mjs')).href;
@@ -377,13 +375,15 @@ test('--accept-environment-change does not overwrite an invalid record', (t) => 
   assert.deepEqual(snapshotImages(), beforeImages);
 });
 
-test('an unreadable approved-environment record refuses with the custom label and error code', async (t) => {
+test('an unreadable approved-environment record refuses with the custom label and error code', (t) => {
   const beforeImages = snapshotImages();
-  const unreadableFile = await unreadableEnvironmentFile(t);
+  const unreadableFile = unreadableEnvironmentFile(t);
+  const unreadableText = readFileSync(unreadableFile, 'utf8');
   const label = recordLabel(unreadableFile);
   const beforeRecord = readFileSync(committedRecordFile, 'utf8');
   const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, [], {
     env: { [ENVIRONMENT_FILE_ENV]: unreadableFile },
+    preload: UNREADABLE_RECORD_PRELOAD,
   });
 
   assert.equal(result.status, 1);
@@ -394,7 +394,7 @@ test('an unreadable approved-environment record refuses with the custom label an
     `stderr must name the selected unreadable record:\n${result.stderr}`,
   );
   assert.ok(
-    lines.includes('  ENXIO'),
+    lines.includes('  EACCES'),
     `stderr must print the read error code:\n${result.stderr}`,
   );
   assert.ok(
@@ -402,19 +402,21 @@ test('an unreadable approved-environment record refuses with the custom label an
     `stderr must print the restore command for the selected record:\n${result.stderr}`,
   );
   assertNoBootstrapHint(result, label);
-  assert.equal(lstatSync(unreadableFile).isSocket(), true);
+  assert.equal(readFileSync(unreadableFile, 'utf8'), unreadableText);
   assert.equal(existsSync(`${unreadableFile}.tmp`), false);
   assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
   assert.deepEqual(snapshotImages(), beforeImages);
 });
 
-test('--accept-environment-change does not overwrite an unreadable record', async (t) => {
+test('--accept-environment-change does not overwrite an unreadable record', (t) => {
   const beforeImages = snapshotImages();
-  const unreadableFile = await unreadableEnvironmentFile(t);
+  const unreadableFile = unreadableEnvironmentFile(t);
+  const unreadableText = readFileSync(unreadableFile, 'utf8');
   const label = recordLabel(unreadableFile);
   const beforeRecord = readFileSync(committedRecordFile, 'utf8');
   const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, ['--accept-environment-change'], {
     env: { [ENVIRONMENT_FILE_ENV]: unreadableFile },
+    preload: UNREADABLE_RECORD_PRELOAD,
   });
 
   assert.equal(result.status, 1);
@@ -425,7 +427,7 @@ test('--accept-environment-change does not overwrite an unreadable record', asyn
     `stderr must name the selected unreadable record:\n${result.stderr}`,
   );
   assert.ok(
-    lines.includes('  ENXIO'),
+    lines.includes('  EACCES'),
     `stderr must print the read error code:\n${result.stderr}`,
   );
   assert.ok(
@@ -433,7 +435,7 @@ test('--accept-environment-change does not overwrite an unreadable record', asyn
     `stderr must print the restore command for the selected record:\n${result.stderr}`,
   );
   assertNoBootstrapHint(result, label);
-  assert.equal(lstatSync(unreadableFile).isSocket(), true);
+  assert.equal(readFileSync(unreadableFile, 'utf8'), unreadableText);
   assert.equal(existsSync(`${unreadableFile}.tmp`), false);
   assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
   assert.deepEqual(snapshotImages(), beforeImages);

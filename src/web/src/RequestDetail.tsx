@@ -4,7 +4,13 @@ import { ClarifyChat } from './ClarifyChat';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { RequestHarnessTerminal } from './RequestHarnessTerminal';
 import { TranscriptList } from './TranscriptList';
-import { formFromRequest, patchFromForm, type RequestFormState } from './requestForm';
+import {
+  formFromRequest,
+  mergeFormFromRequest,
+  patchFromForm,
+  type RequestFormField,
+  type RequestFormState,
+} from './requestForm';
 import { usePanelSize } from './panelSize';
 import { mergeSlashCommands } from './slash';
 import {
@@ -108,6 +114,10 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const [liveText, setLiveText] = useState('');
   const [usage, setUsage] = useState<UsageResponse | null>(null);
   const [digest, setDigest] = useState('');
+  // Fields the operator changed since the request loaded or was last saved.
+  // Kept in refs so stream/action callbacks always read the latest edits.
+  const dirtyFields = useRef(new Set<RequestFormField>());
+  const digestDirty = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [streamText, setStreamText] = useState('');
@@ -123,6 +133,8 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const streamToken = useRef(0);
   useEffect(() => {
     streamToken.current += 1;
+    dirtyFields.current.clear();
+    digestDirty.current = false;
   }, [id]);
   useEffect(
     () => () => {
@@ -181,6 +193,16 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     return learned ? { ...row, branch: learned } : row;
   }, []);
 
+  // Adopt a row returned by a workflow action or callback without discarding
+  // edits the operator has not saved. Presentation always follows the row and
+  // clean fields take server changes (for example a master `update_request`).
+  const adoptUpdatedRequest = useCallback((updated: Request) => {
+    setRequest(updated);
+    setForm((current) =>
+      current ? mergeFormFromRequest(current, dirtyFields.current, updated) : current,
+    );
+  }, []);
+
   // Model discovery and its harness hint have no request id of their own, so a
   // switch starts that state clean instead of letting the previous card's
   // adapter survive the repaint.
@@ -211,6 +233,8 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       ]);
       if (!isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) return;
       setRequest(withLearnedBranch(found));
+      dirtyFields.current.clear();
+      digestDirty.current = false;
       setForm(formFromRequest(found));
       setDigest(found.digest ?? '');
       setTranscript(clarify.transcript);
@@ -449,6 +473,8 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   }, [formReady, requestHarness, cellId]);
 
   const set = <K extends keyof RequestFormState>(key: K, value: RequestFormState[K]) => {
+    dirtyFields.current.add(key);
+    if (key === 'harness' && form && value !== form.harness) dirtyFields.current.add('model');
     setForm((current) => {
       if (!current) return current;
       const next = { ...current, [key]: value };
@@ -465,7 +491,10 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       const saveForm = missingFormCell ? { ...form, cellId: '' } : form;
       const updated = await api.patchRequest(id, patchFromForm(saveForm, digest));
       setRequest(updated);
+      dirtyFields.current.clear();
+      digestDirty.current = false;
       setForm(formFromRequest(updated));
+      setDigest(updated.digest ?? '');
       setSaved(true);
       onChanged?.();
     } catch (error) {
@@ -492,10 +521,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
             // A completion may have changed server-side state even if the
             // drawer moved on, so the shell still refreshes its feeds.
             if (!superseded()) {
-              if (event.request) {
-                setRequest(event.request);
-                setForm(formFromRequest(event.request));
-              }
+              if (event.request) adoptUpdatedRequest(event.request);
               setTranscript(event.transcript);
               setUsageRefreshToken((value) => value + 1);
               if (key === 'finalize') {
@@ -504,7 +530,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                   .map((message) => message.text)
                   .join('\n\n')
                   .trim();
-                if (text) setDigest(text);
+                if (text && !digestDirty.current) setDigest(text);
               }
             }
             onChanged?.();
@@ -534,8 +560,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setPending(null);
     try {
       const updated = await api.transition(id, to);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      adoptUpdatedRequest(updated);
       onChanged?.();
     } catch (error) {
       onError(describeError(error));
@@ -549,8 +574,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setPending(null);
     try {
       const updated = await api.drop(id);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      adoptUpdatedRequest(updated);
       onChanged?.();
     } catch (error) {
       onError(describeError(error));
@@ -564,8 +588,9 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     setPending(null);
     try {
       const updated = await api.indexAndFinalize(id, digest.trim() === '' ? null : digest, true);
-      setRequest(updated);
-      setForm(formFromRequest(updated));
+      adoptUpdatedRequest(updated);
+      digestDirty.current = false;
+      setDigest(updated.digest ?? '');
       onChanged?.();
     } catch (error) {
       onError(describeError(error));
@@ -969,8 +994,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                   onError={onError}
                   layoutControls
                   onRequest={(updated) => {
-                    setRequest(updated);
-                    setForm(formFromRequest(updated));
+                    adoptUpdatedRequest(updated);
                   }}
                   onDone={() => setUsageRefreshToken((value) => value + 1)}
                   placeholder="Message this thread…"
@@ -996,6 +1020,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                 rows={5}
                 value={digest}
                 onChange={(event) => {
+                  digestDirty.current = true;
                   setDigest(event.target.value);
                   setSaved(false);
                 }}

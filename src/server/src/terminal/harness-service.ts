@@ -3,6 +3,7 @@ import type { AgentStatus } from '../domain/request.js';
 import type { ErrorSink } from '../logging/errors.js';
 import type { RequestRepository } from '../requests/repository.js';
 import { TerminalUnavailableError } from './client.js';
+import { TerminalError } from './store.js';
 import type { TerminalBackend, TerminalEnsureResult, TerminalSessionInfo } from './types.js';
 
 /** A master turn asked for a conversation a human is actively using. */
@@ -17,8 +18,11 @@ export class SessionBusyError extends Error {
 export class HandoffError extends Error {
   readonly code = 'handoff_failed';
 
-  constructor(message = 'Could not hand this request to the master; close the terminal and retry.') {
-    super(message);
+  constructor(
+    message = 'Could not hand this request to the master; close the terminal and retry.',
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
     this.name = 'HandoffError';
   }
 }
@@ -248,6 +252,10 @@ export class HarnessTerminalService {
       } catch (error) {
         if (error instanceof TerminalUnavailableError) return;
         this.leased.delete(id);
+        if (error instanceof TerminalError) {
+          this.deps.errors?.error('terminal.harness.handoff', error, { request: id });
+          throw new HandoffError(undefined, { cause: error });
+        }
         throw error;
       }
 

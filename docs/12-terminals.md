@@ -214,8 +214,9 @@ moment the drawer opened.
 - **Explicit turn starts preempt the TUI.** Start clarify, the first clarify message,
   Dispatch, and Finalize are requests to run a turn. The server stops the TUI with the
   bounded Ctrl-C → SIGTERM → SIGKILL sequence, starts the turn, and any half-typed input
-  is lost (documented). A stop that cannot clear the PTY returns `409 handoff_failed` and
-  starts no turn.
+  is lost (documented). A stop that cannot clear the PTY returns `409 handoff_failed`, starts
+  no turn, and leaves the live harness session listed and attachable so it can be inspected
+  or stopped again. That failure is a terminal operation error, not daemon unavailability.
 - **Master handoff.** Before a master `start`/`send`, the engine asks the terminal service
   for the conversation. With no attached terminal it stops any detached harness TUI, then
   runs the existing headless turn (`claude -p … --resume` / `opencode run --session`).

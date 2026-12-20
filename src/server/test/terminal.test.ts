@@ -1,4 +1,5 @@
 import { tmpDir } from './tmp.js';
+import { controlledPty, controlledSpawn } from './terminal-pty.js';
 import { describe, expect, it, vi } from 'vitest';
 import { InProcessTerminal } from '../src/terminal/in-process.js';
 import {
@@ -236,6 +237,57 @@ describe('SessionStore', () => {
     await expect(store.stopHarness('request:req-1')).resolves.toBe(true);
     expect(store.listHarness('request:req-1')).toEqual([]);
     store.closeAll();
+  }, 30_000);
+
+  it('keeps a harness session for retry when it survives the bounded kill sequence', async () => {
+    vi.useFakeTimers();
+    try {
+      const controlled = controlledPty();
+      const store = new SessionStore(true, tmpDir('harness-retry'), {
+        spawn: controlledSpawn(controlled.pty),
+      });
+      const spec: TerminalHarnessSpec = {
+        key: 'request:req-retry',
+        cwd: tmpDir('harness-cwd'),
+        command: process.execPath,
+        args: ['-e', 'setInterval(() => {}, 1000);'],
+        env: {},
+        meta: {
+          scope: 'request',
+          requestId: 'req-retry',
+          harness: 'opencode',
+          sessionId: 'ses_retry',
+          fingerprint: 'config-retry',
+        },
+      };
+      const created = store.ensureHarness(spec);
+      const closed: TerminalEvent[] = [];
+      const attachment = store.attach(created.session.id, (event) => {
+        if (event.t === 'closed') closed.push(event);
+      });
+      expect(attachment).not.toBeNull();
+
+      const stopping = store.stopHarness(spec.key);
+      const failure = stopping.catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(4_000);
+      const error = await failure;
+
+      expect(error).toBeInstanceOf(TerminalError);
+      expect((error as Error).message).toContain(spec.key);
+      expect((error as Error).message).toContain(String(controlled.pty.pid));
+      expect(controlled.writes).toEqual(['\x03']);
+      expect(controlled.signals).toEqual(['SIGTERM', 'SIGKILL']);
+      expect(closed).toEqual([]);
+      expect(store.listHarness(spec.key)).toHaveLength(1);
+      expect(store.listHarness(spec.key)[0]?.alive).toBe(true);
+      expect(store.attach(created.session.id, () => {})).not.toBeNull();
+
+      controlled.exit(0);
+      await expect(store.stopHarness(spec.key)).resolves.toBe(true);
+      expect(store.listHarness(spec.key)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   }, 30_000);
 
   it('does not let harness sessions consume the desktop shell cap', () => {

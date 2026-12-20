@@ -83,6 +83,30 @@ The turn model falls back to `APS_DEFAULT_MODEL`. When unset, OpenCode uses
 `opencode-go/deepseek-v4.1-flash`; set it to an empty string to use the CLI default, or to
 another id from `GET /api/models`. Request and cell model settings still win.
 
+### Target repository checkouts
+
+Requests store `target_repo` as entered (URL, `owner/repo` slug, or local path). The
+brain resolves it only when it needs a checkout: an existing local path first, then a
+mapping from `APS_REPO_MAP`, then the brain clone's own top level when its `origin`
+matches, and otherwise an actionable unresolved-repo error. Only `origin` is compared;
+the brain never scans the disk or clones/fetches a remote. This one-repo VPS layout needs
+no mapping because the unit runs from the clone.
+
+For additional repositories, set `APS_REPO_MAP` to a JSON object of absolute paths in the
+unit and in the shell used for `npm run migrate:branches`:
+
+```ini
+# ~/.config/systemd/user/agent-process-segments.service.d/repos.conf
+[Service]
+Environment='APS_REPO_MAP={"jlucero805/OtherRepo":"%h/other-repo"}'
+```
+
+Keys accept the supported URL or slug spellings; values must be absolute and are not
+tilde-expanded. Invalid JSON, relative values, or conflicting keys fail startup and the
+CLI. A mapped path that is missing or not a git work tree is reported as unresolved rather
+than falling back. The same resolver serves worktrees, legacy branch cleanup, retention
+pruning, and `/api/skills`.
+
 Turn safety is configurable:
 
 - `APS_TURN_TIMEOUT_MS` (default `1800000`, thirty minutes; allowed `1000`–`14400000`)

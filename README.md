@@ -479,6 +479,41 @@ reserved master/summary/setup/KB chats, and non-request folders are never touche
 branches are kept; uncommitted work in an expired checkout is discarded, as it already is
 on a normal terminal dispose.
 
+### Target repository checkouts
+
+Requests keep `target_repo` exactly as entered: a local checkout path, a GitHub URL,
+another supported remote URL, or an `owner/repo` slug. Display, prompts, and follow-up
+inheritance use that stored value. Worktree creation, legacy branch maintenance,
+retention pruning, and request-skill lookup resolve it to a local git checkout in this
+order:
+
+1. An existing local path wins unchanged. Absolute or `./`/`../` paths that do not exist
+   stay missing local paths and are never reinterpreted as remotes.
+2. `APS_REPO_MAP` maps a remote URL or slug to an absolute local checkout path.
+3. The checkout running the brain or CLI supplies its own top level when its `origin`
+   remote matches the target. Only `origin` is consulted.
+4. Otherwise the target is unresolved and the operation reports it instead of running git
+   on the stored string.
+
+On the default single-repo VPS install the brain runs from the clone, so its `origin`
+already resolves requests pointing at that repository. For another checkout, set a JSON
+object in `APS_REPO_MAP` (the legacy `SBOX_REPO_MAP` name still works) in the brain unit
+and in any shell that runs the CLI:
+
+```bash
+APS_REPO_MAP='{"jlucero805/AgentProcessSegments":"/home/me/other-checkout"}'
+npm run migrate:branches -- --dry-run
+```
+
+Keys accept the same URL or slug spellings as `target_repo`; values must be absolute
+paths and `~` is not expanded. Malformed JSON, non-object values, relative paths, or two
+spellings of one repository mapped to different paths fail startup or the CLI. Mapping
+syntax is checked when config loads; existence and git validity are checked when a request
+uses it. A mapped checkout that is missing or not a git work tree does not fall through to
+the current checkout. An unresolved target produces the existing `engine.worktree`
+`target-missing` failure (or legacy `skip-no-repo`) with the configuration hint; retention
+logs each unresolved target once per process as `retention.artifacts`.
+
 `./scripts/smoke.sh` boots the built server on a throwaway database and exercises the
 main routes over a real socket.
 
@@ -540,8 +575,9 @@ To move an existing install to the new names:
 Worktree branches created before the rebrand are named `sbox/<id>`. They stay valid
 until the request finishes. The brain retires them automatically when a request reaches
 `done`/`dropped` (after removing its worktree), and its startup/hourly sweep catches
-terminal rows left by an older build, so an upgrade needs no operator run. The sweep
-renames a lone `sbox/<id>` to `aps/<id>`, deletes the legacy ref when it is already
+terminal rows left by an older build, so an upgrade needs no operator run. Rows whose
+`target_repo` is a remote URL or slug locate their checkout through the resolution order
+above. The sweep renames a lone `sbox/<id>` to `aps/<id>`, deletes the legacy ref when it is already
 contained in `aps/<id>`, and repairs a stored branch whose legacy ref is gone. It never
 touches a branch for a request that is not `done`/`dropped`, a branch checked out in any
 worktree, or a diverged `sbox`/`aps` pair (those are logged for manual review). Orphan
@@ -573,8 +609,9 @@ and skips the owner-only mode repair, so an operator with read access can inspec
 database they do not own. `--apply` opens it read-write, tightens the database and
 sidecars to `0600`, and is the only path that writes the branch rows. List backups with
 `git for-each-ref refs/sbox-pruned/` and restore one with
-`git branch <name> <ref>`. Pass `--repo DIR` to limit the run and `--db FILE` to point
-at a non-default database.
+`git branch <name> <ref>`. Pass `--repo DIR` to limit the run to the local checkout
+containing matching rows (including rows stored as a mapped URL or slug) and `--db FILE`
+to point at a non-default database.
 
 Request workdirs created before the owner-only change keep their old modes until they
 are written again. After upgrading and restarting, preview and apply the one-time repair:
@@ -852,6 +889,7 @@ src/server/src
   clarify/transport.ts  the AgentProcess interface harnesses implement
   clarify/prompts.ts  seed, dispatch, finalize, and KB briefs
   clarify/worktree.ts per-request git worktree on branch aps/<id> (legacy sbox/<id> reused)
+  target-repo.ts      resolves stored URL/slug/local target repos to local git checkouts
   clarify/models.ts   model catalog with a cached probe and harness fallback
   maintenance/legacy-branches.ts  safe sbox -> aps decisions shared by dispose, sweep, CLI
   maintenance/legacy-branch-sweeper.ts  startup/hourly cleanup for leftover terminal refs
@@ -932,7 +970,7 @@ widens the server cap and the same variable reaches `npm run test:web-stress`; e
 other inherited `APS_*` name stays scrubbed. Unset or empty keeps the capped default,
 and `0`/`off` restores Vitest's own default there too.
 
-`npm test` runs 2211 vitest cases: 1423 server cases across 72 files (state machine,
+`npm test` runs 2238 vitest cases: 1450 server cases across 73 files (state machine,
 migrations including the index ordering fix on a legacy database, repositories, both
 stream parsers, usage event capture and aggregation, effective-dated pricing and
 estimation, usage rollups and activity retention, scorecard retention, cell-delete

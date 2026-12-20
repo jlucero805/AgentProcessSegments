@@ -22,6 +22,7 @@ import type { ErrorSink } from '../src/logging/errors.js';
 import { PluginManager } from '../src/plugins/manager.js';
 import { PricingRepository } from '../src/pricing/repository.js';
 import { RequestRepository } from '../src/requests/repository.js';
+import type { TargetRepoResolver } from '../src/target-repo.js';
 import type { HarnessLogSources } from '../src/usage/harness-usage.js';
 import { UsageRepository } from '../src/usage/repository.js';
 
@@ -250,6 +251,7 @@ export function createHarness(
   onUsageRecorded?: () => void,
   onTurnFailure?: (event: TurnFailureNotification) => void,
   harnessLogs?: HarnessLogSources,
+  targetRepos?: TargetRepoResolver,
 ): Harness {
   const config = withConfigOverrides(testConfig(), configOverrides);
   const db = openDb(config.dbPath);
@@ -275,6 +277,7 @@ export function createHarness(
     ...(errors ? { errors } : {}),
     ...(onTurnFailure ? { onTurnFailure } : {}),
     ...(harnessLogs ? { harnessLogs } : {}),
+    ...(targetRepos ? { targetRepos } : {}),
     cellConfig:
       cellConfig ??
       ((cellId) => {

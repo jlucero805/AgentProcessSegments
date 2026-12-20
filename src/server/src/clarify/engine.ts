@@ -36,6 +36,7 @@ import {
 import type { ErrorSink } from '../logging/errors.js';
 import { retireLegacyBranchForRequest } from '../maintenance/legacy-branches.js';
 import type { RequestRepository } from '../requests/repository.js';
+import type { TargetRepoResolver } from '../target-repo.js';
 import type { UsageRepository } from '../usage/repository.js';
 import {
   claudeTranscriptFile,
@@ -215,6 +216,8 @@ export interface EngineDeps {
   closeTerminal?: (id: string) => Promise<void> | void;
   /** Harness-owned transcript/usage paths; production uses the inherited home. */
   harnessLogs?: HarnessLogSources;
+  /** Shared remote target resolver; local-path fallback when omitted. */
+  targetRepos?: TargetRepoResolver;
 }
 
 /** How a turn should treat an attached request terminal. */
@@ -402,6 +405,7 @@ export class Engine {
         dataDir: this.config.dataDir,
         scratchDir: scratch,
         errors: this.deps.errors,
+        ...(this.deps.targetRepos ? { targetRepos: this.deps.targetRepos } : {}),
       });
       cwd = worktree.cwd;
       if (worktree.branch !== request.branch) this.repo.setBranch(id, worktree.branch);
@@ -1340,6 +1344,7 @@ export class Engine {
         dataDir: this.config.dataDir,
         scratchDir: scratch,
         errors: this.deps.errors,
+        ...(this.deps.targetRepos ? { targetRepos: this.deps.targetRepos } : {}),
       });
       cwd = worktree.cwd;
       if (worktree.branch !== request.branch) this.repo.setBranch(id, worktree.branch);
@@ -1620,6 +1625,7 @@ export class Engine {
       requestId: id,
       dataDir: this.config.dataDir,
       scratchDir: requestDir(this.config, id),
+      ...(this.deps.targetRepos ? { targetRepos: this.deps.targetRepos } : {}),
     });
 
     if (request) {
@@ -1633,6 +1639,7 @@ export class Engine {
             branch: request.branch,
           },
           errors: this.deps.errors,
+          ...(this.deps.targetRepos ? { targetRepos: this.deps.targetRepos } : {}),
         });
       } catch (error) {
         // Cleanup is best-effort: the state transition is already committed.

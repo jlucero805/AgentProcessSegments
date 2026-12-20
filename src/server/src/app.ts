@@ -37,6 +37,10 @@ import { SkillCatalog } from './skills/catalog.js';
 import { SummaryRepository } from './summary/repository.js';
 import { SummaryScheduler } from './summary/scheduler.js';
 import { SummaryService } from './summary/service.js';
+import {
+  createTargetRepoResolver,
+  discoverCurrentCheckout,
+} from './target-repo.js';
 import { BudgetAlertRepository } from './usage/budget-alerts.js';
 import { BudgetAlertDeliveryRepository } from './usage/budget-deliveries.js';
 import { BudgetService } from './usage/budgets.js';
@@ -65,6 +69,10 @@ export async function main(): Promise<void> {
   const blankPaths = blankPathWarning(blankPathEnvNames(process.env));
   if (blankPaths) console.warn(blankPaths);
   const errors = new ErrorLogger(config.errorLogPath, { maxBytes: config.errorLogMaxBytes });
+  const targetRepos = createTargetRepoResolver({
+    map: config.repoMap,
+    currentCheckout: await discoverCurrentCheckout(),
+  });
   let brainLock: BrainLock | null = null;
 
   try {
@@ -126,6 +134,7 @@ export async function main(): Promise<void> {
       usage,
       pluginDirs: () => plugins.installedPluginDirs(),
       errors,
+      targetRepos,
       spendCap: (cellId) => budgets.admission(cellId),
       onUsageRecorded: () => enforcement?.check(),
       onTurnFailure: (event) => notifications.observeTurnFailure(event),
@@ -208,11 +217,13 @@ export async function main(): Promise<void> {
       settings,
       errors,
       isBusy: (id) => engine.hasLive(id),
+      targetRepos,
     });
     const legacyBranchSweeper = new LegacyBranchSweeper({
       repo,
       errors,
       isBusy: (id) => engine.hasLive(id),
+      targetRepos,
     });
 
     const app = await buildServer({
@@ -239,6 +250,7 @@ export async function main(): Promise<void> {
       config,
       terminal: terminalBackend,
       harnessTerminals,
+      targetRepos,
     });
     master.start();
     await app.listen({ host: config.host, port: config.port });

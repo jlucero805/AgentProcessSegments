@@ -10,6 +10,10 @@ import { KB_SESSION_ID, isMasterSession, isSetupSession, masterCellId } from '..
 import { isVirtualSessionId } from '../clarify/engine.js';
 import type { HarnessModelCatalog } from '../clarify/models.js';
 import { isLoopbackAddress, type Config } from '../config.js';
+import {
+  localTargetRepoResolver,
+  type TargetRepoResolver,
+} from '../target-repo.js';
 import { worktreePath } from '../clarify/worktree.js';
 import { DocsService } from '../docs/service.js';
 import { HARNESS_IDS, isHarnessId, resolveHarness, type HarnessId } from '../domain/harness.js';
@@ -104,6 +108,8 @@ export interface ServerDeps {
   terminal?: TerminalBackend;
   /** Request harness terminal lifecycle; absent means the route reports unavailable. */
   harnessTerminals?: HarnessTerminalService;
+  /** Shared remote target resolver; local paths only when omitted. */
+  targetRepos?: TargetRepoResolver;
   logger?: boolean;
 }
 
@@ -609,6 +615,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     errorLog,
     config,
     harnessTerminals,
+    targetRepos = localTargetRepoResolver,
   } = deps;
   const app = Fastify({
     logger: deps.logger ?? false,
@@ -1309,8 +1316,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const found = repo.get(query.requestId);
       if (found?.targetRepo) {
         const dir = worktreePath(config.dataDir, found.id);
-        const cwd = existsSync(dir) ? dir : found.targetRepo;
-        return new SkillCatalog({ cwd }).list();
+        let cwd = existsSync(dir) ? dir : null;
+        if (cwd === null) {
+          const resolution = await targetRepos.resolve(found.targetRepo);
+          if (resolution.kind === 'resolved') cwd = resolution.path;
+        }
+        if (cwd !== null) return new SkillCatalog({ cwd }).list();
       }
     }
     return skills?.list() ?? [];

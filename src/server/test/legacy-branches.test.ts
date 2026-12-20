@@ -20,12 +20,24 @@ import {
   parseWorktreeBranches,
   PRUNE_ACTIONS,
   retireLegacyBranch,
+  retireLegacyBranchForRequest,
   ROW_MIGRATION_ACTIONS,
   type GitRunner,
   type LegacyBranchRow,
   type MigrationEntry,
 } from '../src/maintenance/legacy-branches.js';
 import { RequestRepository } from '../src/requests/repository.js';
+import { createTargetRepoResolver, parseRepoMap } from '../src/target-repo.js';
+
+const REPO_URL = 'https://github.com/jlucero805/AgentProcessSegments';
+const REPO_SLUG = 'jlucero805/AgentProcessSegments';
+
+function mappedRepos(repo: string) {
+  return createTargetRepoResolver({
+    map: parseRepoMap(JSON.stringify({ [REPO_URL]: repo })),
+    currentCheckout: null,
+  });
+}
 
 function tempDir(): string {
   return tmpDir('legacy');
@@ -486,6 +498,56 @@ describe('single-row legacy branch retirement', () => {
 
     expect(entry).toMatchObject({ action: 'skip-no-repo', requestId: 'req-absent' });
   }, 30_000);
+
+  it('retires a URL target through its mapped checkout and keeps the stored target', async () => {
+    const repoDir = makeRepo();
+    const db = openDb(':memory:');
+    try {
+      const requests = new RequestRepository(db);
+      const request = requests.create({ title: 'URL retirement', targetRepo: REPO_URL });
+      requests.transition(request.id, 'dropped');
+      requests.setBranch(request.id, legacyBranchName(request.id));
+      createBranch(repoDir, legacyBranchName(request.id));
+      const tip = commitFile(repoDir, legacyBranchName(request.id), 'url.txt', 'url');
+
+      const entry = await retireLegacyBranchForRequest({
+        repo: requests,
+        row: {
+          id: request.id,
+          state: 'done',
+          targetRepo: request.targetRepo,
+          branch: legacyBranchName(request.id),
+        },
+        targetRepos: mappedRepos(repoDir),
+      });
+
+      expect(entry).toMatchObject({ action: 'rename', applied: true });
+      expect(branchTip(repoDir, legacyBranchName(request.id))).toBeNull();
+      expect(branchTip(repoDir, branchName(request.id))).toBe(tip);
+      expect(requests.require(request.id).targetRepo).toBe(REPO_URL);
+    } finally {
+      db.close();
+    }
+  }, 30_000);
+
+  it('reports an unresolved URL target inline without touching refs', async () => {
+    const repoDir = makeRepo();
+    const id = 'req-url-unmapped';
+    createBranch(repoDir, legacyBranchName(id));
+
+    const entry = await retireLegacyBranchForRequest({
+      repo: { migrateLegacyBranch: () => false },
+      row: row(id, 'done', REPO_URL),
+      targetRepos: createTargetRepoResolver({ currentCheckout: null }),
+    });
+
+    expect(entry).toMatchObject({
+      action: 'skip-no-repo',
+      requestId: id,
+      detail: expect.stringContaining('APS_REPO_MAP'),
+    });
+    expect(branchTip(repoDir, legacyBranchName(id))).not.toBeNull();
+  }, 30_000);
 });
 
 describe('request repository branch backfill', () => {
@@ -662,7 +724,7 @@ describe('legacy branch CLI helpers', () => {
     expect(() => parseArgs(['--db', '--apply'])).toThrow(/needs a path/);
   });
 
-  it('groups candidates by resolved repository and keeps empty named repos', () => {
+  it('groups candidates by resolved repository and keeps empty named repos', async () => {
     const base = tempDir();
     const repoA = path.join(base, 'a');
     const repoB = path.join(base, 'b');
@@ -672,15 +734,48 @@ describe('legacy branch CLI helpers', () => {
       row('three', 'done', repoB),
     ];
 
-    expect(groupCandidates(rows, [])).toEqual([
+    expect(await groupCandidates(rows, [])).toEqual([
       { repo: repoA, rows: [rows[0]] },
       { repo: repoB, rows: [rows[1], rows[2]] },
     ]);
-    expect(groupCandidates(rows, [repoB, 'repo-missing'])).toEqual([
+    expect(await groupCandidates(rows, [repoB, 'repo-missing'])).toEqual([
       { repo: repoB, rows: [rows[1], rows[2]] },
       { repo: path.resolve('repo-missing'), rows: [] },
     ]);
   });
+
+  it('groups URL and slug rows on their mapped checkout and matches --repo locally', async () => {
+    const repo = makeRepo();
+    const rows = [
+      row('url-row', 'done', REPO_URL),
+      row('slug-row', 'done', REPO_SLUG),
+      row('unmapped', 'done', 'https://github.com/other/repo'),
+    ];
+    const targetRepos = mappedRepos(repo);
+
+    expect(await groupCandidates(rows, [], targetRepos)).toEqual([
+      {
+        repo,
+        rows: [
+          expect.objectContaining({ id: 'url-row', targetRepo: REPO_URL }),
+          expect.objectContaining({ id: 'slug-row', targetRepo: REPO_SLUG }),
+        ],
+      },
+      expect.objectContaining({
+        repo: 'https://github.com/other/repo',
+        unresolved: expect.stringContaining('APS_REPO_MAP'),
+      }),
+    ]);
+    expect(await groupCandidates(rows, [repo], targetRepos)).toEqual([
+      {
+        repo,
+        rows: [
+          expect.objectContaining({ id: 'url-row' }),
+          expect.objectContaining({ id: 'slug-row' }),
+        ],
+      },
+    ]);
+  }, 30_000);
 
   it('protects a request id that is not a legacy candidate when pruning orphans', async () => {
     const repoDir = makeRepo();
@@ -872,5 +967,77 @@ describe('legacy branch migration end to end', () => {
     } finally {
       db.close();
     }
+  }, 30_000);
+
+  it('migrates URL and slug rows through the CLI and preserves target_repo', async () => {
+    const repoDir = makeRepo();
+    const dbPath = path.join(tempDir(), 'brain.sqlite');
+    const db = openDb(dbPath);
+    const requests = new RequestRepository(db);
+    const urlRequest = requests.create({ title: 'URL work', targetRepo: REPO_URL });
+    const slugRequest = requests.create({ title: 'Slug work', targetRepo: REPO_SLUG });
+    for (const request of [urlRequest, slugRequest]) {
+      requests.transition(request.id, 'dropped');
+      requests.setBranch(request.id, legacyBranchName(request.id));
+      createBranch(repoDir, legacyBranchName(request.id));
+    }
+    db.close();
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let code: number;
+    try {
+      code = await main(['--apply', '--repo', repoDir, '--db', dbPath], {
+        targetRepos: mappedRepos(repoDir),
+        currentCheckout: null,
+      });
+    } finally {
+      log.mockRestore();
+    }
+
+    expect(code).toBe(0);
+    expect(branchTip(repoDir, branchName(urlRequest.id))).not.toBeNull();
+    expect(branchTip(repoDir, branchName(slugRequest.id))).not.toBeNull();
+    expect(branchTip(repoDir, legacyBranchName(urlRequest.id))).toBeNull();
+    expect(branchTip(repoDir, legacyBranchName(slugRequest.id))).toBeNull();
+    const check = openExistingDb(dbPath);
+    try {
+      const stored = new RequestRepository(check);
+      expect(stored.require(urlRequest.id).targetRepo).toBe(REPO_URL);
+      expect(stored.require(slugRequest.id).targetRepo).toBe(REPO_SLUG);
+    } finally {
+      check.close();
+    }
+  }, 30_000);
+
+  it('reports an unresolved URL row from the CLI without changing refs', async () => {
+    const repoDir = makeRepo();
+    const dbPath = path.join(tempDir(), 'brain.sqlite');
+    const db = openDb(dbPath);
+    const requests = new RequestRepository(db);
+    const request = requests.create({ title: 'Unmapped URL', targetRepo: REPO_URL });
+    const id = request.id;
+    requests.transition(id, 'dropped');
+    requests.setBranch(id, legacyBranchName(id));
+    db.close();
+    createBranch(repoDir, legacyBranchName(id));
+
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    let code: number;
+    try {
+      code = await main(['--apply', '--db', dbPath], {
+        targetRepos: createTargetRepoResolver({ currentCheckout: null }),
+        currentCheckout: null,
+      });
+    } finally {
+      log.mockRestore();
+    }
+
+    expect(code).toBe(0);
+    expect(lines.join('\n')).toContain('skip repo');
+    expect(lines.join('\n')).toContain('APS_REPO_MAP');
+    expect(branchTip(repoDir, legacyBranchName(id))).not.toBeNull();
   }, 30_000);
 });

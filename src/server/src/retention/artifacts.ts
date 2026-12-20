@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pruneWorktreeRepo, removeWorktreeAt, worktreePath } from '../clarify/worktree.js';
@@ -8,6 +7,10 @@ import type { ErrorSink } from '../logging/errors.js';
 import type { RequestRepository } from '../requests/repository.js';
 import { requestsDir } from '../config.js';
 import type { SettingsStore } from '../settings.js';
+import {
+  localTargetRepoResolver,
+  type TargetRepoResolver,
+} from '../target-repo.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 86_400_000;
@@ -38,6 +41,8 @@ export interface ArtifactRetentionOptions {
   batchSize?: number;
   /** Injectable removal for tests; defaults to fs.promises.rm. */
   removeDir?: (dir: string) => Promise<void>;
+  /** Shared remote target resolver; local paths only when omitted. */
+  targetRepos?: TargetRepoResolver;
 }
 
 /**
@@ -55,6 +60,8 @@ export class ArtifactRetention {
   private readonly intervalMs: number;
   private readonly batchSize: number;
   private readonly removeDir: (dir: string) => Promise<void>;
+  private readonly targetRepos: TargetRepoResolver;
+  private readonly reportedUnresolved = new Set<string>();
 
   private timer: NodeJS.Timeout | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -76,6 +83,7 @@ export class ArtifactRetention {
       options.removeDir ??
       ((dir) =>
         rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
+    this.targetRepos = options.targetRepos ?? localTargetRepoResolver;
   }
 
   start(): void {
@@ -260,7 +268,15 @@ export class ArtifactRetention {
       if (current && !isTerminal(current.state) && current.targetRepo !== null) continue;
       if (this.busy(id)) continue;
 
-      const hint = current?.targetRepo ?? row?.targetRepo ?? null;
+      const rawHint = current?.targetRepo ?? row?.targetRepo ?? null;
+      let hint: string | null = null;
+      if (rawHint !== null) {
+        const resolution = await this.targetRepos.resolve(rawHint);
+        if (resolution.kind === 'resolved') hint = resolution.path;
+        else if (resolution.kind === 'unresolved') {
+          this.reportUnresolved(rawHint, resolution.message);
+        }
+      }
       try {
         await removeWorktreeAt(dir, hint);
         result.deleted += 1;
@@ -275,8 +291,17 @@ export class ArtifactRetention {
           failures.push(error);
         }
       }
-      if (hint) await pruneWorktreeRepo(hint);
+      if (hint !== null) await pruneWorktreeRepo(hint);
     }
+  }
+
+  private reportUnresolved(targetRepo: string, message: string): void {
+    if (this.reportedUnresolved.has(targetRepo)) return;
+    this.reportedUnresolved.add(targetRepo);
+    this.errors?.error('retention.artifacts', new Error(message), {
+      targetRepo,
+      phase: 'repo-resolution',
+    });
   }
 
   private async pruneRepos(rows: Map<string, Request>, cutoff: number): Promise<void> {
@@ -284,7 +309,11 @@ export class ArtifactRetention {
     for (const row of rows.values()) {
       if (!isTerminal(row.state) || row.targetRepo === null) continue;
       if (row.updatedAt >= cutoff || this.busy(row.id)) continue;
-      if (existsSync(row.targetRepo)) repos.add(row.targetRepo);
+      const resolution = await this.targetRepos.resolve(row.targetRepo);
+      if (resolution.kind === 'resolved') repos.add(path.resolve(resolution.path));
+      else if (resolution.kind === 'unresolved') {
+        this.reportUnresolved(row.targetRepo, resolution.message);
+      }
     }
     for (const repo of repos) await pruneWorktreeRepo(repo);
   }

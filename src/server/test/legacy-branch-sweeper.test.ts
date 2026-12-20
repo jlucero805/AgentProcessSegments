@@ -7,7 +7,10 @@ import type { ErrorSink } from '../src/logging/errors.js';
 import { LegacyBranchSweeper } from '../src/maintenance/legacy-branch-sweeper.js';
 import type { GitRunner } from '../src/maintenance/legacy-branches.js';
 import { RequestRepository } from '../src/requests/repository.js';
+import { createTargetRepoResolver, parseRepoMap } from '../src/target-repo.js';
 import { tmpDir } from './tmp.js';
+
+const REPO_URL = 'https://github.com/jlucero805/AgentProcessSegments';
 
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
@@ -90,6 +93,53 @@ describe('legacy branch sweeper', () => {
 
       expect(branchTip(repoDir, legacyBranchName(canonical.id))).not.toBeNull();
       expect(requests.require(canonical.id).branch).toBe(branchName(canonical.id));
+    } finally {
+      db.close();
+    }
+  }, 30_000);
+
+  it('retires a terminal URL-target row through its mapped checkout', async () => {
+    const repoDir = makeRepo();
+    const db = openDb(':memory:');
+    try {
+      const requests = new RequestRepository(db);
+      const request = makeRequest(requests, 'dropped', REPO_URL);
+      git(repoDir, ['branch', legacyBranchName(request.id)]);
+      const targetRepos = createTargetRepoResolver({
+        map: parseRepoMap(JSON.stringify({ [REPO_URL]: repoDir })),
+        currentCheckout: null,
+      });
+
+      const sweeper = new LegacyBranchSweeper({ repo: requests, targetRepos });
+      const result = await sweeper.runOnce();
+
+      expect(result.migrated).toBe(1);
+      expect(branchTip(repoDir, legacyBranchName(request.id))).toBeNull();
+      expect(branchTip(repoDir, branchName(request.id))).not.toBeNull();
+      expect(requests.require(request.id).branch).toBe(branchName(request.id));
+      expect(requests.require(request.id).targetRepo).toBe(REPO_URL);
+    } finally {
+      db.close();
+    }
+  }, 30_000);
+
+  it('counts an unresolved URL target as skipped without touching refs', async () => {
+    const repoDir = makeRepo();
+    const db = openDb(':memory:');
+    try {
+      const requests = new RequestRepository(db);
+      const request = makeRequest(requests, 'dropped', REPO_URL);
+      git(repoDir, ['branch', legacyBranchName(request.id)]);
+      const sweeper = new LegacyBranchSweeper({
+        repo: requests,
+        targetRepos: createTargetRepoResolver({ currentCheckout: null }),
+      });
+
+      const result = await sweeper.runOnce();
+
+      expect(result).toMatchObject({ migrated: 0, skipped: 1, errors: 0 });
+      expect(branchTip(repoDir, legacyBranchName(request.id))).not.toBeNull();
+      expect(requests.require(request.id).branch).toBe(legacyBranchName(request.id));
     } finally {
       db.close();
     }

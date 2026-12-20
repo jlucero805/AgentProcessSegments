@@ -9,6 +9,7 @@ import {
 } from './domain/request.js';
 import { readEnv, readNonBlankEnv, readNonEmptyEnv } from './env.js';
 import { normalizeHostEntry } from './http/host.js';
+import { parseRepoMap, type RepoMap } from './target-repo.js';
 
 export type { HarnessId };
 
@@ -223,6 +224,8 @@ export interface Config {
   harness: HarnessId;
   /** One binary per adapter, so a mixed-harness brain can find both CLIs. */
   harnessBins: Record<HarnessId, string>;
+  /** Explicit remote URL/slug -> local checkout paths from `APS_REPO_MAP`. */
+  repoMap: RepoMap;
   configPath: string;
   processPath: string;
   errorLogPath: string;
@@ -421,6 +424,7 @@ export function loadConfig(
     brainLock: parseEnabledFlag(readEnv(env, 'BRAIN_LOCK')),
     harness,
     harnessBins,
+    repoMap: parseRepoMap(readEnv(env, 'REPO_MAP')),
     configPath: config.path,
     processPath: process.path,
     errorLogPath: errorLog.path,

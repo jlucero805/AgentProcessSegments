@@ -575,7 +575,9 @@ It deletes `dataDir/requests/<id>/` for `done`/`dropped` requests whose last act
 or `session.json`) is strictly before `now - requestArtifactsDays`. It also removes
 `dataDir/worktrees/<id>` when the request is terminal, the row is gone, or the request
 has no target repo, using `git worktree remove --force` and `git worktree prune`; the
-branch is kept. Non-terminal requests, live turns, and reserved session ids
+branch is kept. Terminal rows and checkout hints with a URL/slug target resolve through
+`target-repo.ts` before pruning; an unresolved target is never passed to git and is
+reported once per process. Non-terminal requests, live turns, and reserved session ids
 (`__kb__`, `__master__:*`, `__summary__:*`, `__setup__:*`) are never touched by this job.
 Sweeps yield between batches, join overlapping runs, and report one `retention.artifacts`
 error record with counts and the cutoff only. There is no rollup and no `VACUUM`; deleting
@@ -1070,9 +1072,16 @@ defaults.
 - **Per-request git worktree:** `agentCwd` resolves the session cwd to a worktree off
   the target repo on branch `aps/<requestId>`, or a legacy `sbox/<requestId>` when
   that is the only ref that exists, via `ensureWorktree`,
-  `removeWorktree`, and `branchName`. It falls back to the scratch workdir when there is
+  `removeWorktree`, and `branchName`. `target-repo.ts` resolves a stored target in this
+  order: an existing local path unchanged; an explicit URL/slug mapping from the JSON
+  object in `APS_REPO_MAP` (legacy `SBOX_REPO_MAP` fallback) to an absolute checkout;
+  the running checkout's top level when its `origin` normalized identity matches; then
+  unresolved. Mapping syntax is validated at config load; a missing or non-git mapped
+  path is unresolved and does not fall through. Only `origin` is consulted, with no
+  disk scan, clone, or fetch. It falls back to the scratch workdir when there is
   no target repo or git fails; a non-null target that cannot produce a checkout is
-  recorded as `engine.worktree` in the error log. Transcript, session, and MCP config
+  recorded as `engine.worktree` in the error log, including an actionable mapping hint
+  when a remote or slug is unresolved. Transcript, session, and MCP config
   stay in the scratch workdir, out of the repo. `dispose(id)` kills the child, removes the worktree, and
   then retires a legacy `sbox/<id>` ref once the checkout is gone.
   `retention.requestArtifactsDays` later sweeps leftover checkouts for terminal or
@@ -1080,7 +1089,9 @@ defaults.
   startup/hourly sweeper catches terminal rows left by older builds or a transient git
   failure. The transition hook, the sweeper, and `npm run migrate:branches` share the
   conservative rules in `src/server/src/maintenance/legacy-branches.ts`; the CLI remains
-  the dry-run/manual recovery command. It opens the live database through
+  the dry-run/manual recovery command. Grouping resolves each row to its local checkout so
+  URL/slug rows share a bucket and match a local `--repo DIR`; unresolved rows produce
+  `skip-no-repo` with detail and never reach git. The CLI opens the live database through
   `openExistingDb` without migrating or reconciling it. Its dry run opens read-only,
   never checkpoints or recovers the WAL, and skips the owner-only mode repair so a
   readable database owned by another user can be inspected; `--apply` opens it

@@ -10,6 +10,14 @@ import {
   removeWorktreeAt,
 } from '../src/clarify/worktree.js';
 import { ErrorLogger, type ErrorSink } from '../src/logging/errors.js';
+import { createTargetRepoResolver, parseRepoMap } from '../src/target-repo.js';
+
+const REPO_URL = 'https://github.com/jlucero805/AgentProcessSegments';
+const REPO_SLUG = 'jlucero805/AgentProcessSegments';
+
+function mappedRepos(map: Record<string, string>) {
+  return createTargetRepoResolver({ map: parseRepoMap(JSON.stringify(map)) });
+}
 
 function tempDir(): string {
   return tmpDir('wt');
@@ -92,6 +100,57 @@ describe('per-request git worktrees', () => {
     expect(existsSync(path.join(first.cwd, 'kept.txt'))).toBe(true);
   }, 30_000);
 
+  it('resolves URL and slug target repos to one mapped checkout and reuses its worktree', async () => {
+    const repo = makeRepo();
+    const base = tempDir();
+    const input = { dataDir: path.join(base, 'data'), scratchDir: path.join(base, 'scratch') };
+    const targetRepos = mappedRepos({ [REPO_URL]: repo });
+
+    const first = await ensureWorktree({
+      ...input,
+      targetRepo: REPO_URL,
+      requestId: 'req-url',
+      targetRepos,
+    });
+    expect(first.isolated).toBe(true);
+    expect(first.branch).toBe(branchName('req-url'));
+    expect(currentBranch(first.cwd)).toBe(branchName('req-url'));
+
+    const second = await ensureWorktree({
+      ...input,
+      targetRepo: REPO_SLUG,
+      requestId: 'req-url',
+      targetRepos,
+    });
+    expect(second.cwd).toBe(first.cwd);
+    expect(second.branch).toBe(branchName('req-url'));
+  }, 30_000);
+
+  it('logs an actionable target-missing error for an unresolved remote target', async () => {
+    const base = tempDir();
+    const scratchDir = path.join(base, 'scratch');
+    mkdirSync(scratchDir, { recursive: true });
+    const { calls, errors } = recordingSink();
+
+    const result = await ensureWorktree({
+      targetRepo: REPO_URL,
+      requestId: 'req-unmapped',
+      dataDir: path.join(base, 'data'),
+      scratchDir,
+      errors,
+    });
+
+    expect(result).toEqual({ cwd: scratchDir, branch: null, isolated: false });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      source: 'engine.worktree',
+      context: { request: 'req-unmapped', targetRepo: REPO_URL, stage: 'target-missing' },
+    });
+    const message = (calls[0]?.error as Error).message;
+    expect(message).toContain('no local checkout configured');
+    expect(message).toContain('APS_REPO_MAP');
+  }, 30_000);
+
   it('removes the checkout and keeps the branch', async () => {
     const repo = makeRepo();
     const base = tempDir();
@@ -102,6 +161,29 @@ describe('per-request git worktrees', () => {
 
     expect(existsSync(worktree.cwd)).toBe(false);
     expect(branches(repo)).toContain('aps/req-d');
+  }, 30_000);
+
+  it('removes a checkout whose stored target is a mapped URL', async () => {
+    const repo = makeRepo();
+    const base = tempDir();
+    const targetRepos = mappedRepos({ [REPO_URL]: repo });
+    const input = { dataDir: path.join(base, 'data'), scratchDir: path.join(base, 'scratch') };
+
+    const worktree = await ensureWorktree({
+      ...input,
+      targetRepo: REPO_URL,
+      requestId: 'req-url-rm',
+      targetRepos,
+    });
+    await removeWorktree({
+      ...input,
+      targetRepo: REPO_URL,
+      requestId: 'req-url-rm',
+      targetRepos,
+    });
+
+    expect(existsSync(worktree.cwd)).toBe(false);
+    expect(branches(repo)).toContain('aps/req-url-rm');
   }, 30_000);
 
   it('reuses a legacy sbox branch instead of creating the new prefix', async () => {

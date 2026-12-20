@@ -3,6 +3,10 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ErrorSink } from '../logging/errors.js';
+import {
+  localTargetRepoResolver,
+  type TargetRepoResolver,
+} from '../target-repo.js';
 
 const exec = promisify(execFile);
 
@@ -20,6 +24,8 @@ export interface WorktreeInput {
   requestId: string;
   dataDir: string;
   scratchDir: string;
+  /** Maps a stored URL/slug target to a local checkout; defaults to local paths only. */
+  targetRepos?: TargetRepoResolver;
 }
 
 export interface EnsureWorktreeInput extends WorktreeInput {
@@ -82,18 +88,24 @@ export async function ensureWorktree(input: EnsureWorktreeInput): Promise<Worktr
   };
 
   if (!targetRepo) return fallback;
-  if (!existsSync(targetRepo)) {
+  const resolution = await (input.targetRepos ?? localTargetRepoResolver).resolve(targetRepo);
+  if (resolution.kind === 'none') return fallback;
+  if (resolution.kind === 'unresolved') {
+    return failed('target-missing', new Error(resolution.message));
+  }
+  const repo = resolution.path;
+  if (!existsSync(repo)) {
     return failed('target-missing', new Error('target repo does not exist'));
   }
 
   let stage: 'inspect' | 'worktree-add' = 'inspect';
   try {
-    const inside = await git(targetRepo, ['rev-parse', '--is-inside-work-tree']);
+    const inside = await git(repo, ['rev-parse', '--is-inside-work-tree']);
     if (inside !== 'true') {
       return failed('not-a-repo', new Error('target repo is not a git work tree'));
     }
 
-    const repoRoot = await git(targetRepo, ['rev-parse', '--show-toplevel']);
+    const repoRoot = await git(repo, ['rev-parse', '--show-toplevel']);
     const dir = worktreePath(dataDir, requestId);
 
     if (existsSync(dir)) {
@@ -182,7 +194,12 @@ export async function removeWorktree(input: WorktreeInput): Promise<void> {
   if (!existsSync(dir)) return;
 
   try {
-    await removeWorktreeAt(dir, targetRepo);
+    let repoHint: string | null = null;
+    if (targetRepo) {
+      const resolved = await (input.targetRepos ?? localTargetRepoResolver).resolve(targetRepo);
+      if (resolved.kind === 'resolved') repoHint = resolved.path;
+    }
+    await removeWorktreeAt(dir, repoHint);
   } catch {
     // A stale worktree is bookkeeping, never a reason to fail the transition.
   }

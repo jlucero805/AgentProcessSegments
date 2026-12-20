@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, describeError } from './api';
 import { VERIFY_WEBHOOK_SIGNATURES_HELP, helpHref } from './links';
 import { ACTION_TONES, eventDetail } from './masterView';
@@ -234,6 +234,7 @@ export function ConfigPage({
   budgetFeed,
   onOpenHelp,
 }: ConfigPageProps) {
+  const mountedRef = useRef(true);
   const [master, setMaster] = useState<MasterConfig | null>(null);
   const [summary, setSummary] = useState<SummaryConfig | null>(null);
   const [usage, setUsage] = useState<UsageSettings | null>(null);
@@ -320,6 +321,13 @@ export function ConfigPage({
   const [priceSaving, setPriceSaving] = useState(false);
   const [priceError, setPriceError] = useState('');
   const [pendingPriceDelete, setPendingPriceDelete] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   /** Apply the shared path, recovery warnings, and preserved copies from a config response. */
   const applyConfigMeta = useCallback((config: ConfigResponse) => {
@@ -456,6 +464,7 @@ export function ConfigPage({
     status = deliveryStatus,
     type = deliveryType,
   ): Promise<void> {
+    if (!mountedRef.current) return;
     setDeliveryLoading(true);
     try {
       const response = await api.getNotificationDeliveries({
@@ -472,12 +481,13 @@ export function ConfigPage({
         limit: 10,
         offset,
       });
+      if (!mountedRef.current) return;
       setDeliveries(response);
       setDeliveryOffset(response.offset);
     } catch (error) {
-      onError(describeError(error));
+      if (mountedRef.current) onError(describeError(error));
     } finally {
-      setDeliveryLoading(false);
+      if (mountedRef.current) setDeliveryLoading(false);
     }
   }
 
@@ -486,14 +496,17 @@ export function ConfigPage({
     setResendMessage(null);
     try {
       await api.resendNotificationDelivery(item.id);
+      if (!mountedRef.current) return;
       setResendMessage('Resend queued; delivery will retry on the next flush.');
       await refreshDeliveries();
+      if (!mountedRef.current) return;
       const status = await api.getNotificationStatus().catch(() => null);
+      if (!mountedRef.current) return;
       setNotificationStatus(status);
     } catch (error) {
-      onError(describeError(error));
+      if (mountedRef.current) onError(describeError(error));
     } finally {
-      setResendingId(null);
+      if (mountedRef.current) setResendingId(null);
     }
   }
 
@@ -828,6 +841,7 @@ export function ConfigPage({
     setWebhookSaving(true);
     try {
       const config = await api.patchConfig({ notifications: { webhook: patch } });
+      if (!mountedRef.current) return;
       applyConfigMeta(config);
       const saved =
         config.notifications?.webhook ?? {
@@ -844,14 +858,15 @@ export function ConfigPage({
       setWebhookSecret('');
       setWebhookClearSecret(false);
       const status = await api.getNotificationStatus().catch(() => null);
+      if (!mountedRef.current) return;
       setNotificationStatus(status);
       void refreshDeliveries();
       setWebhookSaved(true);
       setWebhookTest(null);
     } catch (error) {
-      onError(describeError(error));
+      if (mountedRef.current) onError(describeError(error));
     } finally {
-      setWebhookSaving(false);
+      if (mountedRef.current) setWebhookSaving(false);
     }
   }
 
@@ -860,6 +875,7 @@ export function ConfigPage({
     setWebhookTest(null);
     try {
       const result = await api.testWebhook();
+      if (!mountedRef.current) return;
       setWebhookTest({
         ok: result.ok,
         message: result.ok
@@ -867,10 +883,11 @@ export function ConfigPage({
           : result.error ?? 'The webhook test failed.',
       });
       const status = await api.getNotificationStatus().catch(() => null);
+      if (!mountedRef.current) return;
       setNotificationStatus(status);
       void refreshDeliveries();
     } finally {
-      setWebhookTesting(false);
+      if (mountedRef.current) setWebhookTesting(false);
     }
   }
 
@@ -932,6 +949,7 @@ export function ConfigPage({
     setEmailSaving(true);
     try {
       const config = await api.patchConfig({ notifications: { email: patch } });
+      if (!mountedRef.current) return;
       applyConfigMeta(config);
       const saved = config.notifications?.email ?? {
         ...DEFAULT_NOTIFICATIONS.email,
@@ -949,14 +967,15 @@ export function ConfigPage({
       setEmailFrom(saved.from ?? '');
       setEmailTo(saved.to.join(', '));
       const status = await api.getNotificationStatus().catch(() => null);
+      if (!mountedRef.current) return;
       setNotificationStatus(status);
       void refreshDeliveries();
       setEmailSaved(true);
       setEmailTest(null);
     } catch (error) {
-      onError(describeError(error));
+      if (mountedRef.current) onError(describeError(error));
     } finally {
-      setEmailSaving(false);
+      if (mountedRef.current) setEmailSaving(false);
     }
   }
 
@@ -965,6 +984,7 @@ export function ConfigPage({
     setEmailTest(null);
     try {
       const result = await api.testEmail();
+      if (!mountedRef.current) return;
       setEmailTest({
         ok: result.ok,
         message: result.ok
@@ -972,10 +992,11 @@ export function ConfigPage({
           : result.error ?? 'The email test failed.',
       });
       const status = await api.getNotificationStatus().catch(() => null);
+      if (!mountedRef.current) return;
       setNotificationStatus(status);
       void refreshDeliveries();
     } finally {
-      setEmailTesting(false);
+      if (mountedRef.current) setEmailTesting(false);
     }
   }
 

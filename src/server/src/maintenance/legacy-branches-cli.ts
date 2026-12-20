@@ -6,9 +6,15 @@ import { loadConfig } from '../config.js';
 import { openExistingDb } from '../db.js';
 import { RequestRepository } from '../requests/repository.js';
 import {
+  createTargetRepoResolver,
+  discoverCurrentCheckout,
+  type CurrentCheckout,
+  type TargetRepoResolver,
+} from '../target-repo.js';
+import {
   applyMigrationEntries,
   groupCandidates,
-  migrateRepo,
+  migrateCandidateGroup,
   PRUNE_ACTIONS,
   ROW_MIGRATION_ACTIONS,
   type LegacyBranchRow,
@@ -38,6 +44,9 @@ export function usage(): string {
     '                   repositories referenced by legacy request rows)',
     '  --db FILE        SQLite database (default: APS_DB or the configured default)',
     '  --help, -h       show this text',
+    '',
+    'Remote and slug target repos resolve through APS_REPO_MAP, then the',
+    'checkout this command runs from when its origin matches.',
     '',
     'Safety: non-terminal requests, checked-out branches, and diverged',
     'aps/sbox pairs are always skipped. Orphan refs are pruned only with',
@@ -108,7 +117,7 @@ function describe(entry: MigrationEntry, apply: boolean): string {
     case 'skip-orphan-checked-out':
       return `skip checkout   orphan ${entry.legacyBranch} is checked out in a worktree  ${repo}`;
     case 'skip-no-repo':
-      return `skip repo       ${repo} is not a git work tree`;
+      return `skip repo       ${entry.detail ?? `${entry.repo} is not a git work tree`}  [${entry.repo}]`;
     case 'error':
       return `error           ${entry.legacyBranch}: ${entry.detail ?? 'unknown error'}  ${repo}`;
   }
@@ -133,7 +142,17 @@ function printEntries(entries: MigrationEntry[], apply: boolean): number {
   return errors;
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+export interface CliDeps {
+  /** Injectable resolver for tests; production reads config and discovers cwd. */
+  targetRepos?: TargetRepoResolver;
+  /** Explicit current checkout for tests; `null` disables discovery. */
+  currentCheckout?: CurrentCheckout | null;
+}
+
+export async function main(
+  argv: string[] = process.argv.slice(2),
+  deps: CliDeps = {},
+): Promise<number> {
   let options: CliOptions;
   try {
     options = parseArgs(argv);
@@ -147,11 +166,21 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 0;
   }
 
-  const dbPath = options.db ?? loadConfig().dbPath;
+  const config = loadConfig();
+  const dbPath = options.db ?? config.dbPath;
   if (!existsSync(dbPath)) {
     console.error(`database not found: ${dbPath}`);
     return 1;
   }
+  const targetRepos =
+    deps.targetRepos ??
+    createTargetRepoResolver({
+      map: config.repoMap,
+      currentCheckout:
+        deps.currentCheckout !== undefined
+          ? deps.currentCheckout
+          : await discoverCurrentCheckout(),
+    });
 
   // openExistingDb() skips openDb()'s migrate()/reconcile(), which would write
   // to a live brain's database and reset a working request to idle. A dry run is
@@ -185,7 +214,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       }));
     const knownRequestIds = allRows.map((request) => request.id);
 
-    const groups = groupCandidates(rows, options.repos);
+    const groups = await groupCandidates(rows, options.repos, targetRepos);
     if (groups.length === 0) {
       console.log('No legacy sbox/<request-id> branches found in the database.');
       return 0;
@@ -193,9 +222,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
     const entries: MigrationEntry[] = [];
     for (const group of groups) {
-      const repoEntries = await migrateRepo({
-        repoPath: group.repo,
-        rows: group.rows,
+      const repoEntries = await migrateCandidateGroup({
+        group,
         knownRequestIds,
         pruneOrphans: options.pruneOrphans,
         apply: options.apply,

@@ -5205,3 +5205,41 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. Stored target repos resolve to local checkouts at use time
+
+**Context.** The production board stores `requests.target_repo` as
+`https://github.com/jlucero805/AgentProcessSegments` (923 rows), the bare slug
+`jlucero805/AgentProcessSegments` (one), or NULL (87); no row stores a filesystem path.
+`ensureWorktree`, legacy branch grouping/maintenance, `/api/skills`, and retention pruning
+all treated that field as a path, so URL and slug rows failed `engine.worktree`
+`target-missing`, legacy rows yielded `skip-no-repo` (and never matched `--repo`), skills
+were missed, and retention skipped their checkouts. Rewriting the board would lose the
+remote identity used for display, prompts, and follow-up inheritance.
+
+**Decision.** `src/server/src/target-repo.ts` owns one resolver used by worktrees, the
+legacy CLI/sweeper/inline retirement, retention, and `/api/skills`. A stored value stays
+unchanged. Resolution order is: existing local path; explicit mapping; the process
+checkout's matching `origin`; unresolved. Existing paths win even for `owner/repo` names,
+while missing absolute or `./`/`../` values stay missing local paths. GitHub HTTPS/HTTP,
+SSH, SCP-style, and `owner/repo` spellings normalize to `github.com/owner/repo`, with
+generic URL hosts normalized as host/path. `APS_REPO_MAP` (legacy `SBOX_REPO_MAP`) is a
+JSON object of such keys to absolute checkout paths. Syntax, relative values, and
+conflicting keys fail config load; a mapped path that is missing or not a git work tree
+fails at use without falling through. The current-checkout fallback consults `origin`
+only. Resolution never scans disk or reaches the network.
+
+**Cost.** Existing failure categories stay stable: worktrees still log
+`engine.worktree`/`target-missing` and fall back to scratch (with an actionable message),
+legacy paths return `skip-no-repo` entries and never pass a URL to git, and retention
+never passes unresolved hints to git while still removing a checkout through its own
+metadata and logging one `retention.artifacts` record per unresolved target per process. The normal
+single-repo VPS clone resolves itself with no configuration; multi-repo installs set
+`APS_REPO_MAP` in the unit and CLI shell. No database migration, settings UI, automatic
+clone, or repository discovery is added, and local-path behavior is unchanged.
+
+**Alternatives.** Rewriting target repos to local paths was rejected because paths differ
+by host and would break display/inheritance. Scanning for clones was rejected as
+ambiguous and environment-dependent; matching every remote was rejected because fork and
+upstream aliases are not the requested checkout. Server-side cloning was rejected because
+it introduces credentials, network failure, and lifecycle work outside this decision.

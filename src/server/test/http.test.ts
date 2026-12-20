@@ -52,6 +52,11 @@ import {
 import { budgetPeriod, type SpendPause } from '../src/domain/budget.js';
 import { masterSessionId, summarySessionId } from '../src/domain/sessions.js';
 import type { ErrorSink } from '../src/logging/errors.js';
+import {
+  createTargetRepoResolver,
+  parseRepoMap,
+  type TargetRepoResolver,
+} from '../src/target-repo.js';
 
 // Node exposes a global WebSocket but @types/node 22 does not declare it, and the
 // test tsconfig uses lib ES2022, so declare only the members the socket test uses.
@@ -86,6 +91,7 @@ async function makeApp(
   settingsText?: string,
   terminal?: TerminalBackend,
   harnessTerminals?: HarnessTerminalService,
+  targetRepos?: TargetRepoResolver,
 ): Promise<Open> {
   let admission: ((cellId: string | null) => SpendPause | null) | null = null;
   let enforcement: SpendCapEnforcer | null = null;
@@ -96,6 +102,9 @@ async function makeApp(
     undefined,
     config,
     () => enforcement?.check(),
+    undefined,
+    undefined,
+    targetRepos,
   );
   if (settingsText !== undefined) writeFileSync(h.config.configPath, settingsText);
   const settings = new SettingsStore(h.config.configPath);
@@ -180,6 +189,7 @@ async function makeApp(
     ...(errors ? { errorLog: errors } : {}),
     ...(terminal ? { terminal } : {}),
     ...(harnessTerminals ? { harnessTerminals } : {}),
+    ...(targetRepos ? { targetRepos } : {}),
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
   const address = app.server.address();
@@ -4725,6 +4735,53 @@ describe('http api', () => {
     expect(branchTip(repo, `sbox/${request.id}`)).toBeNull();
     expect(branchTip(repo, `aps/${request.id}`)).not.toBeNull();
     expect(h.repo.require(request.id).branch).toBe(`aps/${request.id}`);
+  }, TEST_TIMEOUT);
+
+  it('lists skills from a mapped URL target checkout and falls back globally when unresolved', async () => {
+    const targetRepo = tmpDir('mapped-skills');
+    execFileSync('git', ['init', '-q'], { cwd: targetRepo });
+    mkdirSync(path.join(targetRepo, '.opencode', 'skills', 'mapped-skill'), { recursive: true });
+    writeFileSync(
+      path.join(targetRepo, '.opencode', 'skills', 'mapped-skill', 'SKILL.md'),
+      '# Mapped skill\n',
+    );
+    const targetRepos = createTargetRepoResolver({
+      map: parseRepoMap(
+        JSON.stringify({
+          'https://github.com/jlucero805/AgentProcessSegments': targetRepo,
+        }),
+      ),
+      currentCheckout: null,
+    });
+    const open = await makeApp(
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      targetRepos,
+    );
+    const mapped = open.h.repo.create({
+      title: 'Mapped skill request',
+      targetRepo: 'https://github.com/jlucero805/AgentProcessSegments',
+    });
+    const unmapped = open.h.repo.create({
+      title: 'Unmapped skill request',
+      targetRepo: 'https://github.com/other/unmapped',
+    });
+
+    const mappedResponse = await call('GET', `/api/skills?requestId=${mapped.id}`);
+    const unmappedResponse = await call('GET', `/api/skills?requestId=${unmapped.id}`);
+
+    expect(mappedResponse.status).toBe(200);
+    expect(mappedResponse.json()).toEqual([
+      expect.objectContaining({ name: 'mapped-skill', source: 'project' }),
+    ]);
+    expect(unmappedResponse.status).toBe(200);
+    expect(unmappedResponse.json()).toEqual([]);
   }, TEST_TIMEOUT);
 
   it('lists plugins and commands and maps plugin errors', async () => {

@@ -2,11 +2,12 @@ import { legacyBranchName } from '../clarify/worktree.js';
 import { isTerminal } from '../domain/request.js';
 import type { ErrorSink } from '../logging/errors.js';
 import type { RequestRepository } from '../requests/repository.js';
+import type { TargetRepoResolver } from '../target-repo.js';
 import {
   applyMigrationEntries,
   groupCandidates,
   logActionableEntry,
-  migrateRepo,
+  migrateCandidateGroup,
   ROW_MIGRATION_ACTIONS,
   type GitRunner,
   type LegacyBranchRow,
@@ -31,6 +32,8 @@ export interface LegacyBranchSweeperOptions {
   intervalMs?: number;
   /** Injectable git for failure tests; defaults to the real runner. */
   git?: GitRunner;
+  /** Shared remote target resolver; local paths only when omitted. */
+  targetRepos?: TargetRepoResolver;
 }
 
 /**
@@ -46,6 +49,7 @@ export class LegacyBranchSweeper {
   private readonly busy: (id: string) => boolean;
   private readonly intervalMs: number;
   private readonly git?: GitRunner;
+  private readonly targetRepos?: TargetRepoResolver;
 
   private timer: NodeJS.Timeout | null = null;
   private inFlight: Promise<LegacyBranchSweepResult> | null = null;
@@ -58,6 +62,7 @@ export class LegacyBranchSweeper {
     this.intervalMs =
       options.intervalMs && options.intervalMs > 0 ? options.intervalMs : HOUR_MS;
     this.git = options.git;
+    this.targetRepos = options.targetRepos;
   }
 
   start(): void {
@@ -114,13 +119,12 @@ export class LegacyBranchSweeper {
       return result;
     }
 
-    for (const group of groupCandidates(rows, [])) {
+    for (const group of await groupCandidates(rows, [], this.targetRepos)) {
       if (this.stopping) break;
       result.repos += 1;
       try {
-        const entries = await migrateRepo({
-          repoPath: group.repo,
-          rows: group.rows,
+        const entries = await migrateCandidateGroup({
+          group,
           knownRequestIds,
           apply: true,
           ...(this.git ? { git: this.git } : {}),

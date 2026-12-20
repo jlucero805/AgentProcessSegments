@@ -67,6 +67,34 @@ describe('harness config', () => {
     expect(config.defaultModels[config.harness]).toBe('opencode-go/deepseek-v4.1-flash');
   });
 
+  it('parses APS_REPO_MAP with legacy fallback and rejects invalid mappings', () => {
+    const { base, home } = workspace();
+    const configured = loadConfig(
+      {
+        APS_REPO_MAP: JSON.stringify({
+          'jlucero805/AgentProcessSegments': path.join(base, 'checkout'),
+        }),
+      },
+      base,
+      home,
+    );
+    expect(configured.repoMap.get('github.com/jlucero805/agentprocesssegments')).toBe(
+      path.join(base, 'checkout'),
+    );
+
+    const legacy = loadConfig(
+      { SBOX_REPO_MAP: JSON.stringify({ 'jlucero805/AgentProcessSegments': base }) },
+      base,
+      home,
+    );
+    expect(legacy.repoMap.get('github.com/jlucero805/agentprocesssegments')).toBe(base);
+
+    expect(() => loadConfig({ APS_REPO_MAP: '{' }, base, home)).toThrow(/invalid APS_REPO_MAP/);
+    expect(() =>
+      loadConfig({ APS_REPO_MAP: JSON.stringify({ 'owner/repo': 'relative/path' }) }, base, home),
+    ).toThrow(/absolute checkout path/);
+  });
+
   it('rejects an unknown harness instead of silently choosing Claude', () => {
     const { base, home } = workspace();
 

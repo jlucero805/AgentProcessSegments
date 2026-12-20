@@ -14,6 +14,9 @@ import { openDb, type Db } from '../src/db.js';
 import { ArtifactRetention } from '../src/retention/artifacts.js';
 import { RequestRepository } from '../src/requests/repository.js';
 import { SettingsStore } from '../src/settings.js';
+import { createTargetRepoResolver, parseRepoMap } from '../src/target-repo.js';
+
+const REPO_URL = 'https://github.com/jlucero805/AgentProcessSegments';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 0, 31, 12);
@@ -254,6 +257,80 @@ describe('ArtifactRetention', () => {
     expect(existsSync(dir)).toBe(false);
     expect(listWorktrees(repo)).not.toContain(dir);
     expect(branchExists(repo, `aps/${request.id}`)).toBe(true);
+  }, 30_000);
+
+  it('removes a URL-target checkout through its mapped repository', async () => {
+    const env = makeEnv();
+    const repo = makeRepo();
+    const targetRepos = createTargetRepoResolver({
+      map: parseRepoMap(JSON.stringify({ [REPO_URL]: repo })),
+      currentCheckout: null,
+    });
+    const request = env.repo.create({ title: 'URL checkout', targetRepo: REPO_URL });
+    await ensureWorktree({
+      targetRepo: REPO_URL,
+      requestId: request.id,
+      dataDir: env.dataDir,
+      scratchDir: path.join(env.dataDir, 'requests', request.id, 'cwd'),
+      targetRepos,
+    });
+    setRow(env, request.id, 'done', NOW - 100 * DAY);
+    const dir = worktreePath(env.dataDir, request.id);
+    setAge(dir, NOW - 100 * DAY);
+    const retention = new ArtifactRetention({
+      dataDir: env.dataDir,
+      repo: env.repo,
+      settings: makeStore(30),
+      now: () => NOW,
+      targetRepos,
+    });
+
+    const result = await retention.runOnce();
+
+    expect(result.worktrees.deleted).toBe(1);
+    expect(existsSync(dir)).toBe(false);
+    expect(listWorktrees(repo)).not.toContain(dir);
+    expect(branchExists(repo, `aps/${request.id}`)).toBe(true);
+    expect(env.repo.require(request.id).targetRepo).toBe(REPO_URL);
+  }, 30_000);
+
+  it('removes a checkout when its URL hint is unresolved and logs it once per process', async () => {
+    const env = makeEnv();
+    const repo = makeRepo();
+    const request = env.repo.create({ title: 'Unresolved hint', targetRepo: repo });
+    await ensureWorktree({
+      targetRepo: repo,
+      requestId: request.id,
+      dataDir: env.dataDir,
+      scratchDir: path.join(env.dataDir, 'requests', request.id, 'cwd'),
+    });
+    const unknown = 'https://github.com/other/unmapped';
+    env.repo.edit(request.id, { targetRepo: unknown });
+    setRow(env, request.id, 'done', NOW - 100 * DAY);
+    const dir = worktreePath(env.dataDir, request.id);
+    setAge(dir, NOW - 100 * DAY);
+    const errors = { error: vi.fn() };
+    const retention = new ArtifactRetention({
+      dataDir: env.dataDir,
+      repo: env.repo,
+      settings: makeStore(30),
+      errors,
+      now: () => NOW,
+      targetRepos: createTargetRepoResolver({ currentCheckout: null }),
+    });
+
+    const first = await retention.runOnce();
+    const second = await retention.runOnce();
+
+    expect(first.worktrees.deleted).toBe(1);
+    expect(second.worktrees.deleted).toBe(0);
+    expect(existsSync(dir)).toBe(false);
+    expect(errors.error).toHaveBeenCalledTimes(1);
+    expect(errors.error.mock.calls[0]?.[0]).toBe('retention.artifacts');
+    expect(errors.error.mock.calls[0]?.[2]).toMatchObject({
+      targetRepo: unknown,
+      phase: 'repo-resolution',
+    });
   }, 30_000);
 
   it('removes an orphan checkout with no request row', async () => {

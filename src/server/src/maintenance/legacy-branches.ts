@@ -5,6 +5,11 @@ import { promisify } from 'node:util';
 import { branchName, legacyBranchName } from '../clarify/worktree.js';
 import { isTerminal, type State } from '../domain/request.js';
 import type { ErrorSink } from '../logging/errors.js';
+import {
+  localTargetRepoResolver,
+  type TargetRepoResolution,
+  type TargetRepoResolver,
+} from '../target-repo.js';
 
 const exec = promisify(execFile);
 
@@ -59,6 +64,8 @@ export interface MigrateRepoInput {
 export interface CandidateGroup {
   repo: string;
   rows: LegacyBranchRow[];
+  /** Set when rows could not be mapped to a local checkout; `repo` is the raw target. */
+  unresolved?: string;
 }
 
 /** The row-update seam shared by the CLI, the sweeper, and terminal cleanup. */
@@ -94,6 +101,7 @@ export interface RetireLegacyBranchForRequestInput {
   row: LegacyBranchRow;
   errors?: ErrorSink;
   git?: GitRunner;
+  targetRepos?: TargetRepoResolver;
 }
 
 /** Results whose ref work (if any) lets the CLI update `requests.branch`. */
@@ -309,31 +317,97 @@ export async function decideLegacyRow(input: DecideLegacyRowInput): Promise<Migr
 }
 
 /**
- * Split legacy rows into per-repository buckets. Named repos are always
- * included, even with no rows, so their orphan `sbox/*` refs get reported.
+ * Split legacy rows into per-repository buckets by resolved local checkout.
+ * Named repos are always included, even with no rows, so their orphan
+ * `sbox/*` refs get reported. Unresolved remote rows stay in their own
+ * buckets so callers report `skip-no-repo` without running git.
  */
-export function groupCandidates(rows: LegacyBranchRow[], repos: string[]): CandidateGroup[] {
+export async function groupCandidates(
+  rows: LegacyBranchRow[],
+  repos: string[],
+  targetRepos: TargetRepoResolver = localTargetRepoResolver,
+): Promise<CandidateGroup[]> {
+  const localPath = (
+    row: LegacyBranchRow,
+    resolution: TargetRepoResolution,
+  ): string | null => {
+    if (resolution.kind === 'resolved') return path.resolve(resolution.path);
+    if (resolution.kind === 'unresolved' && resolution.reason === 'missing-local-path') {
+      return path.resolve(row.targetRepo ?? '');
+    }
+    return null;
+  };
+
   const named = [...new Set(repos.map((repo) => path.resolve(repo)))];
   if (named.length > 0) {
+    const resolved = await Promise.all(
+      rows.map(async (row) => {
+        if (row.targetRepo === null) return null;
+        return localPath(row, await targetRepos.resolve(row.targetRepo));
+      }),
+    );
     return named.map((repo) => ({
       repo,
-      rows: rows.filter(
-        (row) => row.targetRepo !== null && path.resolve(row.targetRepo) === repo,
-      ),
+      rows: rows.filter((_, rowIndex) => resolved[rowIndex] === repo),
     }));
   }
 
-  const groups = new Map<string, LegacyBranchRow[]>();
+  const groups = new Map<string, CandidateGroup>();
   for (const row of rows) {
     if (row.targetRepo === null) continue;
-    const repo = path.resolve(row.targetRepo);
-    const bucket = groups.get(repo);
-    if (bucket) bucket.push(row);
-    else groups.set(repo, [row]);
+    const resolution = await targetRepos.resolve(row.targetRepo);
+    if (resolution.kind === 'none') continue;
+    const repoPath = localPath(row, resolution);
+    if (repoPath !== null) {
+      const key = `path\0${repoPath}`;
+      const bucket = groups.get(key);
+      if (bucket) bucket.rows.push(row);
+      else groups.set(key, { repo: repoPath, rows: [row] });
+    } else if (resolution.kind === 'unresolved') {
+      const key = `unresolved\0${row.targetRepo}`;
+      const bucket = groups.get(key);
+      if (bucket) bucket.rows.push(row);
+      else {
+        groups.set(key, {
+          repo: row.targetRepo,
+          rows: [row],
+          unresolved: resolution.message,
+        });
+      }
+    }
   }
-  return [...groups]
-    .map(([repo, bucket]) => ({ repo, rows: bucket }))
-    .sort((a, b) => a.repo.localeCompare(b.repo));
+  return [...groups.values()].sort((a, b) => a.repo.localeCompare(b.repo));
+}
+
+export interface MigrateCandidateGroupInput {
+  group: CandidateGroup;
+  knownRequestIds?: readonly string[];
+  pruneOrphans?: boolean;
+  apply: boolean;
+  git?: GitRunner;
+}
+
+/**
+ * Process one resolved or unresolved group. Unresolved remote rows produce
+ * the same `skip-no-repo` result as a missing checkout without touching git.
+ */
+export async function migrateCandidateGroup(
+  input: MigrateCandidateGroupInput,
+): Promise<MigrationEntry[]> {
+  const { group } = input;
+  if (group.unresolved !== undefined) {
+    return group.rows
+      .filter((row) => row.branch === legacyBranchName(row.id))
+      .map((row) => entry(group.repo, row, 'skip-no-repo', false, group.unresolved));
+  }
+  return migrateRepo({
+    repoPath: group.repo,
+    rows: group.rows,
+    ...(input.knownRequestIds !== undefined ? { knownRequestIds: input.knownRequestIds } : {}),
+    ...(input.pruneOrphans !== undefined ? { pruneOrphans: input.pruneOrphans } : {}),
+    apply: input.apply,
+    ...(input.git ? { git: input.git } : {}),
+  });
 }
 
 /**
@@ -509,8 +583,18 @@ export async function retireLegacyBranchForRequest(
   }
 
   try {
+    const resolution = await (input.targetRepos ?? localTargetRepoResolver).resolve(
+      row.targetRepo,
+    );
+    if (resolution.kind !== 'resolved') {
+      const detail =
+        resolution.kind === 'unresolved'
+          ? resolution.message
+          : `target repo does not exist: ${row.targetRepo}`;
+      return entry(row.targetRepo, row, 'skip-no-repo', false, detail);
+    }
     const result = await retireLegacyBranch({
-      repoPath: row.targetRepo,
+      repoPath: resolution.path,
       row,
       apply: true,
       ...(input.git ? { git: input.git } : {}),

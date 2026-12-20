@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigPage as ConfigPageComponent } from './ConfigPage';
@@ -458,6 +458,12 @@ const deliveryHistory: DeliveryHistoryResponse = {
   offset: 0,
 };
 
+interface DeferredDeliveryRequest {
+  query: string;
+  respond: (view: DeliveryHistoryResponse) => void;
+  fail: (message?: string) => void;
+}
+
 const event: MasterEvent = {
   id: 'e1',
   cellId: 'c1',
@@ -534,6 +540,8 @@ interface Captured {
   price?: ModelPriceInput;
   deletedPriceId?: string;
   deliveryQuery?: string;
+  holdDeliveries?: boolean;
+  pendingDeliveries?: DeferredDeliveryRequest[];
   resendId?: string;
   override?: { scope: string; cellId?: string; minutes: number; note?: string };
   revokedOverrideId?: string;
@@ -573,7 +581,7 @@ function installFetch(
   },
   historyView: SpendCapOverrideHistoryResponse = overrideHistory,
 ): Captured {
-  const captured: Captured = {};
+  const captured: Captured = { pendingDeliveries: [] };
   const processResponse = makeProcessResponse();
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -711,7 +719,18 @@ function installFetch(
       });
     }
     if (url.startsWith('/api/notifications/deliveries')) {
-      captured.deliveryQuery = url.includes('?') ? url.slice(url.indexOf('?')) : '';
+      const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
+      captured.deliveryQuery = query;
+      if (captured.holdDeliveries) {
+        return new Promise<Response>((resolve) => {
+          captured.pendingDeliveries!.push({
+            query,
+            respond: (next) => resolve(jsonResponse(next)),
+            fail: (message = 'delivery history failed') =>
+              resolve(jsonResponse({ message }, 500)),
+          });
+        });
+      }
       return jsonResponse(deliveriesView);
     }
     if (url === '/api/notifications/webhook/test' && init?.method === 'POST') {
@@ -882,6 +901,17 @@ function stubProcessPreservedPath(
 const ASYNC_TIMEOUT_MS = 10_000;
 const CONFIG_PAGE_TEST_TIMEOUT_MS = 30_000;
 const SLACK_TEST_TIMEOUT_MS = 30_000;
+
+async function takeDeliveries(
+  captured: Captured,
+  count: number,
+): Promise<DeferredDeliveryRequest[]> {
+  await waitFor(
+    () => expect(captured.pendingDeliveries).toHaveLength(count),
+    { timeout: ASYNC_TIMEOUT_MS },
+  );
+  return captured.pendingDeliveries!.splice(0, count);
+}
 
 describe('ConfigPage', () => {
   it('loads settings, saves a patch, and shows the path', async () => {
@@ -2517,4 +2547,204 @@ describe('ConfigPage', () => {
       expect(onError).toHaveBeenCalledWith('already delivered'),
     );
   });
+
+  it('ignores a slower delivery-history response superseded by a newer filter', async () => {
+    const captured = installFetch();
+    render(<ConfigPage onError={() => {}} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    expect(
+      await card.findByText(/Overall · warning 80%/, undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+
+    captured.holdDeliveries = true;
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    const [stale, newest] = await takeDeliveries(captured, 2);
+    expect(stale!.query).toContain('channel=email');
+    expect(newest!.query).toContain('status=failed');
+
+    await act(async () => {
+      newest!.respond({
+        deliveries: [eventDeliveryRow],
+        total: 25,
+        limit: 10,
+        offset: 10,
+      });
+    });
+    expect(
+      await card.findByText('Turn failed: Fix the parser', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    expect(card.getByText('Showing 11–11 of 25')).toBeInTheDocument();
+
+    await act(async () => {
+      stale!.respond(deliveryHistory);
+    });
+    expect(card.getByText('Turn failed: Fix the parser')).toBeInTheDocument();
+    expect(card.queryByText(/Overall · warning 80%/)).not.toBeInTheDocument();
+    expect(card.getByText('Showing 11–11 of 25')).toBeInTheDocument();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('ignores an error from a superseded delivery-history request', async () => {
+    const onError = vi.fn();
+    const captured = installFetch();
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    captured.holdDeliveries = true;
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    const [stale] = await takeDeliveries(captured, 1);
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    const [newest] = await takeDeliveries(captured, 1);
+
+    await act(async () => {
+      newest!.respond({
+        deliveries: [eventDeliveryRow],
+        total: 1,
+        limit: 10,
+        offset: 0,
+      });
+    });
+    expect(
+      await card.findByText('Turn failed: Fix the parser', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      stale!.fail('stale delivery error');
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(card.getByText('Turn failed: Fix the parser')).toBeInTheDocument();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('reports the newest delivery-history failure and clears loading', async () => {
+    const onError = vi.fn();
+    const captured = installFetch(
+      budgetView,
+      [event],
+      [],
+      undefined,
+      undefined,
+      webhook,
+      email,
+      undefined,
+      { deliveries: [deliveryRow], total: 25, limit: 10, offset: 0 },
+    );
+    render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(card.getByRole('button', { name: 'Older' })).toBeEnabled();
+
+    captured.holdDeliveries = true;
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    const [pending] = await takeDeliveries(captured, 1);
+    expect(card.getByRole('button', { name: 'Older' })).toBeDisabled();
+
+    await act(async () => {
+      pending!.fail('delivery history boom');
+    });
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(onError).toHaveBeenCalledWith('delivery history boom');
+    expect(card.getByRole('button', { name: 'Older' })).toBeEnabled();
+    expect(card.getByText(/Overall · warning 80%/)).toBeInTheDocument();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('keeps delivery-history controls disabled until the newest refresh settles', async () => {
+    const captured = installFetch(
+      budgetView,
+      [event],
+      [],
+      undefined,
+      undefined,
+      webhook,
+      email,
+      undefined,
+      { deliveries: [deliveryRow], total: 25, limit: 10, offset: 0 },
+    );
+    render(<ConfigPage onError={() => {}} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    captured.holdDeliveries = true;
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    const [stale, newest] = await takeDeliveries(captured, 2);
+
+    await act(async () => {
+      stale!.respond(deliveryHistory);
+    });
+    expect(card.getByRole('button', { name: 'Older' })).toBeDisabled();
+    expect(card.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+    expect(card.queryByText('Turn failed: Fix the parser')).not.toBeInTheDocument();
+
+    await act(async () => {
+      newest!.respond({
+        deliveries: [eventDeliveryRow],
+        total: 1,
+        limit: 10,
+        offset: 0,
+      });
+    });
+    expect(
+      await card.findByText('Turn failed: Fix the parser', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    expect(card.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('drops delivery-history responses that land after unmount', async () => {
+    const onError = vi.fn();
+    const captured = installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    await card.findByText(/Overall · warning 80%/, undefined, {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    captured.holdDeliveries = true;
+    fireEvent.change(card.getByLabelText(/^Channel/), { target: { value: 'email' } });
+    fireEvent.change(card.getByLabelText(/^Status/), { target: { value: 'failed' } });
+    const [resolved, rejected] = await takeDeliveries(captured, 2);
+    unmount();
+
+    await act(async () => {
+      resolved!.respond(deliveryHistory);
+      rejected!.fail('after unmount');
+    });
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
 });

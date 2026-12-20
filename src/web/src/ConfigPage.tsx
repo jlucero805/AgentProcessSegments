@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, describeError } from './api';
 import { VERIFY_WEBHOOK_SIGNATURES_HELP, helpHref } from './links';
 import { ACTION_TONES, eventDetail } from './masterView';
@@ -313,6 +313,8 @@ export function ConfigPage({
   const [deliveryType, setDeliveryType] = useState<DeliveryTypeFilter>('');
   const [deliveryOffset, setDeliveryOffset] = useState(0);
   const [deliveryLoading, setDeliveryLoading] = useState(false);
+  // Only the newest delivery-history load may touch rows, the error toast, or the spinner.
+  const deliveryLoadGeneration = useRef(0);
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [resendMessage, setResendMessage] = useState<string | null>(null);
   const [prices, setPrices] = useState<ModelPrice[]>([]);
@@ -450,12 +452,23 @@ export function ConfigPage({
     };
   }, [onError]);
 
+  useEffect(() => {
+    return () => {
+      // A refresh still in flight belongs to a dead page, so its result must
+      // never reach state or the error toast.
+      deliveryLoadGeneration.current += 1;
+    };
+  }, []);
+
   async function refreshDeliveries(
     offset = deliveryOffset,
     channel = deliveryChannel,
     status = deliveryStatus,
     type = deliveryType,
   ): Promise<void> {
+    // Bump before the await so an older response cannot overwrite newer rows,
+    // report its error, or clear the spinner the newest request owns.
+    const generation = ++deliveryLoadGeneration.current;
     setDeliveryLoading(true);
     try {
       const response = await api.getNotificationDeliveries({
@@ -472,12 +485,14 @@ export function ConfigPage({
         limit: 10,
         offset,
       });
+      if (generation !== deliveryLoadGeneration.current) return;
       setDeliveries(response);
       setDeliveryOffset(response.offset);
     } catch (error) {
+      if (generation !== deliveryLoadGeneration.current) return;
       onError(describeError(error));
     } finally {
-      setDeliveryLoading(false);
+      if (generation === deliveryLoadGeneration.current) setDeliveryLoading(false);
     }
   }
 

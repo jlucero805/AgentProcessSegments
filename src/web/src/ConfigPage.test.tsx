@@ -967,6 +967,65 @@ function deferNotificationReads(
   return pending;
 }
 
+interface DeferredActionRequest {
+  url: string;
+  method: string;
+  respond: () => void;
+  fail: (message?: string) => void;
+}
+
+interface DeferredActionHarness {
+  pending: DeferredActionRequest[];
+  requests: Array<{ url: string; method: string }>;
+}
+
+/** Hold a chosen primary action request while recording every request made after installation. */
+function deferActionRequest(
+  match: (url: string, method: string) => boolean,
+): DeferredActionHarness {
+  const base = globalThis.fetch as typeof fetch;
+  const pending: DeferredActionRequest[] = [];
+  const requests: Array<{ url: string; method: string }> = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      requests.push({ url, method });
+      if (!match(url, method)) return base(input, init);
+      const response = base(input, init);
+      return new Promise<Response>((resolve, reject) => {
+        pending.push({
+          url,
+          method,
+          respond: () => {
+            void response.then(resolve, reject);
+          },
+          fail: (message = `${method} ${url} failed`) => {
+            reject(new Error(message));
+          },
+        });
+      });
+    }),
+  );
+  return { pending, requests };
+}
+
+async function releaseDeferredRequest(release: () => void): Promise<void> {
+  await act(async () => {
+    release();
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  });
+}
+
+function notificationFollowUps(harness: DeferredActionHarness) {
+  return harness.requests.filter(
+    (request) =>
+      request.url === '/api/notifications/status' ||
+      (request.method === 'GET' && request.url.startsWith('/api/notifications/deliveries')),
+  );
+}
+
 function renderSlackCard() {
   const props = {
     provider: 'slack' as const,
@@ -3178,6 +3237,202 @@ describe('ConfigPage', () => {
       await Promise.resolve();
     });
     expect(pending.filter((request) => request.url.startsWith('/api/notifications/deliveries'))).toHaveLength(0);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('drops a resend that settles after unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    const harness = deferActionRequest(
+      (url, method) => method === 'POST' && url === '/api/notifications/deliveries/d1/resend',
+    );
+
+    fireEvent.click(card.getByRole('button', { name: /Resend webhook delivery/i }));
+    await waitFor(() => expect(harness.pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    unmount();
+
+    await releaseDeferredRequest(() => harness.pending[0]!.respond());
+    expect(notificationFollowUps(harness)).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a resend failure after unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('delivery-history-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    const harness = deferActionRequest(
+      (url, method) => method === 'POST' && url === '/api/notifications/deliveries/d1/resend',
+    );
+
+    fireEvent.click(card.getByRole('button', { name: /Resend webhook delivery/i }));
+    await waitFor(() => expect(harness.pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    unmount();
+
+    await releaseDeferredRequest(() => harness.pending[0]!.fail('resend failed'));
+    expect(notificationFollowUps(harness)).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('drops a webhook save that settles after unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    const harness = deferActionRequest(
+      (url, method) => method === 'PATCH' && url === '/api/config',
+    );
+
+    fireEvent.click(card.getByRole('button', { name: 'Save delivery' }));
+    await waitFor(() => expect(harness.pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    unmount();
+
+    await releaseDeferredRequest(() => harness.pending[0]!.respond());
+    expect(harness.requests.filter((request) => request.url === '/api/config')).toHaveLength(1);
+    expect(notificationFollowUps(harness)).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('ignores a webhook save failure after unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    const harness = deferActionRequest(
+      (url, method) => method === 'PATCH' && url === '/api/config',
+    );
+
+    fireEvent.click(card.getByRole('button', { name: 'Save delivery' }));
+    await waitFor(() => expect(harness.pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    unmount();
+
+    await releaseDeferredRequest(() => harness.pending[0]!.fail('webhook save failed'));
+    expect(harness.requests.filter((request) => request.url === '/api/config')).toHaveLength(1);
+    expect(notificationFollowUps(harness)).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('drops a webhook test that settles after unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('webhook-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    const harness = deferActionRequest(
+      (url, method) => method === 'POST' && url === '/api/notifications/webhook/test',
+    );
+
+    fireEvent.click(card.getByRole('button', { name: 'Send test' }));
+    await waitFor(() => expect(harness.pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    unmount();
+
+    await releaseDeferredRequest(() => harness.pending[0]!.respond());
+    expect(notificationFollowUps(harness)).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('drops an email save that settles after unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('email-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    const harness = deferActionRequest(
+      (url, method) => method === 'PATCH' && url === '/api/config',
+    );
+
+    fireEvent.click(card.getByRole('button', { name: 'Save email delivery' }));
+    await waitFor(() => expect(harness.pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    unmount();
+
+    await releaseDeferredRequest(() => harness.pending[0]!.respond());
+    expect(harness.requests.filter((request) => request.url === '/api/config')).toHaveLength(1);
+    expect(notificationFollowUps(harness)).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('ignores an email save failure after unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('email-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    const harness = deferActionRequest(
+      (url, method) => method === 'PATCH' && url === '/api/config',
+    );
+
+    fireEvent.click(card.getByRole('button', { name: 'Save email delivery' }));
+    await waitFor(() => expect(harness.pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    unmount();
+
+    await releaseDeferredRequest(() => harness.pending[0]!.fail('email save failed'));
+    expect(harness.requests.filter((request) => request.url === '/api/config')).toHaveLength(1);
+    expect(notificationFollowUps(harness)).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
+  }, CONFIG_PAGE_TEST_TIMEOUT_MS);
+
+  it('drops an email test that settles after unmount', async () => {
+    const onError = vi.fn();
+    installFetch();
+    const { unmount } = render(<ConfigPage onError={onError} />);
+    const card = within(
+      await screen.findByTestId('email-delivery-card', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    );
+    const harness = deferActionRequest(
+      (url, method) => method === 'POST' && url === '/api/notifications/email/test',
+    );
+
+    fireEvent.click(card.getByRole('button', { name: 'Send test email' }));
+    await waitFor(() => expect(harness.pending).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    unmount();
+
+    await releaseDeferredRequest(() => harness.pending[0]!.respond());
+    expect(notificationFollowUps(harness)).toEqual([]);
     expect(onError).not.toHaveBeenCalled();
   }, CONFIG_PAGE_TEST_TIMEOUT_MS);
 

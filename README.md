@@ -1055,13 +1055,18 @@ For each server test file, `test/setup.ts` points `TMPDIR` at that file's root b
 test modules load, so a stray `os.tmpdir()` or `mkdtemp` call lands inside the root and
 is removed with it; the inherited `TMPDIR` is restored after the file.
 If `TMPDIR` resolves inside the repository checkout, either helper relocates its root
-to an external writable fallback or fails with one actionable error naming `TMPDIR`
-and the checkout, never creating fixtures inside the repository. Both roots are removed
-when the file finishes, including after a failing assertion.
+to an external writable fallback (`/tmp`, `/var/tmp`, then the repository parent) or
+fails with one actionable error naming `TMPDIR` and the checkout, never creating
+fixtures inside the repository. Server helpers, web helpers, script test helpers, and
+`scripts/clean-test-tmp.mjs` share that canonicalization, containment, and fallback
+policy in `scripts/temp-base-policy.mjs`. Both roots are removed when the file finishes,
+including after a failing assertion.
 A crashed or killed run can still leave a root behind; run
 `node scripts/clean-test-tmp.mjs` to preview stale `sbox-*`/`aps-*` temp dirs older than
 an hour, plus the pinned `/tmp/aps-screenshots-demo` screenshot fixture root, which is
-matched by exact name only, and add `--apply` to delete them.
+matched by exact name only, and add `--apply` to delete them. When `TMPDIR` resolves
+inside the checkout, the same command also scans the external fallback bases and prints
+a hint to point `TMPDIR` outside the checkout; no extra flags are needed.
 
 `npm run lint` runs ESLint 10 from one flat config (`eslint.config.mjs`) over the
 TypeScript sources, `scripts/**/*.mjs`, the root and web config files, and `.opencode`

@@ -756,7 +756,8 @@ built and vended by the brain; real-CLI verification is still pending.
   path, the exact six-lane board waits in both scripts, their shared selector contract
   (exact test-id matchers, single-owner hooks, the harness-terminal thread with pinned
   phase/view literals and a fallback-only ClarifyChat), both hook/slug contracts, their
-  interrupt cleanup, the temp-dir reaper's argument and exact-name matchers,
+  interrupt cleanup, the shared external temp-base policy, the temp-dir reaper's
+  argument and exact-name matchers plus its checkout-local fallback scan,
   the clean-host screenshot-smoke
   wiring, the GitHub credential-scope preflight, the web fake-timer wait scanner, the
   repair umask runner, and the offline external-link classifier. CI

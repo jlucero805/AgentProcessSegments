@@ -5205,3 +5205,41 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. Test temp helpers and the reaper share one external-base policy
+
+**Context.** The server helper (`src/server/test/tmp.ts`), web helper
+(`src/web/src/test/tmp.ts`), and script helper (`scripts/test-tmp.mjs`) each carried
+their own canonical path check, `/tmp` → `/var/tmp` → repository-parent fallback list, and
+create-and-verify loop. The sweeper (`scripts/clean-test-tmp.mjs`) needed the same
+containment and fallback rules to find fixtures after helpers relocated them for a
+checkout-local `TMPDIR`; adding a fourth copy would let the cleaner and creators disagree
+about which bases are external.
+
+**Decision.** `scripts/temp-base-policy.mjs` owns `canonicalPath`, `isWithin`,
+`defaultFallbackBases`, `resolveTempBases`, and `createExternalTempDir`, with typed
+exports in the sibling `.d.mts`. `resolveTempBases` preserves configured-temp-dir,
+`/tmp`, `/var/tmp`, repository-parent order, canonicalizes and deduplicates candidates,
+and marks any candidate that resolves inside the checkout. `createExternalTempDir` skips
+those candidates, verifies a created directory is still outside the checkout, removes
+and retries when it is not, and reports every failed candidate in one caller-labelled
+error. The server, web, and script helpers keep their prefixes, per-file root lifecycle,
+`TMPDIR` backstop, cleanup, and fixture-prefix checks. `clean-test-tmp.mjs` keeps its
+flags, age gate, name matcher, pinned-root exception, and dry-run/apply behavior, and
+uses the shared policy for checkout detection and external fallback candidates; a
+checkout-local configured root still gets scanned as before, while fallback candidates
+inside the checkout are excluded and unreadable fallbacks are skipped and reported.
+
+**Alternatives.** Letting the sweeper keep a private path policy was rejected because
+the fallback bases, canonical symlink handling, and checkout boundary must match the
+creators. Merging the server and web helpers into one runtime module was rejected because
+their per-file lifecycle and `TMPDIR` backstop differ while only the base policy is
+shared. Probing fallback writability from the sweeper was rejected because a read-only
+scan does not need to create anything and an external configured root already limits the
+sweep to that root.
+
+**Cost.** The sweeper scans and reports extra fallback roots when `TMPDIR` resolves inside
+the checkout, and its output can be longer. Tests guard the shared module's path and
+creation cases once and fail if a consumer reintroduces local canonicalization or a
+fallback list; adding a new consumer requires importing the module instead of copying
+those rules.

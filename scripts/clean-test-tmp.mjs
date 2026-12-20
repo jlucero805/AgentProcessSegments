@@ -4,11 +4,22 @@
 // src/web/src/test/setup.ts); this only looks at direct children of the OS temp
 // dir whose names look like mkdtemp output, plus the pinned screenshot fixture
 // root, which is matched by exact name because it is a literal, not mkdtemp.
+// When TMPDIR resolves inside the checkout, the test helpers relocate roots to
+// external fallback bases, so the sweep also covers those bases.
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SCREENSHOT_FIXTURE_ROOT } from './e2e/screenshot-fixtures.mjs';
+import {
+  canonicalPath,
+  isWithin,
+  resolveTempBases,
+} from './temp-base-policy.mjs';
+
+const DEFAULT_REPO_ROOT = canonicalPath(
+  path.resolve(fileURLToPath(new URL('..', import.meta.url))),
+);
 
 export const MKDTEMP_NAME = /^(?:aps|sbox)-[a-z0-9][a-z0-9-]*-[A-Za-z0-9]{6}$/;
 // scripts/screenshots.mjs pins its visible fixture root to a literal, so the
@@ -23,11 +34,56 @@ export function isReclaimableName(name) {
   return MKDTEMP_NAME.test(name) || name === PINNED_FIXTURE_NAME;
 }
 
+/**
+ * Resolve which roots to scan. When the configured temp root is outside the
+ * checkout, only that root is scanned (existing behavior). When it resolves
+ * inside the checkout, also scan the external fallback bases used by the test
+ * temp helpers, deduplicated and with any in-checkout fallback removed.
+ */
+export function resolveScanRoots({
+  root,
+  repoRoot = DEFAULT_REPO_ROOT,
+  fallbacks,
+  canonicalize = canonicalPath,
+}) {
+  const canonicalRepo = canonicalize(repoRoot);
+  const canonicalRoot = canonicalize(root);
+  if (!isWithin(canonicalRepo, canonicalRoot)) {
+    return {
+      checkoutLocal: false,
+      repoRoot: canonicalRepo,
+      root,
+      fallbackRoots: [],
+      roots: [root],
+    };
+  }
+
+  const { bases } = resolveTempBases({
+    tmpdir: root,
+    repoRoot,
+    fallbacks,
+    canonicalize,
+  });
+  const fallbackRoots = bases
+    .filter((entry) => !entry.insideRepository)
+    .map((entry) => entry.base);
+
+  return {
+    checkoutLocal: true,
+    repoRoot: canonicalRepo,
+    root,
+    fallbackRoots,
+    roots: [root, ...fallbackRoots],
+  };
+}
+
 export function usage(out = (line) => console.log(line)) {
   out(`Usage: node scripts/clean-test-tmp.mjs [--older-than <minutes>] [--apply]
 
 Lists test temp dirs in ${os.tmpdir()} matching aps-* / sbox-* mkdtemp names,
 plus the pinned ${PINNED_FIXTURE_NAME} screenshot fixture root.
+When ${os.tmpdir()} resolves inside this checkout, also scans the external
+fallback bases used by the test helpers.
 Dry-run by default; --apply removes them. --older-than defaults to ${DEFAULT_OLDER_THAN_MINUTES}.`);
 }
 
@@ -87,6 +143,9 @@ export function main(
   argv,
   {
     root = os.tmpdir(),
+    repoRoot = DEFAULT_REPO_ROOT,
+    fallbacks,
+    canonicalize = canonicalPath,
     now = Date.now,
     stat = lstatSync,
     readdir = readdirSync,
@@ -112,29 +171,57 @@ export function main(
     return 0;
   }
 
+  const scan = resolveScanRoots({ root, repoRoot, fallbacks, canonicalize });
+  if (scan.checkoutLocal) {
+    const bases = scan.fallbackRoots.length > 0 ? scan.fallbackRoots.join(', ') : '(none)';
+    out(
+      `note: TMPDIR ${root} is inside checkout ${scan.repoRoot}; ` +
+        `also scanning external fallback bases: ${bases}`,
+    );
+    out(`hint: set TMPDIR to a directory outside ${scan.repoRoot} to keep fixtures in one base`);
+  }
+
   const at = now();
   const cutoff = at - olderThan * 60_000;
-  const candidates = selectCandidates({
-    root,
-    entries: readdir(root, { withFileTypes: true }),
-    cutoff,
-    now: at,
-    stat,
-  });
+  let totalCandidates = 0;
 
-  if (!apply) {
-    out(`would remove ${candidates.length} temp dir(s) older than ${olderThan} min in ${root}`);
-    for (const candidate of candidates) out(`  ${candidate.dir} (${candidate.ageMinutes}m)`);
-    if (candidates.length === 0) out('nothing to prune');
-    return 0;
+  for (const [index, scanRoot] of scan.roots.entries()) {
+    let entries;
+    try {
+      entries = readdir(scanRoot, { withFileTypes: true });
+    } catch (error) {
+      if (index === 0) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      err(`clean-test-tmp: skipping unreadable fallback ${scanRoot}: ${reason}`);
+      continue;
+    }
+
+    const candidates = selectCandidates({
+      root: scanRoot,
+      entries,
+      cutoff,
+      now: at,
+      stat,
+    });
+    totalCandidates += candidates.length;
+
+    if (!apply) {
+      out(
+        `would remove ${candidates.length} temp dir(s) older than ${olderThan} min in ${scanRoot}`,
+      );
+      for (const candidate of candidates) out(`  ${candidate.dir} (${candidate.ageMinutes}m)`);
+      continue;
+    }
+
+    let removed = 0;
+    for (const candidate of candidates) {
+      remove(candidate.dir);
+      removed += 1;
+    }
+    out(`removed ${removed} temp dir(s) older than ${olderThan} min in ${scanRoot}`);
   }
 
-  let removed = 0;
-  for (const candidate of candidates) {
-    remove(candidate.dir);
-    removed += 1;
-  }
-  out(`removed ${removed} temp dir(s) older than ${olderThan} min in ${root}`);
+  if (!apply && totalCandidates === 0) out('nothing to prune');
   return 0;
 }
 

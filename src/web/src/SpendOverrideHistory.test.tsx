@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SpendOverrideHistory } from './SpendOverrideHistory';
 import { jsonResponse } from './test/fixtures';
@@ -57,6 +57,30 @@ function install(handler: (url: URL) => Response | Promise<Response>): string[] 
     }),
   );
   return urls;
+}
+
+function installDeferredFetch(): Array<{
+  signal: AbortSignal | null | undefined;
+  resolve: (response: Response) => void;
+}> {
+  const pending: Array<{
+    signal: AbortSignal | null | undefined;
+    resolve: (response: Response) => void;
+  }> = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((resolve, reject) => {
+        pending.push({ signal: init?.signal, resolve });
+        const signal = init?.signal;
+        if (!signal) return;
+        const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+      });
+    }),
+  );
+  return pending;
 }
 
 function renderHistory(
@@ -224,4 +248,70 @@ describe('SpendOverrideHistory', () => {
     });
     expect(await screen.findByText('No overrides match these filters.')).toBeInTheDocument();
   });
+
+  it('aborts a superseded history load and keeps the newest request in control', async () => {
+    const pending = installDeferredFetch();
+    const onError = vi.fn();
+    const { rerender } = renderHistory({ onError });
+    await waitFor(() => expect(pending).toHaveLength(1), { timeout: ASYNC_TIMEOUT_MS });
+    await act(async () => {
+      pending[0]?.resolve(jsonResponse(response([item({ note: 'old' })])));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText('old')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Override state filter'), {
+      target: { value: 'expired' },
+    });
+    await waitFor(() => expect(pending).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    rerender(
+      <SpendOverrideHistory
+        cells={[{ id: 'c1', name: 'Alpha' }]}
+        onError={onError}
+        refreshToken={1}
+      />,
+    );
+    await waitFor(() => expect(pending).toHaveLength(3), { timeout: ASYNC_TIMEOUT_MS });
+
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    expect(pending[2]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText('Override scope filter')).toBeDisabled();
+
+    await act(async () => {
+      pending[2]?.resolve(jsonResponse(response([item({ note: 'new' })])));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText('new')).toBeInTheDocument();
+    expect(screen.queryByText('old')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Override scope filter')).not.toBeDisabled();
+    expect(onError).not.toHaveBeenCalled();
+  }, SPEND_OVERRIDE_HISTORY_TEST_TIMEOUT_MS);
+
+  it('aborts the active history load on unmount and ignores a late success', async () => {
+    let resolveRequest!: (response: Response) => void;
+    let signal: AbortSignal | null | undefined;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Promise<Response>((resolve) => {
+        resolveRequest = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onError = vi.fn();
+    const { unmount } = renderHistory({ onError });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      resolveRequest(jsonResponse(response([item({ note: 'late' })])));
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+  }, SPEND_OVERRIDE_HISTORY_TEST_TIMEOUT_MS);
 });

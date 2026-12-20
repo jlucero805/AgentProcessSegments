@@ -92,6 +92,16 @@ function renderPage(props: PageProps = {}) {
   return render(page(props));
 }
 
+function rejectOnAbort(
+  signal: AbortSignal | null | undefined,
+  reject: (reason?: unknown) => void,
+): void {
+  if (!signal) return;
+  const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+  if (signal.aborted) abort();
+  else signal.addEventListener('abort', abort, { once: true });
+}
+
 const STATUS = {
   enabled: true,
   intervalMinutes: 360,
@@ -1836,5 +1846,267 @@ describe('ScorecardsPage', () => {
     expect(
       screen.queryByRole('button', { name: 'Loading…' }),
     ).not.toBeInTheDocument();
+  }, SCORECARDS_TEST_TIMEOUT_MS);
+
+  it('aborts superseded first-page loads and forwards one signal per batch', async () => {
+    const calls: Array<{
+      url: string;
+      signal: AbortSignal | null | undefined;
+      resolve: (response: Response) => void;
+    }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        return new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal;
+          calls.push({ url, signal, resolve });
+          rejectOnAbort(signal, reject);
+        });
+      }),
+    );
+    const onError = vi.fn();
+    renderPage({ onError });
+    await waitFor(() => expect(calls).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    const initialSignals = calls.slice(0, 2).map((call) => call.signal);
+    expect(new Set(initialSignals).size).toBe(1);
+    expect(initialSignals[0]?.aborted).toBe(false);
+
+    const respondBatch = (
+      batch: typeof calls,
+      content: string,
+    ): void => {
+      const latest = [
+        {
+          cell: { id: 'c1', name: 'Alpha' },
+          summary: makeReport('report', 'c1', content, 2_000_000),
+          hasOlder: false,
+        },
+      ];
+      for (const call of batch) {
+        call.resolve(
+          call.url.startsWith('/api/summaries/status')
+            ? jsonResponse(STATUS)
+            : jsonResponse(latest),
+        );
+      }
+    };
+    await act(async () => {
+      respondBatch(calls.slice(0, 2), 'Initial report');
+      await Promise.resolve();
+    });
+    expect(
+      await screen.findByText('Initial report', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '7d' }));
+    await waitFor(() => expect(calls).toHaveLength(4), { timeout: ASYNC_TIMEOUT_MS });
+    const middle = calls.slice(2, 4);
+    expect(new Set(middle.map((call) => call.signal)).size).toBe(1);
+    expect(middle[0]?.signal?.aborted).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '30d' }));
+    await waitFor(() => expect(calls).toHaveLength(6), { timeout: ASYNC_TIMEOUT_MS });
+    expect(middle.every((call) => call.signal?.aborted)).toBe(true);
+    const newest = calls.slice(4, 6);
+    expect(new Set(newest.map((call) => call.signal)).size).toBe(1);
+    expect(newest[0]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Refreshing…' })).toBeDisabled();
+
+    await act(async () => {
+      respondBatch(newest, 'Newest report');
+      await Promise.resolve();
+    });
+    expect(
+      await screen.findByText('Newest report', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Initial report')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+    expect(onError).not.toHaveBeenCalled();
+  }, SCORECARDS_TEST_TIMEOUT_MS);
+
+  it('aborts an in-flight older page when Refresh supersedes it', async () => {
+    const first = makeReport('s0', 'c1', 'Old latest', 2_000_000);
+    const refreshed = makeReport('s9', 'c1', 'Refreshed latest', 2_100_000);
+    const stale = makeReport('s8', 'c1', 'Stale older', 1_900_000);
+    let latestCalls = 0;
+    let olderRequest:
+      | { signal: AbortSignal | null | undefined; resolve: (response: Response) => void }
+      | undefined;
+    let refreshRequest:
+      | { signal: AbortSignal | null | undefined; resolve: (response: Response) => void }
+      | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/summaries/status')) return jsonResponse(STATUS);
+        if (url.startsWith('/api/summaries/latest-per-cell')) {
+          latestCalls += 1;
+          if (latestCalls === 1) {
+            return jsonResponse([
+              { cell: { id: 'c1', name: 'Alpha' }, summary: first, hasOlder: true },
+            ]);
+          }
+          return new Promise<Response>((resolve, reject) => {
+            refreshRequest = { signal: init?.signal, resolve };
+            rejectOnAbort(init?.signal, reject);
+          });
+        }
+        if (url.startsWith('/api/summaries?')) {
+          return new Promise<Response>((resolve, reject) => {
+            olderRequest = { signal: init?.signal, resolve };
+            rejectOnAbort(init?.signal, reject);
+          });
+        }
+        return jsonResponse([]);
+      }),
+    );
+    const onError = vi.fn();
+    renderPage({ onError });
+    expect(
+      await screen.findByText('Old latest', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    await waitFor(() => expect(olderRequest).toBeDefined(), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(olderRequest?.signal?.aborted).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(refreshRequest).toBeDefined(), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(olderRequest?.signal?.aborted).toBe(true);
+    expect(refreshRequest?.signal?.aborted).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Loading…' })).toBeInTheDocument();
+
+    await act(async () => {
+      refreshRequest?.resolve(
+        jsonResponse([
+          { cell: { id: 'c1', name: 'Alpha' }, summary: refreshed, hasOlder: true },
+        ]),
+      );
+      await Promise.resolve();
+    });
+    expect(
+      await screen.findByText('Refreshed latest', undefined, {
+        timeout: ASYNC_TIMEOUT_MS,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load older' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Loading…' })).not.toBeInTheDocument();
+
+    await act(async () => {
+      olderRequest?.resolve(jsonResponse([stale]));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Stale older')).not.toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, SCORECARDS_TEST_TIMEOUT_MS);
+
+  it('aborts flat feed paging on unmount and ignores a late page', async () => {
+    const reports = Array.from({ length: 30 }, (_, index) =>
+      makeReport(`f${index}`, 'c1', `Feed report ${index}`, 1_000_000 - index),
+    );
+    const statusSignals: Array<AbortSignal | null | undefined> = [];
+    const feedRequests: Array<{
+      signal: AbortSignal | null | undefined;
+      resolve: (response: Response) => void;
+    }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/summaries/status')) {
+          statusSignals.push(init?.signal);
+          return jsonResponse(STATUS);
+        }
+        if (url === '/api/summaries/feed' || url.startsWith('/api/summaries/feed?')) {
+          return new Promise<Response>((resolve) => {
+            feedRequests.push({ signal: init?.signal, resolve });
+          });
+        }
+        return jsonResponse([]);
+      }),
+    );
+    const onError = vi.fn();
+    const { unmount } = renderPage({ initialView: 'flat', onError });
+    await waitFor(() => expect(feedRequests).toHaveLength(1), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    expect(statusSignals[0]).toBe(feedRequests[0]?.signal);
+    await act(async () => {
+      feedRequests[0]?.resolve(jsonResponse(feedPage({ c1: reports }, new URLSearchParams())));
+      await Promise.resolve();
+    });
+    expect(
+      await screen.findByText('Feed report 0', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(feedRequests).toHaveLength(2), {
+      timeout: ASYNC_TIMEOUT_MS,
+    });
+    const pagingSignal = feedRequests[1]?.signal;
+    expect(pagingSignal?.aborted).toBe(false);
+    unmount();
+    expect(pagingSignal?.aborted).toBe(true);
+    await act(async () => {
+      feedRequests[1]?.resolve(
+        jsonResponse({
+          reports: [makeReport('late', 'c1', 'Late feed report', 500)],
+          hasMore: false,
+          nextCursor: null,
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+  }, SCORECARDS_TEST_TIMEOUT_MS);
+
+  it('aborts the active first-page load on unmount and ignores a late response', async () => {
+    const calls: Array<{
+      url: string;
+      signal: AbortSignal | null | undefined;
+      resolve: (response: Response) => void;
+    }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        return new Promise<Response>((resolve) => {
+          calls.push({ url, signal: init?.signal, resolve });
+        });
+      }),
+    );
+    const onError = vi.fn();
+    const { unmount } = renderPage({ onError });
+    await waitFor(() => expect(calls).toHaveLength(2), { timeout: ASYNC_TIMEOUT_MS });
+    const signals = calls.map((call) => call.signal);
+    expect(new Set(signals).size).toBe(1);
+
+    unmount();
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
+    await act(async () => {
+      for (const call of calls) {
+        call.resolve(
+          call.url.startsWith('/api/summaries/status')
+            ? jsonResponse(STATUS)
+            : jsonResponse([]),
+        );
+      }
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
   }, SCORECARDS_TEST_TIMEOUT_MS);
 });

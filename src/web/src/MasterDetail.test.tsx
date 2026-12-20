@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MasterDetail } from './MasterDetail';
 import { jsonResponse, makeCellsFeed, makeProcessResponse } from './test/fixtures';
@@ -96,6 +96,65 @@ function stubMasterDetail(
     }),
   );
   return urls;
+}
+
+function masterResponse(url: string, reportContent = 'Initial report'): Response {
+  if (url === '/api/process') return jsonResponse(makeProcessResponse());
+  if (url === '/api/master/status?cellId=c1') {
+    return jsonResponse({
+      enabled: true,
+      intervalMinutes: 3,
+      running: false,
+      nextRunAt: null,
+      lastRunAt: null,
+      lastResult: null,
+    });
+  }
+  if (url.startsWith('/api/master/events')) return jsonResponse([]);
+  if (url.startsWith('/api/summaries?')) {
+    return jsonResponse([makeReport('report', reportContent, Date.now())]);
+  }
+  if (url === '/api/summaries/status?cellId=c1') {
+    return jsonResponse({
+      enabled: false,
+      intervalMinutes: 360,
+      windowMinutes: 360,
+      running: false,
+      nextRunAt: null,
+      lastRunAt: null,
+      lastError: null,
+    });
+  }
+  return jsonResponse([]);
+}
+
+interface DeferredMasterCall {
+  url: string;
+  signal: AbortSignal | null | undefined;
+  resolve: (response: Response) => void;
+}
+
+function installDeferredMasterFetch(options: { abortable: boolean }): DeferredMasterCall[] {
+  const calls: DeferredMasterCall[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/requests/__master__%3Ac1/clarify') {
+        return Promise.resolve(jsonResponse({ started: true, active: false, transcript: [] }));
+      }
+      return new Promise<Response>((resolve, reject) => {
+        calls.push({ url, signal: init?.signal, resolve });
+        if (!options.abortable) return;
+        const signal = init?.signal;
+        if (!signal) return;
+        const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+      });
+    }),
+  );
+  return calls;
 }
 
 describe('MasterDetail', () => {
@@ -760,4 +819,85 @@ describe('MasterDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close master detail' }));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('aborts a superseded master batch and keeps the newest period in control', async () => {
+    const calls = installDeferredMasterFetch({ abortable: true });
+    const onError = vi.fn();
+    render(
+      <MasterDetail
+        cellId="c1"
+        commands={[]}
+        cellsFeed={makeCellsFeed({ cells: [makeCell()] })}
+        onClose={() => {}}
+        onConfigure={() => {}}
+        onError={onError}
+      />,
+    );
+    await waitFor(() => expect(calls).toHaveLength(5), { timeout: ASYNC_TIMEOUT_MS });
+    const initialSignals = calls.slice(0, 5).map((call) => call.signal);
+    expect(new Set(initialSignals).size).toBe(1);
+    expect(initialSignals[0]?.aborted).toBe(false);
+    await act(async () => {
+      for (const call of calls.slice(0, 5)) call.resolve(masterResponse(call.url));
+      await Promise.resolve();
+    });
+    expect(
+      await screen.findByText('Initial report', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '7d' }));
+    await waitFor(() => expect(calls).toHaveLength(10), { timeout: ASYNC_TIMEOUT_MS });
+    const middleSignals = calls.slice(5, 10).map((call) => call.signal);
+    expect(new Set(middleSignals).size).toBe(1);
+    expect(middleSignals[0]?.aborted).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '30d' }));
+    await waitFor(() => expect(calls).toHaveLength(15), { timeout: ASYNC_TIMEOUT_MS });
+    expect(middleSignals.every((signal) => signal?.aborted)).toBe(true);
+    const newestSignals = calls.slice(10, 15).map((call) => call.signal);
+    expect(new Set(newestSignals).size).toBe(1);
+    expect(newestSignals[0]?.aborted).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      for (const call of calls.slice(10, 15)) {
+        call.resolve(masterResponse(call.url, 'Newest report'));
+      }
+      await Promise.resolve();
+    });
+    expect(
+      await screen.findByText('Newest report', undefined, { timeout: ASYNC_TIMEOUT_MS }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Initial report')).not.toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, MASTER_DETAIL_TEST_TIMEOUT_MS);
+
+  it('aborts the active master batch on unmount and ignores a late response', async () => {
+    const calls = installDeferredMasterFetch({ abortable: false });
+    const onError = vi.fn();
+    const { unmount } = render(
+      <MasterDetail
+        cellId="c1"
+        commands={[]}
+        cellsFeed={makeCellsFeed({ cells: [makeCell()] })}
+        onClose={() => {}}
+        onConfigure={() => {}}
+        onError={onError}
+      />,
+    );
+    await waitFor(() => expect(calls).toHaveLength(5), { timeout: ASYNC_TIMEOUT_MS });
+    const signals = calls.map((call) => call.signal);
+    expect(new Set(signals).size).toBe(1);
+
+    unmount();
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
+    await act(async () => {
+      for (const call of calls) call.resolve(masterResponse(call.url));
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+  }, MASTER_DETAIL_TEST_TIMEOUT_MS);
 });

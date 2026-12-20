@@ -194,6 +194,7 @@ function installFetch(
 
 interface DeferredUsageRequest {
   url: string;
+  signal: AbortSignal | null | undefined;
   respond: (response: UsageResponse) => void;
   fail: (error?: Error) => void;
 }
@@ -203,18 +204,25 @@ interface DeferredUsageRequest {
  * loads can be settled in any order. Process metadata and other endpoints
  * resolve immediately, like the page's other tests.
  */
-function installDeferredUsage() {
+function installDeferredUsage(options: { abortable?: boolean } = {}) {
   const pending: DeferredUsageRequest[] = [];
   const fetchMock = vi.fn(
-    (input: RequestInfo | URL): Promise<Response> => {
+    (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input);
       if (url.startsWith('/api/usage')) {
         return new Promise<Response>((resolve, reject) => {
+          const signal = init?.signal;
+          const fail = (error: Error = new Error('usage request failed')) => reject(error);
           pending.push({
             url,
+            signal,
             respond: (response) => resolve(jsonResponse(response)),
-            fail: (error = new Error('usage request failed')) => reject(error),
+            fail,
           });
+          if (!options.abortable || !signal) return;
+          const abort = () => fail(new DOMException('Aborted', 'AbortError'));
+          if (signal.aborted) abort();
+          else signal.addEventListener('abort', abort, { once: true });
         });
       }
       if (url === '/api/process') return Promise.resolve(jsonResponse(makeProcessResponse()));
@@ -1145,12 +1153,60 @@ describe('UsagePage', () => {
 
     view.rerenderUsageWithFeed(makeCellsFeed({ cells: [] }));
     expect(await screen.findByTestId('usage-missing-cell')).toBeInTheDocument();
+    expect(inFlight.signal?.aborted).toBe(true);
 
     await act(async () => {
       inFlight.fail();
     });
     expect(onError).not.toHaveBeenCalled();
     expect(screen.getByTestId('usage-missing-cell')).toBeInTheDocument();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('aborts a superseded usage request and keeps the newest load in control', async () => {
+    const onError = vi.fn();
+    const { pending } = installDeferredUsage({ abortable: true });
+    renderUsage({}, onError);
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]!.respond(makeUsageResponse());
+    });
+    expect(await screen.findByText('A request')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('24h'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    fireEvent.click(screen.getByText('30d'));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    const [hour, day] = pending.slice(1);
+    expect(hour!.signal?.aborted).toBe(true);
+    expect(day!.signal?.aborted).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(screen.getByText('Refreshing...')).toBeInTheDocument();
+
+    await act(async () => {
+      day!.respond(withRequestLabel('Fresh request'));
+    });
+    expect(await screen.findByText('Fresh request')).toBeInTheDocument();
+    expect(screen.queryByText('Refreshing...')).not.toBeInTheDocument();
+    expect(onError).not.toHaveBeenCalled();
+  }, USAGE_TEST_TIMEOUT_MS);
+
+  it('aborts the active usage request on unmount and ignores a late success', async () => {
+    const onError = vi.fn();
+    const { pending } = installDeferredUsage();
+    const { unmount } = renderUsage({}, onError);
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    unmount();
+    expect(pending[0]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      pending[0]!.respond(withRequestLabel('Late request'));
+      await Promise.resolve();
+    });
+    expect(onError).not.toHaveBeenCalled();
   }, USAGE_TEST_TIMEOUT_MS);
 
   it('labels an inherited cell from the global process template', async () => {

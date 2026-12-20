@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { ApiError, api, describeError } from './api';
+import { ApiError, api, describeError, isAbortError } from './api';
 import { remeasureTerminal, waitForMonoFont } from './fonts';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { usePanelSize } from './panelSize';
@@ -156,6 +156,7 @@ export function TerminalPanel({
   const persistedActiveId = useRef<string | null | undefined>(undefined);
   // Older list responses lose to a newer request or a local create/close.
   const listSeq = useRef(0);
+  const activeListRequest = useRef<AbortController | null>(null);
   const sessionsRef = useRef<TerminalSessionInfo[]>([]);
   const backgroundSync = useRef(false);
   const recoveryAttempted = useRef(false);
@@ -165,11 +166,18 @@ export function TerminalPanel({
   const mounted = useRef(true);
   const activeIdRef = useRef<string | null>(null);
 
+  const invalidateListRequest = useCallback(() => {
+    listSeq.current += 1;
+    activeListRequest.current?.abort();
+    activeListRequest.current = null;
+  }, []);
+
   useEffect(() => {
     return () => {
       mounted.current = false;
+      invalidateListRequest();
     };
-  }, []);
+  }, [invalidateListRequest]);
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -201,14 +209,21 @@ export function TerminalPanel({
   const refreshSessions = useCallback(
     async (preferredId?: string | null): Promise<TerminalSessionInfo[] | null> => {
       const seq = ++listSeq.current;
+      activeListRequest.current?.abort();
+      const controller = new AbortController();
+      activeListRequest.current = controller;
       try {
-        const list = await api.getTerminals();
-        if (seq !== listSeq.current) return null;
+        const list = await api.getTerminals(controller.signal);
+        if (!mounted.current || seq !== listSeq.current || controller.signal.aborted) return null;
         applySessionList(list, preferredId);
         return list;
       } catch (error) {
-        if (seq === listSeq.current) onError(describeError(error));
+        if (!mounted.current || seq !== listSeq.current) return null;
+        if (controller.signal.aborted || isAbortError(error)) return null;
+        onError(describeError(error));
         return null;
+      } finally {
+        if (activeListRequest.current === controller) activeListRequest.current = null;
       }
     },
     [applySessionList, onError],
@@ -216,14 +231,21 @@ export function TerminalPanel({
 
   const syncSessions = useCallback(async () => {
     const seq = ++listSeq.current;
+    activeListRequest.current?.abort();
+    const controller = new AbortController();
+    activeListRequest.current = controller;
     try {
-      const list = await api.getTerminals();
-      if (!mounted.current || seq !== listSeq.current) return;
+      const list = await api.getTerminals(controller.signal);
+      if (!mounted.current || seq !== listSeq.current || controller.signal.aborted) return;
       if (sameTerminalSessions(sessionsRef.current, list)) return;
       applySessionList(list);
-    } catch {
+    } catch (error) {
+      if (!mounted.current || seq !== listSeq.current) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
       // A sibling tab's announcement or a background poll is advisory. Keep the
       // current strip; the next signal, poll, or reconnect retries.
+    } finally {
+      if (activeListRequest.current === controller) activeListRequest.current = null;
     }
   }, [applySessionList]);
 
@@ -279,7 +301,7 @@ export function TerminalPanel({
     try {
       const created = await api.createTerminal();
       if (!mounted.current) return;
-      listSeq.current += 1;
+      invalidateListRequest();
       // A create can evict exited sessions at the cap. Re-read the list so the
       // strip matches the server instead of keeping tabs the daemon removed.
       const list = await refreshSessions(created.id);
@@ -306,11 +328,11 @@ export function TerminalPanel({
       createPending.current = false;
       if (mounted.current) setCreating(false);
     }
-  }, [loading, onError, onSessionsChanged, refreshSessions]);
+  }, [invalidateListRequest, loading, onError, onSessionsChanged, refreshSessions]);
 
   const abandonMissingSession = useCallback(
     (staleId: string, message: string) => {
-      listSeq.current += 1;
+      invalidateListRequest();
       setSessions((current) => {
         const next = current.filter((session) => session.id !== staleId);
         sessionsRef.current = next;
@@ -324,7 +346,7 @@ export function TerminalPanel({
       onSessionsChanged?.();
       announceTerminalSessionsChanged();
     },
-    [onError, onSessionsChanged],
+    [invalidateListRequest, onError, onSessionsChanged],
   );
 
   const recoverMissingSession = useCallback(
@@ -346,7 +368,7 @@ export function TerminalPanel({
           abandonMissingSession(staleId, MISSING_SESSION_ERROR);
           return;
         }
-        listSeq.current += 1;
+        invalidateListRequest();
         sessionsRef.current = result.sessions;
         setSessions(result.sessions);
         setActiveId(result.session.id);
@@ -359,7 +381,7 @@ export function TerminalPanel({
         recoveryPending.current = false;
       }
     },
-    [abandonMissingSession, onSessionsChanged],
+    [abandonMissingSession, invalidateListRequest, onSessionsChanged],
   );
 
   useEffect(() => {
@@ -380,7 +402,7 @@ export function TerminalPanel({
           }
           return;
         }
-        listSeq.current += 1;
+        invalidateListRequest();
         sessionsRef.current = result.sessions;
         setSessions(result.sessions);
         setActiveId(pickTerminalSession(result.sessions, restoreId));
@@ -395,7 +417,7 @@ export function TerminalPanel({
     return () => {
       cancelled = true;
     };
-  }, [onError, onSessionsChanged, restoreId]);
+  }, [invalidateListRequest, onError, onSessionsChanged, restoreId]);
 
   const active = sessions.find((session) => session.id === activeId) ?? null;
   const hasExited = sessions.some((session) => !session.alive);
@@ -493,6 +515,8 @@ export function TerminalPanel({
     let intentional = false;
     let recovering = false;
     let lastError: string | null = null;
+    let probeSeq = 0;
+    let probeController: AbortController | null = null;
 
     setConnection(reconnectAttempts.current > 0 ? 'reconnecting' : 'connecting');
 
@@ -500,9 +524,13 @@ export function TerminalPanel({
     socketRef.current = socket;
 
     async function probeAndReconnect(): Promise<void> {
+      const seq = ++probeSeq;
+      probeController?.abort();
+      const controller = new AbortController();
+      probeController = controller;
       try {
-        const list = await api.getTerminals();
-        if (disposed) return;
+        const list = await api.getTerminals(controller.signal);
+        if (disposed || seq !== probeSeq || controller.signal.aborted) return;
         const session = list.find((item) => item.id === activeId);
         if (!session || !session.alive) {
           setConnection((current) => (current === 'error' ? current : 'closed'));
@@ -510,10 +538,14 @@ export function TerminalPanel({
           return;
         }
         setReconnectKey((key) => key + 1);
-      } catch {
+      } catch (error) {
+        if (disposed || seq !== probeSeq) return;
+        if (controller.signal.aborted || isAbortError(error)) return;
         // The brain is still restarting. The probe failing is expected, not a
         // reason to stop; keep backing off until it answers.
         if (!disposed) scheduleRetry();
+      } finally {
+        if (probeController === controller) probeController = null;
       }
     }
 
@@ -632,6 +664,9 @@ export function TerminalPanel({
     return () => {
       disposed = true;
       intentional = true;
+      probeSeq += 1;
+      probeController?.abort();
+      probeController = null;
       if (reconnectTimer.current !== null) {
         clearTimeout(reconnectTimer.current);
         reconnectTimer.current = null;
@@ -643,7 +678,7 @@ export function TerminalPanel({
 
   /** Apply a completed close locally. The server already has no such session. */
   function applyClosedSession(id: string) {
-    listSeq.current += 1;
+    invalidateListRequest();
     const next = sessionsRef.current.filter((session) => session.id !== id);
     sessionsRef.current = next;
     setSessions(next);
@@ -693,7 +728,7 @@ export function TerminalPanel({
       if (firstFailure === null) {
         // The local removal is authoritative for this run. Bump the sequence so a
         // list response started before the bulk close cannot restore dead tabs.
-        listSeq.current += 1;
+        invalidateListRequest();
         const closed = new Set(exited.map((session) => session.id));
         const next = sessionsRef.current.filter((session) => !closed.has(session.id));
         sessionsRef.current = next;

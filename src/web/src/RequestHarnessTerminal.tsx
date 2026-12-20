@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { ApiError, api, describeError } from './api';
+import { ApiError, api, describeError, isAbortError } from './api';
 import { remeasureTerminal, waitForMonoFont } from './fonts';
 import { reconnectDelay, shouldAutoReconnect } from './terminalConnection';
 import { recordTerminalSize } from './terminalMetrics';
@@ -281,7 +281,11 @@ export function RequestHarnessTerminal({
   // A status read can outlive the request it was for. Both refs update after a
   // commit, and the id ref is declared first so a stale read can never report
   // one request's branch through another request's callback.
-  const requestIdRef = useRef(requestId);
+  const requestIdRef = useRef<string | null>(requestId);
+  const postEnsureStatus = useRef<AbortController | null>(null);
+  const exitStatus = useRef<AbortController | null>(null);
+  const exitStatusSeq = useRef(0);
+  const ensureSeq = useRef(0);
   // Reported through a ref: a caller's inline callback must never restart the
   // ensure effect, which is what owns the PTY and the harness session.
   const onBranchRef = useRef(onBranch);
@@ -290,11 +294,27 @@ export function RequestHarnessTerminal({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      requestIdRef.current = null;
+      ensureSeq.current += 1;
+      exitStatusSeq.current += 1;
+      postEnsureStatus.current?.abort();
+      postEnsureStatus.current = null;
+      exitStatus.current?.abort();
+      exitStatus.current = null;
     };
   }, []);
 
   useEffect(() => {
     requestIdRef.current = requestId;
+    return () => {
+      requestIdRef.current = null;
+      ensureSeq.current += 1;
+      exitStatusSeq.current += 1;
+      postEnsureStatus.current?.abort();
+      postEnsureStatus.current = null;
+      exitStatus.current?.abort();
+      exitStatus.current = null;
+    };
   }, [requestId]);
 
   useEffect(() => {
@@ -312,21 +332,43 @@ export function RequestHarnessTerminal({
   const ensure = useCallback(async () => {
     // Defer the first state write so an effect mount cannot cascade renders.
     await Promise.resolve();
+    const seq = ++ensureSeq.current;
+    postEnsureStatus.current?.abort();
+    postEnsureStatus.current = null;
     closing.current = false;
     setPhase('loading');
     setMessage('');
     try {
       const result = await api.ensureRequestTerminal(requestId);
-      if (!mounted.current) return;
+      if (!mounted.current || requestIdRef.current !== requestId || seq !== ensureSeq.current)
+        return;
       if (!result?.session) throw new Error('request terminal ensure returned no session');
       setSession(result.session);
       setPhase(result.session.alive ? 'ready' : 'exited');
+      const controller = new AbortController();
+      postEnsureStatus.current = controller;
       void api
-        .getRequestTerminal(requestId)
-        .then((status) => applyStatus(requestId, status))
-        .catch(() => {});
+        .getRequestTerminal(requestId, controller.signal)
+        .then((status) => {
+          if (
+            postEnsureStatus.current !== controller ||
+            controller.signal.aborted ||
+            !mounted.current ||
+            requestIdRef.current !== requestId
+          ) {
+            return;
+          }
+          applyStatus(requestId, status);
+        })
+        .catch(() => {
+          // A post-ensure status read is advisory; keep the last known branch.
+        })
+        .finally(() => {
+          if (postEnsureStatus.current === controller) postEnsureStatus.current = null;
+        });
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || requestIdRef.current !== requestId || seq !== ensureSeq.current)
+        return;
       if (error instanceof ApiError && error.code === 'session_busy') {
         setPhase('busy');
         setMessage(error.message);
@@ -353,21 +395,54 @@ export function RequestHarnessTerminal({
   // instead of holding an input socket open, then re-ensure when it goes idle.
   useEffect(() => {
     if (phase !== 'busy') return;
-    const timer = setInterval(() => {
-      void (async () => {
-        try {
-          const status = await api.getRequestTerminal(requestId);
-          if (!mounted.current) return;
-          applyStatus(requestId, status);
-          if (status.owner !== 'master' && status.agentStatus !== 'working') {
-            void ensure();
-          }
-        } catch {
-          // Keep polling; the brain may still be restarting.
+    let disposed = false;
+    let pollSeq = 0;
+    let active: AbortController | null = null;
+    const poll = async () => {
+      const seq = ++pollSeq;
+      active?.abort();
+      const controller = new AbortController();
+      active = controller;
+      try {
+        const status = await api.getRequestTerminal(requestId, controller.signal);
+        if (
+          disposed ||
+          seq !== pollSeq ||
+          active !== controller ||
+          controller.signal.aborted ||
+          !mounted.current ||
+          requestIdRef.current !== requestId
+        ) {
+          return;
         }
-      })();
-    }, BUSY_POLL_MS);
-    return () => clearInterval(timer);
+        applyStatus(requestId, status);
+        if (status.owner !== 'master' && status.agentStatus !== 'working') {
+          void ensure();
+        }
+      } catch (error) {
+        if (
+          disposed ||
+          seq !== pollSeq ||
+          active !== controller ||
+          !mounted.current ||
+          requestIdRef.current !== requestId
+        ) {
+          return;
+        }
+        if (controller.signal.aborted || isAbortError(error)) return;
+        // Keep polling; the brain may still be restarting.
+      } finally {
+        if (active === controller) active = null;
+      }
+    };
+    const timer = setInterval(() => void poll(), BUSY_POLL_MS);
+    return () => {
+      disposed = true;
+      pollSeq += 1;
+      active?.abort();
+      active = null;
+      clearInterval(timer);
+    };
   }, [applyStatus, ensure, phase, requestId]);
 
   const recoverMissing = useCallback(() => {
@@ -388,20 +463,50 @@ export function RequestHarnessTerminal({
     // A close can be the master taking the lease or the TUI exiting naturally.
     // Ask the server which one before showing a dead pane: a master turn should
     // switch to the busy poll and reattach automatically.
+    const seq = ++exitStatusSeq.current;
+    exitStatus.current?.abort();
+    const controller = new AbortController();
+    exitStatus.current = controller;
     void (async () => {
       try {
-        const status = await api.getRequestTerminal(requestId);
-        if (!mounted.current) return;
+        const status = await api.getRequestTerminal(requestId, controller.signal);
+        if (
+          seq !== exitStatusSeq.current ||
+          exitStatus.current !== controller ||
+          controller.signal.aborted ||
+          !mounted.current ||
+          requestIdRef.current !== requestId
+        ) {
+          return;
+        }
         applyStatus(requestId, status);
         if (status.owner === 'master' || status.agentStatus === 'working') {
           setPhase('busy');
           setMessage('The master is running this request.');
           return;
         }
-      } catch {
+      } catch (error) {
+        if (
+          seq !== exitStatusSeq.current ||
+          exitStatus.current !== controller ||
+          !mounted.current ||
+          requestIdRef.current !== requestId
+        ) {
+          return;
+        }
+        if (controller.signal.aborted || isAbortError(error)) return;
         // Fall through to the exited state; Reopen is always available.
+      } finally {
+        if (exitStatus.current === controller) exitStatus.current = null;
       }
-      if (mounted.current) setPhase('exited');
+      if (
+        seq === exitStatusSeq.current &&
+        !controller.signal.aborted &&
+        mounted.current &&
+        requestIdRef.current === requestId
+      ) {
+        setPhase('exited');
+      }
     })();
   }, [applyStatus, requestId]);
   const onConnection = useCallback((next: Connection) => {

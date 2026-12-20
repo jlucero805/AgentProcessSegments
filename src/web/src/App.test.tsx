@@ -8,6 +8,7 @@ import {
   makeUsageResponse,
   makeUsageTotals,
 } from './test/fixtures';
+import { waitForUi } from './test/waitFor';
 import { readTerminalLayout, updateTerminalLayout } from './terminalLayout';
 import type { BudgetAlert, CellDetail, Request } from './types';
 
@@ -452,6 +453,45 @@ function installFetch(
   return fetchMock;
 }
 
+function terminalStatusPayload(sessions: number, alive = sessions) {
+  return {
+    available: true,
+    cwd: '/tmp/terminal',
+    sessions,
+    alive,
+    exited: sessions - alive,
+    persistent: true,
+  };
+}
+
+function installDeferredTerminalStatus(options: { abortable?: boolean } = {}) {
+  const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));
+  const pending: Array<{
+    signal: AbortSignal | null | undefined;
+    respond: (sessions: number, alive?: number) => void;
+    fail: (error?: Error) => void;
+  }> = [];
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== '/api/terminal') return baseFetch(input, init);
+    return new Promise<Response>((resolve, reject) => {
+      const signal = init?.signal;
+      const fail = (error: Error = new Error('terminal status failed')) => reject(error);
+      pending.push({
+        signal,
+        respond: (sessions, alive = sessions) =>
+          resolve(jsonResponse(terminalStatusPayload(sessions, alive))),
+        fail,
+      });
+      if (!options.abortable || !signal) return;
+      const abort = () => fail(new DOMException('Aborted', 'AbortError'));
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return { pending, fetchMock };
+}
+
 function latestRequests(fetchMock: ReturnType<typeof installFetch>): URLSearchParams[] {
   return fetchMock.mock.calls
     .map(([input]) => new URL(String(input), 'http://localhost'))
@@ -678,6 +718,116 @@ describe('App', () => {
     expect(screen.getByTestId('terminal-panel')).toHaveAttribute('data-persistent', 'true');
     expect(screen.getByRole('button', { name: 'Terminal: no sessions' })).toBeInTheDocument();
   });
+
+  it('aborts a superseded terminal status poll and applies only the newest response', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { pending } = installDeferredTerminalStatus({ abortable: true });
+    await renderApp();
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]?.respond(1);
+      await Promise.resolve();
+    });
+    const button = await waitForUi(() => screen.getByTestId('nav-terminal'));
+    await waitForUi(() => expect(button).toHaveTextContent('Terminal (1)'));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    await waitForUi(() => expect(pending).toHaveLength(2));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    await waitForUi(() => expect(pending).toHaveLength(3));
+
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    expect(pending[2]?.signal?.aborted).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(button).toHaveTextContent('Terminal (1)');
+
+    await act(async () => {
+      pending[2]?.respond(2);
+      await Promise.resolve();
+    });
+    await waitForUi(() => expect(button).toHaveTextContent('Terminal (2)'));
+    expect(pending[0]?.signal?.aborted).toBe(false);
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('aborts a pending poll on refresh and ignores late or failed stale responses', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { pending } = installDeferredTerminalStatus({ abortable: false });
+    await renderApp();
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]?.respond(1);
+      await Promise.resolve();
+    });
+    const button = await waitForUi(() => screen.getByTestId('nav-terminal'));
+    await waitForUi(() => expect(button).toHaveTextContent('Terminal (1)'));
+    fireEvent.click(button);
+    await waitForUi(() => expect(screen.getByTestId('terminal-panel')).toBeInTheDocument());
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    await waitForUi(() => expect(pending).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Session changed' }));
+    await waitForUi(() => expect(pending).toHaveLength(3));
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    expect(pending[2]?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      pending[1]?.respond(7);
+      await Promise.resolve();
+    });
+    expect(button).toHaveTextContent('Terminal (1)');
+
+    await act(async () => {
+      pending[2]?.respond(2);
+      await Promise.resolve();
+    });
+    await waitForUi(() => expect(button).toHaveTextContent('Terminal (2)'));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    await waitForUi(() => expect(pending).toHaveLength(4));
+    await act(async () => {
+      pending[3]?.fail(new Error('offline'));
+      await Promise.resolve();
+    });
+    expect(button).toHaveTextContent('Terminal (2)');
+    expect(button).toHaveAttribute('aria-label', 'Terminal: 2 live');
+  }, APP_TEST_TIMEOUT_MS);
+
+  it('aborts an in-flight poll on unmount and ignores its late completion', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { pending } = installDeferredTerminalStatus({ abortable: false });
+    const view = await renderApp();
+    await waitForUi(() => expect(pending).toHaveLength(1));
+    await act(async () => {
+      pending[0]?.respond(1);
+      await Promise.resolve();
+    });
+    await waitForUi(() => expect(screen.getByTestId('nav-terminal')).toHaveTextContent('Terminal (1)'));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    await waitForUi(() => expect(pending).toHaveLength(2));
+    view.unmount();
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      pending[1]?.respond(5);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(pending).toHaveLength(2);
+  }, APP_TEST_TIMEOUT_MS);
 
   it('names live and exited sessions in the terminal badge and refreshes on change', async () => {
     const baseFetch = installFetch(makeRequest({ id: 'a', title: 'Terminal card' }));

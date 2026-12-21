@@ -11,7 +11,16 @@
 // capture cannot leave the docs stale.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -139,6 +148,105 @@ function unreadableEnvironmentFile(t) {
   writeFileSync(file, '{"schemaVersion": 2}\n');
   t.after(() => rmSync(file, { force: true }));
   return file;
+}
+
+function environmentFileLink(t, kind, target) {
+  const link = recordFixtureFile(kind, 'link');
+  rmSync(link, { force: true });
+  t.after(() => rmSync(link, { force: true }));
+  symlinkSync(target, link);
+  return link;
+}
+
+function outsideTempDir(t) {
+  const dir = testTmpDir('aps-screenshots-outside-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function assertNoResolverFallback(result) {
+  for (const needle of [
+    'is missing',
+    'node scripts/screenshots.mjs --accept-environment-change',
+    '--chrome-archive-revision',
+    '--chrome-archive-sha256',
+    'cannot bootstrap the environment record without a browser',
+    'puppeteer is not installed',
+    'the pinned capture browser is unavailable',
+  ]) {
+    assert.equal(
+      result.stderr.includes(needle),
+      false,
+      `resolver refusal must not print ${JSON.stringify(needle)}:\n${result.stderr}`,
+    );
+  }
+}
+
+function singleRefusalLine(result) {
+  assert.equal(result.status, 1);
+  assert.equal(result.signal, null);
+  assert.equal(result.stdout, '');
+  const lines = result.stderr.split('\n');
+  assert.equal(lines.length, 2, `stderr must be exactly one line:\n${result.stderr}`);
+  assert.equal(lines[1], '');
+  assertNoResolverFallback(result);
+  return lines[0];
+}
+
+function runRefusalPair(t, value) {
+  const beforeImages = snapshotImages();
+  const beforeRecord = readFileSync(committedRecordFile, 'utf8');
+  const runs = [];
+  for (const args of [[], ['--accept-environment-change']]) {
+    const result = runScreenshots(t, FAKE_PUPPETEER_HOOK, args, {
+      env: { [ENVIRONMENT_FILE_ENV]: value },
+    });
+    const line = singleRefusalLine(result);
+    assert.equal(
+      readFileSync(committedRecordFile, 'utf8'),
+      beforeRecord,
+      'a resolver refusal must leave the committed record unchanged',
+    );
+    assert.deepEqual(
+      snapshotImages(),
+      beforeImages,
+      'a resolver refusal must leave every committed image untouched',
+    );
+    assert.equal(existsSync(`${committedRecordFile}.tmp`), false);
+    runs.push({ args, line, result });
+  }
+  assert.equal(
+    runs[1].line,
+    runs[0].line,
+    '--accept-environment-change must not change a resolver refusal',
+  );
+  return runs;
+}
+
+function assertFixedResolverRefusal(t, value, expectedLine) {
+  const runs = runRefusalPair(t, value);
+  for (const { result } of runs) {
+    assert.equal(result.stderr, `${expectedLine}\n`);
+  }
+  return runs;
+}
+
+function assertDynamicResolverRefusal(t, value, expectedPrefix, fragments) {
+  const runs = runRefusalPair(t, value);
+  for (const { result, line } of runs) {
+    assert.ok(
+      line.startsWith(expectedPrefix),
+      `stderr must start with ${JSON.stringify(expectedPrefix)}:\n${result.stderr}`,
+    );
+    for (const fragment of fragments) {
+      assert.equal(
+        line.includes(fragment),
+        true,
+        `stderr must name ${JSON.stringify(fragment)}:\n${result.stderr}`,
+      );
+    }
+  }
+  return runs;
 }
 
 function assertNoBootstrapHint(result, label) {
@@ -439,6 +547,93 @@ test('--accept-environment-change does not overwrite an unreadable record', (t) 
   assert.equal(existsSync(`${unreadableFile}.tmp`), false);
   assert.equal(readFileSync(committedRecordFile, 'utf8'), beforeRecord);
   assert.deepEqual(snapshotImages(), beforeImages);
+});
+
+test('blank APS_CAPTURE_ENVIRONMENT_FILE values refuse at the call site', (t) => {
+  for (const value of ['', '   ']) {
+    assertFixedResolverRefusal(
+      t,
+      value,
+      'screenshots: APS_CAPTURE_ENVIRONMENT_FILE must name a file inside the repository',
+    );
+  }
+});
+
+test('out-of-repo APS_CAPTURE_ENVIRONMENT_FILE paths refuse at the call site', (t) => {
+  const relative = path.join(
+    '..',
+    `.outside-capture-environment-${process.pid}-${Date.now()}.json`,
+  );
+  assert.equal(existsSync(path.resolve(repoRoot, relative)), false);
+  assertFixedResolverRefusal(
+    t,
+    relative,
+    `screenshots: APS_CAPTURE_ENVIRONMENT_FILE must stay inside the repository: ${relative}`,
+  );
+  assert.equal(existsSync(`${path.resolve(repoRoot, relative)}.tmp`), false);
+
+  const outside = outsideTempDir(t);
+  const absolute = path.join(outside, 'outside-capture-environment.json');
+  assertFixedResolverRefusal(
+    t,
+    absolute,
+    `screenshots: APS_CAPTURE_ENVIRONMENT_FILE must stay inside the repository: ${absolute}`,
+  );
+  assert.equal(existsSync(absolute), false);
+  assert.equal(existsSync(`${absolute}.tmp`), false);
+
+  const targetText = '{"schemaVersion": 2}\n';
+  const target = path.join(outside, 'escape-target.json');
+  writeFileSync(target, targetText);
+  const link = environmentFileLink(t, 'escape', target);
+  assertFixedResolverRefusal(
+    t,
+    link,
+    `screenshots: APS_CAPTURE_ENVIRONMENT_FILE must stay inside the repository: ${link}`,
+  );
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.equal(readFileSync(target, 'utf8'), targetText);
+  assert.equal(existsSync(`${link}.tmp`), false);
+});
+
+test('a directory APS_CAPTURE_ENVIRONMENT_FILE refuses at the call site', (t) => {
+  const value = path.join('scripts', 'e2e');
+  const directory = path.join(repoRoot, value);
+  assert.equal(statSync(directory).isDirectory(), true);
+  assertFixedResolverRefusal(
+    t,
+    value,
+    `screenshots: APS_CAPTURE_ENVIRONMENT_FILE must name a file, not a directory: ${value}`,
+  );
+  assert.equal(existsSync(`${directory}.tmp`), false);
+});
+
+test('unresolvable APS_CAPTURE_ENVIRONMENT_FILE paths refuse at the call site', (t) => {
+  const child = path.join(
+    committedRecordFile,
+    `nested-${process.pid}-${Date.now()}.json`,
+  );
+  assert.equal(existsSync(child), false);
+  assertDynamicResolverRefusal(
+    t,
+    child,
+    'screenshots: APS_CAPTURE_ENVIRONMENT_FILE cannot be resolved: ',
+    ['ENOTDIR', child],
+  );
+  assert.equal(existsSync(`${child}.tmp`), false);
+
+  const outside = outsideTempDir(t);
+  const target = path.join(outside, 'missing-target.json');
+  const link = environmentFileLink(t, 'dangling', target);
+  assertDynamicResolverRefusal(
+    t,
+    link,
+    `screenshots: APS_CAPTURE_ENVIRONMENT_FILE cannot be resolved at ${link}: `,
+    ['ENOENT', link],
+  );
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.equal(existsSync(target), false);
+  assert.equal(existsSync(`${link}.tmp`), false);
 });
 
 test('an unknown argument fails before Puppeteer is loaded', (t) => {

@@ -105,6 +105,8 @@ function sleep(ms: number): Promise<void> {
 export class SessionStore {
   private readonly sessions = new Map<string, Session>();
   private readonly spawnPty: NonNullable<SessionStoreOptions['spawn']>;
+  /** Serializes lifecycle operations for one harness key without blocking others. */
+  private readonly harnessKeyQueues = new Map<string, Promise<void>>();
 
   constructor(
     private readonly enabled: boolean,
@@ -192,32 +194,71 @@ export class SessionStore {
   /**
    * Reuse the live harness session for a key, or create exactly one. A changed
    * config fingerprint or an exited process replaces the old session before the
-   * caller attaches. The daemon event loop runs this synchronously, so two tabs
-   * opening together cannot spawn two harnesses for the same request.
+   * caller attaches. Calls for one key are serialized, so two tabs opening
+   * together cannot spawn two harnesses for the same request. A live replacement
+   * waits for the old process to exit before the new PTY starts.
    */
-  ensureHarness(spec: TerminalHarnessSpec): TerminalEnsureResult {
+  async ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
     if (!this.enabled) throw new TerminalError('terminal is disabled');
-    const existing = [...this.sessions.values()].find(
-      (session) => this.kind(session) === 'harness' && session.info.key === spec.key,
-    );
-    if (existing) {
-      const sameConfig =
-        existing.info.alive && existing.info.harness?.fingerprint === spec.meta.fingerprint;
-      if (sameConfig) {
-        // Reopening a pane does not invent input. Only a real keystroke/paste
-        // protects the lease; otherwise the master may take over.
-        return {
-          session: this.info(existing),
-          created: false,
-          sessions: this.listHarness(spec.key),
-        };
+    return this.withHarnessKeyLock(spec.key, async () => {
+      const existing = [...this.sessions.values()].find(
+        (session) => this.kind(session) === 'harness' && session.info.key === spec.key,
+      );
+      if (existing) {
+        const sameConfig =
+          existing.info.alive && existing.info.harness?.fingerprint === spec.meta.fingerprint;
+        if (sameConfig) {
+          // Reopening a pane does not invent input. Only a real keystroke/paste
+          // protects the lease; otherwise the master may take over.
+          return {
+            session: this.info(existing),
+            created: false,
+            sessions: this.listHarness(spec.key),
+          };
+        }
+        if (existing.info.alive) {
+          const exited = await this.terminateHarness(existing);
+          this.assertHarnessTracked(existing, spec.key);
+          if (!exited) {
+            throw new TerminalError(
+              `harness terminal ${spec.key} (pid ${existing.info.pid}) did not exit after the bounded ` +
+                'Ctrl-C/SIGTERM/SIGKILL grace',
+            );
+          }
+        }
+        this.assertHarnessTracked(existing, spec.key);
+        this.close(existing.info.id);
       }
-      this.close(existing.info.id);
-    }
 
-    this.makeRoomHarness();
-    const session = this.createHarness(spec);
-    return { session, created: true, sessions: this.listHarness(spec.key) };
+      this.makeRoomHarness();
+      const session = this.createHarness(spec);
+      return { session, created: true, sessions: this.listHarness(spec.key) };
+    });
+  }
+
+  private assertHarnessTracked(session: Session, key: string): void {
+    if (this.sessions.get(session.info.id) !== session) {
+      throw new TerminalError(
+        `harness terminal ${key} replacement was canceled because the old session was closed`,
+      );
+    }
+  }
+
+  private async withHarnessKeyLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.harnessKeyQueues.get(key) ?? Promise.resolve();
+    let release = (): void => {};
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    this.harnessKeyQueues.set(key, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.harnessKeyQueues.get(key) === tail) this.harnessKeyQueues.delete(key);
+    }
   }
 
   private createHarness(spec: TerminalHarnessSpec): TerminalSessionInfo {
@@ -302,11 +343,26 @@ export class SessionStore {
    * conversation and can retry the stop.
    */
   async stopHarness(key: string): Promise<boolean> {
-    const session = [...this.sessions.values()].find(
-      (entry) => this.kind(entry) === 'harness' && entry.info.key === key,
-    );
-    if (!session) return false;
+    return this.withHarnessKeyLock(key, async () => {
+      const session = [...this.sessions.values()].find(
+        (entry) => this.kind(entry) === 'harness' && entry.info.key === key,
+      );
+      if (!session) return false;
 
+      const exited = await this.terminateHarness(session);
+      if (!exited) {
+        throw new TerminalError(
+          `harness terminal ${key} (pid ${session.info.pid}) did not exit after the bounded ` +
+            'Ctrl-C/SIGTERM/SIGKILL grace',
+        );
+      }
+      this.close(session.info.id);
+      return true;
+    });
+  }
+
+  /** Bounded preemption: Ctrl-C, SIGTERM, SIGKILL; true once exit is observed. */
+  private async terminateHarness(session: Session): Promise<boolean> {
     if (session.info.alive) {
       try {
         session.pty.write('\x03');
@@ -329,17 +385,9 @@ export class SessionStore {
       } catch {
         // Already gone.
       }
-      const exited = await this.waitForExit(session, HARNESS_KILL_GRACE_MS);
-      if (!exited) {
-        throw new TerminalError(
-          `harness terminal ${key} (pid ${session.info.pid}) did not exit after the bounded ` +
-            'Ctrl-C/SIGTERM/SIGKILL grace',
-        );
-      }
+      await this.waitForExit(session, HARNESS_KILL_GRACE_MS);
     }
-
-    this.close(session.info.id);
-    return true;
+    return !session.info.alive;
   }
 
   private async waitForExit(session: Session, timeoutMs: number): Promise<boolean> {

@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonTerminal, TerminalUnavailableError } from '../src/terminal/client.js';
 import { createFrameDecoder, encodeFrame } from '../src/terminal/protocol.js';
-import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
 import { SessionStore, TerminalError } from '../src/terminal/store.js';
+import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
 import type { TerminalStreamEvent } from '../src/terminal/types.js';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { controlledPty, controlledSpawn } from './terminal-pty.js';
@@ -583,5 +583,152 @@ describe('terminal daemon harness sessions', () => {
     const unavailable = await terminal.stopHarness(spec.key).catch((error: unknown) => error);
     expect(unavailable).toBeInstanceOf(TerminalUnavailableError);
     expect((await terminal.status()).available).toBe(true);
+  }, 30_000);
+
+  it('replaces a live harness with a changed fingerprint after the old process exits', async () => {
+    const cwd = tmpDir('terminal-harness-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const terminal = client(socketPath, cwd);
+    const spec = {
+      key: 'request:req-replace',
+      cwd,
+      command: process.execPath,
+      args: [
+        '-e',
+        "process.on('SIGINT', () => { process.stdout.write('HARNESS_INTERRUPTED\\n'); }); process.stdout.write('HARNESS_READY\\n'); setInterval(() => {}, 1000);",
+      ],
+      env: {},
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-replace',
+        harness: 'opencode',
+        sessionId: 'ses_replace',
+        fingerprint: 'fp-1',
+      },
+    };
+
+    const first = await terminal.ensureHarness(spec);
+    let ready = false;
+    let interrupted = false;
+    const attachment = await terminal.attach(first.session.id, (event) => {
+      if (event.t !== 'data' && event.t !== 'buffer') return;
+      if (event.data.includes('HARNESS_READY')) ready = true;
+      if (event.data.includes('HARNESS_INTERRUPTED')) interrupted = true;
+    });
+    expect(attachment).not.toBeNull();
+    await vi.waitFor(() => expect(ready).toBe(true), { timeout: WAIT_TIMEOUT_MS });
+
+    const pending = terminal.ensureHarness({
+      ...spec,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      meta: { ...spec.meta, fingerprint: 'fp-2' },
+    });
+    await vi.waitFor(() => expect(interrupted).toBe(true), { timeout: WAIT_TIMEOUT_MS });
+    expect(await terminal.listHarness(spec.key)).toMatchObject([
+      { id: first.session.id, alive: true },
+    ]);
+    attachment?.detach();
+
+    const changed = await pending;
+    expect(changed).toMatchObject({
+      created: true,
+      session: { key: spec.key, kind: 'harness', alive: true },
+    });
+    expect(changed.session.id).not.toBe(first.session.id);
+    expect(changed.sessions).toHaveLength(1);
+    expect(changed.sessions[0]?.id).toBe(changed.session.id);
+    expect(await terminal.listHarness(spec.key)).toMatchObject([
+      { id: changed.session.id, alive: true },
+    ]);
+    await expectProcessGone(first.session.pid, { timeoutMs: PROCESS_GONE_TIMEOUT_MS });
+
+    expect(await terminal.stopHarness(spec.key)).toBe(true);
+    await terminal.dispose();
+  }, PROCESS_GONE_TIMEOUT_MS + 30_000);
+
+  it('shares one harness across concurrent ensure calls from separate clients', async () => {
+    const cwd = tmpDir('terminal-harness-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const first = client(socketPath, cwd);
+    const second = client(socketPath, cwd);
+    const spec = {
+      key: 'request:req-concurrent',
+      cwd,
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-concurrent',
+        harness: 'opencode',
+        sessionId: 'ses_concurrent',
+        fingerprint: 'fp-1',
+      },
+    };
+
+    const [a, b] = await Promise.all([
+      first.ensureHarness(spec),
+      second.ensureHarness(spec),
+    ]);
+    expect(a.session.id).toBe(b.session.id);
+    expect([a.created, b.created].filter(Boolean)).toHaveLength(1);
+    expect(await first.listHarness(spec.key)).toMatchObject([
+      { id: a.session.id, alive: true },
+    ]);
+
+    expect(await first.stopHarness(spec.key)).toBe(true);
+    await first.dispose();
+    await second.dispose();
+  }, 30_000);
+
+  it('preserves ensureHarness error classification for disabled and unavailable daemons', async () => {
+    const cwd = tmpDir('terminal-harness-cwd');
+    const spec = {
+      key: 'request:req-errors',
+      cwd,
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-errors',
+        harness: 'opencode',
+        sessionId: 'ses_errors',
+        fingerprint: 'fp-1',
+      },
+    };
+
+    const disabledClient = new DaemonTerminal({
+      socketPath: path.join(tmpDir('terminal-daemon-harness-disabled'), 'missing.sock'),
+      cwd,
+      enabled: false,
+      timeoutMs: 500,
+    });
+    await expect(disabledClient.ensureHarness(spec)).rejects.toBeInstanceOf(TerminalError);
+
+    const liveDisabledSocket = path.join(
+      tmpDir('terminal-daemon-harness-store-disabled'),
+      'terminal.sock',
+    );
+    openDaemons.push(
+      await startTerminalDaemon({
+        socketPath: liveDisabledSocket,
+        enabled: false,
+        cwd,
+        log: () => {},
+      }),
+    );
+    const liveDisabled = client(liveDisabledSocket, cwd);
+    await expect(liveDisabled.ensureHarness(spec)).rejects.toBeInstanceOf(TerminalError);
+    await liveDisabled.dispose();
+
+    const missing = client(
+      path.join(tmpDir('terminal-daemon-harness-missing'), 'missing.sock'),
+      cwd,
+    );
+    await expect(missing.ensureHarness(spec)).rejects.toBeInstanceOf(TerminalUnavailableError);
+    await missing.dispose();
   }, 30_000);
 });

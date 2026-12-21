@@ -1,6 +1,7 @@
 import { tmpDir } from './tmp.js';
 import { controlledPty, controlledSpawn } from './terminal-pty.js';
 import { describe, expect, it, vi } from 'vitest';
+import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { InProcessTerminal } from '../src/terminal/in-process.js';
 import {
   SessionStore,
@@ -158,7 +159,7 @@ describe('SessionStore', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
     try {
       try {
-        const first = store.ensureHarness(spec);
+        const first = await store.ensureHarness(spec);
         expect(first.session.lastInputAt).toBe(0);
 
         clock.mockReturnValue(2_000);
@@ -175,7 +176,7 @@ describe('SessionStore', () => {
         expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(3_000);
 
         clock.mockReturnValue(4_000);
-        const again = store.ensureHarness(spec);
+        const again = await store.ensureHarness(spec);
         expect(again.created).toBe(false);
         // Re-ensure never invents input; the last real keystroke still owns the lease.
         expect(again.session.lastInputAt).toBe(3_000);
@@ -211,7 +212,7 @@ describe('SessionStore', () => {
       },
     };
 
-    const first = store.ensureHarness(spec);
+    const first = await store.ensureHarness(spec);
     expect(first.created).toBe(true);
     expect(first.session).toMatchObject({
       kind: 'harness',
@@ -222,11 +223,11 @@ describe('SessionStore', () => {
     expect(store.status()).toMatchObject({ sessions: 0, alive: 0 });
     expect(store.listHarness('request:req-1')).toHaveLength(1);
 
-    const again = store.ensureHarness(spec);
+    const again = await store.ensureHarness(spec);
     expect(again.created).toBe(false);
     expect(again.session.id).toBe(first.session.id);
 
-    const changed = store.ensureHarness({
+    const changed = await store.ensureHarness({
       ...spec,
       meta: { ...spec.meta, fingerprint: 'config-two' },
     });
@@ -260,7 +261,7 @@ describe('SessionStore', () => {
           fingerprint: 'config-retry',
         },
       };
-      const created = store.ensureHarness(spec);
+      const created = await store.ensureHarness(spec);
       const closed: TerminalEvent[] = [];
       const attachment = store.attach(created.session.id, (event) => {
         if (event.t === 'closed') closed.push(event);
@@ -290,10 +291,154 @@ describe('SessionStore', () => {
     }
   }, 30_000);
 
-  it('does not let harness sessions consume the desktop shell cap', () => {
+  it('waits for a live harness to exit before creating its replacement', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const spec: TerminalHarnessSpec = {
+      key: 'request:req-replace-live',
+      cwd: tmpDir('harness-cwd'),
+      command: process.execPath,
+      args: [
+        '-e',
+        "process.on('SIGINT', () => { process.stdout.write('HARNESS_INTERRUPTED\\n'); }); process.stdout.write('HARNESS_READY\\n'); setInterval(() => {}, 1000);",
+      ],
+      env: {},
+      meta: {
+        scope: 'request',
+        requestId: 'req-replace-live',
+        harness: 'opencode',
+        sessionId: 'ses_replace',
+        fingerprint: 'config-one',
+      },
+    };
+
+    const first = await store.ensureHarness(spec);
+    let ready = false;
+    let during: { ids: string[]; alive: boolean[] } | null = null;
+    const attachment = store.attach(first.session.id, (event) => {
+      if (event.t !== 'data') return;
+      if (event.data.includes('HARNESS_READY')) ready = true;
+      if (event.data.includes('HARNESS_INTERRUPTED')) {
+        const current = store.listHarness(spec.key);
+        during = {
+          ids: current.map((session) => session.id),
+          alive: current.map((session) => session.alive),
+        };
+      }
+    });
+    if (attachment?.buffer.includes('HARNESS_READY')) ready = true;
+    await vi.waitFor(() => expect(ready).toBe(true), { timeout: WAIT_TIMEOUT_MS });
+
+    const pending = store.ensureHarness({
+      ...spec,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      meta: { ...spec.meta, fingerprint: 'config-two' },
+    });
+    await vi.waitFor(() => expect(during).not.toBeNull(), { timeout: WAIT_TIMEOUT_MS });
+    attachment?.detach();
+
+    // The old TUI ignores Ctrl-C, so it is still alive and alone while the
+    // replacement waits for the interrupt grace to expire.
+    expect(during).toEqual({ ids: [first.session.id], alive: [true] });
+
+    const changed = await pending;
+    expect(changed.created).toBe(true);
+    expect(changed.session.id).not.toBe(first.session.id);
+    expect(changed.session.pid).not.toBe(first.session.pid);
+    expect(store.listHarness(spec.key)).toMatchObject([
+      { id: changed.session.id, alive: true },
+    ]);
+    await expectProcessGone(first.session.pid, { timeoutMs: PROCESS_GONE_TIMEOUT_MS });
+
+    await store.stopHarness(spec.key);
+    store.closeAll();
+  }, PROCESS_GONE_TIMEOUT_MS + 30_000);
+
+  it('replaces an exited harness without running the interrupt grace', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const spec: TerminalHarnessSpec = {
+      key: 'request:req-replace-exited',
+      cwd: tmpDir('harness-cwd'),
+      command: process.execPath,
+      args: ['-e', 'process.exit(0);'],
+      env: {},
+      meta: {
+        scope: 'request',
+        requestId: 'req-replace-exited',
+        harness: 'opencode',
+        sessionId: 'ses_exited',
+        fingerprint: 'config-one',
+      },
+    };
+
+    const first = await store.ensureHarness(spec);
+    await vi.waitFor(
+      () => expect(store.listHarness(spec.key)[0]?.alive).toBe(false),
+      { timeout: WAIT_TIMEOUT_MS },
+    );
+    const started = Date.now();
+    const changed = await store.ensureHarness({
+      ...spec,
+      meta: { ...spec.meta, fingerprint: 'config-two' },
+    });
+    expect(Date.now() - started).toBeLessThan(1_900);
+    expect(changed.created).toBe(true);
+    expect(changed.session.id).not.toBe(first.session.id);
+    expect(store.listHarness(spec.key)).toMatchObject([
+      { id: changed.session.id, alive: true },
+    ]);
+
+    await store.stopHarness(spec.key);
+    store.closeAll();
+  }, 30_000);
+
+  it('serializes concurrent ensures for one key so only one harness is created', async () => {
+    const store = new SessionStore(true, tmpDir('terminal'));
+    const spec: TerminalHarnessSpec = {
+      key: 'request:req-concurrent',
+      cwd: tmpDir('harness-cwd'),
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request',
+        requestId: 'req-concurrent',
+        harness: 'opencode',
+        sessionId: 'ses_concurrent',
+        fingerprint: 'config-one',
+      },
+    };
+
+    const [firstA, firstB] = await Promise.all([
+      store.ensureHarness(spec),
+      store.ensureHarness(spec),
+    ]);
+    expect(firstA.session.id).toBe(firstB.session.id);
+    expect([firstA.created, firstB.created].filter(Boolean)).toHaveLength(1);
+    expect(store.listHarness(spec.key)).toHaveLength(1);
+
+    const changedSpec: TerminalHarnessSpec = {
+      ...spec,
+      meta: { ...spec.meta, fingerprint: 'config-two' },
+    };
+    const [changedA, changedB] = await Promise.all([
+      store.ensureHarness(changedSpec),
+      store.ensureHarness(changedSpec),
+    ]);
+    expect(changedA.session.id).toBe(changedB.session.id);
+    expect(changedA.session.id).not.toBe(firstA.session.id);
+    expect([changedA.created, changedB.created].filter(Boolean)).toHaveLength(1);
+    expect(store.listHarness(spec.key)).toMatchObject([
+      { id: changedA.session.id, alive: true },
+    ]);
+
+    await store.stopHarness(spec.key);
+    store.closeAll();
+  }, 30_000);
+
+  it('does not let harness sessions consume the desktop shell cap', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
     for (let index = 0; index < 4; index += 1) {
-      store.ensureHarness({
+      await store.ensureHarness({
         key: `request:r${index}`,
         cwd: tmpDir('harness-cwd'),
         command: process.execPath,
@@ -564,6 +709,39 @@ describe('InProcessTerminal', () => {
 
     owner?.detach();
     second?.detach();
+    await terminal.dispose();
+  }, 30_000);
+
+  it('replaces a changed harness through the in-process backend', async () => {
+    const terminal = new InProcessTerminal(true, tmpDir('terminal'));
+    const spec: TerminalHarnessSpec = {
+      key: 'request:req-in-process',
+      cwd: tmpDir('harness-cwd'),
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request',
+        requestId: 'req-in-process',
+        harness: 'opencode',
+        sessionId: 'ses_in_process',
+        fingerprint: 'config-one',
+      },
+    };
+
+    const first = await terminal.ensureHarness(spec);
+    expect(first.created).toBe(true);
+    const changed = await terminal.ensureHarness({
+      ...spec,
+      meta: { ...spec.meta, fingerprint: 'config-two' },
+    });
+    expect(changed.created).toBe(true);
+    expect(changed.session.id).not.toBe(first.session.id);
+    expect(await terminal.listHarness(spec.key)).toMatchObject([
+      { id: changed.session.id, alive: true },
+    ]);
+
+    expect(await terminal.stopHarness(spec.key)).toBe(true);
     await terminal.dispose();
   }, 30_000);
 

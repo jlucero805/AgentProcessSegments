@@ -1279,9 +1279,12 @@ carried in the `done` event:
   digest box with "Index and finalize". The board's bulk action uses the saved digest;
   use the drawer when a digest needs review or editing. Selecting another card mounts a
   fresh drawer keyed by request id: unsaved edits and armed confirms are discarded, a
-  load still in flight for the previous card cannot paint, and a workflow stream from
-  the previous card cannot write or raise. The drawer shows its loading state until the
-  new row and thread arrive.
+  load still in flight for the previous card cannot paint, and a workflow stream or
+  manual save, transition, drop, index-and-finalize, or legacy chat callback from the
+  previous card or an earlier visit to the same id cannot write drawer state, raise an
+  error, or clear the new card's busy state (a late successful mutation still refreshes
+  the shell's feeds). The drawer shows its loading state until the new row and thread
+  arrive.
 - **Chat:** `ClarifyChat` plus `runtime.ts` using `useExternalStoreRuntime`; React owns
   messages and running state and probes `/clarify/stream` to reattach on mount. A queue
   restored from localStorage is drained only after the `/clarify` snapshot says no turn

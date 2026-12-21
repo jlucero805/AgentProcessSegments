@@ -123,6 +123,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const [streamText, setStreamText] = useState('');
   const [maximized, setMaximized] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [visitEpoch, setVisitEpoch] = useState(0);
   const [usageRequestId, setUsageRequestId] = useState<string | null>(null);
   // Reload trigger for usage finished outside its loader, so only the effect
   // below calls it instead of every action handler.
@@ -130,6 +131,14 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   // A workflow stream outlives the click that started it. Bump the token when
   // the drawer moves to another request or unmounts so its events go inert.
   const streamToken = useRef(0);
+  // Stream handlers compare the mutation token captured before they start.
+  // Legacy chat callbacks are recreated per render, so they carry the render's
+  // visit epoch and compare it to this ref; an A -> B -> A switch cannot let an
+  // earlier visit's callback through on id equality alone.
+  const visitEpochRef = useRef(0);
+  useEffect(() => {
+    visitEpochRef.current = visitEpoch;
+  }, [visitEpoch]);
   useEffect(() => {
     streamToken.current += 1;
     dirtyFields.current.clear();
@@ -138,6 +147,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   useEffect(
     () => () => {
       streamToken.current += 1;
+      visitEpochRef.current += 1;
     },
     [],
   );
@@ -150,6 +160,9 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   useEffect(() => {
     shownId.current = id;
   }, [id]);
+  /** A late response may apply only to the card and visit that started it. */
+  const isCurrentVisit = (token: number, requestId: string): boolean =>
+    token === visitEpochRef.current && shownId.current === requestId;
   const loadGeneration = useRef(new Map<string, number>());
   const usageGeneration = useRef(new Map<string, number>());
 
@@ -208,11 +221,16 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const [discoveryId, setDiscoveryId] = useState(id);
   if (discoveryId !== id) {
     setDiscoveryId(id);
+    setVisitEpoch((epoch) => epoch + 1);
     setModels([]);
     setEfforts(EFFORT_LEVELS);
     setHarness(null);
     setSupportsEffort(true);
     setLiveText('');
+    setPending(null);
+    setBusy(null);
+    setStreamText('');
+    setSaved(false);
   }
 
   // A row fetched for another card must not render here, even for the tick
@@ -524,27 +542,30 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
 
   async function save() {
     if (!form || stale) return;
+    const token = visitEpochRef.current;
     setBusy('save');
     try {
       const saveForm = missingFormCell ? { ...form, cellId: '' } : form;
       const updated = await api.patchRequest(id, patchFromForm(saveForm, digest));
-      setRequest(updated);
-      dirtyFields.current.clear();
-      digestDirty.current = false;
-      setForm(formFromRequest(updated));
-      setDigest(updated.digest ?? '');
-      setSaved(true);
+      if (isCurrentVisit(token, id)) {
+        setRequest(updated);
+        dirtyFields.current.clear();
+        digestDirty.current = false;
+        setForm(formFromRequest(updated));
+        setDigest(updated.digest ?? '');
+        setSaved(true);
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentVisit(token, id)) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (isCurrentVisit(token, id)) setBusy(null);
     }
   }
 
   async function runStream(path: string, key: string) {
     const token = streamToken.current;
-    const superseded = () => token !== streamToken.current;
+    const superseded = () => token !== streamToken.current || shownId.current !== id;
     // A new workflow action supersedes any earlier stream resync still in flight.
     nextGeneration(loadGeneration.current, id);
     setBusy(key);
@@ -597,46 +618,51 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   }
 
   async function transitionTo(to: State) {
+    const token = visitEpochRef.current;
     setBusy(`to:${to}`);
     setPending(null);
     try {
       const updated = await api.transition(id, to);
-      adoptUpdatedRequest(updated);
+      if (isCurrentVisit(token, id)) adoptUpdatedRequest(updated);
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentVisit(token, id)) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (isCurrentVisit(token, id)) setBusy(null);
     }
   }
 
   async function dropRequest() {
+    const token = visitEpochRef.current;
     setBusy('drop');
     setPending(null);
     try {
       const updated = await api.drop(id);
-      adoptUpdatedRequest(updated);
+      if (isCurrentVisit(token, id)) adoptUpdatedRequest(updated);
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentVisit(token, id)) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (isCurrentVisit(token, id)) setBusy(null);
     }
   }
 
   async function indexAndFinalize() {
+    const token = visitEpochRef.current;
     setBusy('index');
     setPending(null);
     try {
       const updated = await api.indexAndFinalize(id, digest.trim() === '' ? null : digest, true);
-      adoptUpdatedRequest(updated);
-      digestDirty.current = false;
-      setDigest(updated.digest ?? '');
+      if (isCurrentVisit(token, id)) {
+        adoptUpdatedRequest(updated);
+        digestDirty.current = false;
+        setDigest(updated.digest ?? '');
+      }
       onChanged?.();
     } catch (error) {
-      onError(describeError(error));
+      if (isCurrentVisit(token, id)) onError(describeError(error));
     } finally {
-      setBusy(null);
+      if (isCurrentVisit(token, id)) setBusy(null);
     }
   }
 
@@ -1035,9 +1061,13 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
                   onError={onError}
                   layoutControls
                   onRequest={(updated) => {
+                    if (!isCurrentVisit(visitEpoch, id) || updated.id !== id) return;
                     adoptUpdatedRequest(updated);
                   }}
-                  onDone={() => setUsageRefreshToken((value) => value + 1)}
+                  onDone={() => {
+                    if (!isCurrentVisit(visitEpoch, id)) return;
+                    setUsageRefreshToken((value) => value + 1);
+                  }}
                   placeholder="Message this thread…"
                 />
               }

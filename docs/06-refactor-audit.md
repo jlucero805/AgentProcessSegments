@@ -98,7 +98,9 @@ and error-event shape.
    It now resyncs only when the stream ends without `done`, and that resync patches only
    the read-only row and transcript so unsaved form and digest edits survive. Every
    action/stream/legacy chat row also merges through a dirty-field helper: unsaved form
-   fields and digest edits survive while clean fields adopt server changes.
+   fields and digest edits survive while clean fields adopt server changes. Late save,
+   transition, drop, index, and legacy chat callbacks are also guarded by request visit
+   so a card switch cannot overwrite the current drawer or clear its busy state.
 8. **Cell rename/delete were invisible on touch.** The icon buttons relied on
    `group-hover`; they are now visible below `md`.
 9. **The knowledge-base page had a fixed 22rem sidebar on phones.** The list and detail

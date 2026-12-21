@@ -325,8 +325,9 @@ built and vended by the brain; real-CLI verification is still pending.
   create modal, a
   Finalize-column **Index all** control with a four-second two-click confirm, a
   right-side request drawer with editable fields and two-step confirms (mounted per
-  request, so switching requests discards unsaved edits and drops a superseded row,
-  usage, or workflow-stream response), assistant-ui
+  request, so switching requests discards unsaved edits, armed confirms, busy state,
+  and stream text, and drops a superseded row, usage, workflow-stream, mutation, or
+  legacy-chat response), assistant-ui
   chat with markdown and tool cards, slash-command autocomplete from `/api/commands`,
   a skills page, and a knowledge-base page with the `__kb__` chat. Single-origin vend
   was verified against the built server: `/` and client-side routes serve `index.html`,
@@ -386,7 +387,10 @@ built and vended by the brain; real-CLI verification is still pending.
   also leaving unsaved form and digest edits untouched. Workflow stream completions,
   transition/drop/index responses, and legacy chat request callbacks preserve
   operator-edited form fields and an unsaved digest while clean fields adopt server-side
-  changes (such as a master `update_request`).
+  changes (such as a master `update_request`). Stale save, transition, drop, index,
+  workflow-stream, and legacy chat callbacks from a previous card or earlier visit to
+  the same id are inert and cannot clear the new card's busy state; a late successful
+  mutation still refreshes the shell's feeds.
 - One thread across segments: the drawer renders the same terminal for clarify, dispatch,
   review, and finalize (terminal states stay read-only), so the human can interject at
   any point in the workflow.
@@ -645,7 +649,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2227 vitest cases (one environmental root-skip): 1423 server across 72 files and 804 web across 50 files.
+- 2240 vitest cases (one environmental root-skip): 1423 server across 72 files and 817 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

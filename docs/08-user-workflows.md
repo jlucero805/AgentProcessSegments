@@ -108,7 +108,8 @@ request and never reorders lanes.
    clarify**.
    Opening a different request starts a fresh drawer and discards unsaved edits to the
    request it replaces; the new request loads from scratch instead of inheriting the
-   previous one’s fields.
+   previous one’s fields, and late save, transition, drop, index, workflow-stream, or
+   legacy chat responses from the previous card are ignored.
 4. The request drawer's **Thread** pane is a native harness terminal. Type into the real
    CLI, use its slash commands, approvals, model picker, and tool rendering, and scroll
    back through the PTY output; the terminal reattaches after a reload. The harness runs
@@ -128,7 +129,8 @@ request and never reorders lanes.
    saved thread without reloading the form. Workflow stream completions, transitions,
    drop/index responses, and the legacy chat fallback also keep unsaved form fields and
    digest edits while clean fields adopt server-side changes; your edits are never
-   replaced by those refreshes.
+   replaced by those refreshes. A response or legacy chat callback from a card you
+   already left cannot overwrite the card now open or clear its busy state.
 5. Type `/` at the start of a message to open the slash menu. Skills show a `skill` badge
    and are sent as instructions such as “Use the poteto-mode skill now…”. Plugin commands
    are sent as ordinary slash commands. See `docs/11-skills.md`.

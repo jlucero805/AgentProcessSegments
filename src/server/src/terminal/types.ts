@@ -106,7 +106,10 @@ export interface TerminalBackend {
   ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult>;
   /** Harness sessions, optionally narrowed to one pool key. */
   listHarness(key?: string): Promise<TerminalSessionInfo[]>;
-  /** Stop and remove the harness session for a pool key. */
+  /**
+   * Stop and remove the harness session for a pool key. Rejects with
+   * `TerminalError` when the process is still alive after the bounded stop.
+   */
   stopHarness(key: string): Promise<boolean>;
   attach(
     id: string,

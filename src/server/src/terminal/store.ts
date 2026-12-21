@@ -22,6 +22,11 @@ export class TerminalError extends Error {
   }
 }
 
+export interface SessionStoreOptions {
+  /** Override PTY creation for deterministic tests; production uses node-pty. */
+  spawn?: (file: string, args: string[], options: Parameters<typeof spawn>[2]) => IPty;
+}
+
 /** Desktop shells and request harness terminals have independent pools. */
 export const MAX_SESSIONS = 4;
 export const MAX_HARNESS_SESSIONS = 4;
@@ -99,11 +104,15 @@ function sleep(ms: number): Promise<void> {
  */
 export class SessionStore {
   private readonly sessions = new Map<string, Session>();
+  private readonly spawnPty: NonNullable<SessionStoreOptions['spawn']>;
 
   constructor(
     private readonly enabled: boolean,
     private readonly cwd: string,
-  ) {}
+    options: SessionStoreOptions = {},
+  ) {
+    this.spawnPty = options.spawn ?? spawn;
+  }
 
   status(): Omit<TerminalStatus, 'persistent'> {
     let alive = 0;
@@ -161,7 +170,7 @@ export class SessionStore {
 
     const shell = shellPath();
     const cwd = directoryOrHome(options.cwd ?? this.cwd);
-    const pty = spawn(shell, ['-l'], {
+    const pty = this.spawnPty(shell, ['-l'], {
       name: 'xterm-256color',
       cols: clamp(options.cols, 20, 500, 100),
       rows: clamp(options.rows, 5, 200, 30),
@@ -220,7 +229,7 @@ export class SessionStore {
       COLORTERM: 'truecolor',
       PWD: cwd,
     });
-    const pty = spawn(spec.command, spec.args, {
+    const pty = this.spawnPty(spec.command, spec.args, {
       name: 'xterm-256color',
       cols: clamp(spec.cols, 20, 500, 100),
       rows: clamp(spec.rows, 5, 200, 30),
@@ -287,9 +296,10 @@ export class SessionStore {
 
   /**
    * Stop the harness session for a key and wait until its process is gone. Sends
-   * Ctrl-C first so an interactive CLI can unwind, then SIGTERM and SIGKILL. The
-   * caller must not start another driver for the same conversation until this
-   * resolves successfully.
+   * Ctrl-C first so an interactive CLI can unwind, then SIGTERM and SIGKILL. A
+   * process still alive after the final grace is left in place and throws a
+   * TerminalError, so the caller cannot start another driver for the same
+   * conversation and can retry the stop.
    */
   async stopHarness(key: string): Promise<boolean> {
     const session = [...this.sessions.values()].find(
@@ -319,18 +329,25 @@ export class SessionStore {
       } catch {
         // Already gone.
       }
-      await this.waitForExit(session, HARNESS_KILL_GRACE_MS);
+      const exited = await this.waitForExit(session, HARNESS_KILL_GRACE_MS);
+      if (!exited) {
+        throw new TerminalError(
+          `harness terminal ${key} (pid ${session.info.pid}) did not exit after the bounded ` +
+            'Ctrl-C/SIGTERM/SIGKILL grace',
+        );
+      }
     }
 
     this.close(session.info.id);
     return true;
   }
 
-  private async waitForExit(session: Session, timeoutMs: number): Promise<void> {
+  private async waitForExit(session: Session, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while (session.info.alive && Date.now() < deadline) {
       await sleep(HARNESS_POLL_MS);
     }
+    return !session.info.alive;
   }
 
   attach(

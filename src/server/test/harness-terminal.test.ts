@@ -2,11 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Engine } from '../src/clarify/engine.js';
 import type { Request } from '../src/domain/request.js';
 import type { RequestRepository } from '../src/requests/repository.js';
+import { TerminalUnavailableError } from '../src/terminal/client.js';
 import {
   HandoffError,
   HarnessTerminalService,
   SessionBusyError,
 } from '../src/terminal/harness-service.js';
+import { TerminalError } from '../src/terminal/store.js';
 import type { TerminalBackend, TerminalSessionInfo } from '../src/terminal/types.js';
 
 function request(overrides: Partial<Request> = {}): Request {
@@ -113,13 +115,15 @@ function setup(options: { live?: boolean; sessions?: TerminalSessionInfo[] } = {
     close: vi.fn(async () => true),
   } as unknown as TerminalBackend;
 
+  const errors = { error: vi.fn() };
   const service = new HarnessTerminalService({
     repo,
     engine,
     terminal,
+    errors,
     idleMs: 60_000,
   });
-  return { service, engine, terminal, repo, prepareInteractive, sessions, current };
+  return { service, engine, terminal, repo, prepareInteractive, sessions, current, errors };
 }
 
 describe('HarnessTerminalService', () => {
@@ -218,6 +222,52 @@ describe('HarnessTerminalService', () => {
     vi.mocked(terminal.listHarness).mockResolvedValue([stuck]);
 
     await expect(service.beforeTurn('req-1')).rejects.toBeInstanceOf(HandoffError);
+  }, 30_000);
+
+  it('translates a terminal stop failure into a handoff error and releases the lease', async () => {
+    const stuck = session({ attached: 0, lastActivityAt: Date.now() - 120_000 });
+    const { service, terminal, engine, errors } = setup({ sessions: [stuck] });
+    const failure = new TerminalError(
+      'harness terminal request:req-1 (pid 1) did not exit after the bounded grace',
+    );
+    vi.mocked(terminal.stopHarness).mockRejectedValueOnce(failure);
+
+    const thrown = await service.beforeTurn('req-1').catch((error: unknown) => error);
+
+    expect(thrown).toBeInstanceOf(HandoffError);
+    expect((thrown as HandoffError).code).toBe('handoff_failed');
+    expect((thrown as Error).cause).toBe(failure);
+    expect(errors.error).toHaveBeenCalledWith('terminal.harness.handoff', failure, {
+      request: 'req-1',
+    });
+    expect(engine.captureHumanTuiUsage).not.toHaveBeenCalled();
+
+    await expect(service.ensure('req-1')).resolves.toBeDefined();
+  }, 30_000);
+
+  it('keeps the unavailable terminal behavior before a turn', async () => {
+    const stuck = session({ attached: 0, lastActivityAt: Date.now() - 120_000 });
+    const { service, terminal, engine } = setup({ sessions: [stuck] });
+    vi.mocked(terminal.stopHarness).mockRejectedValueOnce(
+      new TerminalUnavailableError('terminal daemon is unavailable'),
+    );
+
+    await expect(service.beforeTurn('req-1')).resolves.toBeUndefined();
+    expect(engine.captureHumanTuiUsage).not.toHaveBeenCalled();
+    service.afterTurn('req-1');
+  }, 30_000);
+
+  it('propagates a stop failure from close without capturing usage', async () => {
+    const stuck = session({ attached: 0, lastActivityAt: Date.now() - 120_000 });
+    const { service, terminal, engine, sessions } = setup({ sessions: [stuck] });
+    const failure = new TerminalError(
+      'harness terminal request:req-1 (pid 1) did not exit after the bounded grace',
+    );
+    vi.mocked(terminal.stopHarness).mockRejectedValueOnce(failure);
+
+    await expect(service.close('req-1')).rejects.toBe(failure);
+    expect(engine.captureHumanTuiUsage).not.toHaveBeenCalled();
+    expect(sessions).toEqual([stuck]);
   }, 30_000);
 
   it('lets a human lane move preempt an actively used terminal', async () => {

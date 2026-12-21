@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonTerminal, TerminalUnavailableError } from '../src/terminal/client.js';
 import { createFrameDecoder, encodeFrame } from '../src/terminal/protocol.js';
 import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
+import { TerminalError } from '../src/terminal/store.js';
 import type { TerminalStreamEvent } from '../src/terminal/types.js';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { modeOf, tmpDir } from './tmp.js';
@@ -531,5 +532,45 @@ describe('terminal daemon harness sessions', () => {
 
     expect(await terminal.stopHarness('request:req-1')).toBe(true);
     expect(await terminal.listHarness('request:req-1')).toEqual([]);
+  }, 30_000);
+
+  it('reports an unconfirmed stop as a terminal error and stays available', async () => {
+    const cwd = tmpDir('terminal-harness-stop-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-stop'), 'terminal.sock');
+    const daemon = await start(socketPath, cwd);
+    const terminal = client(socketPath, cwd);
+    const spec = {
+      key: 'request:req-stop',
+      cwd,
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-stop',
+        harness: 'opencode',
+        sessionId: 'ses_stop',
+        fingerprint: 'fp-stop',
+      },
+    };
+    await terminal.ensureHarness(spec);
+    const failure = new TerminalError(
+      'harness terminal request:req-stop (pid 43211) did not exit after the bounded grace',
+    );
+    const stop = vi.spyOn(daemon.store, 'stopHarness').mockRejectedValueOnce(failure);
+
+    const thrown = await terminal.stopHarness(spec.key).catch((error: unknown) => error);
+
+    expect(stop).toHaveBeenCalledWith(spec.key);
+    expect(thrown).toBeInstanceOf(TerminalError);
+    expect(thrown).not.toBeInstanceOf(TerminalUnavailableError);
+    expect((thrown as Error).message).toBe(failure.message);
+    expect(await terminal.status()).toMatchObject({ available: true, persistent: true });
+    expect(await terminal.listHarness(spec.key)).toHaveLength(1);
+
+    stop.mockRejectedValueOnce(new Error('unexpected store failure'));
+    const unavailable = await terminal.stopHarness(spec.key).catch((error: unknown) => error);
+    expect(unavailable).toBeInstanceOf(TerminalUnavailableError);
+    expect((await terminal.status()).available).toBe(true);
   }, 30_000);
 });

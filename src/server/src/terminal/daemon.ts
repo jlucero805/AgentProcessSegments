@@ -263,6 +263,10 @@ function handleConnection(
           .stopHarness(key)
           .then((stopped) => ok(socket, id, stopped))
           .catch((error: unknown) => {
+            if (error instanceof TerminalError) {
+              fail(socket, id, { code: 'terminal', message: error.message });
+              return;
+            }
             log(`terminal stopHarness failed: ${String(error)}`);
             fail(socket, id, {
               code: 'unavailable',

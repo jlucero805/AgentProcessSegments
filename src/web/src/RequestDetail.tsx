@@ -114,9 +114,8 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   const [maximized, setMaximized] = useState(false);
   const [saved, setSaved] = useState(false);
   const [usageRequestId, setUsageRequestId] = useState<string | null>(null);
-  // Reload triggers for work that finishes outside the loaders, so only the
-  // effects below call them instead of every action handler.
-  const [refreshToken, setRefreshToken] = useState(0);
+  // Reload trigger for usage finished outside its loader, so only the effect
+  // below calls it instead of every action handler.
   const [usageRefreshToken, setUsageRefreshToken] = useState(0);
   // A workflow stream outlives the click that started it. Bump the token when
   // the drawer moves to another request or unmounts so its events go inert.
@@ -226,7 +225,7 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
     void (async () => {
       await load();
     })();
-  }, [load, refreshToken]);
+  }, [load]);
 
   // A turn the browser did not start owns the conversation too. Read the saved
   // thread once it is over: the row poll calls this for a turn that began and
@@ -234,10 +233,11 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   // already finished by the time we attached.
   const settleTranscript = useCallback(async () => {
     if (settling.current || shownId.current !== id) return;
+    const generation = nextGeneration(loadGeneration.current, id);
     settling.current = true;
     try {
       const clarify = await api.getClarify(id);
-      if (shownId.current !== id) return;
+      if (!isCurrentLoad(shownId.current, id, loadGeneration.current, generation)) return;
       setTranscript(clarify.transcript);
       setLiveText('');
     } catch {
@@ -246,6 +246,44 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       settling.current = false;
     }
   }, [id]);
+
+  // A workflow stream that ends without `done` may still have changed the row
+  // or saved thread server-side. Refresh only the read-only presentation, like
+  // the row poll, so reseeding the editable form or digest cannot discard
+  // unsaved edits. The caller passes the stream token so an unmount or card
+  // switch mid-read drops the response, and the load generation makes a newer
+  // read or workflow stream win over this one.
+  const resyncAfterStream = useCallback(
+    async (token: number) => {
+      const generation = nextGeneration(loadGeneration.current, id);
+      const [rowResult, clarifyResult] = await Promise.allSettled([
+        api.getRequest(id),
+        api.getClarify(id),
+      ]);
+      if (
+        token !== streamToken.current ||
+        !isCurrentLoad(shownId.current, id, loadGeneration.current, generation)
+      ) {
+        return;
+      }
+      if (rowResult.status === 'fulfilled') {
+        const row = rowResult.value;
+        if (row.id === id) {
+          setRequest((current) =>
+            current && current.id === id && current.updatedAt > row.updatedAt
+              ? current
+              : withLearnedBranch(row),
+          );
+        }
+      } else {
+        onError(describeError(rowResult.reason));
+      }
+      if (clarifyResult.status === 'fulfilled') {
+        setTranscript(clarifyResult.value.transcript);
+      }
+    },
+    [id, onError, withLearnedBranch],
+  );
 
   const liveTurn =
     request !== null &&
@@ -478,6 +516,8 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
   async function runStream(path: string, key: string) {
     const token = streamToken.current;
     const superseded = () => token !== streamToken.current;
+    // A new workflow action supersedes any earlier stream resync still in flight.
+    nextGeneration(loadGeneration.current, id);
     setBusy(key);
     setPending(null);
     setStreamText('');
@@ -520,11 +560,12 @@ export function RequestDetail({ id, onClose, onError, onChanged, cellsFeed }: Re
       if (!superseded()) onError(describeError(error));
     } finally {
       // On a clean `done` the event already carried fresh row data. A stream
-      // that ends early or fails may have changed state server-side, so resync
-      // then; a stream whose drawer moved on must not reload another request.
+      // that ends early or fails may have changed state server-side, so refresh
+      // the read-only row and thread then without reseeding editable form or
+      // digest; a stream whose drawer moved on must not touch another request.
       if (!superseded()) {
         setBusy(null);
-        if (!sawDone) setRefreshToken((value) => value + 1);
+        if (!sawDone) void resyncAfterStream(token);
       }
     }
   }

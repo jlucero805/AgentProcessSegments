@@ -209,6 +209,8 @@ npm run migrate:paths           # move legacy paths; refuses while a brain unit,
 npm run migrate:branches        # dry-run/manual recovery for legacy sbox/* refs;
                                 # terminal transitions retire them automatically.
                                 # --prune-orphans also retires refs with no request row
+npm run archive:branches -- --repo DIR --manifest FILE  # dry-run reviewed aps/*/impl/*
+                                # heads; --apply archive-tags then lease-deletes
 npm run repair:permissions      # tighten old request workdirs (dry run first);
                                 # refuses a symlinked requests/ root
 npm run repair:upgrades         # tighten old upgrade run dirs/snapshots (dry run first)
@@ -728,6 +730,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
    the transition. `npm run migrate:branches` remains the dry-run/manual recovery
    command. Orphan `sbox/*` refs require `--prune-orphans`, are archived under
    `refs/sbox-pruned/` before deletion, and are never touched while checked out.
+   Retained `aps/*`/`impl/*` heads are never retired automatically; the reviewed
+   `npm run archive:branches` command archives each eligible tip to
+   `refs/tags/aps-archived/<branch>-<full-sha>` before a lease-pinned delete and
+   refuses unique work, unknown, main, moved, missing, checked-out, and conflicting
+   rows.
 8. **Plugins contribute skills and commands only.** `install` strips `hooks`,
    `mcpServers`, `hooks/`, and `.mcp.json`. Never re-add them.
 9. **Guards at the boundary.** zod validates HTTP and MCP input. Repositories trust

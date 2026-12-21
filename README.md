@@ -576,6 +576,34 @@ sidecars to `0600`, and is the only path that writes the branch rows. List backu
 `git branch <name> <ref>`. Pass `--repo DIR` to limit the run and `--db FILE` to point
 at a non-default database.
 
+**Retained unique-commit branches.** Branches outside the legacy migration are never
+retired automatically. After a reviewed content triage classifies a retained head as
+`merged-content` or `superseded/dropped`, an operator can archive it and then delete
+the branch with `npm run archive:branches` (dry run by default; D191):
+
+```bash
+npm run archive:branches -- --repo DIR --manifest reviewed.json
+npm run archive:branches -- --repo DIR --manifest reviewed.json --apply
+```
+
+The manifest is a JSON array of reviewed rows:
+`{ "branch": "aps/...", "head": "<40-hex sha>", "class": "merged-content" | "superseded/dropped" }`.
+Every row is validated and preflighted before any mutation: the branch must be a
+valid `aps/*`/`impl/*` name and still sit at `head` on the remote, not be checked out
+in any worktree, have its commit object present locally, and any existing archive tag
+must point at `head`. Malformed or duplicate rows, `main`, `unique work` (including
+`impl/prove-github-scope`), `unknown`, missing branches without a matching archive,
+moved heads, checked-out branches, and conflicting tags are refused. With `--apply`,
+each eligible row first pushes `refs/tags/aps-archived/<branch>-<full-40-hex-head>`,
+verifies that remote tag, then deletes `refs/heads/<branch>` with
+`--force-with-lease=refs/heads/<branch>:<head>` and verifies both. Archive or
+verification failure prevents deletion; rerunning is idempotent, and a branch already
+absent with its matching archive tag reports complete. Exit codes are 0 (all rows
+eligible/complete), 1 (row, preflight, or mutation/verification failure), and 2
+(usage, manifest, repo, remote, or git setup error). Restore with
+`git branch <branch> <archive-tag-ref>`; remote archive tags are kept until removed
+manually.
+
 Request workdirs created before the owner-only change keep their old modes until they
 are written again. After upgrading and restarting, preview and apply the one-time repair:
 
@@ -1024,7 +1052,8 @@ the screenshot environment report and hash/check-mode helpers,
 the verified Chrome archive install helper, the two-run screenshot byte-stability driver,
 the interrupt cleanup coordinator,
 the clean-host screenshot-smoke wiring, the GitHub
-credential-scope preflight, the web fake-timer wait scanner, and the offline external-link
+credential-scope preflight, the reviewed branch archive/preflight guard, the web
+fake-timer wait scanner, and the offline external-link
 classifier; it is not counted in the vitest totals.
 
 `npm run test:web-stress` and `npm run test:server-stress` are the manual parallel-load

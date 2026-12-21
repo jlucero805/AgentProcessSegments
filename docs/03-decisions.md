@@ -5205,3 +5205,45 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. Retained branches are archived to a remote tag before reviewed deletion
+
+**Context.** The 59-head unlinked-branch audit and its content triage
+(`ed0b9f9d-b711-40e4-bd4b-4d6ead849d40`) account for 58 retained unique-commit heads
+plus one absent head: 50 `merged-content`, 7 `superseded/dropped`, one confirmed
+`unique work` branch (`impl/prove-github-scope`, ownerless, adds
+`scripts/prove-github-scope.mjs` and its test), and zero `unknown`. D72 retires
+legacy `sbox/<id>` refs automatically and left retained/canonical branch pruning as
+separate work. A manual delete can strand unique commits or race a branch that moved
+after review; a deletion policy needs explicit review, a durable archive, and a
+lease-pinned delete.
+
+**Decision.** `npm run archive:branches` (`scripts/archive-branches.mjs`) is the
+operator-only path for reviewed retained `aps/*` and `impl/*` branches. It reads a
+JSON manifest of `{ branch, head, class }` rows and refuses every row whose class is
+not `merged-content` or `superseded/dropped`, whose branch is not a valid `aps/*` or
+`impl/*` ref, whose 40-hex head is malformed or duplicated, or whose live remote
+branch does not still match `head`. `unique work` (including
+`impl/prove-github-scope` at `d68071479d9024ae140a8235b0249833c66b3275`), `unknown`,
+`main`, missing branches without a matching archive, checked-out branches, branches
+whose reviewed head is missing locally, and conflicting archive tags are never
+eligible. Dry run is the default; `--apply` validates and preflights every row
+before any mutation, then per row pushes
+`refs/tags/aps-archived/<branch>-<full-40-hex-head>` without force, verifies the
+remote tag resolves to `head`, deletes `refs/heads/<branch>` only with
+`git push --force-with-lease=refs/heads/<branch>:<head> <remote> :refs/heads/<branch>`,
+and verifies the branch is absent and the tag remains. Archive or verification
+failure prevents deletion; a partial run resumes idempotently. Branch absent plus a
+matching archive tag reports complete. Exit codes are 0 (all rows eligible or
+complete), 1 (row refusal, preflight refusal, or mutation/verification failure), and
+2 (usage, manifest, repo, remote, or git setup error). Restore with
+`git branch <branch> <archive-tag-ref>`. No runtime sweeper, database row, or D72
+legacy retirement behavior changes; applying the policy to the current 57 eligible
+heads is a separate reviewed run.
+
+**Cost.** Operators keep a local checkout with the reviewed commit objects and an
+explicit reviewed manifest, and archive tags accumulate on the remote until manually
+removed (no tag retention policy is added here). The one unique-work branch stays
+untouched and still needs its own dispatch/landing request; the policy performs no
+automatic cleanup, and a branch moved between preflight and push can still accept
+the archive tag before the lease rejects the delete.

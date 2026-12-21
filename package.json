@@ -41,6 +41,7 @@
     "start": "node src/server/dist/app.js",
     "migrate:paths": "node scripts/migrate-paths.mjs",
     "migrate:branches": "node src/server/dist/maintenance/legacy-branches-cli.js",
+    "archive:branches": "node scripts/archive-branches.mjs",
     "repair:permissions": "node src/server/dist/maintenance/repair-permissions-cli.js",
     "repair:upgrades": "node src/server/dist/maintenance/repair-upgrade-permissions-cli.js",
     "repair:runs": "node src/server/dist/maintenance/repair-run-permissions-cli.js",

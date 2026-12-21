@@ -1088,6 +1088,18 @@ defaults.
   The same command also reports orphan
   `sbox/*` refs with no request row, and with `--prune-orphans` archives their tips under
   `refs/sbox-pruned/` before deleting the branch.
+  Retained branches with unique commits (`aps/*`/`impl/*`) are not retired
+  automatically. A reviewed manifest can be applied with `npm run archive:branches`
+  (dry run by default): every row must be a valid `aps/*`/`impl/*` branch at the
+  reviewed 40-hex head with its commit present locally, not checked out, and either
+  archive-tag-free or already archived at that head. Only `merged-content` and
+  `superseded/dropped` rows are eligible; unique work (including ownerless
+  `impl/prove-github-scope`), unknown, main, moved/missing, checked-out, and
+  conflicting-tag rows refuse. `--apply` pushes and verifies
+  `refs/tags/aps-archived/<branch>-<full-sha>` before a lease-pinned delete, then
+  verifies the branch is gone and the tag remains; reruns are idempotent. Exit codes
+  are 0/1/2 (success or complete, refusal or mutation failure, setup/usage error),
+  and restore is `git branch <branch> <archive-tag-ref>` (D191).
 - **Workdirs:** `~/.agent-process-segments/requests/<id>/` holds `transcript.json`,
   `session.json` (`{harness, sessionId}`), and the harness-specific config
   (`mcp-config.json` or `opencode/opencode.json`). The `requests/` parent and each

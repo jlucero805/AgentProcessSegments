@@ -250,8 +250,13 @@ moment the drawer opened.
   the next attach stops the live TUI with the bounded Ctrl-C → SIGTERM → SIGKILL sequence
   and starts the replacement only after the old PTY has exited; if the old process cannot
   be confirmed gone, the ensure fails instead of running two drivers. A live replacement
-  waits for that exit; an already-exited PTY is replaced without waiting. Changing only the
-  model or effort keeps the session id; changing the harness gets a fresh one.
+  waits for that exit; an already-exited PTY is replaced without waiting. Calls for one
+  request key are serialized across daemon clients: a stop queued behind an in-flight
+  replacement stops the replacement too, and closing the old session while its replacement
+  is still waiting cancels that replacement instead of spawning an orphan afterward.
+  `DELETE /api/terminals/:id` closes that exact session id; use the key-scoped harness stop
+  to clear whichever generation is current. Changing only the model or effort keeps the
+  session id; changing the harness gets a fresh one.
 - **Fallback.** A missing/version-mismatched daemon or `APS_TERMINAL=0` shows an actionable
   notice with Retry and mounts the legacy request text chat, so the request stays usable.
   A missing or crashing harness binary shows the exit plus Reopen.

@@ -1,5 +1,5 @@
 import { tmpDir } from './tmp.js';
-import { controlledPty, controlledSpawn } from './terminal-pty.js';
+import { controlledPty, controlledSpawn, controlledSpawnQueue } from './terminal-pty.js';
 import { describe, expect, it, vi } from 'vitest';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { InProcessTerminal } from '../src/terminal/in-process.js';
@@ -20,6 +20,24 @@ import type {
 const WAIT_TIMEOUT_MS = 2000;
 
 let sizeMarker = 0;
+
+function harnessSpec(key: string, fingerprint = 'config-one'): TerminalHarnessSpec {
+  const requestId = key.replace(/^request:/, '');
+  return {
+    key,
+    cwd: tmpDir(`harness-${requestId}`),
+    command: process.execPath,
+    args: ['-e', 'setInterval(() => {}, 1000);'],
+    env: {},
+    meta: {
+      scope: 'request',
+      requestId,
+      harness: 'opencode',
+      sessionId: `ses_${requestId}`,
+      fingerprint,
+    },
+  };
+}
 
 /**
  * `stty size` reports the PTY's current rows and columns. Give every probe a unique
@@ -288,6 +306,229 @@ describe('SessionStore', () => {
       expect(store.listHarness(spec.key)).toEqual([]);
     } finally {
       vi.useRealTimers();
+    }
+  }, 30_000);
+
+  it('queues a stop behind a replacement and clears the replacement too', async () => {
+    const oldPty = controlledPty(43_301);
+    const replacement = controlledPty(43_302);
+    const queue = controlledSpawnQueue([oldPty.pty, replacement.pty]);
+    const store = new SessionStore(true, tmpDir('harness-queue-stop'), {
+      spawn: queue.spawn,
+    });
+    try {
+      const spec = harnessSpec('request:req-queue-stop');
+      const first = await store.ensureHarness(spec);
+      let ensureSettled = false;
+      const replacing = store.ensureHarness({
+        ...spec,
+        meta: { ...spec.meta, fingerprint: 'config-two' },
+      });
+      void replacing.then(
+        () => {
+          ensureSettled = true;
+        },
+        () => {
+          ensureSettled = true;
+        },
+      );
+      await vi.waitFor(() => expect(oldPty.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      const stopping = store.stopHarness(spec.key);
+      await Promise.resolve();
+      expect(oldPty.writes).toEqual(['\x03']);
+      expect(oldPty.signals).toEqual([]);
+      expect(ensureSettled).toBe(false);
+
+      oldPty.exit(0);
+      const replaced = await replacing;
+      expect(replaced.created).toBe(true);
+      expect(replaced.session.id).not.toBe(first.session.id);
+      expect(replaced.session.id).toBe(store.listHarness(spec.key)[0]?.id);
+      expect(store.close(first.session.id)).toBe(false);
+      expect(store.listHarness(spec.key)).toMatchObject([
+        { id: replaced.session.id, alive: true },
+      ]);
+      await vi.waitFor(() => expect(replacement.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      replacement.exit(0);
+      await expect(stopping).resolves.toBe(true);
+      expect(store.listHarness(spec.key)).toEqual([]);
+    } finally {
+      store.closeAll();
+    }
+  }, 30_000);
+
+  it('lets a queued ensure create the next generation after a stop finishes', async () => {
+    const oldPty = controlledPty(43_303);
+    const replacement = controlledPty(43_304);
+    const queue = controlledSpawnQueue([oldPty.pty, replacement.pty]);
+    const store = new SessionStore(true, tmpDir('harness-queue-ensure'), {
+      spawn: queue.spawn,
+    });
+    try {
+      const spec = harnessSpec('request:req-queue-ensure');
+      await store.ensureHarness(spec);
+      const stopping = store.stopHarness(spec.key);
+      await vi.waitFor(() => expect(oldPty.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      const replacing = store.ensureHarness({
+        ...spec,
+        meta: { ...spec.meta, fingerprint: 'config-two' },
+      });
+      await Promise.resolve();
+      expect(oldPty.writes).toEqual(['\x03']);
+      expect(oldPty.signals).toEqual([]);
+      expect(queue.count()).toBe(1);
+
+      oldPty.exit(0);
+      await expect(stopping).resolves.toBe(true);
+
+      const replaced = await replacing;
+      expect(replaced.created).toBe(true);
+      expect(queue.count()).toBe(2);
+      expect(store.listHarness(spec.key)).toMatchObject([
+        { id: replaced.session.id, pid: replacement.pty.pid, alive: true },
+      ]);
+    } finally {
+      store.closeAll();
+    }
+  }, 30_000);
+
+  it('cancels a pending replacement when its old session is explicitly closed', async () => {
+    const oldPty = controlledPty(43_305);
+    const later = controlledPty(43_306);
+    const queue = controlledSpawnQueue([oldPty.pty, later.pty]);
+    const store = new SessionStore(true, tmpDir('harness-close-cancel'), {
+      spawn: queue.spawn,
+    });
+    try {
+      const spec = harnessSpec('request:req-close-cancel');
+      const first = await store.ensureHarness(spec);
+      const replacing = store.ensureHarness({
+        ...spec,
+        meta: { ...spec.meta, fingerprint: 'config-two' },
+      });
+      const failure = replacing.catch((error: unknown) => error);
+      await vi.waitFor(() => expect(oldPty.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      expect(store.close(first.session.id)).toBe(true);
+      oldPty.exit(0);
+      const error = await failure;
+      expect(error).toBeInstanceOf(TerminalError);
+      expect((error as Error).message).toContain(spec.key);
+      expect((error as Error).message).toContain('canceled');
+      expect((error as Error).message).toContain('closed');
+      expect(queue.count()).toBe(1);
+      expect(store.listHarness(spec.key)).toEqual([]);
+
+      const reopened = await store.ensureHarness(spec);
+      expect(reopened.created).toBe(true);
+      expect(queue.count()).toBe(2);
+      expect(store.listHarness(spec.key)).toMatchObject([
+        { id: reopened.session.id, pid: later.pty.pid, alive: true },
+      ]);
+    } finally {
+      store.closeAll();
+    }
+  }, 30_000);
+
+  it('cancels a pending replacement when all sessions are closed', async () => {
+    const oldPty = controlledPty(43_307);
+    const unused = controlledPty(43_308);
+    const queue = controlledSpawnQueue([oldPty.pty, unused.pty]);
+    const store = new SessionStore(true, tmpDir('harness-close-all-cancel'), {
+      spawn: queue.spawn,
+    });
+    try {
+      const spec = harnessSpec('request:req-close-all-cancel');
+      await store.ensureHarness(spec);
+      const replacing = store.ensureHarness({
+        ...spec,
+        meta: { ...spec.meta, fingerprint: 'config-two' },
+      });
+      const failure = replacing.catch((error: unknown) => error);
+      await vi.waitFor(() => expect(oldPty.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      store.closeAll();
+      oldPty.exit(0);
+      const error = await failure;
+      expect(error).toBeInstanceOf(TerminalError);
+      expect((error as Error).message).toContain(spec.key);
+      expect(queue.count()).toBe(1);
+      expect(store.listHarness(spec.key)).toEqual([]);
+    } finally {
+      store.closeAll();
+    }
+  }, 30_000);
+
+  it('does not block an unrelated key behind a slow replacement', async () => {
+    const aOld = controlledPty(43_309);
+    const bPty = controlledPty(43_310);
+    const aReplacement = controlledPty(43_311);
+    const queue = controlledSpawnQueue([aOld.pty, bPty.pty, aReplacement.pty]);
+    const store = new SessionStore(true, tmpDir('harness-key-isolation'), {
+      spawn: queue.spawn,
+    });
+    try {
+      const aSpec = harnessSpec('request:req-key-a');
+      const bSpec = harnessSpec('request:req-key-b');
+      const aFirst = await store.ensureHarness(aSpec);
+      let aSettled = false;
+      const aReplacing = store.ensureHarness({
+        ...aSpec,
+        meta: { ...aSpec.meta, fingerprint: 'config-two' },
+      });
+      void aReplacing.then(
+        () => {
+          aSettled = true;
+        },
+        () => {
+          aSettled = true;
+        },
+      );
+      await vi.waitFor(() => expect(aOld.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      const bFirst = await store.ensureHarness(bSpec);
+      expect(bFirst.created).toBe(true);
+      const stoppingB = store.stopHarness(bSpec.key);
+      await vi.waitFor(() => expect(bPty.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+      bPty.exit(0);
+      await expect(stoppingB).resolves.toBe(true);
+      expect(aSettled).toBe(false);
+      expect(queue.count()).toBe(2);
+      expect(store.listHarness(bSpec.key)).toEqual([]);
+      expect(store.listHarness(aSpec.key)).toMatchObject([
+        { id: aFirst.session.id, alive: true },
+      ]);
+
+      aOld.exit(0);
+      const aNext = await aReplacing;
+      expect(aNext.created).toBe(true);
+      expect(aNext.session.pid).toBe(aReplacement.pty.pid);
+      const stoppingA = store.stopHarness(aSpec.key);
+      await vi.waitFor(() => expect(aReplacement.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+      aReplacement.exit(0);
+      await expect(stoppingA).resolves.toBe(true);
+      expect(store.listHarness(aSpec.key)).toEqual([]);
+    } finally {
+      store.closeAll();
     }
   }, 30_000);
 

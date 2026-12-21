@@ -23,6 +23,9 @@ import type {
   TerminalStreamEvent,
 } from './types.js';
 
+/** One queued harness mutation can wait behind another before its own bounded stop. */
+const HARNESS_MUTATION_TIMEOUT_MS = 15_000;
+
 export class TerminalUnavailableError extends Error {
   constructor(message: string) {
     super(message);
@@ -164,8 +167,12 @@ export class DaemonTerminal implements TerminalBackend {
   async ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
     if (!this.enabled) throw new TerminalError('terminal is disabled');
     try {
-      // A live config replacement may run the bounded Ctrl-C/SIGTERM/SIGKILL wait.
-      const result = await this.request<TerminalEnsureResult>('ensureHarness', { spec }, 6_000);
+      // A live replacement may wait for its predecessor before its own bounded stop.
+      const result = await this.request<TerminalEnsureResult>(
+        'ensureHarness',
+        { spec },
+        HARNESS_MUTATION_TIMEOUT_MS,
+      );
       this.markAvailable();
       return result;
     } catch (error) {
@@ -189,8 +196,12 @@ export class DaemonTerminal implements TerminalBackend {
   async stopHarness(key: string): Promise<boolean> {
     if (!this.enabled) return false;
     try {
-      // Ctrl-C, SIGTERM, SIGKILL and the final close can take several seconds.
-      const result = await this.request<boolean>('stopHarness', { key }, 6_000);
+      // A queued stop may wait for a replacement before its own bounded kill sequence.
+      const result = await this.request<boolean>(
+        'stopHarness',
+        { key },
+        HARNESS_MUTATION_TIMEOUT_MS,
+      );
       this.markAvailable();
       return result;
     } catch (error) {

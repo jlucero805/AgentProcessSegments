@@ -10,7 +10,7 @@ import { SessionStore, TerminalError } from '../src/terminal/store.js';
 import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
 import type { TerminalStreamEvent } from '../src/terminal/types.js';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
-import { controlledPty, controlledSpawn } from './terminal-pty.js';
+import { controlledPty, controlledSpawn, controlledSpawnQueue } from './terminal-pty.js';
 import { modeOf, tmpDir } from './tmp.js';
 
 const WAIT_TIMEOUT_MS = 2000;
@@ -730,5 +730,139 @@ describe('terminal daemon harness sessions', () => {
     );
     await expect(missing.ensureHarness(spec)).rejects.toBeInstanceOf(TerminalUnavailableError);
     await missing.dispose();
+  }, 30_000);
+
+  it('serializes ensure and stop from separate clients for one harness key', async () => {
+    const cwd = tmpDir('terminal-harness-queue-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-queue'), 'terminal.sock');
+    const oldPty = controlledPty(43_321);
+    const replacement = controlledPty(43_322);
+    const queue = controlledSpawnQueue([oldPty.pty, replacement.pty]);
+    const store = new SessionStore(true, cwd, { spawn: queue.spawn });
+    openDaemons.push(
+      await startTerminalDaemon({
+        socketPath,
+        enabled: true,
+        cwd,
+        log: () => {},
+        store,
+      }),
+    );
+    const first = client(socketPath, cwd);
+    const second = client(socketPath, cwd);
+    const spec = {
+      key: 'request:req-queue',
+      cwd,
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-queue',
+        harness: 'opencode',
+        sessionId: 'ses_queue',
+        fingerprint: 'fp-1',
+      },
+    };
+    try {
+      const initial = await first.ensureHarness(spec);
+      const replacing = first.ensureHarness({
+        ...spec,
+        meta: { ...spec.meta, fingerprint: 'fp-2' },
+      });
+      await vi.waitFor(() => expect(oldPty.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      let markStopStarted = (): void => {};
+      const stopStarted = new Promise<void>((resolve) => {
+        markStopStarted = resolve;
+      });
+      const originalStop = store.stopHarness.bind(store);
+      const stopSpy = vi.spyOn(store, 'stopHarness').mockImplementation((key) => {
+        markStopStarted();
+        return originalStop(key);
+      });
+      const stopping = second.stopHarness(spec.key);
+      await stopStarted;
+      expect(oldPty.writes).toEqual(['\x03']);
+      expect(oldPty.signals).toEqual([]);
+
+      oldPty.exit(0);
+      const changed = await replacing;
+      expect(changed.created).toBe(true);
+      expect(changed.session.id).not.toBe(initial.session.id);
+      await vi.waitFor(() => expect(replacement.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      replacement.exit(0);
+      await expect(stopping).resolves.toBe(true);
+      expect(stopSpy).toHaveBeenCalledWith(spec.key);
+      expect(await first.listHarness(spec.key)).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      await first.dispose();
+      await second.dispose();
+    }
+  }, 30_000);
+
+  it('reports a replacement canceled by another client as a terminal error', async () => {
+    const cwd = tmpDir('terminal-harness-cancel-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-cancel'), 'terminal.sock');
+    const oldPty = controlledPty(43_323);
+    const unused = controlledPty(43_324);
+    const queue = controlledSpawnQueue([oldPty.pty, unused.pty]);
+    const store = new SessionStore(true, cwd, { spawn: queue.spawn });
+    openDaemons.push(
+      await startTerminalDaemon({
+        socketPath,
+        enabled: true,
+        cwd,
+        log: () => {},
+        store,
+      }),
+    );
+    const first = client(socketPath, cwd);
+    const second = client(socketPath, cwd);
+    const spec = {
+      key: 'request:req-cancel',
+      cwd,
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request' as const,
+        requestId: 'req-cancel',
+        harness: 'opencode',
+        sessionId: 'ses_cancel',
+        fingerprint: 'fp-1',
+      },
+    };
+    try {
+      const initial = await first.ensureHarness(spec);
+      const replacing = first.ensureHarness({
+        ...spec,
+        meta: { ...spec.meta, fingerprint: 'fp-2' },
+      });
+      const failure = replacing.catch((error: unknown) => error);
+      await vi.waitFor(() => expect(oldPty.writes).toEqual(['\x03']), {
+        timeout: WAIT_TIMEOUT_MS,
+      });
+
+      expect(await second.close(initial.session.id)).toBe(true);
+      oldPty.exit(0);
+      const error = await failure;
+      expect(error).toBeInstanceOf(TerminalError);
+      expect(error).not.toBeInstanceOf(TerminalUnavailableError);
+      expect((error as Error).message).toContain(spec.key);
+      expect((error as Error).message).toContain('canceled');
+      expect((error as Error).message).toContain('closed');
+      expect(queue.count()).toBe(1);
+      expect(await first.listHarness(spec.key)).toEqual([]);
+    } finally {
+      await first.dispose();
+      await second.dispose();
+    }
   }, 30_000);
 });

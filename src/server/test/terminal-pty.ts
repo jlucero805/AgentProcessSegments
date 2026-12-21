@@ -42,3 +42,20 @@ export function controlledPty(pid = 43_210): {
 export function controlledSpawn(pty: IPty): NonNullable<SessionStoreOptions['spawn']> {
   return () => pty;
 }
+
+/** Return one controlled PTY per spawn so replacement paths can be observed. */
+export function controlledSpawnQueue(ptys: IPty[]): {
+  spawn: NonNullable<SessionStoreOptions['spawn']>;
+  count: () => number;
+} {
+  let next = 0;
+  return {
+    spawn: () => {
+      const pty = ptys[next];
+      if (!pty) throw new Error(`controlledSpawnQueue exhausted after ${next} PTYs`);
+      next += 1;
+      return pty;
+    },
+    count: () => next,
+  };
+}

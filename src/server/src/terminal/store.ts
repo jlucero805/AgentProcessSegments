@@ -194,9 +194,10 @@ export class SessionStore {
   /**
    * Reuse the live harness session for a key, or create exactly one. A changed
    * config fingerprint or an exited process replaces the old session before the
-   * caller attaches. Calls for one key are serialized, so two tabs opening
-   * together cannot spawn two harnesses for the same request. A live replacement
-   * waits for the old process to exit before the new PTY starts.
+   * caller attaches. Ensure and stop calls for one key are serialized, so two
+   * clients cannot interleave a replacement. A live replacement waits for the
+   * old process to exit before the new PTY starts; explicitly closing that old
+   * session while it waits cancels the replacement instead of spawning an orphan.
    */
   async ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
     if (!this.enabled) throw new TerminalError('terminal is disabled');
@@ -337,10 +338,11 @@ export class SessionStore {
 
   /**
    * Stop the harness session for a key and wait until its process is gone. Sends
-   * Ctrl-C first so an interactive CLI can unwind, then SIGTERM and SIGKILL. A
-   * process still alive after the final grace is left in place and throws a
-   * TerminalError, so the caller cannot start another driver for the same
-   * conversation and can retry the stop.
+   * Ctrl-C first so an interactive CLI can unwind, then SIGTERM and SIGKILL. The
+   * stop is queued with ensure for that key, so an in-flight replacement finishes
+   * first and is then stopped as well. A process still alive after the final
+   * grace is left in place and throws a TerminalError, so the caller cannot start
+   * another driver for the same conversation and can retry the stop.
    */
   async stopHarness(key: string): Promise<boolean> {
     return this.withHarnessKeyLock(key, async () => {

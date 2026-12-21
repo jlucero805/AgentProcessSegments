@@ -238,7 +238,11 @@ built and vended by the brain; real-CLI verification is still pending.
   repair so a readable database owned by another user can be inspected; `--apply` opens
   read-write, tightens the database and sidecars, and writes the row updates. With
   `--prune-orphans` it also archives orphan `sbox/*` refs under `refs/sbox-pruned/`
-  before deleting them; checked-out orphans are skipped.
+  before deleting them; checked-out orphans are skipped. Canonical branches are never
+  automatically archived or deleted: D191 documents a manual, separately reviewed remote
+  policy (fresh proof before deleting `merged-content`, `refs/tags/archive/...` before
+  deleting `superseded/dropped`, retention for `unique work`, fail-closed otherwise).
+  No cleanup executor or automated enforcement is built.
 - Request workdirs: `npm run repair:permissions` tightens existing `requests/` dirs to
   `0700` and session/transcript/harness config files to `0600` (dry run by default;
   `--apply` to change). It never recurses into `cwd/` checkouts and refuses a symlinked

@@ -5205,3 +5205,73 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. Retained canonical branches are archived or deleted only by reviewed policy
+
+**Context.** D7/D72 keep a request's `aps/<id>` branch after its worktree is removed and
+auto-retire only legacy `sbox/<id>` refs because those moves cannot lose commits. A
+terminal request can still leave an `aps/<id>` head, or another retained head found by a
+unique-commit audit, whose commits are not reachable from `main`. Some such heads contain
+content already represented on `main`, some hold superseded or abandoned work, and some
+hold unique work. Deleting them merely because their request is terminal could lose
+unrepresented commits, while keeping every canonical branch forever leaves obsolete refs.
+The existing `migrate:branches` CLI and sweeper do not prune canonical branches (D72's
+separate-work note).
+
+**Decision.** Archival and deletion of retained unique-commit heads after content triage
+is manual, remote-only, and review-gated. It never changes automatic legacy `sbox/*`
+behavior. No terminal hook, sweeper, or existing CLI may archive or delete a canonical
+`aps/*` or `impl/*` branch automatically. Each cleanup needs a separate reviewed execution
+request listing every exact branch name, reviewed full 40-character SHA, terminal owner
+state, content-triage class and evidence, requested action, and reviewer approval before
+mutation. Local refs and worktrees, and `requests.branch` rows, are not changed by this
+remote cleanup.
+
+Every deletion requires fresh verification at the exact reviewed SHA that ownership is
+terminal and the branch still exists. Target only that exact remote `refs/heads/<branch>`;
+never use a wildcard, prefix match, `--prune`, force-push, or mass cleanup. Skip the
+default or a protected branch and any branch checked out in a worktree. `unknown` classes,
+moved or unclassified heads, unknown/ambiguous owners, non-terminal requests, and missing
+proof fail closed and stay retained with the blocker recorded; an absent head is a no-op.
+
+- **`merged-content`:** delete-eligible without an archive only after fresh Git evidence at
+  the reviewed SHA proves the changes are represented on current `origin/main` (ancestor,
+  all `git cherry` entries `-`, patch-id/tree match, or explicit mapping to named main
+  commits). The reviewed evidence is the audit record. If the head moved or proof no longer
+  holds, re-triage and re-review instead of deleting.
+- **`superseded/dropped`:** archive before deleting. Create a lightweight tag directly at
+  the reviewed commit named
+  `refs/tags/archive/<original-branch>/<full-40-char-sha>` on `origin`. From a fresh fetch
+  or remote lookup, verify that the tag resolves to the reviewed SHA and the branch still
+  points there before deleting. Reuse an existing tag only when it points at the same SHA;
+  abort on a different SHA and never force-push or overwrite. Archive tags are retained
+  indefinitely by default, and removing one requires a separate reviewed request. Restore
+  only when the branch name is absent with
+  `git branch <original-branch> refs/tags/archive/<original-branch>/<full-40-char-sha>`,
+  never force-overwriting an existing branch.
+- **`unique work`:** retain the branch untouched. Route it to an accountable owner to land
+  or explicitly abandon. It becomes `merged-content` only after live proof that its changes
+  are on `main`, or `superseded/dropped` only after an accountable owner explicitly
+  abandons it and that decision is reviewed.
+
+After deletion, verify that the remote branch is absent and any required archive tag still
+resolves to the reviewed SHA. Record the exact commands, their results, and any partial
+failure in that execution request; stop the affected branch on a mismatch, protected-branch
+refusal, or partial failure. This policy adds no executor or automated enforcement.
+
+**Alternatives.** Letting the terminal transition or sweeper delete canonical branches was
+rejected because it cannot prove content is represented on `main` and would risk unique
+work. Deleting every triaged head was rejected because superseded commits not on `main`
+would be unrecoverable. Deleting superseded heads without an archive was rejected because
+the branch is then the only remaining reference. Archiving merged-content heads was
+rejected because their content is already retained on `main`; adding archive tags for every
+merged head would be ref churn. Automatic archive-tag expiry was rejected because the tag
+may be the only copy of abandoned work. Local-only rescue refs or external bundles were
+rejected because another operator or host cannot discover them from the public remote.
+
+**Cost.** Cleanup remains a manual, reviewed operation, so branches and archive tags
+accumulate until an execution request is approved and run. Merged-content heads may lose
+their original branch ref after deletion, though their content remains on `main`. Archive
+tags for superseded work are indefinite unless separately reviewed for pruning. This
+decision ships documentation and guardrails only; it does not implement a branch-cleanup
+command or add automated enforcement.

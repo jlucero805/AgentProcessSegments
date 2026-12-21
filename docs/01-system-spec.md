@@ -1087,7 +1087,13 @@ defaults.
   read-write, tightens the database and sidecars to `0600`, and writes the row updates.
   The same command also reports orphan
   `sbox/*` refs with no request row, and with `--prune-orphans` archives their tips under
-  `refs/sbox-pruned/` before deleting the branch.
+  `refs/sbox-pruned/` before deleting the branch. Canonical `aps/*`/`impl/*` heads or other
+  retained unique-commit heads are never archived or deleted automatically (D191). Their
+  remote cleanup is manual and requires a separate reviewed execution request with fresh
+  proof at each exact SHA: `merged-content` may be deleted without an archive,
+  `superseded/dropped` is archived under `refs/tags/archive/<branch>/<sha>` before
+  deletion, `unique work` stays retained, and unresolved cases fail closed without touching
+  local refs, worktrees, or request rows.
 - **Workdirs:** `~/.agent-process-segments/requests/<id>/` holds `transcript.json`,
   `session.json` (`{harness, sessionId}`), and the harness-specific config
   (`mcp-config.json` or `opencode/opencode.json`). The `requests/` parent and each

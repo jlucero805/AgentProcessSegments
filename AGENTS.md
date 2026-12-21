@@ -728,6 +728,11 @@ journalctl --user -u agent-process-segments -n 50 --no-pager
    the transition. `npm run migrate:branches` remains the dry-run/manual recovery
    command. Orphan `sbox/*` refs require `--prune-orphans`, are archived under
    `refs/sbox-pruned/` before deletion, and are never touched while checked out.
+   Canonical `aps/*`/`impl/*` and other retained unique-commit heads are never archived
+   or deleted automatically: D191 requires a separate reviewed execution request, live
+   proof at the exact SHA, archive-before-delete under `refs/tags/archive/<branch>/<sha>`
+   for `superseded/dropped`, retention of `unique work`, and fail-closed handling for
+   unresolved cases, leaving local refs/worktrees and request rows untouched.
 8. **Plugins contribute skills and commands only.** `install` strips `hooks`,
    `mcpServers`, `hooks/`, and `.mcp.json`. Never re-add them.
 9. **Guards at the boundary.** zod validates HTTP and MCP input. Repositories trust

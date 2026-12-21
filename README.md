@@ -576,6 +576,50 @@ sidecars to `0600`, and is the only path that writes the branch rows. List backu
 `git branch <name> <ref>`. Pass `--repo DIR` to limit the run and `--db FILE` to point
 at a non-default database.
 
+### Retaining and retiring canonical branches
+
+A request's canonical `aps/<id>` branch, and any other retained `origin` head triaged
+after its request reached `done`/`dropped` (or was confirmed ownerless), is never archived
+or deleted automatically. `migrate:branches` and the startup/hourly sweeper handle only
+legacy `sbox/*` refs as described above. Cleanup of a content-triaged canonical head is
+manual, remote-only, and requires a separate reviewed execution request naming each exact
+branch and reviewed full 40-character SHA, its terminal owner state, content-triage class
+and evidence, requested action, and reviewer approval before mutation. Local refs,
+worktrees, and `requests.branch` rows are left untouched.
+
+- **`merged-content`:** delete without an archive only after fresh evidence at the exact
+  reviewed SHA proves the branch's changes are represented on current `origin/main`
+  (ancestor, all `git cherry` entries `-`, patch-id/tree match, or a named main commit).
+  If the head moved or the proof no longer holds, re-triage instead of deleting.
+- **`superseded/dropped`:** archive before deleting. Create a lightweight tag on `origin`
+  named `refs/tags/archive/<original-branch>/<full-40-char-sha>` at the exact reviewed
+  commit, then verify from a fresh fetch or remote lookup that the tag and unchanged
+  branch both resolve to that SHA before deleting the branch. Reuse an existing tag only
+  when it points at the same SHA; abort on a different SHA and never force-push or
+  overwrite. Archive tags are kept indefinitely by default; removing one needs a separate
+  reviewed request.
+- **`unique work`:** leave the branch untouched. An accountable owner must land the work
+  on `main` or explicitly abandon it and send the case back for review. It becomes
+  `merged-content` only with live proof, or `superseded/dropped` only after reviewed
+  abandonment.
+- **`unknown` or unresolved:** leave the branch untouched and record the blocker. Never
+  target the default or a protected branch, a branch checked out in a worktree, or a
+  branch whose owner is not terminal.
+
+Delete only the exact remote ref (for example
+`git push origin --delete refs/heads/<original-branch>`) — never a wildcard, prefix match,
+`--prune`, or force-push. Stop the affected branch on a SHA mismatch, protected-branch
+refusal, or partial failure. After deletion, confirm the branch is absent and any required
+archive tag still resolves to the reviewed SHA, then record the commands and results in
+the execution request. Restore an archived branch only when that name is absent:
+
+```bash
+git branch <original-branch> refs/tags/archive/<original-branch>/<full-40-char-sha>
+```
+
+Never force-overwrite an existing local branch with the restore command. This policy adds
+no cleanup executor; the automatic branch behavior remains the legacy `sbox/*` path above.
+
 Request workdirs created before the owner-only change keep their old modes until they
 are written again. After upgrading and restarting, preview and apply the one-time repair:
 

@@ -96,7 +96,9 @@ and error-event shape.
 7. **A finishing turn could overwrite drawer edits.** The drawer reloaded the whole
    request after every stream, including a clean `done` that already carried fresh data.
    It now resyncs only when the stream ends without `done`, and that resync patches only
-   the read-only row and transcript so unsaved form and digest edits survive.
+   the read-only row and transcript so unsaved form and digest edits survive. Every
+   action/stream/legacy chat row also merges through a dirty-field helper: unsaved form
+   fields and digest edits survive while clean fields adopt server changes.
 8. **Cell rename/delete were invisible on touch.** The icon buttons relied on
    `group-hover`; they are now visible below `md`.
 9. **The knowledge-base page had a fixed 22rem sidebar on phones.** The list and detail

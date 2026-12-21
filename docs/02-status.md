@@ -383,7 +383,10 @@ built and vended by the brain; real-CLI verification is still pending.
   every 5 s drives that (immediate on return-to-visible, paused while hidden and for a
   terminal request) and never reseeds the editable form, so unsaved edits survive. A
   workflow stream that ends without `done` resyncs the same read-only row and thread,
-  also leaving unsaved form and digest edits untouched.
+  also leaving unsaved form and digest edits untouched. Workflow stream completions,
+  transition/drop/index responses, and legacy chat request callbacks preserve
+  operator-edited form fields and an unsaved digest while clean fields adopt server-side
+  changes (such as a master `update_request`).
 - One thread across segments: the drawer renders the same terminal for clarify, dispatch,
   review, and finalize (terminal states stay read-only), so the human can interject at
   any point in the workflow.
@@ -642,7 +645,7 @@ built and vended by the brain; real-CLI verification is still pending.
   from the request worktree or target repo. Selecting a skill sends a plain instruction
   (`Use the <name> skill now…`), which works for both harnesses; plugin commands still
   send as slash commands. See `docs/11-skills.md`.
-- 2217 vitest cases (one environmental root-skip): 1423 server across 72 files and 794 web across 50 files.
+- 2227 vitest cases (one environmental root-skip): 1423 server across 72 files and 804 web across 50 files.
   `npm run check:test-counts` verifies those numbers against a real run in CI. Both suites
   cap Vitest at 4 workers by default (`APS_TEST_MAX_WORKERS=<n>` sets an exact count;
   `0` or `off` uncaps). The manual stress runners forward that override to the suite child

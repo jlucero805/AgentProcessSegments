@@ -125,8 +125,10 @@ request and never reorders lanes.
    Switch the pane to **Transcript** to watch a master turn as text: it follows the
    running turn live and shows the saved thread once the turn ends, whether or not this
    tab started it. A workflow action whose stream ends early also refreshes the row and
-   saved thread without reloading the form. Your unsaved edits in the request form and
-   finalize digest are never replaced by that refresh.
+   saved thread without reloading the form. Workflow stream completions, transitions,
+   drop/index responses, and the legacy chat fallback also keep unsaved form fields and
+   digest edits while clean fields adopt server-side changes; your edits are never
+   replaced by those refreshes.
 5. Type `/` at the start of a message to open the slash menu. Skills show a `skill` badge
    and are sent as instructions such as “Use the poteto-mode skill now…”. Plugin commands
    are sent as ordinary slash commands. See `docs/11-skills.md`.

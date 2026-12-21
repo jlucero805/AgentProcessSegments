@@ -16,6 +16,8 @@ export interface RequestFormState {
   harness: string;
 }
 
+export type RequestFormField = keyof RequestFormState;
+
 export function formFromRequest(request: Request): RequestFormState {
   return {
     title: request.title,
@@ -30,6 +32,35 @@ export function formFromRequest(request: Request): RequestFormState {
     kbDigest: request.kbDigest,
     cellId: request.cellId ?? '',
     harness: request.harness ?? '',
+  };
+}
+
+/**
+ * Merge a server row into the editable form without discarding fields the
+ * operator has changed since the last load or save. Clean fields follow the
+ * row so background edits made by a turn still appear.
+ */
+export function mergeFormFromRequest(
+  current: RequestFormState,
+  dirty: ReadonlySet<RequestFormField>,
+  request: Request,
+): RequestFormState {
+  const row = formFromRequest(request);
+  return {
+    title: dirty.has('title') ? current.title : row.title,
+    body: dirty.has('body') ? current.body : row.body,
+    targetRepo: dirty.has('targetRepo') ? current.targetRepo : row.targetRepo,
+    acceptanceCriteria: dirty.has('acceptanceCriteria')
+      ? current.acceptanceCriteria
+      : row.acceptanceCriteria,
+    context: dirty.has('context') ? current.context : row.context,
+    skillsText: dirty.has('skillsText') ? current.skillsText : row.skillsText,
+    groomed: dirty.has('groomed') ? current.groomed : row.groomed,
+    model: dirty.has('model') ? current.model : row.model,
+    effort: dirty.has('effort') ? current.effort : row.effort,
+    kbDigest: dirty.has('kbDigest') ? current.kbDigest : row.kbDigest,
+    cellId: dirty.has('cellId') ? current.cellId : row.cellId,
+    harness: dirty.has('harness') ? current.harness : row.harness,
   };
 }
 

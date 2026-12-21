@@ -20,6 +20,8 @@ interface TerminalDaemonOptions {
   enabled: boolean;
   cwd: string;
   log?: (line: string) => void;
+  /** Override the store in tests; production owns a store per daemon socket. */
+  store?: SessionStore;
 }
 
 export interface TerminalDaemon {
@@ -263,6 +265,10 @@ function handleConnection(
           .stopHarness(key)
           .then((stopped) => ok(socket, id, stopped))
           .catch((error: unknown) => {
+            if (error instanceof TerminalError) {
+              fail(socket, id, { code: 'terminal', message: error.message });
+              return;
+            }
             log(`terminal stopHarness failed: ${String(error)}`);
             fail(socket, id, {
               code: 'unavailable',
@@ -356,7 +362,7 @@ export async function startTerminalDaemon(options: TerminalDaemonOptions): Promi
     unlinkSync(options.socketPath);
   }
 
-  const store = new SessionStore(options.enabled, options.cwd);
+  const store = options.store ?? new SessionStore(options.enabled, options.cwd);
   const server = net.createServer((socket) => handleConnection(store, socket, log));
 
   await new Promise<void>((resolve, reject) => {

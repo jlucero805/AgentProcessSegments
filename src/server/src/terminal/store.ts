@@ -38,6 +38,11 @@ const HARNESS_POLL_MS = 25;
 
 type TerminalListener = (event: TerminalEvent) => void;
 
+interface HarnessRoom {
+  victim: Session | null;
+  slotReserved: boolean;
+}
+
 interface Session {
   info: Omit<TerminalSessionInfo, 'attached'>;
   pty: IPty;
@@ -99,10 +104,14 @@ function sleep(ms: number): Promise<void> {
  */
 export class SessionStore {
   private readonly sessions = new Map<string, Session>();
+  private readonly pendingHarness = new Map<string, Promise<TerminalEnsureResult>>();
+  private readonly evictingHarnessIds = new Set<string>();
+  private pendingHarnessSpawns = 0;
 
   constructor(
     private readonly enabled: boolean,
     private readonly cwd: string,
+    private readonly spawnPty: typeof spawn = spawn,
   ) {}
 
   status(): Omit<TerminalStatus, 'persistent'> {
@@ -161,7 +170,7 @@ export class SessionStore {
 
     const shell = shellPath();
     const cwd = directoryOrHome(options.cwd ?? this.cwd);
-    const pty = spawn(shell, ['-l'], {
+    const pty = this.spawnPty(shell, ['-l'], {
       name: 'xterm-256color',
       cols: clamp(options.cols, 20, 500, 100),
       rows: clamp(options.rows, 5, 200, 30),
@@ -183,11 +192,28 @@ export class SessionStore {
   /**
    * Reuse the live harness session for a key, or create exactly one. A changed
    * config fingerprint or an exited process replaces the old session before the
-   * caller attaches. The daemon event loop runs this synchronously, so two tabs
-   * opening together cannot spawn two harnesses for the same request.
+   * caller attaches. Cap eviction waits for an alive victim to exit before the
+   * replacement spawns, so awaiting here must not let concurrent callers bypass
+   * the key or pool limits.
    */
-  ensureHarness(spec: TerminalHarnessSpec): TerminalEnsureResult {
+  async ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
     if (!this.enabled) throw new TerminalError('terminal is disabled');
+    for (;;) {
+      const pending = this.pendingHarness.get(spec.key);
+      if (!pending) break;
+      await pending.catch(() => undefined);
+    }
+
+    const operation = this.ensureHarnessNow(spec);
+    this.pendingHarness.set(spec.key, operation);
+    try {
+      return await operation;
+    } finally {
+      if (this.pendingHarness.get(spec.key) === operation) this.pendingHarness.delete(spec.key);
+    }
+  }
+
+  private async ensureHarnessNow(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
     const existing = [...this.sessions.values()].find(
       (session) => this.kind(session) === 'harness' && session.info.key === spec.key,
     );
@@ -206,9 +232,33 @@ export class SessionStore {
       this.close(existing.info.id);
     }
 
-    this.makeRoomHarness();
-    const session = this.createHarness(spec);
-    return { session, created: true, sessions: this.listHarness(spec.key) };
+    let room: HarnessRoom | null = null;
+    try {
+      room = this.claimHarnessRoom();
+      if (room.victim) {
+        const victim = room.victim;
+        const exited = await this.terminateHarnessSession(victim);
+        if (!exited) {
+          throw new TerminalError(
+            `evicted harness terminal ${victim.info.id} did not exit after SIGKILL; replacement was not started`,
+          );
+        }
+        // Keep the slot reserved while closing the victim so a synchronous
+        // closed listener cannot take the freed capacity before this spawn.
+        this.evictingHarnessIds.delete(victim.info.id);
+        this.pendingHarnessSpawns += 1;
+        room.slotReserved = true;
+        this.close(victim.info.id);
+      }
+
+      const session = this.createHarness(spec);
+      return { session, created: true, sessions: this.listHarness(spec.key) };
+    } catch (error) {
+      if (room?.victim) this.evictingHarnessIds.delete(room.victim.info.id);
+      throw error;
+    } finally {
+      if (room?.slotReserved) this.pendingHarnessSpawns -= 1;
+    }
   }
 
   private createHarness(spec: TerminalHarnessSpec): TerminalSessionInfo {
@@ -220,7 +270,7 @@ export class SessionStore {
       COLORTERM: 'truecolor',
       PWD: cwd,
     });
-    const pty = spawn(spec.command, spec.args, {
+    const pty = this.spawnPty(spec.command, spec.args, {
       name: 'xterm-256color',
       cols: clamp(spec.cols, 20, 500, 100),
       rows: clamp(spec.rows, 5, 200, 30),
@@ -297,40 +347,42 @@ export class SessionStore {
     );
     if (!session) return false;
 
-    if (session.info.alive) {
-      try {
-        session.pty.write('\x03');
-      } catch {
-        // The child may have exited between the lookup and the write.
-      }
-      await this.waitForExit(session, HARNESS_INTERRUPT_GRACE_MS);
-    }
-    if (session.info.alive) {
-      try {
-        session.pty.kill('SIGTERM');
-      } catch {
-        // Already gone.
-      }
-      await this.waitForExit(session, HARNESS_TERM_GRACE_MS);
-    }
-    if (session.info.alive) {
-      try {
-        session.pty.kill('SIGKILL');
-      } catch {
-        // Already gone.
-      }
-      await this.waitForExit(session, HARNESS_KILL_GRACE_MS);
-    }
-
+    await this.terminateHarnessSession(session);
     this.close(session.info.id);
     return true;
   }
 
-  private async waitForExit(session: Session, timeoutMs: number): Promise<void> {
+  /** Escalate until exit, returning whether the session actually reported one. */
+  private async terminateHarnessSession(session: Session): Promise<boolean> {
+    if (!session.info.alive) return true;
+    try {
+      session.pty.write('\x03');
+    } catch {
+      // The child may have exited between the lookup and the write.
+    }
+    if (await this.waitForExit(session, HARNESS_INTERRUPT_GRACE_MS)) return true;
+
+    try {
+      session.pty.kill('SIGTERM');
+    } catch {
+      // Already gone.
+    }
+    if (await this.waitForExit(session, HARNESS_TERM_GRACE_MS)) return true;
+
+    try {
+      session.pty.kill('SIGKILL');
+    } catch {
+      // Already gone.
+    }
+    return this.waitForExit(session, HARNESS_KILL_GRACE_MS);
+  }
+
+  private async waitForExit(session: Session, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while (session.info.alive && Date.now() < deadline) {
       await sleep(HARNESS_POLL_MS);
     }
+    return !session.info.alive;
   }
 
   attach(
@@ -428,29 +480,35 @@ export class SessionStore {
     );
   }
 
-  private makeRoomHarness(): void {
+  private claimHarnessRoom(): HarnessRoom {
     const harnesses = [...this.sessions.values()].filter(
       (session) => this.kind(session) === 'harness',
     );
-    if (harnesses.length < MAX_HARNESS_SESSIONS) return;
+    if (harnesses.length + this.pendingHarnessSpawns < MAX_HARNESS_SESSIONS) {
+      this.pendingHarnessSpawns += 1;
+      return { victim: null, slotReserved: true };
+    }
     const exited = harnesses
-      .filter((session) => !session.info.alive)
+      .filter((session) => !session.info.alive && !this.evictingHarnessIds.has(session.info.id))
       .sort((a, b) => a.info.createdAt - b.info.createdAt);
-    for (const session of exited) {
-      this.close(session.info.id);
-      if (
-        [...this.sessions.values()].filter((entry) => this.kind(entry) === 'harness').length <
-        MAX_HARNESS_SESSIONS
-      ) {
-        return;
-      }
+    const oldestExited = exited[0];
+    if (oldestExited) {
+      this.pendingHarnessSpawns += 1;
+      this.close(oldestExited.info.id);
+      return { victim: null, slotReserved: true };
     }
     const detached = harnesses
-      .filter((session) => session.info.alive && session.listeners.size === 0)
+      .filter(
+        (session) =>
+          session.info.alive &&
+          session.listeners.size === 0 &&
+          !this.evictingHarnessIds.has(session.info.id),
+      )
       .sort((a, b) => a.info.createdAt - b.info.createdAt);
-    for (const session of detached) {
-      this.close(session.info.id);
-      return;
+    const victim = detached[0];
+    if (victim) {
+      this.evictingHarnessIds.add(victim.info.id);
+      return { victim, slotReserved: false };
     }
     throw new TerminalError(
       `all ${MAX_HARNESS_SESSIONS} request terminals are running; close one before opening another`,

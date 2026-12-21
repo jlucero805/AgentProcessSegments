@@ -5205,3 +5205,38 @@ though the visible tree itself is small, so a capture that would have fit can no
 `--allow-missing-puppeteer` exits before the check and is unaffected. A filesystem that
 fills after the check still fails with `ENOSPC`, and inode-only exhaustion on a non-default
 mount is not diagnosed.
+
+## D191. Harness cap eviction waits for the evicted process to exit
+
+**Context.** `SessionStore.makeRoomHarness()` evicted an alive, unattached harness by
+calling `close()`, which deleted the session and sent `pty.kill()` without waiting for
+`onExit`, then immediately let `createHarness()` spawn a replacement. The cap could
+therefore leave the evicted harness alive beside the new one, the same overlap hazard as
+fingerprint replacement but triggered by `MAX_HARNESS_SESSIONS`. The old synchronous
+`ensureHarness()` also relied on the event loop not interleaving check-then-spawn work;
+awaiting exit would have let concurrent opens claim the same slot or key.
+
+**Decision.** The Ctrl-C/SIGTERM/SIGKILL sequence is shared with `stopHarness()` and
+returns whether the session actually reported exit. The harness room check runs before
+the first await and claims either the oldest exited session (closed immediately), the
+oldest alive unattached victim, or a pending spawn slot; claimed victims and pending
+spawns count toward the four-session limit, concurrent ensures for one key wait for the
+first, and claims release on failure. An alive victim is closed and replaced only after
+its exit is observed; if the final SIGKILL grace expires without exit, `ensureHarness()`
+rejects with `TerminalError`, leaves the victim tracked, and spawns nothing. The daemon
+awaits the now-async result and preserves the `terminal` error mapping, and the client
+allows 8,000 ms for the bounded escalation plus spawn. `stopHarness()` keeps its existing
+external behavior; fingerprint replacement stays separate.
+
+**Alternatives.** A global FIFO of harness mutations was rejected because a 3,500 ms kill
+grace would block unrelated requests behind one stubborn victim. Deleting the victim on
+timeout was rejected because untracking an unconfirmed process defeats both the cap and
+retry. Treating a sent signal as sufficient was rejected because it recreates the overlap
+this change exists to prevent. The shell pool, protocol version, and response shapes are
+unchanged.
+
+**Cost.** `ensureHarness()` is async and the store holds extra in-flight key and slot
+bookkeeping, and one cap eviction can take up to the bounded 3,500 ms before its
+replacement starts. A victim that never reports exit stays tracked and occupies its slot
+until a later attempt or explicit close. Config fingerprint replacement still closes
+immediately and is tracked separately.

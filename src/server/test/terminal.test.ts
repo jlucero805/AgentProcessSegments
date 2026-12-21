@@ -1,5 +1,9 @@
-import { tmpDir } from './tmp.js';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import type { IPty } from 'node-pty';
 import { describe, expect, it, vi } from 'vitest';
+import { tmpDir } from './tmp.js';
+import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { InProcessTerminal } from '../src/terminal/in-process.js';
 import {
   SessionStore,
@@ -18,6 +22,88 @@ import type {
 const WAIT_TIMEOUT_MS = 2000;
 
 let sizeMarker = 0;
+let fakePid = 50_000;
+
+type SpawnPty = NonNullable<ConstructorParameters<typeof SessionStore>[2]>;
+
+/** A node-pty stand-in with controllable writes, signals, and exit delivery. */
+class FakePty implements IPty {
+  readonly cols = 80;
+  readonly rows = 24;
+  readonly process = 'node';
+  handleFlowControl = false;
+  readonly writes: string[] = [];
+  readonly signals: string[] = [];
+  private dataListener: ((data: string) => void) | null = null;
+  private exitListener: ((event: { exitCode: number; signal?: number }) => void) | null = null;
+
+  constructor(readonly pid: number) {}
+
+  readonly onData = (listener: (data: string) => void) => {
+    this.dataListener = listener;
+    return {
+      dispose: () => {
+        if (this.dataListener === listener) this.dataListener = null;
+      },
+    };
+  };
+
+  readonly onExit = (listener: (event: { exitCode: number; signal?: number }) => void) => {
+    this.exitListener = listener;
+    return {
+      dispose: () => {
+        if (this.exitListener === listener) this.exitListener = null;
+      },
+    };
+  };
+
+  resize(): void {}
+  clear(): void {}
+  pause(): void {}
+  resume(): void {}
+
+  write(data: string | Buffer): void {
+    this.writes.push(String(data));
+  }
+
+  kill(signal?: string): void {
+    this.signals.push(signal ?? 'SIGHUP');
+  }
+
+  exit(exitCode = 0): void {
+    this.exitListener?.({ exitCode });
+  }
+}
+
+function fakeSpawner(created: FakePty[]): SpawnPty {
+  return (() => {
+    fakePid += 1;
+    const pty = new FakePty(fakePid);
+    created.push(pty);
+    return pty;
+  }) as unknown as SpawnPty;
+}
+
+function harnessSpec(
+  cwd: string,
+  index: number,
+  overrides: Partial<Pick<TerminalHarnessSpec, 'args' | 'env'>> = {},
+): TerminalHarnessSpec {
+  return {
+    key: `request:r${index}`,
+    cwd,
+    command: process.execPath,
+    args: overrides.args ?? ['-e', 'setInterval(() => {}, 1000);'],
+    env: overrides.env ?? {},
+    meta: {
+      scope: 'request',
+      requestId: `r${index}`,
+      harness: 'opencode',
+      sessionId: `ses_${index}`,
+      fingerprint: `config-${index}`,
+    },
+  };
+}
 
 /**
  * `stty size` reports the PTY's current rows and columns. Give every probe a unique
@@ -157,7 +243,7 @@ describe('SessionStore', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
     try {
       try {
-        const first = store.ensureHarness(spec);
+        const first = await store.ensureHarness(spec);
         expect(first.session.lastInputAt).toBe(0);
 
         clock.mockReturnValue(2_000);
@@ -174,7 +260,7 @@ describe('SessionStore', () => {
         expect(store.listHarness(spec.key)[0]?.lastInputAt).toBe(3_000);
 
         clock.mockReturnValue(4_000);
-        const again = store.ensureHarness(spec);
+        const again = await store.ensureHarness(spec);
         expect(again.created).toBe(false);
         // Re-ensure never invents input; the last real keystroke still owns the lease.
         expect(again.session.lastInputAt).toBe(3_000);
@@ -210,7 +296,7 @@ describe('SessionStore', () => {
       },
     };
 
-    const first = store.ensureHarness(spec);
+    const first = await store.ensureHarness(spec);
     expect(first.created).toBe(true);
     expect(first.session).toMatchObject({
       kind: 'harness',
@@ -221,11 +307,11 @@ describe('SessionStore', () => {
     expect(store.status()).toMatchObject({ sessions: 0, alive: 0 });
     expect(store.listHarness('request:req-1')).toHaveLength(1);
 
-    const again = store.ensureHarness(spec);
+    const again = await store.ensureHarness(spec);
     expect(again.created).toBe(false);
     expect(again.session.id).toBe(first.session.id);
 
-    const changed = store.ensureHarness({
+    const changed = await store.ensureHarness({
       ...spec,
       meta: { ...spec.meta, fingerprint: 'config-two' },
     });
@@ -238,10 +324,10 @@ describe('SessionStore', () => {
     store.closeAll();
   }, 30_000);
 
-  it('does not let harness sessions consume the desktop shell cap', () => {
+  it('does not let harness sessions consume the desktop shell cap', async () => {
     const store = new SessionStore(true, tmpDir('terminal'));
     for (let index = 0; index < 4; index += 1) {
-      store.ensureHarness({
+      await store.ensureHarness({
         key: `request:r${index}`,
         cwd: tmpDir('harness-cwd'),
         command: process.execPath,
@@ -261,6 +347,259 @@ describe('SessionStore', () => {
     expect(shell.created).toBe(true);
     expect(store.list()).toHaveLength(1);
     store.closeAll();
+  }, 30_000);
+
+  it('waits for an evicted capped harness to exit before spawning its replacement', async () => {
+    const cwd = tmpDir('harness-cap-real');
+    const store = new SessionStore(true, cwd);
+    const attachments: SessionAttachment[] = [];
+    const marker = path.join(tmpDir('harness-order'), 'order.txt');
+    const ready = path.join(tmpDir('harness-ready'), 'ready.txt');
+    try {
+      const victim = await store.ensureHarness(
+        harnessSpec(cwd, 0, {
+          args: [
+            '-e',
+            [
+              "const fs = require('node:fs');",
+              "process.on('SIGINT', () => {});",
+              "process.on('SIGTERM', () => {});",
+              "fs.writeFileSync(process.env.APS_READY_FILE, 'ready');",
+              'setInterval(() => {}, 1000);',
+            ].join(' '),
+          ],
+          env: { APS_READY_FILE: ready },
+        }),
+      );
+      for (let index = 1; index < 4; index += 1) {
+        const ensured = await store.ensureHarness(harnessSpec(cwd, index));
+        const attachment = store.attach(ensured.session.id, () => {});
+        if (attachment) attachments.push(attachment);
+      }
+      await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: WAIT_TIMEOUT_MS });
+
+      const replacement = await store.ensureHarness(
+        harnessSpec(cwd, 4, {
+          args: [
+            '-e',
+            [
+              "const fs = require('node:fs');",
+              'let gone = false;',
+              'try { process.kill(Number(process.env.APS_VICTIM_PID), 0); }',
+              "catch (error) { gone = Boolean(error && error.code === 'ESRCH'); }",
+              "fs.writeFileSync(process.env.APS_ORDER_FILE, gone ? 'gone' : 'alive');",
+              'setInterval(() => {}, 1000);',
+            ].join(' '),
+          ],
+          env: {
+            APS_VICTIM_PID: String(victim.session.pid),
+            APS_ORDER_FILE: marker,
+          },
+        }),
+      );
+
+      expect(replacement.created).toBe(true);
+      await expectProcessGone(victim.session.pid);
+      await vi.waitFor(
+        () => {
+          expect(existsSync(marker)).toBe(true);
+          expect(readFileSync(marker, 'utf8')).toBe('gone');
+        },
+        { timeout: WAIT_TIMEOUT_MS },
+      );
+    } finally {
+      for (const attachment of attachments) attachment.detach();
+      store.closeAll();
+    }
+  }, PROCESS_GONE_TIMEOUT_MS + 15_000);
+
+  it('escalates cap eviction and spawns only after the victim reports exit', async () => {
+    vi.useFakeTimers();
+    const attachments: SessionAttachment[] = [];
+    try {
+      const cwd = tmpDir('harness-cap-fake');
+      const created: FakePty[] = [];
+      const store = new SessionStore(true, cwd, fakeSpawner(created));
+      for (let index = 0; index < 4; index += 1) {
+        const ensured = await store.ensureHarness(harnessSpec(cwd, index));
+        if (index > 0) {
+          const attachment = store.attach(ensured.session.id, () => {});
+          if (attachment) attachments.push(attachment);
+        }
+      }
+
+      const victimPty = created[0]!;
+      const replacementPromise = store.ensureHarness(harnessSpec(cwd, 4));
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(created).toHaveLength(4);
+      expect(victimPty.writes).toContain('\x03');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(victimPty.signals).toEqual(['SIGTERM']);
+      expect(created).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(victimPty.signals).toEqual(['SIGTERM', 'SIGKILL']);
+      expect(created).toHaveLength(4);
+
+      victimPty.exit(0);
+      await vi.advanceTimersByTimeAsync(25);
+      const replacement = await replacementPromise;
+      expect(replacement.created).toBe(true);
+      expect(created).toHaveLength(5);
+      expect(store.listHarness('request:r0')).toEqual([]);
+      expect(store.listHarness('request:r4')).toHaveLength(1);
+      store.closeAll();
+    } finally {
+      for (const attachment of attachments) attachment.detach();
+      vi.useRealTimers();
+    }
+  }, 30_000);
+
+  it('fails cap eviction without spawning when the victim never reports exit', async () => {
+    vi.useFakeTimers();
+    const attachments: SessionAttachment[] = [];
+    try {
+      const cwd = tmpDir('harness-cap-timeout');
+      const created: FakePty[] = [];
+      const store = new SessionStore(true, cwd, fakeSpawner(created));
+      for (let index = 0; index < 4; index += 1) {
+        const ensured = await store.ensureHarness(harnessSpec(cwd, index));
+        if (index > 0) {
+          const attachment = store.attach(ensured.session.id, () => {});
+          if (attachment) attachments.push(attachment);
+        }
+      }
+
+      const victimPty = created[0]!;
+      const outcome = store.ensureHarness(harnessSpec(cwd, 4)).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(3_500);
+      const error = await outcome;
+      expect(error).toBeInstanceOf(TerminalError);
+      expect((error as Error).message).toContain('did not exit after SIGKILL');
+      expect(created).toHaveLength(4);
+      expect(store.listHarness('request:r0')).toHaveLength(1);
+      expect(store.listHarness('request:r0')[0]?.alive).toBe(true);
+
+      const retry = store.ensureHarness(harnessSpec(cwd, 4));
+      victimPty.exit(0);
+      await vi.advanceTimersByTimeAsync(25);
+      const replacement = await retry;
+      expect(replacement.created).toBe(true);
+      expect(created).toHaveLength(5);
+      expect(store.listHarness('request:r4')).toHaveLength(1);
+      store.closeAll();
+    } finally {
+      for (const attachment of attachments) attachment.detach();
+      vi.useRealTimers();
+    }
+  }, 30_000);
+
+  it('evicts the oldest exited capped harness immediately without escalation', async () => {
+    const cwd = tmpDir('harness-cap-exited');
+    const created: FakePty[] = [];
+    const store = new SessionStore(true, cwd, fakeSpawner(created));
+    for (let index = 0; index < 4; index += 1) await store.ensureHarness(harnessSpec(cwd, index));
+    created[0]!.exit(0);
+    created[1]!.exit(0);
+
+    const replacement = await store.ensureHarness(harnessSpec(cwd, 4));
+    expect(replacement.created).toBe(true);
+    expect(created).toHaveLength(5);
+    expect(store.listHarness('request:r0')).toEqual([]);
+    expect(store.listHarness('request:r1')).toHaveLength(1);
+    expect(created[0]!.writes).not.toContain('\x03');
+    expect(
+      created[0]!.signals.filter((signal) => signal === 'SIGTERM' || signal === 'SIGKILL'),
+    ).toEqual([]);
+    store.closeAll();
+  }, 30_000);
+
+  it('keeps the all-attached harness cap error without signaling a session', async () => {
+    const cwd = tmpDir('harness-cap-attached');
+    const created: FakePty[] = [];
+    const attachments: SessionAttachment[] = [];
+    const store = new SessionStore(true, cwd, fakeSpawner(created));
+    try {
+      for (let index = 0; index < 4; index += 1) {
+        const ensured = await store.ensureHarness(harnessSpec(cwd, index));
+        const attachment = store.attach(ensured.session.id, () => {});
+        if (attachment) attachments.push(attachment);
+      }
+
+      await expect(store.ensureHarness(harnessSpec(cwd, 4))).rejects.toThrow(
+        'all 4 request terminals are running; close one before opening another',
+      );
+      expect(store.listHarness()).toHaveLength(4);
+      for (const pty of created) {
+        expect(pty.writes).toEqual([]);
+        expect(pty.signals).toEqual([]);
+      }
+    } finally {
+      for (const attachment of attachments) attachment.detach();
+      store.closeAll();
+    }
+  }, 30_000);
+
+  it('coalesces concurrent ensures for the same harness key', async () => {
+    const cwd = tmpDir('harness-concurrent-key');
+    const created: FakePty[] = [];
+    const store = new SessionStore(true, cwd, fakeSpawner(created));
+    const [first, second] = await Promise.all([
+      store.ensureHarness(harnessSpec(cwd, 0)),
+      store.ensureHarness(harnessSpec(cwd, 0)),
+    ]);
+    expect(created).toHaveLength(1);
+    expect(first.session.id).toBe(second.session.id);
+    expect(first.created || second.created).toBe(true);
+    expect(store.listHarness('request:r0')).toHaveLength(1);
+    store.closeAll();
+  }, 30_000);
+
+  it('claims distinct victims for concurrent cap evictions', async () => {
+    vi.useFakeTimers();
+    const attachments: SessionAttachment[] = [];
+    try {
+      const cwd = tmpDir('harness-concurrent-cap');
+      const created: FakePty[] = [];
+      const store = new SessionStore(true, cwd, fakeSpawner(created));
+      const originalIds: string[] = [];
+      for (let index = 0; index < 4; index += 1) {
+        const ensured = await store.ensureHarness(harnessSpec(cwd, index));
+        originalIds.push(ensured.session.id);
+        if (index >= 2) {
+          const attachment = store.attach(ensured.session.id, () => {});
+          if (attachment) attachments.push(attachment);
+        }
+      }
+
+      const first = store.ensureHarness(harnessSpec(cwd, 4));
+      const second = store.ensureHarness(harnessSpec(cwd, 5));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(created).toHaveLength(4);
+      expect(created[0]!.writes).toContain('\x03');
+      expect(created[1]!.writes).toContain('\x03');
+
+      created[0]!.exit(0);
+      created[1]!.exit(0);
+      await vi.advanceTimersByTimeAsync(25);
+      const [firstResult, secondResult] = await Promise.all([first, second]);
+      expect(firstResult.created).toBe(true);
+      expect(secondResult.created).toBe(true);
+      expect(created).toHaveLength(6);
+      expect(store.listHarness()).toHaveLength(4);
+      expect(store.listHarness().every((session) => session.alive)).toBe(true);
+      expect(store.listHarness().some((session) => session.id === originalIds[0])).toBe(false);
+      expect(store.listHarness().some((session) => session.id === originalIds[1])).toBe(false);
+      expect(firstResult.session.id).not.toBe(secondResult.session.id);
+      store.closeAll();
+    } finally {
+      for (const attachment of attachments) attachment.detach();
+      vi.useRealTimers();
+    }
   }, 30_000);
 
   it('lets a single attachment resize without a focus claim', async () => {

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonTerminal, TerminalUnavailableError } from '../src/terminal/client.js';
 import { createFrameDecoder, encodeFrame } from '../src/terminal/protocol.js';
 import { startTerminalDaemon, type TerminalDaemon } from '../src/terminal/daemon.js';
-import type { TerminalStreamEvent } from '../src/terminal/types.js';
+import { TerminalError } from '../src/terminal/store.js';
+import type { TerminalAttachment, TerminalStreamEvent } from '../src/terminal/types.js';
 import { expectProcessGone, PROCESS_GONE_TIMEOUT_MS } from './process-gone.js';
 import { modeOf, tmpDir } from './tmp.js';
 
@@ -531,5 +532,104 @@ describe('terminal daemon harness sessions', () => {
 
     expect(await terminal.stopHarness('request:req-1')).toBe(true);
     expect(await terminal.listHarness('request:req-1')).toEqual([]);
+  }, 30_000);
+
+  it('waits for an evicted harness to exit before replying to ensureHarness', async () => {
+    const cwd = tmpDir('terminal-harness-cap-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-cap'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const terminal = client(socketPath, cwd);
+    const attachments: TerminalAttachment[] = [];
+    const marker = path.join(tmpDir('terminal-harness-order'), 'order.txt');
+    const spec = (index: number, args?: string[], env: Record<string, string> = {}) => ({
+      key: `request:req-cap-${index}`,
+      cwd,
+      command: process.execPath,
+      args: args ?? ['-e', 'setInterval(() => {}, 1000);'],
+      env,
+      meta: {
+        scope: 'request' as const,
+        requestId: `req-cap-${index}`,
+        harness: 'opencode',
+        sessionId: `ses_cap_${index}`,
+        fingerprint: `fp-${index}`,
+      },
+    });
+    try {
+      const victim = await terminal.ensureHarness(spec(0));
+      for (let index = 1; index < 4; index += 1) {
+        const ensured = await terminal.ensureHarness(spec(index));
+        const attachment = await terminal.attach(ensured.session.id, () => {});
+        if (attachment) attachments.push(attachment);
+      }
+
+      const replacement = await terminal.ensureHarness(
+        spec(
+          4,
+          [
+            '-e',
+            [
+              "const fs = require('node:fs');",
+              'let gone = false;',
+              'try { process.kill(Number(process.env.APS_VICTIM_PID), 0); }',
+              "catch (error) { gone = Boolean(error && error.code === 'ESRCH'); }",
+              "fs.writeFileSync(process.env.APS_ORDER_FILE, gone ? 'gone' : 'alive');",
+              'setInterval(() => {}, 1000);',
+            ].join(' '),
+          ],
+          {
+            APS_VICTIM_PID: String(victim.session.pid),
+            APS_ORDER_FILE: marker,
+          },
+        ),
+      );
+
+      expect(replacement.created).toBe(true);
+      await expectProcessGone(victim.session.pid);
+      await vi.waitFor(
+        () => {
+          expect(existsSync(marker)).toBe(true);
+          expect(readFileSync(marker, 'utf8')).toBe('gone');
+        },
+        { timeout: WAIT_TIMEOUT_MS },
+      );
+    } finally {
+      for (const attachment of attachments) attachment.detach();
+    }
+  }, PROCESS_GONE_TIMEOUT_MS + DAEMON_START_TIMEOUT_MS + WAIT_TIMEOUT_MS);
+
+  it('returns harness cap failures as TerminalError', async () => {
+    const cwd = tmpDir('terminal-harness-cap-error-cwd');
+    const socketPath = path.join(tmpDir('terminal-daemon-cap-error'), 'terminal.sock');
+    await start(socketPath, cwd);
+    const terminal = client(socketPath, cwd);
+    const attachments: TerminalAttachment[] = [];
+    const spec = (index: number) => ({
+      key: `request:req-error-${index}`,
+      cwd,
+      command: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000);'],
+      env: {},
+      meta: {
+        scope: 'request' as const,
+        requestId: `req-error-${index}`,
+        harness: 'opencode',
+        sessionId: `ses_error_${index}`,
+        fingerprint: `fp-${index}`,
+      },
+    });
+    try {
+      for (let index = 0; index < 4; index += 1) {
+        const ensured = await terminal.ensureHarness(spec(index));
+        const attachment = await terminal.attach(ensured.session.id, () => {});
+        if (attachment) attachments.push(attachment);
+      }
+      await expect(terminal.ensureHarness(spec(4))).rejects.toBeInstanceOf(TerminalError);
+      await expect(terminal.ensureHarness(spec(4))).rejects.toThrow(
+        'all 4 request terminals are running; close one before opening another',
+      );
+    } finally {
+      for (const attachment of attachments) attachment.detach();
+    }
   }, 30_000);
 });

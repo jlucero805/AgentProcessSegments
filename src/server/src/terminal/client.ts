@@ -164,7 +164,9 @@ export class DaemonTerminal implements TerminalBackend {
   async ensureHarness(spec: TerminalHarnessSpec): Promise<TerminalEnsureResult> {
     if (!this.enabled) throw new TerminalError('terminal is disabled');
     try {
-      const result = await this.request<TerminalEnsureResult>('ensureHarness', { spec }, 5_000);
+      // Cap eviction can spend the bounded Ctrl-C/SIGTERM/SIGKILL grace before
+      // the replacement PTY spawns, so allow the same escalation plus headroom.
+      const result = await this.request<TerminalEnsureResult>('ensureHarness', { spec }, 8_000);
       this.markAvailable();
       return result;
     } catch (error) {

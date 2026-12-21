@@ -89,9 +89,11 @@ including after the brain restarts.
   focus; a tab in a visible but unfocused window is a passive viewer and never resizes the
   PTY. See [Resize ownership](#resize-ownership).
 - **Limit:** up to four desktop shells and, separately, up to four request harness
-  terminals. At each cap, exited sessions are evicted oldest-first; creation is refused
-  only when all four in that pool are alive. Request terminals cannot consume a desktop
-  slot, and closing one never evicts a shell.
+  terminals. At each cap, exited sessions are evicted oldest-first. Shell creation is
+  refused when all four shells are alive; harness creation evicts the oldest alive
+  detached harness after a bounded stop, waiting for that process to exit before the
+  replacement spawns, and is refused only when all four harnesses are alive and attached.
+  Request terminals cannot consume a desktop slot, and closing one never evicts a shell.
 
 ## Daemon and socket
 
@@ -244,7 +246,10 @@ moment the drawer opened.
 - **Pools.** Request harness sessions are tagged `kind: 'harness'` with a request key,
   harness, conversation id, and config fingerprint. They are excluded from the desktop
   terminal list, sidebar badge, and four-shell cap. They have their own cap of four with
-  oldest detached/exited eviction; a create is refused only when all four are attached.
+  oldest detached/exited eviction. Replacing an alive detached harness stops it with the
+  bounded Ctrl-C/SIGTERM/SIGKILL sequence and waits for exit before spawning the new PTY;
+  if exit is not observed the open fails without spawning and the victim stays tracked.
+  A create is refused only when all four are attached.
 - **Config changes.** Harness/model/effort/plugin/cwd changes alter the fingerprint, so
   the next attach recreates the TUI. Changing only the model or effort keeps the session
   id; changing the harness gets a fresh one.
